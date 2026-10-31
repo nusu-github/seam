@@ -1,0 +1,144 @@
+# Decision log
+
+One entry per design decision: context, decision, consequences, alternatives
+considered. Dates are when the decision was taken. "Accepted by default" marks
+a proposal that was presented with its alternative and not objected to; it can
+be reopened at no cost until code depends on it.
+
+The name "MCFunctionPP" is a placeholder and will change.
+
+## D1. Target Java Edition 26.3 and later only (2026-10-31)
+
+Context. Java Edition 26.3 (2026-09-15) added arithmetic number providers in
+two registries (`context_int_provider`, `context_float_provider`), the
+`/compute` command, and the `compute` source of `/data modify`. Before 26.3,
+commands could only compute 32-bit integers through scoreboard operations and
+float arithmetic was impossible. The existing data pack languages (Debris,
+JMC, Bolt, wasmcraft2) predate this.
+
+Decision. The language targets 26.3 and later. Earlier versions are treated as
+a different instruction set and are not supported.
+
+Consequences. Arithmetic has two lowering paths (scoreboard operations and
+providers) whose relative cost must be measured. Conditions can lower to
+predicates without temporaries. A `float` type exists and lives in NBT.
+Integer semantics have to be fixed before lowering can choose freely (D3).
+Users on older versions are out of scope.
+
+Alternatives. Support 1.20.3 and later with a scoreboard-only backend and
+treat providers as an optimization. Rejected: it doubles the expression
+compiler and gives up `float`.
+
+## D2. Entity references: context, relation and query only; handles deferred (2026-10-31)
+
+Context. mcfunction has no first-class entity values. An entity is reachable
+as the executor (`@s`), through `execute on <relation>`, through a selector,
+or through a stored UUID or ID, which needs a macro to turn back into a
+target. Commands offer no direct way to turn the UUID int array into the
+hyphenated string that a target argument needs, so a stored handle resolves
+through an ID score and a selector scan.
+
+Decision. Version 1 has three tiers only: the executor (`T`, exactly one,
+context only), relations (`T?`), and lazy queries (`T[]`). Handles (`ref T`)
+are deferred.
+
+Consequences. Binding is entering a context (`for`, `if let`). Capturing the
+outer executor across a fork compiles to a scoped temporary tag. Per-entity
+structured data has no cheap home, which leaves `nbt` fields on entities open.
+The multi-tick design (D6) has to re-find its entity through a tag instead of
+a handle.
+
+Alternatives. Include `ref T` from the start as an ID score plus
+`$execute as @e[scores={id=$(id)},limit=1]`, marked `dyn`. Deferred: the range
+of programs that need no handle should be understood first, so that the `dyn`
+boundary is drawn in the right place.
+
+## D3. Integer semantics (2026-10-31, accepted by default)
+
+Context. Scoreboard operations are 32-bit two's complement: `/=` and `%=` are
+floor-based, `*=` wraps. Providers offer both `div` (toward zero) and
+`floor_div`, and cancel the calculation when an int result does not fit in 32
+bits. If the compiler may choose either lowering, the language must define one
+meaning.
+
+Decision. `int` is i32. Division and modulo are floor-based. Overflow and
+division by zero are contract violations: debug builds detect them (overflow
+through `/compute` failure), release builds leave the result unspecified.
+`wrapping_add`, `wrapping_mul` and friends give two's-complement wrap and
+lower to scoreboard operations.
+
+Consequences. Both lowerings agree on every program without a contract
+violation. Floor semantics match the cheap scoreboard path and give a
+non-negative modulus for positive divisors, which is what game logic usually
+wants.
+
+Alternatives. Truncating division as in C and Rust; wrapping overflow as the
+defined meaning. Rejected for the reasons above; both remain available as
+library operations.
+
+## D4. Calling convention inferred from the call graph (2026-10-31, accepted by default)
+
+Context. mcfunction functions have no parameters. Arguments go through fixed
+registers (cheapest, not reentrant), an NBT-list stack (reentrant, a few
+commands per call), or macro parameters (literals in the callee, re-parsed on
+a cache miss). Since the 1.20.3 execution rework, recursion no longer consumes
+the Java stack, so recursion itself is safe.
+
+Decision. The compiler chooses per function: registers outside recursive
+cycles, the NBT stack inside a strongly connected component of the call graph,
+macro parameters only where `dyn` requires literals. Recursion through `dyn`
+calls is forbidden.
+
+Consequences. Recursion is allowed. Function values cannot close a cycle,
+which keeps the call graph complete. Loop-invariant arguments can be hoisted
+out of forks.
+
+Alternatives. Forbid recursion entirely; always use the stack. Rejected: the
+first is unnecessary after 1.20.3, the second pays the stack cost everywhere.
+
+## D5. Context requirement rows are explicit on every named function (2026-10-31)
+
+Context. Context requirements (`this`, `at`, `in`) could be inferred by
+dataflow and demanded only at module boundaries, or written on every named
+function.
+
+Decision. Explicit on every named function. Inside an `entity` block
+`this: Self` is implicit; `tick` and `load` have the fixed empty row; blocks
+and closures are inferred.
+
+Consequences. In practice the only slot written by hand is `at` or `at this`.
+Errors are local: a missing `at` is reported at the call, not traced from
+`tick` through three functions to a `~`. Signatures document the seam, which
+is the thesis.
+
+Alternatives. Inference with boundary annotations and a tool that prints the
+inferred rows. Rejected: rows have three slots and are cheap to write; the
+loss of error locality is not worth the saved keystrokes.
+
+## D6. Flat async in version 1 (2026-10-31)
+
+Context. Multi-tick sequences (boss phases, cutscenes) are hand-written state
+machines over `schedule` and storage today. `schedule` runs the function
+without context, so a coroutine must re-establish its own entity on wake-up.
+Without handles (D2) the only way to do that is a tag plus a scan, with the
+frame kept in per-entity scores.
+
+Decision. `async fn` with `await ticks(n)` and `await until(cond)` is in
+version 1, in the flat form: async calls are inlined into the caller's
+automaton, async recursion is forbidden, `await` is allowed only where `this`
+is the coroutine's owner, only `score` locals survive an await, sync code
+starts a coroutine with `spawn`, one instance per entity per coroutine, death
+cancels silently, contracts are `requires` at start and `invariant` at each
+resume with no `ensures` or `old()`.
+
+Consequences. The IR represents locals with a location from the start,
+because an async frame lives in per-entity objectives. The row after an await
+resets to `{ this: T, at: this }`, which the type checker enforces. The
+compiler owns a small runtime (`#now`, objectives). Wake-ups are
+`schedule`-driven: timed waits use `append`, polling uses `1t replace`, both
+guarded by `wake <= #now`.
+
+Alternatives. Defer async and keep the IR's location-aware locals as a hook;
+per-tick polling instead of `schedule`; coroutine frames in storage lists.
+Rejected: deferring risks an IR rewrite, polling costs every tick, storage
+frames need a dynamic index to find the entity's frame.

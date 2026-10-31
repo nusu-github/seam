@@ -1,0 +1,513 @@
+# Language design (working name: MCFunctionPP)
+
+> Status: draft 0.1, 2026-10-31. The name is provisional and will change.
+> This document describes the language as designed so far. The reasons and the
+> alternatives that were rejected are in [decisions.md](decisions.md).
+
+## 1. Purpose
+
+A language that compiles to Minecraft Java Edition data packs: mcfunction files
+plus the JSON registries around them. Its reason to exist is not to bring a
+general-purpose language into Minecraft; wasmcraft2 already does that. It is to
+capture, in the type system, the parts of mcfunction's execution model that
+every data pack author handles by hand and gets wrong:
+
+- the execution context (`@s`, position, dimension) that `execute` establishes
+  and that functions silently depend on;
+- where a value lives (scoreboard, NBT storage, compile time) and what each
+  location costs;
+- how many entities a selector yields (zero, one, many);
+- what the code costs in commands per tick, and how it is split across ticks.
+
+Thesis: the world side is objects (entities and the execution context), the
+computation side is expressions, and the seam between them is explicit in the
+source.
+
+Non-goals: versions before Java Edition 26.3, Bedrock Edition, compiling
+existing general-purpose languages.
+
+## 2. Target platform
+
+Java Edition 26.3 and later only (decision D1). 26.3, released 2026-09-15, added
+arithmetic number providers and the `/compute` command. That changes the
+arithmetic model enough that earlier versions would need a second backend.
+
+### 2.1 mcfunction as an instruction set
+
+| mcfunction | Consequence for the language |
+|---|---|
+| Registers are unbounded (fake player x objective). There is no register allocation; the currency is command count and tick time. | The cost model counts commands and estimates time. `@cost` contracts. |
+| There is no indirect addressing. Dynamic indices and function values exist only through macro functions (`$(x)`), which re-parse on a cache miss. | `dyn` marks every macro-backed operation. A dynamic index with a static bound may lower to a dispatch tree instead. |
+| The execution context (`@s`, position, rotation, dimension) is an implicit register set that `execute` writes for one command. A called function cannot change its caller's context. | Every named function declares a context requirement row. |
+| Scoreboard arithmetic is 32-bit two's complement with floor division and wraps on overflow. Number providers (26.3) evaluate int and float expression trees in one command and cancel on int overflow. | `int` is i32 with floor division; overflow is a contract violation. `float` lives in NBT and is computed with providers. |
+| Loops are recursive function calls bounded by `maxCommandChainLength`. `return` is early exit. `execute as` forks are bounded by `maxCommandForkCount`. | Both limits are part of the cost model. |
+| Failure does not stop a function. A failing command (unset score read, division by zero, empty selector) is skipped and the function continues. Success and result of any command are observable with `execute store`. | Contracts turn observable failures into diagnostics in debug builds. |
+| `schedule` runs a function later with no context. | Multi-tick code is a state machine that re-establishes its own context on wake-up. |
+
+### 2.2 Facts the design relies on
+
+Checked against the Minecraft Wiki on 2026-10-31 unless marked *(verify)*; the
+*(verify)* items are collected in section 7.
+
+- `/compute <default | block <pos> | entity <target>> (float <provider> [<scale>] | integer <provider>)`.
+  The provider is an inline definition or a registry ID. A float result is
+  multiplied by `scale` and floored. The command fails if the provider cannot
+  be evaluated in the given context.
+- `/data modify <target> <path> (set|append|insert|merge|prepend) compute <provider>`
+  writes int or float tags with full precision.
+- Provider registries: `context_int_provider` and `context_float_provider`.
+  Operations in both: `add`, `mul`, `sub`, `div`, `mod`, `pow`, `min`, `max`,
+  `avg`, `abs`, `negate`. Int only: `floor_div`, `floor_mod`, `from_float`.
+  Float only: `ceil`, `floor`, `round`, `truncate`, `sin`, `cos`, `sqrt`,
+  `length`, `from_int`. Leaves: `constant`, `uniform`, `binomial`, `score`
+  (target is a fixed name or UUID, or a context entity: `this`, `attacker`,
+  `direct_attacker`, `attacking_player`, `target_entity`,
+  `interacting_entity`), `storage`, `enchantment_level`,
+  `environment_attribute`, `conditional`, `number_dispatcher`,
+  `weighted_list`. Int `div`, `mod` and `avg` round toward zero; `floor_div`
+  and `floor_mod` toward negative infinity. An int result outside 32 bits
+  cancels the calculation.
+- Scoreboard `/=` and `%=` are floor-based; `*=` wraps. *(verify in 26.3)*
+- `data get ... <scale>` multiplies, then rounds down.
+- Macro functions keep the 8 most recent argument sets per function
+  (`MacroFunction.MAX_CACHE_ENTRIES`). A call re-parses only on a cache miss.
+- Objective names have had no length limit since 21w37a (1.18). Score holder
+  names (fake players) are limited to 40 characters. *(verify the 40)*
+- `schedule function` runs the function from the server's command source: no
+  `@s`, no meaningful position. *(verify)*
+- Selector ranges are closed intervals: `distance=..10` includes 10. There is
+  no strict inequality in selectors.
+- How `execute store result` combines the results of a forking command (sum
+  of the forks or the last fork) is not relied upon; see 3.5.
+
+## 3. Core model
+
+### 3.1 Two sides and the seam
+
+World side: entities, tags, the execution context, selectors. Values here are
+contexts, not data. They cannot be put in a variable without paying for it
+(3.3).
+
+Computation side: `int`, `float`, `bool`, compile-time constants, expression
+trees. Values here have a location (3.4).
+
+The seam: `execute store result score ... run compute ...`,
+`data modify ... compute ...`, `execute if predicate ...`, and the constructs
+that enter a context (`for`, `if let`, `as`, `at`, `positioned`, `in`, `on`).
+Every crossing is visible in the source. A world-side value becomes data only
+through an explicit construct, and a datum reaches the world only through a
+store.
+
+### 3.2 Context rows
+
+Every named function declares a requirement row with three slots.
+
+| Slot | Values | A requirement arises from | Provided by |
+|---|---|---|---|
+| `this` | `none`, or an entity class `T` | `this`, field access, method calls | `for b in <query>`, `if let b = <relation>`, `as` blocks, `entity` blocks (implicit) |
+| `at` | `none`, `some`, `this` | `~` and `^` coordinates, `@p`, `@n`, selectors with `distance`, `dx`/`dy`/`dz` or `sort=nearest` | `at <entity>`, `positioned`, `for b in q at b` |
+| `in` | a dimension, or `any` | calling a function that requires a dimension | `in` blocks |
+
+Rules:
+
+- Rows are requirements only. A function never changes its caller's context,
+  because `execute` modifiers scope to one command. Blocks are the only
+  providers.
+- A call type-checks when the caller's current row contains the callee's row:
+  `this` by subtyping (`Boss <: Zombie <: Entity`), `at` by
+  `this >= some >= none`, `in` by equality or `any`.
+- `at: this` means the position is the executor's own, as after
+  `execute at @s`. `execute as` does not move the position, so inside
+  `for b in @e[Boss] { ... }` the row is `{ this: Boss, at: <outer at> }`,
+  not `at: this`. A method that uses `~` relative to its own entity declares
+  `at this` and can only be called from `for b in q at b` or an `at this`
+  block. This catches the "wrong entity's position" bug that string-level
+  `execute` embedding cannot.
+- Rows are explicit on every named function (D5). Inside an
+  `entity T { ... }` block `this: T` is implicit. Free functions default to
+  `{ this: none, at: none, in: any }`. `tick` and `load` are fixed at that
+  default. Blocks and closures are inferred.
+- Errors name the construct that created the requirement:
+
+```
+error: `pulse` requires a position, but `tick` has none
+  note: `@e[Boss, distance <= 10]` measures from the executor position
+  help: `for p in @a at p { pulse() }`
+```
+
+### 3.3 Entities, classes and multiplicity
+
+A class is an entity type filter plus a set of tags. `entity Boss : Zombie`
+means `type=zombie` plus the tag `Boss`. The compiler is the only writer of
+class tags, so `@e[Boss]` is sugar for `@e[type=zombie,tag=Boss]` and the type
+is trusted.
+
+An entity appears in a program at exactly three costs (D2; handles are
+deferred):
+
+| Tier | Form | Compiles to | Type |
+|---|---|---|---|
+| 0 | the executor `@s` | nothing | `Boss`, exactly one; usable only as a context |
+| 1 | a relation: `this.attacker`, `this.owner`, `this.vehicle`, ... | one `execute on <relation>` modifier | `Boss?`, zero or one |
+| 1 | a query: `@e[Boss, distance <= 10]` | the selector, re-evaluated at each use | `Boss[]`, a lazy query, zero or more |
+
+- `T` is not a value. Only `this` has this type. It cannot be stored.
+- Binding is entering a context. `if let b = this.attacker { ... }` compiles
+  to `execute on attacker run function <body>`; `for b in @e[...] { ... }` to
+  `execute as @e[...] run function <body>`. In the body, `b` is `this`. The
+  `else` branch of `if let` compiles to
+  `execute unless entity <selector> run function <else>`, which evaluates the
+  selector a second time.
+- A query is lazy. `let q = @e[Boss]` names the selector and each use
+  re-evaluates it. A snapshot is made explicitly by tagging.
+- Capturing the outer executor inside a fork compiles to a scoped tag:
+  `tag @s add mcpp.cap0` before the fork, `@e[tag=mcpp.cap0,limit=1]` inside,
+  `tag @e[tag=mcpp.cap0] remove mcpp.cap0` after. Two commands plus one scan
+  per use. It is not a type, but it is reported as cost.
+- An empty selector is the null pointer of mcfunction: `execute as @e[...]`
+  with no match runs nothing, silently. The `?` and `[]` types make the case
+  visible and force a binding construct.
+- Fields: `score` (per-entity i32, works on players) and `tag` (per-entity
+  bool). `nbt` fields on entities are an open question (6.7): writing entity
+  NBT re-serializes the entity and is impossible on players.
+- Lifetime belongs to the game. Entities die, despawn and unload outside the
+  program; there are no destructors. A fork body may run for an entity that an
+  earlier iteration killed. `requires alive` lowers to one
+  `execute if entity @s` modifier.
+
+### 3.4 Values and locations
+
+Computation-side types: `int` (i32), `float`, `bool`, compile-time constants,
+and strings (limited, see 3.6). Every variable declares where it lives.
+
+| Location | Holds | Compare and branch | Arithmetic |
+|---|---|---|---|
+| `score` | `int`, `bool` | `execute if score`, the cheapest | scoreboard operations, or a provider reading `score` |
+| `nbt` (storage) | `int`, `float`, `bool`, structured data | predicates only | providers via `data modify ... compute` |
+| `const` | anything known at compile time | folded | folded |
+
+- Moves between locations are explicit. The sketch syntax is
+  `score x = nbt y`; the final syntax is open. Implicit moves are rejected, so
+  the generated commands read like the source.
+- `float` can only live in `nbt`. Fixed-point is a library type over `int` for
+  values that must be compared or looped on. Storing a float expression as
+  fixed-point is one command:
+  `execute store result score ... run compute default float <p> 100`.
+- `int` semantics (D3): division and modulo are floor-based, matching
+  scoreboard `/=` and `%=` and the providers' `floor_div` and `floor_mod`.
+  Overflow is a contract violation: debug builds detect it through `/compute`
+  failure, release builds leave the result unspecified. `wrapping_add`,
+  `wrapping_mul` and friends give two's-complement wrap and lower to
+  scoreboard operations.
+- Division by zero is a contract violation on the same terms.
+
+### 3.5 Functions, calls and forks
+
+- Arguments pass through a convention chosen per function from the call graph
+  (D4): fixed registers (`#arg0 mcpp`) for functions outside any recursive
+  cycle; an NBT-list stack (`data modify storage ... append`, index `[-1]`)
+  for functions inside a strongly connected component; macro parameters only
+  where `dyn` needs literals. Recursion through `dyn` calls is forbidden
+  because it hides edges from the call graph.
+- Loop-invariant arguments are hoisted out of forks.
+- Return values use `return <int>`; callers read them with
+  `execute store result score ... run function ...`.
+- A fork body of one command is inlined into the `execute` chain; longer
+  bodies become a function. Aggregation over a query is therefore one command:
+  `execute as @e[Boss] run scoreboard players operation #sum mcpp += @s hp`.
+  The compiler never relies on how `execute store result` combines a forking
+  command's results; aggregation is always an explicit `+=` in the body.
+- Conditions: `&&` chains `if` modifiers for free. `||` in positive position
+  costs a temporary or a second command; in negative position (contract
+  checks) it is one command by De Morgan: `execute unless A unless B run ...`.
+
+### 3.6 Dynamic features (`dyn`)
+
+Everything that lowers to a macro function is marked `dyn` at the use site, so
+the cost is visible:
+
+- dynamic indices into storage lists, dynamic storage paths, dynamic selector
+  arguments, dynamic tags;
+- string concatenation (substitution into a `data modify ... set value "..."`
+  line);
+- function values.
+
+Substrings with static indices (`data modify ... set string ... <start> <end>`)
+and string length (the result of `data get` on a string) are not `dyn`. A
+dynamic index into a list with a static bound may lower to a dispatch tree of
+`execute if score` instead of a macro; the cost model chooses.
+
+Macro cost is a cache-miss cost: 8 argument sets are cached per function. A
+loop over distinct indices misses on every iteration; a `dyn` call repeated
+with the same arguments is cheap after the first.
+
+### 3.7 Contracts
+
+`requires`, `ensures`, `invariant`, `old()` and `requires alive`. All checks
+exist in debug builds only; release builds emit none of them.
+
+- A failed command is observed for free. The checked command is wrapped as
+  `execute store success score #ok mcpp run <command>`, still one command; the
+  report is one more.
+- Reading an unset score fails the command. Definite-assignment analysis
+  rejects it statically; what it cannot prove is checked at run time.
+- `requires` lowers to `execute unless <cond> run return run function <report>`
+  at function entry.
+- `ensures` needs the body in a separate function, because a `return` in the
+  body would skip a check placed after it. The public function becomes a
+  wrapper: invariant, preconditions, `old()` snapshots into `#old.<field> mcpp`,
+  `function <body>`, postconditions, invariant.
+- `invariant` is checked at method entry and exit and at every resume of an
+  async method (3.8).
+- Cost contracts: `@cost(max = N)` is verified statically against the symbolic
+  cost (3.9). Selector cardinalities and unbounded loops appear as variables;
+  `@assume(|@e[Boss]| <= 8)` binds them and is itself checked in debug builds
+  with `execute if entity @e[tag=Boss,limit=9]`.
+- Context contracts that are decidable from rows are type errors; the rest
+  become runtime checks.
+
+### 3.8 Multi-tick control flow (flat async)
+
+`async fn` with `await ticks(n)` and `await until(cond)` (D6). An async
+function is a state machine whose state lives in per-entity scores. A global
+async function (`this: none`) keeps its state in fake players and is a
+singleton.
+
+Rules forced by `schedule` dropping the context and by the absence of handles:
+
+- After an `await` the row is reset to `{ this: T, at: this }`, or
+  `{ this: none, at: none }` for global coroutines. Only functions whose row
+  is `{ this: T }` or `{ this: none }` can be async. Nothing from the caller's
+  context survives an await.
+- `await` may appear only where `this` is the coroutine's owner: inside `if`,
+  `while` and integer-range `for`, but not inside `for b in <query>` bodies.
+  To wait per entity, `spawn b.phase2()`.
+- Sync code starts an async function with `spawn` (fire and forget). Async
+  code calls async functions with `await f()`; the callee is inlined into the
+  caller's automaton. Async recursion is forbidden.
+- Only `score` locals survive an await; each gets an objective
+  `co.<fn>.<name>`. A `nbt` local that is live across an await is a compile
+  error.
+- Contracts: `requires` at start, `invariant` at every resume, no `ensures`
+  and no `old()`.
+- One instance per entity per coroutine. Starting it again is a contract
+  violation in debug builds and a restart in release builds.
+  `cancel b.phase2()` removes the tag and the program counter.
+- Death cancels silently.
+- Each resume is a new command chain, so `@cost` applies per segment, and
+  `await ticks(1)` is the way to split work across ticks.
+
+Generated shape. `co.phase2.pc` and `co.phase2.wake` are objectives; `#now` is
+the global tick counter (3.10). Timed wake-ups use `append`; polling uses
+`1t replace` so that one poll per tick serves every instance. Both scheduled
+functions carry the same `wake <= #now` guard, and a polling instance sets its
+`wake` to 0 so the guard passes on the next tick.
+
+```
+# ns:boss/phase2         { this: Boss }   start
+tag @s add enraged
+scoreboard players set @s co.phase2.pc 1
+scoreboard players operation @s co.phase2.wake = #now mcpp
+scoreboard players add @s co.phase2.wake 40
+tag @s add co.phase2
+schedule function ns:boss/phase2.wake 40t append
+
+# ns:boss/phase2.wake    scheduled, empty row
+execute as @e[type=zombie,tag=Boss,tag=co.phase2] at @s if score @s co.phase2.wake <= #now mcpp run function ns:boss/phase2.resume
+
+# ns:boss/phase2.poll    scheduled, empty row, same body as wake
+execute as @e[type=zombie,tag=Boss,tag=co.phase2] at @s if score @s co.phase2.wake <= #now mcpp run function ns:boss/phase2.resume
+
+# ns:boss/phase2.resume  { this: Boss, at: this }
+execute if score @s co.phase2.pc matches 1 run return run function ns:boss/phase2.s1
+execute if score @s co.phase2.pc matches 2 run return run function ns:boss/phase2.s2
+
+# ns:boss/phase2.s1
+function ns:boss/summon_minions
+scoreboard players set @s co.phase2.pc 2
+scoreboard players set @s co.phase2.wake 0
+schedule function ns:boss/phase2.poll 1t replace
+
+# ns:boss/phase2.s2      await until(hp < 100)
+execute unless score @s hp matches ..99 run return run schedule function ns:boss/phase2.poll 1t replace
+tag @s remove co.phase2
+function ns:boss/die
+```
+
+Known cost: when M timed wake-ups fall on the same tick, the scan runs M
+times. Acceptable at typical instance counts; it is part of the cost model.
+
+### 3.9 Cost model
+
+Two metrics.
+
+- `chain`: the exact number of commands per entry point per command chain,
+  checked against `maxCommandChainLength`. Forks are counted separately
+  against `maxCommandForkCount`.
+- `time`: a weighted estimate. Weights per command kind come from the
+  benchmark data pack (6.1). Known shapes: `/compute` is one command whose
+  work grows with the provider tree; `execute if predicate` builds a loot
+  context; a macro call costs a parse on a cache miss; `execute as @e[...]`
+  scans entities; entity NBT writes re-serialize the entity.
+
+Costs are symbolic: `cost(pulse) = 2 + 3*n` with
+`n = |@e[Boss, distance <= 10]|`. Variables are selector cardinalities and
+loop bounds; `@assume` binds them. Async segments are costed separately. The
+compiler prints the cost of every entry point together with the lowering it
+chose.
+
+### 3.10 Compiler-owned runtime
+
+- `load`: creates every objective the pack uses and initializes constants
+  (`#c5 mcpp = 5` for multiplication and division by constants).
+- `tick`: `scoreboard players add #now mcpp 1`.
+- Naming: one objective `mcpp` for temporaries and globals (`#t0`, `#arg0`,
+  `#old.<field>`, `#now`); per-entity fields as `<ns>.<field>`; coroutine
+  state as `co.<fn>.pc` and `co.<fn>.wake`. Score holder names must stay
+  within 40 characters; the mangling scheme (6.2) has to guarantee it.
+
+## 4. Compilation pipeline (sketch)
+
+1. Parse to an AST.
+2. Typed HIR: types, locations, rows, multiplicities, contracts, async
+   colouring. Every error in this document is reported here.
+3. MIR: a command graph. Nodes are commands with an explicit `execute` prefix
+   (the context), edges are sequencing. Function boundaries are decided here:
+   forks with multi-command bodies, contract wrappers, async segments,
+   recursion stacks. Costs are attached.
+4. Lowering selection: scoreboard operations versus providers and predicates,
+   dispatch trees versus macros, by the measured weight table.
+5. Emit: `data/<ns>/function/*.mcfunction`, `predicate/*.json`,
+   `context_int_provider/*.json`, `context_float_provider/*.json`,
+   `advancement/*.json` (events), `data/minecraft/tags/function/{tick,load}.json`,
+   and `pack.mcmeta` pinned to the 26.3 pack format.
+
+## 5. Worked example
+
+Source. The syntax is a sketch (6.5).
+
+```
+entity Boss : Zombie {
+    score hp: int
+    tag   enraged
+    invariant hp >= 0
+
+    fn hit(dmg: int)
+        requires dmg > 0
+        ensures  hp == old(hp) - dmg || hp == 0
+    {
+        hp = max(hp - dmg, 0)
+        if hp < 100 { enraged = true }
+    }
+}
+
+fn pulse() at {
+    for b in @e[Boss, distance <= 10] { b.hit(5) }
+}
+```
+
+Release build. The argument is loop-invariant and hoisted.
+
+```
+# ns:pulse           { at }
+scoreboard players set #arg0 mcpp 5
+execute as @e[type=zombie,tag=Boss,distance=..10] run function ns:boss/hit
+
+# ns:boss/hit        { this: Boss }
+scoreboard players operation @s hp -= #arg0 mcpp
+execute if score @s hp matches ..-1 run scoreboard players set @s hp 0
+execute if score @s hp matches ..99 run tag @s add enraged
+```
+
+`cost(pulse) = 2 + 3*n`. The alternative lowering of `max(hp - dmg, 0)` is a
+single `/compute` with the provider `ns:expr/boss_hit_0`:
+
+```json
+{
+  "type": "minecraft:max",
+  "inputs": [
+    {
+      "type": "minecraft:sub",
+      "left":  { "type": "minecraft:score", "target": "this", "score": "hp" },
+      "right": { "type": "minecraft:score",
+                 "target": { "type": "minecraft:fixed", "name": "#arg0" },
+                 "score": "mcpp" }
+    },
+    0
+  ]
+}
+```
+
+stored with
+`execute store result score @s hp run compute default integer ns:expr/boss_hit_0`.
+Which lowering wins is decided by the weight table.
+
+Debug build. The wrapper carries the contracts; the body is unchanged.
+
+```
+# ns:boss/hit        wrapper
+execute unless score #arg0 mcpp matches 1.. run return run function ns:_dbg/hit.requires
+execute unless score @s hp matches 0.. run return run function ns:_dbg/boss.invariant
+scoreboard players operation #old.hp mcpp = @s hp
+function ns:boss/hit.body
+scoreboard players operation #t0 mcpp = #old.hp mcpp
+scoreboard players operation #t0 mcpp -= #arg0 mcpp
+execute unless score @s hp = #t0 mcpp unless score @s hp matches 0 run function ns:_dbg/hit.ensures
+execute unless score @s hp matches 0.. run function ns:_dbg/boss.invariant
+```
+
+Calling `pulse()` directly from `tick` produces the error shown in 3.2.
+
+## 6. Open questions
+
+Ordered by how much each constrains the implementation.
+
+1. **Benchmark data pack.** The weight table must be measured: scoreboard
+   chains versus `/compute`, `if score` versus `if predicate`, macro cache hit
+   versus miss, dispatch tree versus macro, fork scan cost per entity. This is
+   the first artifact to build, before the compiler.
+2. **Modules and name mangling.** Several packs share one scoreboard. Rules
+   for namespaces, objective names and 40-character score holder names.
+3. **Events.** Player actions arrive through advancement triggers. A handler
+   such as `on player.use_item(...)` would lower to an advancement JSON with
+   a function reward plus a `revoke`, with row `{ this: Player, at: this }`.
+   Entity events are polled.
+4. **Strings and the `dyn` surface.** The exact list of operations that
+   require `dyn`.
+5. **Syntax.** The name is provisional. A C++-flavoured surface would spell
+   contracts `pre` and `post`; the sketches here use `requires` and `ensures`.
+6. **Tests.** `/test` and test instances (1.21.5 and later) could host a
+   `test` block. Not in v1.
+7. **`nbt` fields on entities.** Allow them, lowered to an ID score plus
+   storage plus macros, or forbid them.
+8. **Handles (`ref T`).** Deferred from v1 (D2). The likely implementation is
+   an ID score plus `$execute as @e[scores={id=$(id)},limit=1]`, resolving to
+   `T?`.
+
+## 7. Assumptions to verify in-game
+
+- `schedule function` runs with no `@s` and no meaningful position.
+- Scoreboard `/=` and `%=` are floor-based and `*=` wraps, in 26.3.
+- Score holder names are limited to 40 characters.
+- `value_check` predicates accept `context_int_provider` values after the
+  26.3 registry split, and how a float comparison is expressed.
+- Whether a failed `execute if` counts toward `maxCommandChainLength`.
+- The format of an inline provider in a `/compute` argument.
+- How `execute store result` combines the results of a forking command (not
+  relied upon, but worth documenting).
+- The relative cost of every lowering (6.1).
+
+## References
+
+- Number provider: <https://minecraft.wiki/w/Number_provider>
+- Commands/compute: <https://minecraft.wiki/w/Commands/compute>
+- Commands/data: <https://minecraft.wiki/w/Commands/data>
+- Minecraft 26.3 Pre-Release 1 notes: <https://www.minecraft.net/article/minecraft-26-3-pre-release-1>
+- Tutorial: Optimizing a data pack (macro cache): <https://wiki.ronlab.site/content/minecraftwiki_en_all_maxi_2025-11/Tutorial%3AOptimizing_a_data_pack>
+- `MacroFunction` mappings: <https://mappings.dev/25w10a/net/minecraft/commands/functions/MacroFunction.html>
+- Objective name limit removed in 21w37a, via MCPE-165064: <https://bugs.mojang.com/browse/MCPE-165064>
+- Score holder 40-character limit, via MC-182362: <https://bugs.mojang.com/browse/MC-182362>
+- Related work: wasmcraft2 <https://github.com/SuperTails/wasmcraft2>,
+  Debris <https://github.com/Inky-developer/debris>,
+  JMC <https://pypi.org/project/jmcfunction>,
+  Bolt <https://github.com/mcbeet/bolt>
