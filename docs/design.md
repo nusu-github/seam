@@ -411,26 +411,33 @@ Rules forced by `schedule` dropping the context and by the absence of handles:
 - Each resume is a new command chain, so `cost` applies per segment, and
   `await 1t` is the way to split work across ticks.
 
-Generated shape. `co.phase2.pc` and `co.phase2.wake` are objectives; `#now` is
-the global tick counter (3.10). Timed wake-ups use `append`; polling uses
-`1t replace` so that one poll per tick serves every instance. Both scheduled
-functions carry the same `wake <= #now` guard, and a polling instance sets its
-`wake` to the next tick, so that no second scan of the current tick resumes it
-twice.
+Generated shape. `co.phase2.pc` and `co.phase2.wake` are objectives. The
+clock is the game time: an instance that starts to wait stamps its `wake`
+with `time query gametime` plus the delay, and the scheduled wake and poll
+functions read the game time into `#now` before they compare, so that both
+sides see the same clock whichever phase of the tick started the wait (a
+wait started from the tick function, as a player's `pulse` does, is one
+tick ahead of a `#now` kept by `tick`, and never woke). Timed wake-ups use
+`append`; polling uses `1t replace` so that one poll per tick serves every
+instance. Both scheduled functions carry the same `wake <= #now` guard, and
+a polling instance sets its `wake` to the next tick, so that no second scan
+of the current tick resumes it twice.
 
 ```
 # ns:boss/phase2         { this: Boss }   start
 tag @s add enraged
 scoreboard players set @s co.phase2.pc 1
-scoreboard players operation @s co.phase2.wake = #now seam
+execute store result score @s co.phase2.wake run time query gametime
 scoreboard players add @s co.phase2.wake 40
 tag @s add co.phase2
 schedule function ns:boss/phase2.wake 40t append
 
 # ns:boss/phase2.wake    scheduled, empty row
+execute store result score #now seam run time query gametime
 execute as @e[type=zombie,tag=Boss,tag=co.phase2] at @s if score @s co.phase2.wake <= #now seam run function ns:boss/phase2.resume
 
 # ns:boss/phase2.poll    scheduled, empty row, same body as wake
+execute store result score #now seam run time query gametime
 execute as @e[type=zombie,tag=Boss,tag=co.phase2] at @s if score @s co.phase2.wake <= #now seam run function ns:boss/phase2.resume
 
 # ns:boss/phase2.resume  { this: Boss, at: this }
@@ -440,7 +447,7 @@ execute if score @s co.phase2.pc matches 2 run return run function ns:boss/phase
 # ns:boss/phase2.s1
 function ns:boss/summon_minions
 scoreboard players set @s co.phase2.pc 2
-scoreboard players operation @s co.phase2.wake = #now seam
+execute store result score @s co.phase2.wake run time query gametime
 scoreboard players add @s co.phase2.wake 1
 schedule function ns:boss/phase2.poll 1t replace
 
@@ -450,7 +457,7 @@ tag @s remove co.phase2
 function ns:boss/die
 
 # ns:boss/phase2.s2_wait
-scoreboard players operation @s co.phase2.wake = #now seam
+execute store result score @s co.phase2.wake run time query gametime
 scoreboard players add @s co.phase2.wake 1
 schedule function ns:boss/phase2.poll 1t replace
 ```
@@ -480,10 +487,15 @@ chose.
 ### 3.10 Compiler-owned runtime
 
 - `load`: creates every objective the pack uses, initializes constants
-  (`#c5 seam = 5` for multiplication and division by constants), and sets
-  every global without an initializer to 0 or `false`, so that no score is
-  ever read unset.
-- `tick`: `scoreboard players add #now seam 1`.
+  (`#c5 seam = 5` for multiplication and division by constants), sets every
+  global without an initializer to 0 or `false` when it is unset, so that
+  no score is ever read unset and the state survives `/reload`. A global
+  with an initializer is set on every load.
+- `tick` carries only the user's `tick` blocks.
+- `#now` is the game time, read with
+  `execute store result score #now seam run time query gametime` by the
+  scheduled wake and poll functions of 3.8 right before they compare it
+  with an instance's `wake`; neither `load` nor `tick` touches it.
 - Naming: one objective `seam` for registers and globals: parameters
   `#<function>.<param>`, locals and temporaries `#<function>.<name>` and
   `#<function>.t<n>`, globals `#<name>`, constants for `*=` and `/=` as

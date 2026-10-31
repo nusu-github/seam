@@ -592,7 +592,6 @@ impl Lowerer<'_> {
         let now = Score::register("#now");
         self.objectives.insert(pc.objective.clone());
         self.objectives.insert(wake.objective.clone());
-        self.uses_now = true;
         let scan = {
             let class_info = symbols.class(owner);
             let mut parts = Vec::new();
@@ -645,7 +644,7 @@ impl Lowerer<'_> {
                 .with(Modifier::As(scan.clone()))
                 .with(Modifier::At("@s".to_owned()))
                 .with(Modifier::If(guard));
-            self.set_commands(id, vec![command]);
+            self.set_commands(id, vec![Command::raw(game_time_into(&now)), command]);
         }
         let dispatch: Vec<Command> = (1..segment_count)
             .map(|index| {
@@ -689,7 +688,7 @@ impl Lowerer<'_> {
                 self.set_commands(
                     wait_id,
                     vec![
-                        operation(&wake, "=", &now),
+                        Command::raw(game_time_into(&wake)),
                         add(&wake, 1),
                         Command::raw(format!(
                             "schedule function {} 1t replace",
@@ -711,7 +710,7 @@ impl Lowerer<'_> {
             match awaited {
                 Some(Stmt::AwaitTime(ticks, _)) => {
                     sx.emit(set(&pc, index as i32 + 1));
-                    sx.emit(operation(&wake, "=", &now));
+                    sx.emit(Command::raw(game_time_into(&wake)));
                     sx.emit(add(&wake, *ticks as i32));
                     sx.emit(Command::raw(format!(
                         "schedule function {} {ticks}t append",
@@ -721,7 +720,7 @@ impl Lowerer<'_> {
                 }
                 Some(Stmt::AwaitUntil(cond)) => {
                     sx.emit(set(&pc, index as i32 + 1));
-                    sx.emit(operation(&wake, "=", &now));
+                    sx.emit(Command::raw(game_time_into(&wake)));
                     sx.emit(add(&wake, 1));
                     sx.emit(Command::raw(format!(
                         "schedule function {} 1t replace",

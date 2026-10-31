@@ -12,7 +12,6 @@ datapack list
 !expect seam-boss-debug
 scoreboard objectives list
 !expect seam
-scoreboard players get #now seam
 bossbar list
 !expect [Boss]
 # One boss at the world spawn
@@ -54,7 +53,6 @@ execute if entity @e[type=zombie,tag=Boss,tag=co.boss.phase2]
 !expect Test passed
 scoreboard players get @e[type=zombie,tag=Boss,limit=1] co.boss.phase2.pc
 !expect has 1
-scoreboard players get #now seam
 scoreboard players get @e[type=zombie,tag=Boss,limit=1] co.boss.phase2.wake
 time query gametime
 # 40 ticks later the coroutine wakes: burst runs, pc becomes 2 and the polling starts

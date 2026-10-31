@@ -962,20 +962,106 @@ Module {
                             },
                         },
                     },
+                    Command(
+                        "bossbar set boss_fight:boss players @a",
+                        Span {
+                            start: 1348,
+                            end: 1386,
+                        },
+                    ),
+                    IfLet {
+                        name: Ident {
+                            name: "b",
+                            span: Span {
+                                start: 1398,
+                                end: 1399,
+                            },
+                        },
+                        value: Selector {
+                            var: 'e',
+                            args: [
+                                Name(
+                                    Ident {
+                                        name: "Boss",
+                                        span: Span {
+                                            start: 1405,
+                                            end: 1409,
+                                        },
+                                    },
+                                ),
+                                Vanilla {
+                                    key: Ident {
+                                        name: "limit",
+                                        span: Span {
+                                            start: 1411,
+                                            end: 1416,
+                                        },
+                                    },
+                                    value: Int(
+                                        1,
+                                    ),
+                                },
+                            ],
+                            span: Span {
+                                start: 1402,
+                                end: 1421,
+                            },
+                        },
+                        at: false,
+                        then: Block {
+                            stmts: [
+                                Command(
+                                    "bossbar set boss_fight:boss visible true",
+                                    Span {
+                                        start: 1432,
+                                        end: 1472,
+                                    },
+                                ),
+                                Command(
+                                    "execute store result bossbar boss_fight:boss value run scoreboard players get @s hp",
+                                    Span {
+                                        start: 1481,
+                                        end: 1564,
+                                    },
+                                ),
+                            ],
+                            span: Span {
+                                start: 1422,
+                                end: 1570,
+                            },
+                        },
+                        otherwise: Some(
+                            Block {
+                                stmts: [
+                                    Command(
+                                        "bossbar set boss_fight:boss visible false",
+                                        Span {
+                                            start: 1586,
+                                            end: 1627,
+                                        },
+                                    ),
+                                ],
+                                span: Span {
+                                    start: 1576,
+                                    end: 1633,
+                                },
+                            },
+                        ),
+                    },
                     ForQuery {
                         name: Ident {
                             name: "p",
                             span: Span {
-                                start: 1278,
-                                end: 1279,
+                                start: 1642,
+                                end: 1643,
                             },
                         },
                         query: Selector {
                             var: 'a',
                             args: [],
                             span: Span {
-                                start: 1283,
-                                end: 1285,
+                                start: 1647,
+                                end: 1649,
                             },
                         },
                         at: true,
@@ -987,29 +1073,29 @@ Module {
                                             Ident {
                                                 name: "pulse",
                                                 span: Span {
-                                                    start: 1293,
-                                                    end: 1298,
+                                                    start: 1657,
+                                                    end: 1662,
                                                 },
                                             },
                                         ),
                                         args: [],
                                         span: Span {
-                                            start: 1293,
-                                            end: 1300,
+                                            start: 1657,
+                                            end: 1664,
                                         },
                                     },
                                 ),
                             ],
                             span: Span {
-                                start: 1291,
-                                end: 1302,
+                                start: 1655,
+                                end: 1666,
                             },
                         },
                     },
                 ],
                 span: Span {
                     start: 1223,
-                    end: 1304,
+                    end: 1668,
                 },
             },
         ),
@@ -1022,14 +1108,14 @@ Module {
                             "bossbar set boss_fight:boss max 500",
                         ],
                         Span {
-                            start: 1379,
-                            end: 1469,
+                            start: 1743,
+                            end: 1833,
                         },
                     ),
                 ],
                 span: Span {
-                    start: 1311,
-                    end: 1471,
+                    start: 1675,
+                    end: 1835,
                 },
             },
         ),

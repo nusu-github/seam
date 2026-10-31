@@ -65,8 +65,10 @@ python tools/mcserver.py run server tools/scenarios/boss-debug.txt --pack target
 
 A scenario is a list of console commands with `!wait <seconds>` and
 `!expect <text>` lines; the report lists every command with its output and
-marks each expectation PASS or FAIL. `server/` is ignored by git. Both
-scenarios in `tools/scenarios/` passed on 2026-10-31. The driver stops the
+marks each expectation PASS or FAIL. `server/` is ignored by git. The
+scenarios in `tools/scenarios/` passed on 2026-10-31; `boss-player.txt`
+needs `tools/packs/seam-test-tick` installed as well (a tick function that
+pulses the boss every tick, as a player standing next to it does). The driver stops the
 server at the end; the debug reports go to `tellraw @a`, so only a player
 who joins the server at `localhost:25599` during a run sees them.
 

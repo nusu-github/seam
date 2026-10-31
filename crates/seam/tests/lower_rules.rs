@@ -69,8 +69,7 @@ fn arithmetic_is_destination_driven() {
             "scoreboard objectives add hp dummy",
             "scoreboard objectives add seam dummy",
             "scoreboard players set #c7 seam 7",
-            "scoreboard players set #now seam 0",
-            "scoreboard players set #g seam 0",
+            "execute unless score #g seam = #g seam run scoreboard players set #g seam 0",
         ]
     );
 }
@@ -241,7 +240,7 @@ fn coroutines_become_state_machines() {
             "tag @s add co.elite.rage",
             "scoreboard players set @s hp 1",
             "scoreboard players set @s co.elite.rage.pc 1",
-            "scoreboard players operation @s co.elite.rage.wake = #now seam",
+            "execute store result score @s co.elite.rage.wake run time query gametime",
             "scoreboard players add @s co.elite.rage.wake 20",
             "schedule function t:elite/rage.wake 20t append",
         ]
@@ -249,6 +248,7 @@ fn coroutines_become_state_machines() {
     assert_eq!(
         function(body, "elite/rage.wake"),
         [
+            "execute store result score #now seam run time query gametime",
             "execute as @e[type=zombie,tag=Elite,tag=co.elite.rage] at @s if score @s co.elite.rage.wake <= #now seam run function t:elite/rage.resume"
         ]
     );
@@ -264,7 +264,7 @@ fn coroutines_become_state_machines() {
         [
             "scoreboard players set @s hp 2",
             "scoreboard players set @s co.elite.rage.pc 2",
-            "scoreboard players operation @s co.elite.rage.wake = #now seam",
+            "execute store result score @s co.elite.rage.wake run time query gametime",
             "scoreboard players add @s co.elite.rage.wake 1",
             "schedule function t:elite/rage.poll 1t replace",
         ]
@@ -278,8 +278,12 @@ fn coroutines_become_state_machines() {
         ]
     );
     assert_eq!(
-        function(body, "tick"),
-        ["scoreboard players add #now seam 1"]
+        function(body, "elite/rage.s2_wait"),
+        [
+            "execute store result score @s co.elite.rage.wake run time query gametime",
+            "scoreboard players add @s co.elite.rage.wake 1",
+            "schedule function t:elite/rage.poll 1t replace",
+        ]
     );
 }
 
@@ -387,7 +391,7 @@ fn coroutines_check_contracts_at_start_and_resume() {
             "tag @s add co.elite.rage",
             "scoreboard players operation @s hp = #elite.rage.n seam",
             "scoreboard players set @s co.elite.rage.pc 1",
-            "scoreboard players operation @s co.elite.rage.wake = #now seam",
+            "execute store result score @s co.elite.rage.wake run time query gametime",
             "scoreboard players add @s co.elite.rage.wake 20",
             "schedule function t:elite/rage.wake 20t append",
         ]

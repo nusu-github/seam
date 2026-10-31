@@ -5,8 +5,8 @@
         verified), accept the EULA, write server.properties for a flat,
         quiet test world.
 
-    mcserver.py run <server-dir> <scenario.txt> [--pack <dir>] [--report <base>]
-        Install the pack into world/datapacks (replacing earlier seam-*
+    mcserver.py run <server-dir> <scenario.txt> [--pack <dir>]... [--report <base>]
+        Install the packs into world/datapacks (replacing earlier seam-*
         packs), start the server, send the scenario's commands one by one,
         record every console line, stop the server, and write
         <base>.md (commands with their output and PASS/FAIL marks) and
@@ -198,7 +198,7 @@ def strip_prefix(line: str) -> str:
 def run(
     server: pathlib.Path,
     scenario: pathlib.Path,
-    pack: pathlib.Path | None,
+    packs: list[pathlib.Path],
     report: pathlib.Path,
 ) -> int:
     datapacks = server / "world" / "datapacks"
@@ -206,7 +206,7 @@ def run(
     for old in datapacks.iterdir():
         if old.name.startswith("seam-"):
             shutil.rmtree(old)
-    if pack is not None:
+    for pack in packs:
         shutil.copytree(pack, datapacks / pack.name)
     started = time.time()
     srv = Server(server)
@@ -250,7 +250,8 @@ def run(
         srv.stop()
 
     report.parent.mkdir(parents=True, exist_ok=True)
-    lines = [f"# {scenario.name} on {pack.name if pack else 'no pack'}", ""]
+    installed = ", ".join(pack.name for pack in packs) or "no pack"
+    lines = [f"# {scenario.name} on {installed}", ""]
     for item in results:
         if item[0] == "#":
             lines += [f"## {item[1]}", ""]
@@ -295,18 +296,18 @@ def main(argv: list[str]) -> int:
     if len(argv) >= 4 and argv[1] == "run":
         server = pathlib.Path(argv[2])
         scenario = pathlib.Path(argv[3])
-        pack = None
+        packs: list[pathlib.Path] = []
         report = pathlib.Path(argv[3]).with_suffix("")
         rest = argv[4:]
         while rest:
             flag = rest.pop(0)
             if flag == "--pack":
-                pack = pathlib.Path(rest.pop(0))
+                packs.append(pathlib.Path(rest.pop(0)))
             elif flag == "--report":
                 report = pathlib.Path(rest.pop(0))
             else:
                 sys.exit(f"unknown flag {flag}")
-        return run(server, scenario, pack, report)
+        return run(server, scenario, packs, report)
     print(__doc__)
     return 2
 

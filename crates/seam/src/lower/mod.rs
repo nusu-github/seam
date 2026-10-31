@@ -202,8 +202,6 @@ struct Lowerer<'a> {
     /// Constants that need a register, for `*=`, `/=` and `%=`.
     const_registers: BTreeSet<i32>,
     objectives: BTreeSet<String>,
-    /// Whether any coroutine exists, so that `#now` must advance.
-    uses_now: bool,
     /// The report function of each class invariant, shared by its methods.
     invariant_reports: HashMap<(ClassId, usize), FnId>,
     errors: Vec<Diagnostic>,
@@ -226,7 +224,6 @@ impl<'a> Lowerer<'a> {
             constructors: HashMap::new(),
             const_registers: BTreeSet::new(),
             objectives,
-            uses_now: false,
             invariant_reports: HashMap::new(),
             errors: Vec::new(),
         }
@@ -479,11 +476,6 @@ impl<'a> Lowerer<'a> {
                 "scoreboard players set #c{value} {OBJECTIVE} {value}"
             )));
         }
-        if self.uses_now {
-            load_commands.push(Command::raw(format!(
-                "scoreboard players set #now {OBJECTIVE} 0"
-            )));
-        }
         let globals: Vec<(String, Option<Expr>)> = module
             .items
             .iter()
@@ -498,8 +490,9 @@ impl<'a> Lowerer<'a> {
         for (name, init) in globals {
             let target = Score::register(format!("#{name}"));
             match init {
+                // Only when unset, so that the state survives `/reload`.
                 None => fx.emit(Command::raw(format!(
-                    "scoreboard players set {} 0",
+                    "execute unless score {0} = {0} run scoreboard players set {0} 0",
                     target.render()
                 ))),
                 Some(expr) => {
@@ -510,12 +503,6 @@ impl<'a> Lowerer<'a> {
         load_commands.append(&mut fx.out);
         load_commands.append(&mut load_user);
 
-        if self.uses_now {
-            tick_commands.insert(
-                0,
-                Command::raw(format!("scoreboard players add #now {OBJECTIVE} 1")),
-            );
-        }
         if !tick_commands.is_empty() {
             let id = self.add_function("tick", Row::EMPTY);
             self.set_commands(id, tick_commands);
@@ -614,6 +601,21 @@ impl<'a> Lowerer<'a> {
         out.push_str(rest);
         Ok(out)
     }
+}
+
+/// `execute store result score <score> run time query gametime`: the game
+/// time, which the `schedule` queue runs on and which persists with the
+/// world. A coroutine stamps its `wake` with it when it starts to wait, and
+/// the scheduled wake and poll functions read it into `#now` before the
+/// comparison, so that both sides see the same clock whichever phase of the
+/// tick started the wait. A `#now` kept by `tick` was one behind for a wait
+/// started from the tick function, and a counter reset by `load` broke every
+/// wait across a `/reload`.
+fn game_time_into(score: &Score) -> String {
+    format!(
+        "execute store result score {} run time query gametime",
+        score.render()
+    )
 }
 
 /// `execute <modifiers> run <body>` over a list of commands: one command is

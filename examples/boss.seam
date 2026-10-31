@@ -56,6 +56,14 @@ fn pulse() at
 
 tick {
     gametime = result of time query gametime
+    // The boss bar follows the boss: shown to everyone while one exists.
+    bossbar set boss_fight:boss players @a
+    if let b = @e[Boss, limit = 1] {
+        bossbar set boss_fight:boss visible true
+        execute store result bossbar boss_fight:boss value run scoreboard players get @s hp
+    } else {
+        bossbar set boss_fight:boss visible false
+    }
     for p in @a at p { pulse() }
 }
 

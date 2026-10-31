@@ -355,3 +355,36 @@ names the arguments, which are the caller's mistake, so it comes first.
 Abandoning a resume on a violated invariant: the coroutine would stay
 scheduled for nothing. A failure counter in a score: not yet; the messages
 are the deliverable.
+
+## D13. Coroutine clocks come from the game time (2026-10-31)
+
+Context. In the first manual test a boss whose `phase2` was waiting did not
+die at hp 0. Two causes, both in the `#now` clock that `tick` counted:
+
+- `/reload` and reopening the world run `load`, which reset `#now` to 0
+  while every waiting entity kept its `wake`, so `wake <= #now` never held
+  again.
+- A wait started from the tick function, as a player's `pulse` does, read
+  `#now` after `tick` had counted the current tick, while its `schedule`
+  fired right after the game time advanced, when `#now` was one behind: the
+  guard failed by one tick, once, and the instance slept for good. The
+  dedicated server hid it, because console commands run before the tick
+  function; a tick-function pulse reproduced it.
+
+Decisions.
+
+- The clock is the game time at both ends: an instance stamps its `wake`
+  with `time query gametime` plus the delay, and the scheduled wake and
+  poll functions read the game time into `#now` right before they compare.
+  The `schedule` queue runs on that clock and it persists with the world,
+  so the phase of the tick and reloads no longer matter. `tick` and `load`
+  no longer touch `#now`.
+- A global without an initializer is set to 0 only when it is unset, so
+  that its state survives a reload; a global with an initializer is set on
+  every load, which is what writing the initializer means.
+
+Alternatives. Reading the game time into `#now` on load and every tick:
+survives reloads, still one behind for a wait started from the tick
+function. A margin, `wake = #now + N - 1`: wakes a wait started elsewhere a
+tick early. Resetting every global on load: a kill counter would be lost at
+every `/reload`.

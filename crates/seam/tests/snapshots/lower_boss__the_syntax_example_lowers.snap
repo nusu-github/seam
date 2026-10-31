@@ -28,12 +28,13 @@ scoreboard players set @s hp 500
 tag @s add co.boss.phase2
 tellraw @a "The boss is enraged"
 scoreboard players set @s co.boss.phase2.pc 1
-scoreboard players operation @s co.boss.phase2.wake = #now seam
+execute store result score @s co.boss.phase2.wake run time query gametime
 scoreboard players add @s co.boss.phase2.wake 40
 schedule function boss_fight:boss/phase2.wake 40t append
 
 ==> data/boss_fight/function/boss/phase2.poll.mcfunction <==
 # boss_fight:boss/phase2.poll  {}
+execute store result score #now seam run time query gametime
 execute as @e[type=zombie,tag=Boss,tag=co.boss.phase2] at @s if score @s co.boss.phase2.wake <= #now seam run function boss_fight:boss/phase2.resume
 
 ==> data/boss_fight/function/boss/phase2.resume.mcfunction <==
@@ -45,7 +46,7 @@ execute if score @s co.boss.phase2.pc matches 2 run return run function boss_fig
 # boss_fight:boss/phase2.s1  { this: Boss, at: this }
 function boss_fight:boss/burst
 scoreboard players set @s co.boss.phase2.pc 2
-scoreboard players operation @s co.boss.phase2.wake = #now seam
+execute store result score @s co.boss.phase2.wake run time query gametime
 scoreboard players add @s co.boss.phase2.wake 1
 schedule function boss_fight:boss/phase2.poll 1t replace
 
@@ -57,12 +58,13 @@ tag @s remove co.boss.phase2
 
 ==> data/boss_fight/function/boss/phase2.s2_wait.mcfunction <==
 # boss_fight:boss/phase2.s2_wait  { this: Boss, at: this }
-scoreboard players operation @s co.boss.phase2.wake = #now seam
+execute store result score @s co.boss.phase2.wake run time query gametime
 scoreboard players add @s co.boss.phase2.wake 1
 schedule function boss_fight:boss/phase2.poll 1t replace
 
 ==> data/boss_fight/function/boss/phase2.wake.mcfunction <==
 # boss_fight:boss/phase2.wake  {}
+execute store result score #now seam run time query gametime
 execute as @e[type=zombie,tag=Boss,tag=co.boss.phase2] at @s if score @s co.boss.phase2.wake <= #now seam run function boss_fight:boss/phase2.resume
 
 ==> data/boss_fight/function/load.mcfunction <==
@@ -71,8 +73,7 @@ scoreboard objectives add co.boss.phase2.pc dummy
 scoreboard objectives add co.boss.phase2.wake dummy
 scoreboard objectives add hp dummy
 scoreboard objectives add seam dummy
-scoreboard players set #now seam 0
-scoreboard players set #gametime seam 0
+execute unless score #gametime seam = #gametime seam run scoreboard players set #gametime seam 0
 bossbar add boss_fight:boss "Boss"
 bossbar set boss_fight:boss max 500
 
@@ -90,10 +91,19 @@ tellraw @a "A boss has appeared"
 # boss_fight:spawn_boss  { at }
 execute summon zombie run function boss_fight:spawn_boss.0
 
+==> data/boss_fight/function/tick.0.mcfunction <==
+# boss_fight:tick.0  { this: Boss, at }
+scoreboard players set #tick.t0 seam 1
+bossbar set boss_fight:boss visible true
+execute store result bossbar boss_fight:boss value run scoreboard players get @s hp
+
 ==> data/boss_fight/function/tick.mcfunction <==
 # boss_fight:tick  {}
-scoreboard players add #now seam 1
 execute store result score #gametime seam run time query gametime
+bossbar set boss_fight:boss players @a
+scoreboard players set #tick.t0 seam 0
+execute as @e[type=zombie,tag=Boss,limit=1] run function boss_fight:tick.0
+execute if score #tick.t0 seam matches 0 run bossbar set boss_fight:boss visible false
 execute as @a at @s run function boss_fight:pulse
 
 ==> data/minecraft/tags/function/load.json <==
