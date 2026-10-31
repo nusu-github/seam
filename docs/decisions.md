@@ -447,3 +447,50 @@ Alternatives. The callee saving its own registers on entry: every exit
 path would have to pop, and a `return` inside a block has several. Saving
 only the registers live across the call: a liveness pass for a saving of a
 few commands per recursive call; later, if recursion turns out common.
+
+## D16. The remaining values: storage, floats, strings, `dyn`, global coroutines, names (proposed 2026-10-31)
+
+Status: proposed, awaiting the decision. Sections 3.4, 3.6, 3.8 and 3.10
+carry the text marked "proposed".
+
+Context. What is left after the first in-game runs: `nbt` and `float`
+values, strings, `dyn`, global coroutines, and the name collisions of 6.2.
+Three facts drive the design: mobs cannot carry custom NBT and players'
+NBT is read-only, so a field in NBT must live in storage; an entity NBT
+write costs sixteen scoreboard operations against one for storage; and a
+macro call costs six with a cached argument set, eighteen without.
+
+Decisions.
+
+1. `nbt` values live in the storage `<namespace>:seam`: globals at
+   `g.<name>`, locals at `f.<function>.<name>`, entity fields at
+   `e."<UUID>".<name>`. A statement on an entity field is one macro
+   function called `with entity @s`. The use site needs no `dyn`: the
+   declaration on the entity is the visible choice, and `seam cost` charges
+   the macro.
+2. `float` arithmetic is float providers: one `data modify ... set compute
+   default float` per assignment, `storage` and `from_int` leaves,
+   `float_value_check` comparisons, `from_int` and `from_float`
+   conversions, a scale into a score for fixed-point.
+3. Strings: literal assignment, copy, `len`, equality with a literal and
+   display are plain commands; concatenation and splicing are `dyn`.
+4. `dyn` lowers a statement to a macro function with its own argument
+   compound `$args.<function>.m<n>`, called `with storage`. The first
+   version has the splice `dyn ${x}` in commands and `dyn a + b` on
+   strings.
+5. A global coroutine is a singleton in registers, without forks.
+6. Compiler-owned names carry a `$` segment: `#$now`, `#<function>.$t<n>`,
+   `#<function>.$ret`, `$args`, `$stack`. The objective and field name
+   `seam` are reserved.
+
+Alternatives. `dyn` at every use of an entity `nbt` field: honest about the
+cost but noisy, and the declaration already says `nbt`. Forbidding entity
+`nbt` fields (6.7): leaves floats on entities with no home. An id score
+instead of the UUID as the key: needs a counter and a constructor, where
+`with entity @s` gives the UUID for free. Entity NBT for markers: a write
+costs as much as a macro miss, and only markers have the compound. A
+loaded "current record" slot per method to amortize the macro: a real
+saving when a method touches several fields, but it needs a save around
+nested calls; later, as an optimization. A different objective for
+temporaries instead of the `$` segment: holder-based mangling covers
+registers, storage paths and functions alike.

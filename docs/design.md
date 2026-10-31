@@ -263,11 +263,37 @@ and strings (limited, see 3.6). Every variable declares where it lives.
   (`score x = ...`, `nbt f = ...`), so an assignment between two variables is
   a visible move. The compiler never chooses a location, so the generated
   commands read like the source.
-- `float` is a 32-bit float and can only live in `nbt`. Fixed-point is a
-  library type over `int` for
-  values that must be compared or looped on. Storing a float expression as
+- Where `nbt` lives (proposed, D16): the storage `<namespace>:seam`. A
+  global at `g.<name>`, a local at `f.<function>.<name>`, a field of an
+  entity at `e."<UUID>".<name>`, keyed by the entity's UUID. Mobs cannot
+  carry custom NBT (only markers have a `data` compound) and players' NBT
+  is read-only, so storage is the only place for a field; an entity write
+  also costs sixteen scoreboard operations against one for storage (6.1).
+  Globals and locals have static paths: one command per access. A field's
+  path has the UUID in it, so every statement that reads or writes an
+  entity's `nbt` field becomes one macro function called
+  `with entity @s`, which substitutes `$(UUID)`: about six operations with
+  a cached argument set, eighteen without. The cost is per statement, not
+  per field, `seam cost` shows it, and the use site needs no `dyn`: the
+  declaration `nbt name: type` on an entity is the visible choice. Records
+  of entities that no longer exist stay in storage until a sweep exists.
+- `float` is a 32-bit float and can only live in `nbt`. Its arithmetic is
+  a float provider: an assignment is one
+  `data modify storage <path> set compute default float <provider>`, with
+  `storage` leaves for `nbt` values and `from_int` leaves for scores; a
+  comparison is one `float_value_check` predicate with provider bounds;
+  `float(i)` is `from_int`, `int(f)` is `from_float` (its rounding is to be
+  verified; `truncate` first if it is not toward zero); the built-ins map
+  one to one onto `sqrt`, `sin`, `cos`, `pow`, `floor`, `ceil`, `round`,
+  `truncate`, `avg`. Fixed-point is a library type over `int` for values
+  that must be compared cheaply or looped on; storing a float expression as
   fixed-point is one command:
   `execute store result score ... run compute default float <p> 100`.
+- `string` values live in `nbt` or `const`. Without `dyn`: assignment of a
+  literal (`set value`), a copy (`set from`), `len(s)` (the result of
+  `data get` on a string), equality with a literal (`execute if data`), and
+  display through a raw `tellraw` with a `storage` component.
+  Concatenation and splicing into a command are `dyn` (3.6).
 - `int` semantics (D3): division and modulo are floor-based, matching
   scoreboard `/=` and `%=` and the providers' `floor_div` and `floor_mod`.
   Overflow is a contract violation: debug builds detect it through `/compute`
@@ -330,7 +356,21 @@ dynamic index into a list with a static bound may lower to a dispatch tree of
 
 Macro cost is a cache-miss cost: 8 argument sets are cached per function. A
 loop over distinct indices misses on every iteration; a `dyn` call repeated
-with the same arguments is cheap after the first.
+with the same arguments is cheap after the first. Measured (6.1): about six
+scoreboard operations for a hit, eighteen for a miss.
+
+Lowering (proposed, D16). A statement with `dyn` becomes a macro function
+`<function>.m<n>` whose text carries `$(name)` for each spliced value. The
+call site writes the values into that macro's own compound,
+`<namespace>:seam $args.<function>.m<n>` (`execute store result storage ...
+int 1 run scoreboard players get` for a score, `data modify ... set from
+storage` for an `nbt` value), then runs
+`function <ns>:<function>.m<n> with storage <namespace>:seam $args.<function>.m<n>`.
+One compound per macro keeps the cache keyed on that macro's own arguments.
+The first version supports the splice `dyn ${x}` in a vanilla command and
+string concatenation `dyn a + b`; dynamic indices wait for lists, function
+values for a later version. Statements on entity `nbt` fields use the same
+machinery with `with entity @s` (3.4), without `dyn` at the use site.
 
 ### 3.7 Contracts
 
@@ -422,6 +462,13 @@ Rules forced by `schedule` dropping the context and by the absence of handles:
 - Death cancels silently.
 - Each resume is a new command chain, so `cost` applies per segment, and
   `await 1t` is the way to split work across ticks.
+
+A global coroutine (`this: none`, proposed, D16) is a singleton: its `pc`,
+`wake` and a `running` flag are registers (`#<function>.$pc` and so on), its
+wake and poll functions test the flag and the time without forking,
+`cancel` clears the flag, and `start` while it runs restarts it in release
+builds and is a contract violation in debug builds, as for entities. Its
+locals stay in registers.
 
 Generated shape. `co.phase2.pc` and `co.phase2.wake` are objectives. The
 clock is the game time: an instance that starts to wait stamps its `wake`
@@ -529,8 +576,14 @@ chose.
   functions under `_dbg/`; `#<function>.ret` holds a result stored by a
   `return` inside a block or by a debug wrapper's body, and
   `#<function>.returned` is the flag such a `return` raises (3.5). Score holder
-  names have no length limit (2.2); the collisions between these schemes
-  and the user's names are open question 6.2.
+  names have no length limit (2.2).
+- Proposed (D16): every compiler-owned name carries a `$` segment, which no
+  identifier can contain: `#$now`, `#$c<v>`, `#<function>.$t<n>`,
+  `#<function>.$ret`, `#<function>.$returned`, `#<function>.$old.<name>`,
+  the storage paths `$args` and `$stack`. The objective `seam` and the
+  field name `seam` are reserved. This settles the collisions of 6.2;
+  whether `$` is accepted in score holder names and NBT paths is checked
+  on the server before the rename.
 
 ### 3.11 Vanilla commands in source
 
@@ -674,20 +727,20 @@ Ordered by how much each constrains the implementation.
    length limit, but the scoreboard is shared by every pack. The compiler's
    own names can also collide with the user's: a global named `now` or
    `c5`, a local named `t0` or `ret`, a function named `load` or `tick`.
-   The scheme has to separate them, for instance with a character that
-   identifiers cannot contain.
+   Proposed in D16: a `$` segment in every compiler-owned name (3.10).
 3. **Events.** Player actions arrive through advancement triggers. A handler
    such as `on player.use_item(...)` would lower to an advancement JSON with
    a function reward plus a `revoke`, with row `{ this: Player, at: this }`.
    Entity events are polled.
-4. **Strings and the `dyn` surface.** The exact list of operations that
-   require `dyn`.
+4. **Strings and the `dyn` surface.** Proposed in D16 (3.4, 3.6):
+   literals, copies, `len`, equality with a literal and display are plain;
+   concatenation and splices are `dyn`.
 5. **Syntax.** Decided on 2026-10-31 (D7); see [syntax.md](syntax.md). The
    name is still provisional.
 6. **Tests.** `/test` and test instances (1.21.5 and later) could host a
    `test` block. Not in v1.
-7. **`nbt` fields on entities.** Allow them, lowered to an ID score plus
-   storage plus macros, or forbid them.
+7. **`nbt` fields on entities.** Proposed in D16 (3.4): allowed, in
+   storage keyed by the entity's UUID, one macro per statement.
 8. **Handles (`ref T`).** Deferred from v1 (D2). The likely implementation is
    an ID score plus `$execute as @e[scores={id=$(id)},limit=1]`, resolving to
    `T?`.
