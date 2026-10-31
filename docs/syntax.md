@@ -15,7 +15,8 @@ spelling.
 - Source files are UTF-8. Keywords and identifiers are ASCII.
 - Comments: `//` to the end of the line, and `/* ... */`, which does not
   nest. `#` is not a comment character: it belongs to score holder names
-  and function tags in mcfunction.
+  and function tags in mcfunction. A pasted `.mcfunction` meets this
+  first ([#30](https://github.com/nusu-github/seam/issues/30)).
 - Identifiers: `[A-Za-z_][A-Za-z0-9_]*`. By convention entity classes are
   `UpperCamelCase`, everything else `lower_snake_case`, constants
   `UPPER_SNAKE_CASE`. Case carries no meaning.
@@ -56,7 +57,9 @@ Keywords: `anchored`, `as`, `assume`, `async`, `at`, `attach`, `await`,
 `score`, `start`, `summon`, `tag`, `this`, `tick`, `true`, `until`, `while`.
 
 Reserved for later: `enum`, `event`, `import`, `item`, `match`, `on`,
-`pub`, `self`, `struct`, `type`, `yield`.
+`pub`, `self`, `struct`, `type`, `yield`. The issues that would take them:
+`enum` and `match` [#17](https://github.com/nusu-github/seam/issues/17), `import` and `pub` [#9](https://github.com/nusu-github/seam/issues/9), `item`
+[#25](https://github.com/nusu-github/seam/issues/25), `on` and `event` [#7](https://github.com/nusu-github/seam/issues/7), `struct` [#24](https://github.com/nusu-github/seam/issues/24).
 
 `alive`, `count`, `exists`, `min`, `max`, `abs`, `swap`, `float`, `int`,
 `sqrt`, `sin`, `cos`, `pow`, `floor`, `ceil`, `round`, `truncate`, `avg`,
@@ -98,7 +101,7 @@ entity Boss : minecraft:zombie {
 - Fields declare their location (design 3.3): `score name` holds an `int`;
   `score name: bool` a boolean; `tag name` is a boolean that compiles to an
   entity tag; `nbt name: type` lives in storage keyed by the entity's id
-  (design 3.4, D16; not lowered yet). `score hp: int = 500` gives a default;
+  (design 3.4, D16). `score hp: int = 500` gives a default;
   a field without one starts at 0 or `false`. A `tag` has no initializer.
 - `invariant expr` may appear any number of times. In debug builds it is
   checked on entry to and exit from every method, and at every resume of an
@@ -295,7 +298,8 @@ game's own description of its command syntax:
   command (design 3.11). A relation cannot be spliced. `dyn ${expr}` puts
   the *value* itself into the text, through a macro: a score, an `nbt`
   value, a constant, a string (design 3.6); an entity cannot be a `dyn`
-  splice.
+  splice. A splice inside a quoted text argument lands as that place's
+  text today; the text component form is [#16](https://github.com/nusu-github/seam/issues/16).
 - The command counts as the game counts it (design 3.9): one per
   `execute` modifier and one for the command itself. A command that calls
   a `function` or forks through `execute as`, `at`, `on` or `facing` has
@@ -319,7 +323,9 @@ game's own description of its command syntax:
   be a macro line (`$...`); `dyn` generates those. The comment markers are
   refused rather than stripped because a command may carry them inside JSON
   or text (`https://...`), and telling those apart would mean following
-  every argument's own quoting; put the comment on the line above.
+  every argument's own quoting; put the comment on the line above. The
+  compiler does not enforce the `//` rule yet; whether it stays is part
+  of [#30](https://github.com/nusu-github/seam/issues/30).
 
 ### 6.2 Unchecked commands
 
@@ -378,7 +384,7 @@ Precedence, lowest first:
   expression after it, so `dyn a + b` is `dyn (a + b)`. Without `dyn` such an
   expression is a compile error that names the cost. Indexing with `[ ]`
   narrows a relation when the index is a class name; any other index is
-  reserved for a version with list types.
+  reserved for a version with list types ([#11](https://github.com/nusu-github/seam/issues/11), [#23](https://github.com/nusu-github/seam/issues/23)).
 - Selectors are expressions (section 8). A query is lazy: every use
   re-evaluates it.
 

@@ -738,3 +738,53 @@ needs a save around nested calls; the block-level grouping needs none.
 Doing none of this until the heavier programs exist: the lowering would
 then be rewritten under features that depend on its current shape, and
 the golden tests are complete now.
+
+## D20. Fifth review: the proposals for the phase after version 1, filed as issues (2026-10-31)
+
+Status: recorded on 2026-10-31. Nothing is decided here: each proposal is
+an issue, to be decided when it is taken up, as the items of D19 are.
+
+Context. A fifth external review proposed what the language should offer
+so that no data pack author needs another tool: expression without
+macros, the world-side features of a game engine, refinements of the
+checker, and tooling. The proposals were checked against the three
+documents, the fifteen open issues and the compiler at `92293c7`.
+
+Already tracked, not filed again. Events through advancement triggers
+([#7](https://github.com/nusu-github/seam/issues/7)), handles ([#8](https://github.com/nusu-github/seam/issues/8)), several files and `import` ([#9](https://github.com/nusu-github/seam/issues/9)),
+string concatenation ([#10](https://github.com/nusu-github/seam/issues/10)), lists with dynamic indices and function
+values ([#11](https://github.com/nusu-github/seam/issues/11)), `test` blocks and a `seam test` command ([#12](https://github.com/nusu-github/seam/issues/12)),
+parsing command arguments ([#13](https://github.com/nusu-github/seam/issues/13)), and the multi-part programs
+themselves ([#6](https://github.com/nusu-github/seam/issues/6)).
+
+Filed as issues.
+
+- Expression without macros: text component interpolation ([#16](https://github.com/nusu-github/seam/issues/16)),
+  `enum` and `match` ([#17](https://github.com/nusu-github/seam/issues/17)), compile-time loops and the folding of
+  float built-ins ([#18](https://github.com/nusu-github/seam/issues/18)), fixed-length `score` arrays indexed by a
+  dispatch tree ([#23](https://github.com/nusu-github/seam/issues/23)).
+- World side: a `raycast` statement with a static cost bound ([#19](https://github.com/nusu-github/seam/issues/19)),
+  `vec3` and `rot` ([#24](https://github.com/nusu-github/seam/issues/24)), `item` declarations over data components
+  ([#25](https://github.com/nusu-github/seam/issues/25)), owned parts ([#26](https://github.com/nusu-github/seam/issues/26)), a sweep of the records of
+  entities that no longer exist ([#22](https://github.com/nusu-github/seam/issues/22)), a standard library
+  ([#27](https://github.com/nusu-github/seam/issues/27)).
+- Checker: a warning when `tp` moves the executor under `at: this`
+  ([#20](https://github.com/nusu-github/seam/issues/20)); keeping the dimension across `at b` for a query bounded by
+  `distance` ([#21](https://github.com/nusu-github/seam/issues/21)).
+- Tools: an in-game inspector for debug builds ([#28](https://github.com/nusu-github/seam/issues/28)), a language
+  server ([#29](https://github.com/nusu-github/seam/issues/29)), the migration path from an existing data pack
+  ([#30](https://github.com/nusu-github/seam/issues/30)).
+
+Found while checking, recorded in the issues. `tellraw @a "HP: ${hp}"`
+compiles without a diagnostic to `tellraw @a "HP: @s hp"`, because the
+splice of 3.11 does not know it is inside quotes ([#16](https://github.com/nusu-github/seam/issues/16)). Syntax 6.1
+says a vanilla command may not contain `//`, and the compiler accepts a
+`tellraw` with `https://` inside its JSON ([#30](https://github.com/nusu-github/seam/issues/30)). A `#` comment
+line of an old function is a lexer error ([#30](https://github.com/nusu-github/seam/issues/30)). Syntax 3 still
+said that `nbt` fields were not lowered; they are (the `mages` probe of
+design 7), and the note is removed. Design 6 gains entries 11 to 19 and
+design 7 the facts the new issues need from the server.
+
+Alternatives. Deciding the proposals in this entry: each needs its own
+measurement or design, as the items of D19 did, so they go the same way,
+one issue each, and this entry keeps the map.
