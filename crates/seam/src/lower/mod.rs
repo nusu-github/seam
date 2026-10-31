@@ -142,6 +142,8 @@ struct FnLower {
     /// Whether a `return` sits inside a block, so that the flag is in use
     /// and a recursive call must clear it afterwards.
     has_block_returns: bool,
+    /// How many arithmetic reports a debug build made for this function.
+    ariths: u32,
 }
 
 impl FnLower {
@@ -163,7 +165,14 @@ impl FnLower {
             entity_names: HashSet::new(),
             reference: None,
             has_block_returns: false,
+            ariths: 0,
         }
+    }
+
+    /// `#<function>.ok`: the success of a watched `compute` in a debug
+    /// build, consumed by the command right after it.
+    fn ok_flag(&self) -> Score {
+        Score::register(format!("#{}.ok", self.prefix))
     }
 
     /// The registers a recursive call must save: the parameters and locals
@@ -287,6 +296,10 @@ struct Lowerer<'a> {
     unset_reports: HashMap<ClassId, FnId>,
     /// The cycle of the call graph each recursive function belongs to.
     cycles: HashMap<FnRef, usize>,
+    /// Per function of a debug build, the `assume count(<query>) <= k`
+    /// clauses to recheck where the query forks: the rendered selector, the
+    /// clause's index among the function's `assume`s, and its report.
+    assume_checks: HashMap<FnRef, Vec<(String, usize, FnId)>>,
     errors: Vec<Diagnostic>,
 }
 
@@ -310,7 +323,30 @@ impl<'a> Lowerer<'a> {
             invariant_reports: HashMap::new(),
             unset_reports: HashMap::new(),
             cycles: HashMap::new(),
+            assume_checks: HashMap::new(),
             errors: Vec::new(),
+        }
+    }
+
+    /// The declaration of a function, from the module.
+    fn decl_of(&self, reference: FnRef) -> Option<&'a FnDecl> {
+        let module: &'a Module = self.module;
+        let symbols = &self.checked.symbols;
+        match reference {
+            FnRef::Method(class, index) => {
+                let name = &symbols.class(class).name;
+                module.items.iter().find_map(|item| match item {
+                    Item::Entity(decl) if decl.name.name == *name => decl.methods.get(index),
+                    _ => None,
+                })
+            }
+            FnRef::Free(index) => {
+                let name = &symbols.functions.get(index)?.name;
+                module.items.iter().find_map(|item| match item {
+                    Item::Fn(decl) if decl.name.name == *name => Some(decl),
+                    _ => None,
+                })
+            }
         }
     }
 

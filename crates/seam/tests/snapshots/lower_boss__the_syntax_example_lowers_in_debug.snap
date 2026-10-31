@@ -2,6 +2,14 @@
 source: crates/seam/tests/lower_boss.rs
 expression: pack.dump()
 ---
+==> data/boss_fight/function/_dbg/boss.hit.arith.1.mcfunction <==
+# boss_fight:_dbg/boss.hit.arith.1  { this: Boss }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"boss/hit: old(hp) - dmg overflowed or divided by zero; the result is 0"}]
+
+==> data/boss_fight/function/_dbg/boss.hit.arith.mcfunction <==
+# boss_fight:_dbg/boss.hit.arith  { this: Boss }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"boss/hit.body: max(hp - dmg, 0) overflowed or divided by zero; the result is 0"}]
+
 ==> data/boss_fight/function/_dbg/boss.hit.ensures.mcfunction <==
 # boss_fight:_dbg/boss.hit.ensures  { this: Boss }
 tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"boss/hit: ensures hp == old(hp) - dmg || hp == 0 failed"},{"text":": hp = "},{"score":{"name":"@s","objective":"hp"}},{"text":", old(hp) = "},{"score":{"name":"#boss.hit.old.hp","objective":"seam"}},{"text":", dmg = "},{"score":{"name":"#boss.hit.dmg","objective":"seam"}}]
@@ -46,7 +54,8 @@ function boss_fight:boss/phase2
 
 ==> data/boss_fight/function/boss/hit.body.mcfunction <==
 # boss_fight:boss/hit.body  { this: Boss }
-execute store result score @s hp run compute default integer {type:"minecraft:max",inputs:[{type:"minecraft:sub",left:{type:"minecraft:score",target:"this",score:"hp"},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#boss.hit.dmg"},score:"seam"}},0]}
+execute store success score #boss.hit.ok seam store result score @s hp run compute default integer {type:"minecraft:max",inputs:[{type:"minecraft:sub",left:{type:"minecraft:score",target:"this",score:"hp"},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#boss.hit.dmg"},score:"seam"}},0]}
+execute if score #boss.hit.ok seam matches 0 run function boss_fight:_dbg/boss.hit.arith
 execute if score @s hp matches ..99 unless entity @s[tag=enraged] run function boss_fight:boss/hit.body.0
 execute on attacker at @s run particle minecraft:angry_villager ~ ~2 ~ 0 0 0 0 5
 
@@ -57,7 +66,9 @@ execute unless score #boss.hit.dmg seam matches 1.. run return run function boss
 execute unless score @s hp matches 0.. run return run function boss_fight:_dbg/boss.invariant
 scoreboard players operation #boss.hit.old.hp seam = @s hp
 function boss_fight:boss/hit.body
-execute unless predicate {type:"minecraft:int_value_check",value:{type:"minecraft:score",target:"this",score:"hp"},test:{type:"minecraft:sub",left:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#boss.hit.old.hp"},score:"seam"},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#boss.hit.dmg"},score:"seam"}}} unless score @s hp matches 0 run function boss_fight:_dbg/boss.hit.ensures
+execute store success score #boss.hit.ok seam store result score #boss.hit.t0 seam run compute default integer {type:"minecraft:sub",left:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#boss.hit.old.hp"},score:"seam"},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#boss.hit.dmg"},score:"seam"}}
+execute if score #boss.hit.ok seam matches 0 run function boss_fight:_dbg/boss.hit.arith.1
+execute unless score @s hp = #boss.hit.t0 seam unless score @s hp matches 0 run function boss_fight:_dbg/boss.hit.ensures
 execute if score @s hp = @s hp unless score @s hp matches 0.. run function boss_fight:_dbg/boss.invariant
 
 ==> data/boss_fight/function/boss/new.mcfunction <==
@@ -156,6 +167,8 @@ bossbar set boss_fight:boss max 500
 # boss_fight:pulse  { at }
 execute store result score #pulse.t0 seam if entity @e[type=zombie,tag=Boss,distance=..10]
 execute unless score #pulse.t0 seam matches ..8 run function boss_fight:_dbg/pulse.assume
+execute store result score #pulse.t1 seam if entity @e[type=zombie,tag=Boss,distance=..10]
+execute unless score #pulse.t1 seam matches ..8 run function boss_fight:_dbg/pulse.assume
 scoreboard players set #boss.hit.dmg seam 5
 execute as @e[type=zombie,tag=Boss,distance=..10] run function boss_fight:boss/hit
 
@@ -163,6 +176,7 @@ execute as @e[type=zombie,tag=Boss,distance=..10] run function boss_fight:boss/h
 # boss_fight:spawn_boss.0  { this: Boss, at: this }
 function boss_fight:boss/new
 tellraw @a "A boss has appeared"
+execute unless score @s hp matches 0.. run function boss_fight:_dbg/boss.invariant
 
 ==> data/boss_fight/function/spawn_boss.mcfunction <==
 # boss_fight:spawn_boss  { at }

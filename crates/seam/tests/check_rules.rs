@@ -314,3 +314,22 @@ fn a_function_with_a_return_type_returns_on_every_path() {
     accepts("fn f(x: int) -> int { if x > 0 { return 1 } else { return 0 } }\n");
     accepts("fn f(x: int) -> int { if x > 0 { return 1 }\n return 0 }\n");
 }
+
+#[test]
+fn moving_to_an_entity_forgets_the_dimension() {
+    // `execute at` moves the dimension to the entity's, wherever it is.
+    rejects(
+        "fn n() in minecraft:the_nether {}\nfn f() at in minecraft:the_nether { for b in @e[Boss] at b { n() } }\n",
+        "requires dimension `minecraft:the_nether`, but the dimension is not known",
+    );
+    accepts("fn n() in minecraft:the_nether {}\nfn f() at in minecraft:the_nether { for b in @e[Boss] { n() } }\n");
+    accepts("fn n() in minecraft:the_nether {}\nfn f() at in minecraft:the_nether { positioned 0 64 0 { n() } }\n");
+}
+
+#[test]
+fn commands_that_default_to_the_executor_need_one() {
+    rejects("fn f() { kill }\n", "needs an executor");
+    rejects("fn f() { summon zombie }\n", "needs a position");
+    accepts("fn f() as Boss { kill }\n");
+    accepts("fn f() at { summon zombie }\n");
+}

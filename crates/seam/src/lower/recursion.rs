@@ -90,7 +90,12 @@ impl Lowerer<'_> {
         }
     }
 
-    fn callees_in_block(&self, stmts: &[Stmt], class: Option<ClassId>, out: &mut Vec<FnRef>) {
+    pub(super) fn callees_in_block(
+        &self,
+        stmts: &[Stmt],
+        class: Option<ClassId>,
+        out: &mut Vec<FnRef>,
+    ) {
         for stmt in stmts {
             self.callees_in_stmt(stmt, class, out);
         }

@@ -1330,6 +1330,15 @@ impl<'a> Parser<'a> {
     // Expressions.
 
     fn expr(&mut self) -> Parsed<Expr> {
+        // `dyn` covers the whole expression after it: `dyn a + b` is
+        // `dyn (a + b)` (syntax 7).
+        if let Some(Token::Dyn) = self.peek() {
+            let start = self.span();
+            self.pos += 1;
+            let expr = self.expr_prec(PREC_OR)?;
+            let span = start.merge(expr.span());
+            return Ok(Expr::Dyn(Box::new(expr), span));
+        }
         self.expr_prec(PREC_OR)
     }
 
@@ -1386,12 +1395,6 @@ impl<'a> Parser<'a> {
                     expr: Box::new(expr),
                     span,
                 })
-            }
-            Some(Token::Dyn) => {
-                self.pos += 1;
-                let expr = self.unary()?;
-                let span = start.merge(expr.span());
-                Ok(Expr::Dyn(Box::new(expr), span))
             }
             _ => self.postfix(),
         }

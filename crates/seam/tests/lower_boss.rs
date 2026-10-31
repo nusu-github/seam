@@ -99,14 +99,17 @@ fn the_design_example_in_debug_wraps_the_contracts() {
             "execute unless score @s hp matches 0.. run return run function ns:_dbg/boss.invariant",
             "scoreboard players operation #boss.hit.old.hp seam = @s hp",
             "function ns:boss/hit.body",
-            r##"execute unless predicate {type:"minecraft:int_value_check",value:{type:"minecraft:score",target:"this",score:"hp"},test:{type:"minecraft:sub",left:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#boss.hit.old.hp"},score:"seam"},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#boss.hit.dmg"},score:"seam"}}} unless score @s hp matches 0 run function ns:_dbg/boss.hit.ensures"##,
+            r##"execute store success score #boss.hit.ok seam store result score #boss.hit.t0 seam run compute default integer {type:"minecraft:sub",left:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#boss.hit.old.hp"},score:"seam"},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#boss.hit.dmg"},score:"seam"}}"##,
+            "execute if score #boss.hit.ok seam matches 0 run function ns:_dbg/boss.hit.arith.1",
+            "execute unless score @s hp = #boss.hit.t0 seam unless score @s hp matches 0 run function ns:_dbg/boss.hit.ensures",
             "execute if score @s hp = @s hp unless score @s hp matches 0.. run function ns:_dbg/boss.invariant",
         ]
     );
     assert_eq!(
         commands(&pack, "boss/hit.body"),
         [
-            r##"execute store result score @s hp run compute default integer {type:"minecraft:max",inputs:[{type:"minecraft:sub",left:{type:"minecraft:score",target:"this",score:"hp"},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#boss.hit.dmg"},score:"seam"}},0]}"##,
+            r##"execute store success score #boss.hit.ok seam store result score @s hp run compute default integer {type:"minecraft:max",inputs:[{type:"minecraft:sub",left:{type:"minecraft:score",target:"this",score:"hp"},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#boss.hit.dmg"},score:"seam"}},0]}"##,
+            "execute if score #boss.hit.ok seam matches 0 run function ns:_dbg/boss.hit.arith",
             "execute if score @s hp matches ..99 run tag @s add enraged",
         ]
     );

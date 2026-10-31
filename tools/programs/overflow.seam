@@ -1,0 +1,17 @@
+// Arithmetic that fails: a debug build reports it and stores 0, a release
+// build wraps or leaves the target as the game does.
+namespace ovf
+
+score big: int
+score zero: int
+score quotient: int
+score inside: int
+
+fn f() {
+    big = 2147483647
+    big += 1
+    zero = 0
+    quotient = 10 / zero
+    inside = 0
+    if 10 / zero > 2 { inside = 1 }
+}

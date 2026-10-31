@@ -540,3 +540,114 @@ Proposed.
 
 Alternatives. A `store` statement for the reverse direction: `${}` already
 marks a splice, and the command tree will say where a place may land.
+
+## D18. Fourth review: the chain accounting, watched arithmetic, dimensions, defaults; proposals (2026-10-31)
+
+Context. A fourth external review read the three documents. Its findings
+were checked against the checker and the lowering and, where they concern
+the game, on the 26.3 server (`tools/scenarios/chain-limit.txt`,
+`chain-limit-2.txt`, `overflow.txt`).
+
+Applied.
+
+- `chain` counts what the game counts (3.9, 2.2): one per `execute`
+  modifier of a line, once however many contexts the line forks into and
+  whether or not a condition holds; one per context for the command after
+  `run`; one plus the callee for a `function` call; one for the call that
+  starts the chain. Conditions were counted free before; they cost one
+  each. `cost <= n` is also an error over a vanilla command that calls a
+  `function` or forks through `execute`, whose cost the compiler cannot
+  know.
+- Debug builds watch every arithmetic operation (3.4): the operation runs
+  in one `compute` under `execute store success score #<function>.ok seam`,
+  a failure runs `_dbg/<function>.arith` and the result stored is 0. A
+  comparison with arithmetic evaluates its sides first, because a leaf
+  that fails inside a predicate reads as false. Single scoreboard
+  operations wrapped silently before, and a division by zero inside a
+  predicate skipped the branch.
+- `assume count(q) <= k` is rechecked right before every fork over `q`
+  (3.7): a body that summons breaks a count taken at entry.
+- A debug build checks the class invariants right after a constructor,
+  reporting only (3.3); "invariants hold from birth" was unchecked.
+- `execute at` moves the dimension too: `for b in q at b` and `at this`
+  forget a known `in` (3.2); the rows had kept it. The transition table of
+  3.2 records every rule.
+- The commands that act on the executor or at its position when their
+  target or position is left out (`kill`, `tp <destination>`,
+  `summon <type>`, ...) are inferred to need `this` or `at` (3.11).
+- `result of function ...` zeroes its target first (3.11): a function
+  without a result leaves `execute store` untouched.
+- A `return` in the `else` of an `if let` now leaves the function; the
+  lowering did not propagate the flag.
+- The relation types in 3.3 and syntax 7, 8 and 9 are `Entity?` (and
+  `Query<Entity>` for `passengers`), as the checker has them; a filtered
+  `@s[...]` is `T?`. The grammar's `coord` takes a sign, `NL` includes the
+  position before `}`, `dyn` applies to a whole expression (parser
+  included), the `await f()` call is listed as designed and not parsed,
+  and the constructor adds every ancestor's tag. The worked example
+  explains that `for p in @a at p { pulse() }` hits a boss once per nearby
+  player, and section 7 says which output ran in-game.
+- Measured on the server, against the D16 proposal: `$` is accepted in
+  score holder names and NBT path keys, not in objective names or tags.
+- D12's "a violated `assume` abandons the start" was wrong: it reports, as
+  the table in 3.7 now says.
+
+Not applied, with the reason.
+
+- "Each resume is a new command chain" (3.8) was true per instance and
+  misleading for the wake as a whole; 3.8 now says that a wake's chain is
+  the dispatcher plus every instance's segment. The per-instance `cost`
+  stays, with the bound through `assume count`.
+- The `f(1, f(2, 3))` clobbering: the lowering already evaluates every
+  argument into a temporary when any argument contains a call; 3.5 says so
+  now.
+- The "rescan on every storage write" (3.5) stands: `data modify` copies
+  the compound of the storage id and compares it to the result, so the
+  cost grows with that compound; the storage layout of D16 is revised
+  below to keep temporaries and entity records apart.
+- Row merging after an `await` in one branch: the checker already meets
+  the branches' rows; 3.8 says so now.
+
+Proposed, pending the decision.
+
+- Names scoped to the pack (3.10): objectives `<ns>.seam`, `<ns>.id`,
+  `<ns>.co.<function>.*`, class tags `<ns>.<Class>`, `$` segments in
+  compiler-owned holders. Field objectives stay the user's bare names.
+- Captures through the id score instead of scoped tags (3.3): recursion
+  safe, no cleanup, one scan of the class per use.
+- Storage ids (revising D16): `<ns>:seam` for globals and locals,
+  `<ns>:seam/args` for macro arguments, `<ns>:seam/stack` for recursion
+  frames, and one id per entity record, `<ns>:seam/e/<id>`, so that a
+  write to a record copies that record only and a growing population does
+  not slow every temporary.
+- Strings (revising D16): concatenation is dropped from the first
+  version. A macro inserts a value verbatim, so a `"` or `\` in a value
+  breaks the `set value "$(a)$(b)"` line, and a broken macro line aborts
+  the whole function call. `dyn ${s}` keeps that contract, stated: the
+  value lands verbatim, and the author keeps it valid where it lands.
+- `attach T { ... }` (3.3): the executor becomes a `T` when its vanilla
+  type matches and it is not one yet (`execute if entity @s[type=...]
+  unless entity @s[tag=<ns>.T]`): the class and ancestor tags, the
+  defaults of the unset fields, an id, then the block as the new `T`;
+  idempotent, so a `tick` can attach every player. `detach T` removes the
+  tag. The way to give players and spawned mobs a class.
+- A relation filtered by a class, `this.attacker[Player]` (3.3): one
+  `if entity @s[...]` after the `on`; today the narrowing takes a second
+  `if let` on `@s[Player]`.
+- The ABI of `float` and `string` across calls (3.5): storage at static
+  paths, saved in recursion frames like registers; entities never cross.
+- Coroutines and unloading (3.8): late resumption, no catch-up for a lone
+  instance, a build id in storage that cancels every instance when the
+  program changed.
+- `return` inside the bound body of an `if let` (one executor, like the
+  `else`), `break` in range and `while` loops, next to the `continue` of
+  D17; `return` and `break` in query forks stay out, since no iteration
+  can stop the others without a guard per iteration.
+- A `${me}` splice of a captured or bound entity as a command target
+  (D17's splices): the selector of the capture.
+
+Alternatives. Counting conditions as free, as before: the server says
+otherwise. Keeping overflow unwatched in debug builds for speed: a debug
+build exists to find exactly this. A per-depth capture tag instead of the
+id: still a cleanup on every exit path. One `seam` objective shared by
+every pack: two packs with a global `kills` would share it.

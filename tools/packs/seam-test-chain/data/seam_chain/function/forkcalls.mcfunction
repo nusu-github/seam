@@ -1,0 +1,10 @@
+execute as @e[type=marker,tag=chain] run function seam_chain:two
+execute as @e[type=marker,tag=chain] run function seam_chain:two
+execute as @e[type=marker,tag=chain] run function seam_chain:two
+execute as @e[type=marker,tag=chain] run function seam_chain:two
+execute as @e[type=marker,tag=chain] run function seam_chain:two
+execute as @e[type=marker,tag=chain] run function seam_chain:two
+execute as @e[type=marker,tag=chain] run function seam_chain:two
+execute as @e[type=marker,tag=chain] run function seam_chain:two
+execute as @e[type=marker,tag=chain] run function seam_chain:two
+execute as @e[type=marker,tag=chain] run function seam_chain:two

@@ -1,0 +1,10 @@
+execute as @e[type=marker,tag=chain] run scoreboard players add #n seam 1
+execute as @e[type=marker,tag=chain] run scoreboard players add #n seam 1
+execute as @e[type=marker,tag=chain] run scoreboard players add #n seam 1
+execute as @e[type=marker,tag=chain] run scoreboard players add #n seam 1
+execute as @e[type=marker,tag=chain] run scoreboard players add #n seam 1
+execute as @e[type=marker,tag=chain] run scoreboard players add #n seam 1
+execute as @e[type=marker,tag=chain] run scoreboard players add #n seam 1
+execute as @e[type=marker,tag=chain] run scoreboard players add #n seam 1
+execute as @e[type=marker,tag=chain] run scoreboard players add #n seam 1
+execute as @e[type=marker,tag=chain] run scoreboard players add #n seam 1

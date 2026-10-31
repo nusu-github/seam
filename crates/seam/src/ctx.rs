@@ -134,7 +134,7 @@ impl Row {
     /// `for b in q { ... }`, `if let b = rel { ... }`, `as <sel> { ... }`:
     /// the executor changes. A position that was the old executor's own is
     /// still a position, but no longer the executor's, so `This` degrades to
-    /// `Some`.
+    /// `Some`. `execute as` moves neither the position nor the dimension.
     pub fn enter_as(&self, class: ClassId) -> Row {
         Row {
             this: This::Entity(class),
@@ -144,21 +144,28 @@ impl Row {
     }
 
     /// `for b in q at b { ... }`: executor and position both become `b`'s.
+    /// `execute at` also moves the dimension to the entity's, and `b` may
+    /// be anywhere, so a known dimension is lost.
     pub fn enter_as_at(&self, class: ClassId) -> Row {
         Row {
             this: This::Entity(class),
             at: At::This,
-            dim: self.dim.clone(),
+            dim: In::Any,
         }
     }
 
     /// `at this { ... }`: the position becomes the executor's own. Needs an
-    /// executor; returns `None` without one.
+    /// executor; returns `None` without one. `execute as` did not move the
+    /// position, so the executor may stand in another dimension than the
+    /// one the block runs in: a known dimension is lost unless the position
+    /// already was the executor's, in which case the block changes nothing.
     pub fn enter_at_this(&self) -> Option<Row> {
         match self.this {
             This::None => None,
+            This::Entity(_) if self.at == At::This => Some(self.clone()),
             This::Entity(_) => Some(Row {
                 at: At::This,
+                dim: In::Any,
                 ..self.clone()
             }),
         }
@@ -374,6 +381,23 @@ mod tests {
         assert_eq!(inner.at, At::Some);
         assert_eq!(inner.enter_at_this().map(|r| r.at), Some(At::This));
         assert_eq!(Row::EMPTY.enter_at_this(), None);
+    }
+
+    #[test]
+    fn moving_to_an_entity_forgets_the_dimension() {
+        let w = world();
+        let in_nether = Row::EMPTY.enter_in("minecraft:the_nether");
+        // `execute as` keeps the dimension; `execute at` moves it to the
+        // entity's, wherever that is.
+        assert_eq!(in_nether.enter_as(w.boss).dim, In::Dim("minecraft:the_nether".to_owned()));
+        assert_eq!(in_nether.enter_as_at(w.boss).dim, In::Any);
+        let as_boss = in_nether.enter_as(w.boss);
+        assert_eq!(as_boss.enter_at_this().map(|r| r.dim), Some(In::Any));
+        // Already at the executor: the block changes nothing.
+        let here = in_nether.enter_as_at(w.boss).enter_in("minecraft:the_end");
+        assert_eq!(here.enter_at_this(), Some(here.clone()));
+        // Absolute coordinates keep the dimension.
+        assert_eq!(in_nether.enter_at().dim, In::Dim("minecraft:the_nether".to_owned()));
     }
 
     #[test]

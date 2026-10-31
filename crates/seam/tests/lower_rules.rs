@@ -318,8 +318,11 @@ fn debug_builds_wrap_contracts() {
         r##"execute store result score @s hp run compute default integer {type:"minecraft:max",inputs:[{type:"minecraft:sub",left:{type:"minecraft:score",target:"this",score:"hp"},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#elite.hurt.dmg"},score:"seam"}},0]}"##,
         "return run scoreboard players get @s hp",
     ];
+    // In debug the `compute` is watched: a failure is reported, and the
+    // report of the body comes first in the numbering.
     let body_debug = [
-        r##"execute store result score @s hp run compute default integer {type:"minecraft:max",inputs:[{type:"minecraft:sub",left:{type:"minecraft:score",target:"this",score:"hp"},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#elite.hurt.dmg"},score:"seam"}},0]}"##,
+        r##"execute store success score #elite.hurt.ok seam store result score @s hp run compute default integer {type:"minecraft:max",inputs:[{type:"minecraft:sub",left:{type:"minecraft:score",target:"this",score:"hp"},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#elite.hurt.dmg"},score:"seam"}},0]}"##,
+        "execute if score #elite.hurt.ok seam matches 0 run function t:_dbg/elite.hurt.arith",
         "return run scoreboard players get @s hp",
     ];
     // A release build has no wrapper.
@@ -332,7 +335,11 @@ fn debug_builds_wrap_contracts() {
             "execute unless score @s hp matches 0.. run return run function t:_dbg/elite.invariant",
             "scoreboard players operation #elite.hurt.old.hp seam = @s hp",
             "execute store result score #elite.hurt.ret seam run function t:elite/hurt.body",
-            r##"execute unless predicate {type:"minecraft:int_value_check",value:{type:"minecraft:score",target:"this",score:"hp"},test:{type:"minecraft:sub",left:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#elite.hurt.old.hp"},score:"seam"},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#elite.hurt.dmg"},score:"seam"}}} unless score @s hp matches 0 run function t:_dbg/elite.hurt.ensures"##,
+            // `old(hp) - dmg` is evaluated first, where its failure is
+            // seen; inside a predicate it would read as false.
+            r##"execute store success score #elite.hurt.ok seam store result score #elite.hurt.t0 seam run compute default integer {type:"minecraft:sub",left:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#elite.hurt.old.hp"},score:"seam"},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#elite.hurt.dmg"},score:"seam"}}"##,
+            "execute if score #elite.hurt.ok seam matches 0 run function t:_dbg/elite.hurt.arith.1",
+            "execute unless score @s hp = #elite.hurt.t0 seam unless score @s hp matches 0 run function t:_dbg/elite.hurt.ensures",
             "execute if score @s hp = @s hp unless score @s hp matches 0.. run function t:_dbg/elite.invariant",
             "return run scoreboard players get #elite.hurt.ret seam",
         ]
@@ -428,7 +435,7 @@ fn cost_budgets_are_checked_against_the_chain_cost() {
     assert!(
         errors
             .iter()
-            .any(|m| m.contains("costs up to 10 commands per chain, more than its budget of 9")),
+            .any(|m| m.contains("costs up to 19 commands per chain, more than its budget of 9")),
         "{errors:?}"
     );
     let unassumed = "fn f() at cost <= 30 { for b in @e[Boss, distance <= 4] { b.hit(2) } }\n";
@@ -447,7 +454,7 @@ fn cost_budgets_are_checked_against_the_chain_cost() {
             .any(|m| m.contains("the cost of `g` is unbounded")),
         "{errors:?}"
     );
-    let players = "fn h() assume count(@a) <= 4 && 8 >= count(@e[Boss]) cost <= 40 { for p in @a { for b in @e[Boss] { b.hit(1) } } }\n";
+    let players = "fn h() assume count(@a) <= 4 && 8 >= count(@e[Boss]) cost <= 80 { for p in @a { for b in @e[Boss] { b.hit(1) } } }\n";
     assert_eq!(lowering_errors(players), Vec::<String>::new());
 }
 
@@ -709,5 +716,143 @@ fn recursive_calls_save_the_callers_registers_on_the_nbt_stack() {
             "execute store result score #f.t0 seam run function t:even",
             "return run scoreboard players get #f.t0 seam",
         ]
+    );
+}
+
+#[test]
+fn debug_builds_watch_every_arithmetic_operation() {
+    // One scoreboard command in release; a watched `compute` in debug, so
+    // that an overflow or a division by zero is reported instead of
+    // wrapping or storing 0 silently.
+    assert_eq!(
+        function("fn f() as Boss { hp += 1 }\n", "f"),
+        ["scoreboard players add @s hp 1"]
+    );
+    assert_eq!(
+        debug("fn f() as Boss { hp += 1 }\n", "f"),
+        [
+            r##"execute store success score #f.ok seam store result score @s hp run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:"this",score:"hp"},1]}"##,
+            "execute if score #f.ok seam matches 0 run function t:_dbg/f.arith",
+        ]
+    );
+    assert_eq!(
+        debug("fn f() as Boss { hp += 1 }\n", "_dbg/f.arith"),
+        [
+            r##"tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"f: hp + 1 overflowed or divided by zero; the result is 0"}]"##
+        ]
+    );
+    // A comparison with arithmetic: one predicate in release; in debug the
+    // sides are evaluated first, because a leaf that fails inside a
+    // predicate reads as false.
+    let body = "fn f(d: int) as Boss { if hp / d > 2 { enraged = true } }\n";
+    let release = function(body, "f");
+    assert_eq!(release.len(), 1);
+    assert!(release[0].starts_with("execute if predicate "), "{release:?}");
+    assert_eq!(
+        debug(body, "f"),
+        [
+            r##"execute store success score #f.ok seam store result score #f.t0 seam run compute default integer {type:"minecraft:floor_div",left:{type:"minecraft:score",target:"this",score:"hp"},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#f.d"},score:"seam"}}"##,
+            "execute if score #f.ok seam matches 0 run function t:_dbg/f.arith",
+            "execute if score #f.t0 seam matches 3.. run tag @s add enraged",
+        ]
+    );
+    // A leaf without a provider, such as a call, is evaluated into a
+    // temporary and the arithmetic around it is still one watched compute.
+    let call = "fn g() -> int { return 7 }\nfn f() as Boss { hp = g() * 2 }\n";
+    let lowered = debug(call, "f");
+    assert_eq!(lowered[0], "execute store result score #f.t0 seam run function t:g");
+    assert!(lowered[1].contains(r##"{type:"minecraft:mul",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#f.t0"},score:"seam"},2]}"##), "{lowered:?}");
+    // Wrapping is the meaning of the wrapping built-ins: no watch.
+    let wrapping = "fn f() as Boss { hp = wrapping_add(hp, 1) }\n";
+    assert_eq!(debug(wrapping, "f"), function(wrapping, "f"));
+    assert!(!debug(wrapping, "f").iter().any(|c| c.contains("compute")));
+}
+
+#[test]
+fn assumed_bounds_are_rechecked_where_the_query_forks() {
+    // The body summons, so the count at entry is not the count at the fork.
+    let body = "fn f() at assume count(@e[Boss, distance <= 4]) <= 8 { summon Boss\n for b in @e[Boss, distance <= 4] { b.hit(2) } }\n";
+    let checks = |commands: Vec<String>| {
+        commands
+            .iter()
+            .filter(|c| c.ends_with("run function t:_dbg/f.assume"))
+            .count()
+    };
+    assert_eq!(checks(function(body, "f")), 0);
+    let lowered = debug(body, "f");
+    assert_eq!(checks(lowered.clone()), 2, "{lowered:?}");
+    let position = |prefix: &str| {
+        lowered
+            .iter()
+            .position(|c| c.starts_with(prefix))
+            .unwrap_or_else(|| panic!("no {prefix} in {lowered:?}"))
+    };
+    let summon = position("execute summon zombie");
+    let fork = position("execute as @e[type=zombie,tag=Boss,distance=..4] run");
+    let recheck = position("execute unless score #f.t1 seam matches ..8 run function t:_dbg/f.assume");
+    assert!(summon < recheck && recheck < fork, "{lowered:?}");
+}
+
+#[test]
+fn constructors_check_the_invariants_in_debug_builds() {
+    let imp = "entity Imp : minecraft:zombie {\n  score hp: int\n  invariant hp > 0\n}\nfn f() at { summon Imp }\n";
+    assert_eq!(function(imp, "f"), ["execute summon zombie run function t:imp/new"]);
+    assert_eq!(debug(imp, "f"), ["execute summon zombie run function t:f.0"]);
+    assert_eq!(
+        debug(imp, "f.0"),
+        [
+            "function t:imp/new",
+            "execute unless score @s hp matches 1.. run function t:_dbg/imp.invariant",
+        ]
+    );
+}
+
+#[test]
+fn a_function_result_is_zero_when_the_function_returns_nothing() {
+    // `execute store` is untouched by a function without a result (design
+    // 2.2), so the target is zeroed first; a command always has a result.
+    assert_eq!(
+        function("fn f() { score x = result of function other:task }\n", "f"),
+        [
+            "scoreboard players set #f.x seam 0",
+            "execute store result score #f.x seam run function other:task",
+        ]
+    );
+    assert_eq!(
+        function("fn f() { score y = result of time query gametime }\n", "f"),
+        ["execute store result score #f.y seam run time query gametime"]
+    );
+}
+
+#[test]
+fn vanilla_function_calls_and_forks_make_a_budget_unknown() {
+    let errors = lowering_errors("fn f() cost <= 5 { function other:task }\n");
+    assert!(
+        errors.iter().any(|m| m.contains("the cost of `f` is unknown")),
+        "{errors:?}"
+    );
+    let errors = lowering_errors("fn g() { function other:task }\nfn f() cost <= 5 { g() }\n");
+    assert!(
+        errors.iter().any(|m| m.contains("the cost of `f` is unknown")),
+        "{errors:?}"
+    );
+    let errors = lowering_errors("fn f() cost <= 5 { execute as @e[tag=x] run say hi }\n");
+    assert!(
+        errors.iter().any(|m| m.contains("forks through `execute as`")),
+        "{errors:?}"
+    );
+    assert_eq!(
+        lowering_errors("fn f() cost <= 5 { execute if score #x seam matches 1 run say hi }\n"),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn a_return_in_the_else_of_an_if_let_leaves_the_function() {
+    let body = "fn f() -> int as Boss { if let a = this.attacker { kill @s } else { return 0 }\n return 1 }\n";
+    let lowered = function(body, "f");
+    assert!(
+        lowered.iter().any(|c| c.contains("#f.returned seam matches 1")),
+        "{lowered:?}"
     );
 }

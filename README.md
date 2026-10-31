@@ -15,7 +15,11 @@ later.
 - [docs/syntax.md](docs/syntax.md): the surface syntax, with a grammar.
 - [docs/decisions.md](docs/decisions.md): the decision log, with alternatives.
 - [bench/](bench/README.md): a data pack that measures the cost of each
-  lowering, to fill the compiler's weight table. Not yet run in-game.
+  lowering, to fill the compiler's weight table; `bench/results.md` holds
+  the measurements of 2026-10-31.
+- [tools/](tools/mcserver.py): the server driver, its scenarios
+  (`tools/scenarios/`), the probe packs (`tools/packs/`) and the probe
+  programs (`tools/programs/`) that verified the facts of design 2.2.
 - [examples/boss.seam](examples/boss.seam): the complete example of the
   syntax document; [examples/fact.seam](examples/fact.seam): recursion.
 
@@ -37,8 +41,10 @@ file (`--debug` adds the contract checks of design 3.7), `seam cost` prints
 the chain cost of every function (`--debug` for the debug build), and
 `seam check` runs the checker and the release lowering, so that it also
 verifies the `cost <= n` clauses. Not lowered yet: `nbt` and `float` values,
-strings, `dyn`, captured executors, and global coroutines; `await` inside
-forks and context blocks is rejected by design (3.8).
+strings, `dyn`, captured executors, `await f()` and global coroutines;
+`await` inside forks and context blocks is rejected by design (3.8). The
+chain cost counts what the game counts against
+`max_command_sequence_length`, as measured on the server (design 3.9).
 
 ```
 cargo test --workspace

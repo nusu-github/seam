@@ -29,8 +29,8 @@ spelling.
 - Time literals follow `/schedule`: `40t` (ticks), `2s` (seconds, 20 ticks
   each), `1d` (days, 24000 ticks).
 - Coordinates follow `execute positioned`: `~`, `~1`, `~-1.5`, `^`, `^2`,
-  and plain numbers. The number is attached to `~` or `^` without a space,
-  so `~ ~1 ~` is three coordinates.
+  and plain numbers with an optional sign, `-1 64 0`. The number is
+  attached to `~` or `^` without a space, so `~ ~1 ~` is three coordinates.
 - Selector variables: `@e`, `@a`, `@s`, `@p`, `@n`, `@r`, optionally followed
   by `[` arguments `]` (section 8).
 - A statement whose first token is a vanilla command name is a vanilla
@@ -41,8 +41,9 @@ spelling.
   single backticks, `` `kill @s` ``, or any number of lines between a line
   holding only three backticks and another such line. Nothing inside is
   interpreted, and a line may not contain a backtick.
-- Statements end at a line break. A `;` ends a statement explicitly, which
-  is the only way to put two on one line. A line break does not end a
+- Statements end at a line break, at a `;`, or before a `}`, so
+  `{ hit(5) }` is a block of one statement. A `;` is the only way to put
+  two statements on one line. A line break does not end a
   statement that is incomplete at that point: inside an open `(` or `[`,
   after a binary operator, `=`, or `,`, or when the statement still lacks
   its block. Between `fn` and the body's `{`, line breaks are whitespace,
@@ -114,7 +115,7 @@ entity Boss : minecraft:zombie {
 ```
 fn pulse() at
     assume count(@e[Boss, distance <= 10]) <= 8
-    cost <= 100
+    cost <= 150
 {
     for b in @e[Boss, distance <= 10] { b.hit(5) }
 }
@@ -190,19 +191,24 @@ compile time; its type is inferred from the initializer or written as
   still reach it; using the name inside the fork costs the scoped tag of
   design 3.3.
 - Inside `for b in q { }` and `if let b = r { }` the executor is `b`, and
-  `this` names it too. `return` is not allowed inside `for b in q { }`,
-  `if let` or `summon` bodies, and `await` is allowed neither there nor
+  `this` names it too. `return` is not allowed inside `for b in q { }`
+  bodies, the bound body of `if let`, or `summon` bodies; the `else` of an
+  `if let` runs as the enclosing executor and may `return`. `await` is
+  allowed neither in those bodies nor
   inside `at this`, `positioned`, `in` or `anchored` blocks (design 3.5
   and 3.8). Assigning between
   variables of different locations is allowed and is the explicit move of
   design 3.4; the declarations make it visible.
 - `place` is a local, a global, a field (`hp`, `this.hp`) or a field of a
   bound name (`b.hp`).
-- `for b in q at b { }` is the only way to obtain `at this` for another
-  entity; `for b in q { }` keeps the enclosing position (design 3.2).
-- `if let b = this.attacker` binds a `Boss?`; the `else` branch runs when
-  the relation is empty. `if let b = expr at b { }` also takes the bound
-  entity's position, as `for b in q at b` does.
+- `for b in q at b { }`, `if let b = r at b { }` and `at this { }` are the
+  ways to obtain `at this`; `for b in q { }` keeps the enclosing position,
+  which is then `some`, no longer the executor's (design 3.2). `at b` and
+  `at this` move the dimension too, so a known `in` is forgotten there.
+- `if let b = this.attacker` binds an `Entity?`; the `else` branch runs
+  when the relation is empty. `if let b = expr at b { }` also takes the
+  bound entity's position, as `for b in q at b` does. A class is regained
+  inside the binding with a filtered `@s`: `if let p = @s[Player] { }`.
 - `summon Boss { ... }` creates an entity of a class declared in this file
   at the current position, so the statement requires `at`. The block runs
   as the new entity, with row `{ this: Boss, at: this }`; without a block the
@@ -245,9 +251,16 @@ game's own description of its command syntax:
   command (6.2).
 - Its row requirement is inferred. `@s` anywhere requires `this`. Relative
   or local coordinates, `@p`, `@n`, and the selector arguments `distance`,
-  `dx`, `dy`, `dz` and `sort = nearest` require `at`.
-- An argument that the command tree types as an objective, an entity tag or
-  a function is resolved against the program: `hp` in
+  `dx`, `dy`, `dz` and `sort = nearest` require `at`. A command that acts
+  on the executor when its target is left out (`kill`, `clear`,
+  `gamemode <mode>`, `tp <destination>`, `effect clear`, `team join`,
+  `trigger`, `spectate`, `transfer`) requires `this`, and one that acts at
+  the executor's position when its position is left out (`summon <type>`,
+  `particle <effect>`, `setworldspawn`, `spawnpoint`, `locate`, `place`)
+  requires `at` (design 3.11).
+- An argument in a position the compiler knows to hold an objective, an
+  entity tag or a function (a table of command paths: the tree types a tag
+  name as a plain word) is resolved against the program: `hp` in
   `scoreboard players set @s hp 0` is the field `hp` of the executor's
   class, and `enraged` in `tag @s add enraged` is the tag field. A name
   that is not declared passes through unchanged, so objectives and tags of
@@ -257,7 +270,13 @@ game's own description of its command syntax:
   its kind and type (a checker rule still to be written).
 - `${NAME}` splices a constant into the text. Splicing a run-time value
   needs a macro, so it is written `dyn ${hp}` and makes the command `dyn`.
-- The command costs one command in the chain.
+- The command counts as the game counts it (design 3.9): one per
+  `execute` modifier and one for the command itself. A command that calls
+  a `function` or forks through `execute as`, `at`, `on` or `facing` has
+  an unknown cost, so a `cost` clause over it is an error. A checked
+  command is parsed and its requirement counted; it can still add a class
+  tag, reset a field or change the executor, which the language's
+  guarantees do not follow (design 3.11).
 - `execute` is allowed. In this version its modifiers are not followed: the
   requirement is inferred from the whole line as above, and the context
   inside `run` is not checked again.
@@ -305,19 +324,22 @@ Precedence, lowest first:
 
 | Level | Operators |
 |---|---|
+| 0 | `dyn`, before a whole expression |
 | 1 | `\|\|` |
 | 2 | `&&` |
 | 3 | `== != < <= > >=` (not chained outside selectors) |
 | 4 | `+ -` |
 | 5 | `* / %` |
-| 6 | unary `-`, `!`, `dyn` |
+| 6 | unary `-`, `!` |
 | 7 | postfix: call `f(x)`, field `a.b`, method `a.b(x)`, index `a[i]` |
 
 - Integer semantics are those of design 3.4: `/` and `%` are floor-based,
   overflow and division by zero are contract violations. `wrapping_add`
   and friends are built-in functions.
 - `this.attacker`, `this.owner`, `this.vehicle`, `this.target` and the
-  other `execute on` relations are fields of type `T?`.
+  other `execute on` relations are fields of type `Entity?`;
+  `this.passengers` is a `Query<Entity>`. A filtered `@s` inside the
+  binding narrows the class (section 8).
 - Built-ins on numbers: `min`, `max`, `abs`. On `float`: `sqrt`, `sin`,
   `cos`, `pow`, `floor`, `ceil`, `round`, `truncate`, `avg`. Conversions:
   `float(i)` and `int(f)`, the latter toward zero; fixed-point goes through
@@ -325,7 +347,8 @@ Precedence, lowest first:
   `count(query)`, `exists(query)`. In contracts: `old(expr)` and `result`,
   the return value, in `ensures` only; `alive` in `requires` only.
 - `dyn expr` marks an expression that lowers to a macro function: `dyn a + b`
-  on strings, a call through a function value. Without `dyn` such an
+  on strings, a call through a function value. `dyn` covers the whole
+  expression after it, so `dyn a + b` is `dyn (a + b)`. Without `dyn` such an
   expression is a compile error that names the cost. Indexing with `[ ]` is
   parsed but reserved for a version with list types.
 - Selectors are expressions (section 8). A query is lazy: every use
@@ -361,7 +384,8 @@ Precedence, lowest first:
   `MIN <= distance <= MAX`.
 - Field names in a selector are resolved against the class named in the
   same selector; a selector without a class may only use vanilla keys.
-- The type of a selector: `@s` is `this`; `@p`, `@n` and `@r` are `T?`;
+- The type of a selector: `@s` without arguments is `this`; `@s[...]`,
+  `@p`, `@n` and `@r` are `T?`, because a filter can reject the executor;
   any selector with `limit = 1` is `T?`; everything else is `Query<T>`,
   where `T` is the class named in the selector, `Player` for `@a`, `@p`,
   `@r`, and `Entity` otherwise.
@@ -373,9 +397,9 @@ Precedence, lowest first:
 | `int` | 32-bit integer | `score`, `nbt`, `const` |
 | `bool` | `true`, `false` | `score`, `nbt`, `const` |
 | `float` | 32-bit float in NBT | `nbt`, `const` |
-| `string` | text; operations are `dyn` | `nbt`, `const` |
+| `string` | text; literals, copies, `len`, equality with a literal and display are plain, concatenation and splices are `dyn` (proposed, D16) | `nbt`, `const` |
 | `Boss` | exactly one entity, as the executor | none, context only |
-| `Boss?` | zero or one entity: a relation, `@p`, `limit = 1` | none, bound with `if let` |
+| `Boss?` | zero or one entity: `@p`, `limit = 1`, a filtered `@s`; a relation is `Entity?` | none, bound with `if let` |
 | `Query<Boss>` | zero or more entities, re-evaluated at use | none, bound with `for` |
 
 `Entity` and `Player` are built-in classes; vanilla entity types are
@@ -383,8 +407,8 @@ available as `minecraft:zombie` and the like in parent position.
 
 ## 10. Grammar
 
-Informal EBNF. `NL` is a statement-ending line break or `;`. Tokens in
-capitals are lexical.
+Informal EBNF. `NL` is a statement-ending line break, a `;`, or the
+position before a `}`. Tokens in capitals are lexical.
 
 ```
 program     = "namespace" ident NL { item } ;
@@ -426,6 +450,7 @@ stmt        = ( "score" | "nbt" | "const" ) ident [ ":" type ] "=" rhs NL
             | "return" [ expr ] NL
             | "await" TIME NL
             | "await" "until" expr NL
+              (* "await" call NL is designed (design 3.8), not parsed yet *)
             | ( "start" | "cancel" ) call NL
             | COMMAND NL                        (* 6.1 *)
             | RAW NL | RAWBLOCK NL              (* 6.2 *)
@@ -434,14 +459,14 @@ assign_op   = "=" | "+=" | "-=" | "*=" | "/=" | "%=" ;
 rhs         = expr | ( "result" | "success" ) "of" COMMAND ;
 place       = ident | "this" "." ident | ident "." ident ;
 
-expr        = or_expr ;
+expr        = [ "dyn" ] or_expr ;
 or_expr     = and_expr { "||" and_expr } ;
 and_expr    = cmp_expr { "&&" cmp_expr } ;
 cmp_expr    = add_expr [ cmp_op add_expr ] ;
 cmp_op      = "==" | "!=" | "<" | "<=" | ">" | ">=" ;
 add_expr    = mul_expr { ( "+" | "-" ) mul_expr } ;
 mul_expr    = unary { ( "*" | "/" | "%" ) unary } ;
-unary       = ( "-" | "!" | "dyn" ) unary | postfix ;
+unary       = ( "-" | "!" ) unary | postfix ;
 postfix     = primary { "." ident [ args ] | "[" expr "]" | args } ;
 args        = "(" [ expr { "," expr } ] ")" ;
 call        = postfix ;                      (* must end in args *)
@@ -461,7 +486,7 @@ sel_value   = ident | resource | INT | FLOAT | STRING | "!" sel_value
 type        = "int" | "float" | "bool" | "string"
             | ident [ "?" ] | "Query" "<" ident ">" ;
 resource    = ident [ ":" ident { "/" ident } ] ;
-coord       = REL | LOCAL | INT | FLOAT ;
+coord       = REL | LOCAL | [ "-" ] ( INT | FLOAT ) ;
 ```
 
 ## 11. Correspondence with the design document
@@ -532,7 +557,7 @@ fn spawn_boss() at {
 
 fn pulse() at
     assume count(@e[Boss, distance <= 10]) <= 8
-    cost <= 100
+    cost <= 150
 {
     for b in @e[Boss, distance <= 10] { b.hit(BASE_DAMAGE) }
 }
@@ -561,10 +586,14 @@ load {
 
 `burst()` inside `phase2` type-checks because the row after an `await` is
 `{ this: Boss, at: this }`; the same call inside `hit` would be rejected,
-because `hit` has no `at`. `cost <= 100` holds: `pulse` costs
-`2 + 11 * count(@e[Boss, distance <= 10])`, eleven per boss because `hit`
-starts `phase2` in the same chain, and the assumption bounds the count by
-8, so 90 at most; every release build checks it. `summon Boss` in `spawn_boss` needs that function's `at`, and
+because `hit` has no `at`. `cost <= 150` holds: `pulse` costs
+`3 + 17 * count(@e[Boss, distance <= 10])` as the game counts (design
+3.9): the call, the hoisted argument and the `as`, then seventeen per
+boss, because `hit` sets `hp`, tests the `if` with two conditions, starts
+`phase2` and binds the attacker in the same chain; `seam cost` lists the
+parts. The assumption bounds the count by 8, so 139 at most, and every
+release build checks it. `summon Boss` in `spawn_boss` needs that
+function's `at`, and
 its block runs as the new boss, whose `hp` starts at the field's default.
 `gametime = result of time query gametime` is the seam in the other
 direction: one `execute store result score`.

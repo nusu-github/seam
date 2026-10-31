@@ -54,6 +54,17 @@ impl Lowerer<'_> {
         span: Span,
     ) {
         let name = self.program.function(id).path.clone();
+        if let Some((what, where_)) = self.opaque_command(decl, this) {
+            self.errors.push(
+                Diagnostic::error(format!(
+                    "the cost of `{name}` is unknown: a vanilla command {what}"
+                ))
+                .with_label(span, "this budget cannot be checked")
+                .with_label(where_, "this command")
+                .with_help("call the function from Seam, or fork with `for`, so that the compiler sees the cost"),
+            );
+            return;
+        }
         let cost = match chain_cost(&self.program, id) {
             Ok(cost) => cost,
             Err(CostError::Recursive(inner)) => {
@@ -109,6 +120,38 @@ impl Lowerer<'_> {
                 .with_help("raise the budget, tighten the assumptions, or shorten the function"),
             );
         }
+    }
+
+    /// The first vanilla command, in the function or anything it calls,
+    /// whose cost the compiler cannot know: one that calls a `function`,
+    /// whose lines are outside the program, or an `execute` that forks
+    /// through `as`, `at`, `on` or `facing`, whose contexts are not in the
+    /// cost. The command tree is not followed inside `execute` (3.11), so
+    /// the words are matched as written.
+    fn opaque_command(&self, decl: &FnDecl, this: Option<ClassId>) -> Option<(String, Span)> {
+        let mut seen: Vec<FnRef> = Vec::new();
+        let mut pending: Vec<(&FnDecl, Option<ClassId>)> = vec![(decl, this)];
+        while let Some((decl, class)) = pending.pop() {
+            if let Some(found) = opaque_in_block(&decl.body.stmts) {
+                return Some(found);
+            }
+            let mut callees = Vec::new();
+            self.callees_in_block(&decl.body.stmts, class, &mut callees);
+            for callee in callees {
+                if seen.contains(&callee) {
+                    continue;
+                }
+                seen.push(callee);
+                if let Some(callee_decl) = self.decl_of(callee) {
+                    let callee_class = match callee {
+                        FnRef::Method(class, _) => Some(class),
+                        FnRef::Free(_) => None,
+                    };
+                    pending.push((callee_decl, callee_class));
+                }
+            }
+        }
+        None
     }
 
     /// `count(<query>) <= k` and its spellings in the function's `assume`
@@ -169,8 +212,64 @@ impl Lowerer<'_> {
     }
 }
 
+/// The first command of a block, or of a block inside it, whose cost is
+/// unknown, with what makes it so.
+fn opaque_in_block(stmts: &[Stmt]) -> Option<(String, Span)> {
+    for stmt in stmts {
+        let found = match stmt {
+            Stmt::Command(text, span) => opaque_text(text).map(|what| (what, *span)),
+            Stmt::Unchecked(lines, span) => lines
+                .iter()
+                .find_map(|line| opaque_text(line))
+                .map(|what| (what, *span)),
+            Stmt::If {
+                then, otherwise, ..
+            }
+            | Stmt::IfLet {
+                then, otherwise, ..
+            } => opaque_in_block(&then.stmts).or_else(|| {
+                otherwise
+                    .as_ref()
+                    .and_then(|block| opaque_in_block(&block.stmts))
+            }),
+            Stmt::ForQuery { body, .. }
+            | Stmt::ForRange { body, .. }
+            | Stmt::While { body, .. }
+            | Stmt::AtThis(body)
+            | Stmt::Positioned(_, body)
+            | Stmt::In(_, body)
+            | Stmt::Anchored(_, body) => opaque_in_block(&body.stmts),
+            Stmt::Summon { body, .. } => body
+                .as_ref()
+                .and_then(|block| opaque_in_block(&block.stmts)),
+            _ => None,
+        };
+        if found.is_some() {
+            return found;
+        }
+    }
+    None
+}
+
+fn opaque_text(text: &str) -> Option<String> {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    if words.contains(&"function") {
+        return Some("calls a `function` whose lines the compiler does not see".to_owned());
+    }
+    if words.first() == Some(&"execute")
+        && let Some(word) = words
+            .iter()
+            .find(|word| matches!(**word, "as" | "at" | "on" | "facing"))
+    {
+        return Some(format!(
+            "forks through `execute {word}`, whose contexts the compiler does not count"
+        ));
+    }
+    None
+}
+
 /// The query of a `count(<query>)` call.
-fn count_query(expr: &Expr) -> Option<&Expr> {
+pub(super) fn count_query(expr: &Expr) -> Option<&Expr> {
     match expr {
         Expr::Call { callee, args, .. }
             if matches!(&**callee, Expr::Name(name) if name.name == "count") && args.len() == 1 =>

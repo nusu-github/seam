@@ -1,8 +1,13 @@
-//! Chain cost (`docs/design.md` section 3.9): the number of commands a
-//! function executes per command chain, worst case, symbolic in the
-//! cardinalities of the selectors that fork it. This is the exact metric
-//! checked against `max_command_sequence_length`; the weighted time estimate
-//! comes later, once the benchmark has filled the weight table.
+//! Chain cost (`docs/design.md` section 3.9): the operations the game
+//! counts against `max_command_sequence_length` for one call of a function,
+//! worst case, symbolic in the cardinalities of the selectors that fork it.
+//!
+//! Measured on a 26.3 server (`tools/scenarios/chain-limit.txt`): every
+//! `execute` modifier of a command line counts one, once per line however
+//! many contexts it is evaluated in, and a failing `if` still counts; the
+//! command after `run` counts one per context it runs in; a `function` call
+//! counts one plus the callee's operations; `return run <command>` counts
+//! as the command alone. The weighted time estimate is a separate metric.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -34,6 +39,34 @@ impl Cost {
         for (key, value) in &other.terms {
             *self.terms.entry(key.clone()).or_insert(0) += value;
         }
+    }
+
+    /// The product of two costs: every term of one against every term of
+    /// the other.
+    pub fn mul(&self, other: &Cost) -> Cost {
+        let mut out = Cost::default();
+        let terms = |cost: &Cost| {
+            let mut all: Vec<(Vec<String>, u64)> = vec![(Vec::new(), cost.constant)];
+            all.extend(cost.terms.iter().map(|(k, v)| (k.clone(), *v)));
+            all
+        };
+        for (left_key, left) in terms(self) {
+            for (right_key, right) in terms(other) {
+                let product = left * right;
+                if product == 0 {
+                    continue;
+                }
+                let mut key = left_key.clone();
+                key.extend(right_key.iter().cloned());
+                key.sort();
+                if key.is_empty() {
+                    out.constant += product;
+                } else {
+                    *out.terms.entry(key).or_insert(0) += product;
+                }
+            }
+        }
+        out
     }
 
     /// The cost of running this once per entity matched by `selector`.
@@ -89,9 +122,12 @@ impl fmt::Display for CostError {
     }
 }
 
-/// Worst-case chain cost of one function, including everything it calls.
+/// Worst-case chain cost of one call of a function: the call itself,
+/// its commands, and everything they call.
 pub fn chain_cost(program: &Program, id: FnId) -> Result<Cost, CostError> {
-    function_cost(program, id, &mut Vec::new())
+    let mut total = Cost::constant(1);
+    total.add(&function_cost(program, id, &mut Vec::new())?);
+    Ok(total)
 }
 
 fn function_cost(program: &Program, id: FnId, stack: &mut Vec<FnId>) -> Result<Cost, CostError> {
@@ -107,32 +143,31 @@ fn function_cost(program: &Program, id: FnId, stack: &mut Vec<FnId>) -> Result<C
     Ok(total)
 }
 
-/// One for the command itself, plus whatever its body calls, once per fork.
-/// A conditional command counts whether or not its condition holds.
+/// One per modifier, whether or not its condition holds, plus the body
+/// once per context the forks produce: one for a command, one plus the
+/// callee for a call.
 fn command_cost(
     program: &Program,
     command: &Command,
     stack: &mut Vec<FnId>,
 ) -> Result<Cost, CostError> {
-    let mut callee = match &command.body {
-        Body::Call(id) => function_cost(program, *id, stack)?,
-        Body::ReturnRun(inner) => {
-            // `return run X` is one command; X's own callees still run.
-            let inner = command_cost(program, inner, stack)?;
-            Cost {
-                constant: inner.constant - 1,
-                terms: inner.terms,
-            }
-        }
-        Body::Raw(_) | Body::Return(_) | Body::ReturnFail => Cost::default(),
-    };
+    let mut total = Cost::constant(command.modifiers.len() as u64);
+    let mut contexts = Cost::constant(1);
     for modifier in &command.modifiers {
         if let Modifier::As(selector) = modifier {
-            callee = callee.times(selector);
+            contexts = contexts.times(selector);
         }
     }
-    let mut total = Cost::constant(1);
-    total.add(&callee);
+    let body = match &command.body {
+        Body::Call(id) => {
+            let mut body = Cost::constant(1);
+            body.add(&function_cost(program, *id, stack)?);
+            body
+        }
+        Body::ReturnRun(inner) => command_cost(program, inner, stack)?,
+        Body::Raw(_) | Body::Return(_) | Body::ReturnFail => Cost::constant(1),
+    };
+    total.add(&contexts.mul(&body));
     Ok(total)
 }
 
@@ -156,15 +191,28 @@ mod tests {
             );
             chain_cost(&program, id).unwrap().to_string()
         };
-        assert_eq!(by_path("boss/hit"), "2");
+        // The call, then `store` + `compute` and `if` + `tag`.
+        assert_eq!(by_path("boss/hit"), "5");
+        // The call, the `set`, the `as`, and per boss the call of `hit`.
         assert_eq!(
             by_path("pulse"),
-            "2 + 2*|@e[type=zombie,tag=Boss,distance=..10]|"
+            "3 + 5*|@e[type=zombie,tag=Boss,distance=..10]|"
         );
+        // The call, `as` and `at` once, and per player the call of `pulse`.
         assert_eq!(
             by_path("tick"),
-            "1 + 2*|@a| + 2*|@a|*|@e[type=zombie,tag=Boss,distance=..10]|"
+            "3 + 3*|@a| + 5*|@a|*|@e[type=zombie,tag=Boss,distance=..10]|"
         );
+    }
+
+    #[test]
+    fn costs_multiply_term_by_term() {
+        let mut a = Cost::constant(2);
+        a.terms.insert(vec!["@a".to_owned()], 3);
+        let mut b = Cost::constant(1);
+        b.terms.insert(vec!["@e".to_owned()], 4);
+        assert_eq!(a.mul(&b).to_string(), "2 + 3*|@a| + 12*|@a|*|@e| + 8*|@e|");
+        assert_eq!(Cost::default().mul(&b).to_string(), "0");
     }
 
     #[test]

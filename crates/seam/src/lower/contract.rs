@@ -76,9 +76,13 @@ impl<'a> Lowerer<'a> {
     /// The invariants a method must keep: its class's and its ancestors',
     /// base class first, each with its index and the count in its class.
     fn invariants_of(&self, info: &FnInfo) -> Vec<(ClassId, usize, usize, &'a Expr)> {
-        let Some(class) = info.class else {
-            return Vec::new();
-        };
+        match info.class {
+            Some(class) => self.invariants_of_class(class),
+            None => Vec::new(),
+        }
+    }
+
+    fn invariants_of_class(&self, class: ClassId) -> Vec<(ClassId, usize, usize, &'a Expr)> {
         let module: &'a Module = self.module;
         let symbols = &self.checked.symbols;
         let mut chain = Vec::new();
@@ -140,6 +144,8 @@ impl<'a> Lowerer<'a> {
         self.block(&mut bx, &decl.body)?;
         let commands = bx.finish();
         self.set_commands(body_id, commands);
+        // The body's arithmetic reports share the wrapper's names.
+        fx.ariths = bx.ariths;
 
         // The wrapper.
         self.entry_checks(fx, decl, info)?;
@@ -184,8 +190,112 @@ impl<'a> Lowerer<'a> {
             let report =
                 self.clause_report(fx, Kind::Assume, index, decl.assumes.len(), expr, info)?;
             self.contract_check(fx, expr, report, false)?;
+            // A bound on a query holds at each evaluation of the query, not
+            // only on entry: a body that summons breaks it halfway. Remember
+            // the clause for the forks over the same selector.
+            if let Some(reference) = fx.reference {
+                let mut selectors = Vec::new();
+                self.assumed_selectors(fx, expr, &mut selectors);
+                for selector in selectors {
+                    self.assume_checks
+                        .entry(reference)
+                        .or_default()
+                        .push((selector, index, report));
+                }
+            }
         }
         Ok(())
+    }
+
+    /// The rendered selectors of the `count(<query>)` calls that an
+    /// `assume` clause bounds.
+    fn assumed_selectors(&mut self, fx: &FnLower, expr: &Expr, out: &mut Vec<String>) {
+        let Expr::Binary { op, lhs, rhs, .. } = expr else {
+            return;
+        };
+        if *op == BinaryOp::And {
+            self.assumed_selectors(fx, lhs, out);
+            self.assumed_selectors(fx, rhs, out);
+            return;
+        }
+        for side in [&**lhs, &**rhs] {
+            if let Some(Expr::Selector { var, args, span }) = super::cost_check::count_query(side)
+                && let Ok(selector) = self.selector(fx, *var, args, *span)
+            {
+                out.push(selector);
+            }
+        }
+    }
+
+    /// In a debug build, the `assume count(<query>) <= k` checks of the
+    /// function, right before a fork over the same query.
+    pub(super) fn fork_assume_checks(&mut self, fx: &mut FnLower, selector: &str) -> Lowered<()> {
+        let Some(reference) = fx.reference else {
+            return Ok(());
+        };
+        let Some(decl) = self.decl_of(reference) else {
+            return Ok(());
+        };
+        let checks: Vec<(usize, FnId)> = self
+            .assume_checks
+            .get(&reference)
+            .map(|checks| {
+                checks
+                    .iter()
+                    .filter(|(assumed, _, _)| assumed == selector)
+                    .map(|(_, index, report)| (*index, *report))
+                    .collect()
+            })
+            .unwrap_or_default();
+        for (index, report) in checks {
+            self.contract_check(fx, &decl.assumes[index], report, false)?;
+        }
+        Ok(())
+    }
+
+    /// The invariants of a class right after its constructor ran, reported
+    /// only: a default that violates an invariant is the program's mistake,
+    /// and "invariants hold from birth" (design 3.3) is otherwise unchecked.
+    pub(super) fn birth_checks(&mut self, fx: &mut FnLower, class: ClassId) -> Lowered<()> {
+        for (class, index, total, expr) in self.invariants_of_class(class) {
+            let report = self.invariant_report(class, index, total, expr)?;
+            self.contract_check(fx, expr, report, false)?;
+        }
+        Ok(())
+    }
+
+    /// `_dbg/<function>.arith[.<n>]`: the report of a `compute` that failed
+    /// in a debug build, printing the expression; the result stored was 0.
+    pub(super) fn arith_report(&mut self, fx: &mut FnLower, expr: &Expr) -> Lowered<FnId> {
+        let mut path = format!("_dbg/{}.arith", fx.prefix);
+        if fx.ariths > 0 {
+            path.push_str(&format!(".{}", fx.ariths));
+        }
+        fx.ariths += 1;
+        let row = Row {
+            this: match fx.this {
+                Some(class) => This::Entity(class),
+                None => This::None,
+            },
+            at: At::None,
+            dim: In::Any,
+        };
+        let id = self.add_function(path, row);
+        let parts = vec![
+            json!(""),
+            json!({"text": "[seam] ", "color": "red"}),
+            json!({"text": format!(
+                "{}: {} overflowed or divided by zero; the result is 0",
+                fx.path,
+                render_expr(expr)
+            )}),
+        ];
+        let commands = vec![Command::raw(format!(
+            "tellraw @a {}",
+            serde_json::Value::Array(parts)
+        ))];
+        self.set_commands(id, commands);
+        Ok(id)
     }
 
     /// `ensures` and the invariants, reporting only: the call has happened.
@@ -302,7 +412,7 @@ impl<'a> Lowerer<'a> {
     }
 
     /// `execute unless <clause> run [return run] function <report>`
-    fn contract_check(
+    pub(super) fn contract_check(
         &mut self,
         fx: &mut FnLower,
         expr: &Expr,

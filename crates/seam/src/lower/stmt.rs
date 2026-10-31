@@ -173,6 +173,9 @@ impl Lowerer<'_> {
                             dim: In::Any,
                         };
                         wrap(self, fx, modifiers, then_commands, row);
+                        // The `else` runs as the enclosing executor, so a
+                        // `return` in it is allowed and raises the flag.
+                        let before = fx.returns;
                         let else_commands = self.body(fx, otherwise)?;
                         let row = self.row_here(fx);
                         wrap(
@@ -182,6 +185,7 @@ impl Lowerer<'_> {
                             else_commands,
                             row,
                         );
+                        self.propagate_return(fx, before);
                         Ok(())
                     }
                 }
@@ -193,6 +197,11 @@ impl Lowerer<'_> {
                 body,
             } => {
                 let world = self.world(fx, query)?;
+                if self.profile == Profile::Debug
+                    && let World::Selector(selector) = &world
+                {
+                    self.fork_assume_checks(fx, selector)?;
+                }
                 let mut modifiers = world.modifiers();
                 if *at {
                     modifiers.push(Modifier::At("@s".to_owned()));
@@ -350,13 +359,23 @@ impl Lowerer<'_> {
                     .unwrap_or(&vanilla)
                     .to_owned();
                 let mut commands = vec![Command::new(Body::Call(constructor))];
-                if let Some(body) = body {
-                    let saved_this = fx.this;
-                    fx.this = Some(id);
-                    let lowered = self.body(fx, body);
-                    fx.this = saved_this;
-                    commands.extend(lowered?);
-                }
+                let saved_this = fx.this;
+                fx.this = Some(id);
+                let lowered = match body {
+                    Some(body) => self.body(fx, body),
+                    None => Ok(Vec::new()),
+                };
+                // A debug build checks the invariants once the entity is
+                // built, so that "invariants hold from birth" is watched.
+                let checks = if self.profile == Profile::Debug {
+                    let (result, checks) = fx.capture(|fx| self.birth_checks(fx, id));
+                    result.map(|()| checks)
+                } else {
+                    Ok(Vec::new())
+                };
+                fx.this = saved_this;
+                commands.extend(lowered?);
+                commands.extend(checks?);
                 let row = Row {
                     this: This::Entity(id),
                     at: At::This,
@@ -550,6 +569,17 @@ impl Lowerer<'_> {
                         AssignOp::Div => BinaryOp::Div,
                         _ => BinaryOp::Rem,
                     };
+                    if self.profile == Profile::Debug {
+                        // `x op= v` is `x = x op v`, watched like any
+                        // other arithmetic.
+                        let combined = Expr::Binary {
+                            op,
+                            lhs: Box::new(place.clone()),
+                            rhs: Box::new(value.clone()),
+                            span: value.span(),
+                        };
+                        return self.lower_into(fx, &target, &combined);
+                    }
                     let right = self.value(fx, value)?;
                     self.apply(fx, &target, op, right)
                 }

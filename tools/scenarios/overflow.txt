@@ -1,0 +1,16 @@
+# A debug build watches arithmetic: overflow and division by zero store 0 and report
+forceload add -32 -32 32 32
+!wait 1
+datapack list
+!expect seam-overflow
+# The debug build: the wrapped `compute` fails, stores 0, and the `ok` flag says so
+function ovf:f
+scoreboard players get #big seam
+!expect has 0
+scoreboard players get #f.ok seam
+!expect has 0
+scoreboard players get #quotient seam
+!expect has 0
+# The condition `10 / zero > 2` is a failed evaluation, not a false one: the branch does not run
+scoreboard players get #inside seam
+!expect has 0

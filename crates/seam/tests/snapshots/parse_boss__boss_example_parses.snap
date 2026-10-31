@@ -866,7 +866,7 @@ Module {
                 ],
                 cost: Some(
                     (
-                        100,
+                        150,
                         Span {
                             start: 1209,
                             end: 1212,

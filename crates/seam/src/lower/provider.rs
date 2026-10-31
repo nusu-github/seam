@@ -77,38 +77,12 @@ impl Lowerer<'_> {
                 op: UnaryOp::Neg,
                 expr: inner,
                 ..
-            } => {
-                let inner = self.provider(fx, inner)?;
-                Some(Provider {
-                    snbt: format!("{{type:\"minecraft:negate\",input:{}}}", inner.snbt),
-                    ops: inner.ops + 1,
-                })
-            }
+            } => Some(unary_provider("negate", &self.provider(fx, inner)?)),
             Expr::Binary { op, lhs, rhs, .. } => {
-                let kind = match op {
-                    BinaryOp::Add => "add",
-                    BinaryOp::Sub => "sub",
-                    BinaryOp::Mul => "mul",
-                    BinaryOp::Div => "floor_div",
-                    BinaryOp::Rem => "floor_mod",
-                    _ => return None,
-                };
+                let kind = binary_kind(*op)?;
                 let left = self.provider(fx, lhs)?;
                 let right = self.provider(fx, rhs)?;
-                let snbt = match kind {
-                    "add" | "mul" => format!(
-                        "{{type:\"minecraft:{kind}\",inputs:[{},{}]}}",
-                        left.snbt, right.snbt
-                    ),
-                    _ => format!(
-                        "{{type:\"minecraft:{kind}\",left:{},right:{}}}",
-                        left.snbt, right.snbt
-                    ),
-                };
-                Some(Provider {
-                    snbt,
-                    ops: left.ops + right.ops + 1,
-                })
+                Some(binary_provider(kind, &left, &right))
             }
             Expr::Call { callee, args, .. } => {
                 let Expr::Name(name) = &**callee else {
@@ -120,26 +94,62 @@ impl Lowerer<'_> {
                 match (name.name.as_str(), args.as_slice()) {
                     ("max" | "min", [a, b]) => {
                         let (a, b) = (self.provider(fx, a)?, self.provider(fx, b)?);
-                        Some(Provider {
-                            snbt: format!(
-                                "{{type:\"minecraft:{}\",inputs:[{},{}]}}",
-                                name.name, a.snbt, b.snbt
-                            ),
-                            ops: a.ops + b.ops + 1,
-                        })
+                        Some(binary_provider(&name.name, &a, &b))
                     }
-                    ("abs", [a]) => {
-                        let a = self.provider(fx, a)?;
-                        Some(Provider {
-                            snbt: format!("{{type:\"minecraft:abs\",input:{}}}", a.snbt),
-                            ops: a.ops + 1,
-                        })
-                    }
+                    ("abs", [a]) => Some(unary_provider("abs", &self.provider(fx, a)?)),
                     _ => None,
                 }
             }
             _ => None,
         }
+    }
+
+    /// The provider of an arithmetic expression for a debug build: like
+    /// [`Self::provider`], but a leaf that has no provider (a call, a command
+    /// result, `count`) is evaluated into a temporary first, so that every
+    /// arithmetic operation of the expression runs inside one `compute`
+    /// whose failure is observable (design 3.4).
+    pub(super) fn debug_provider(&mut self, fx: &mut FnLower, expr: &Expr) -> Lowered<Provider> {
+        if let Some(provider) = self.provider(fx, expr) {
+            return Ok(provider);
+        }
+        match expr {
+            Expr::Unary {
+                op: UnaryOp::Neg,
+                expr: inner,
+                ..
+            } => Ok(unary_provider("negate", &self.debug_provider(fx, inner)?)),
+            Expr::Binary { op, lhs, rhs, .. } if binary_kind(*op).is_some() => {
+                let kind = binary_kind(*op).expect("arithmetic");
+                let left = self.debug_provider(fx, lhs)?;
+                let right = self.debug_provider(fx, rhs)?;
+                Ok(binary_provider(kind, &left, &right))
+            }
+            Expr::Call { callee, args, .. } if self.is_builtin(fx, callee) => {
+                let Expr::Name(name) = &**callee else {
+                    unreachable!()
+                };
+                match (name.name.as_str(), args.as_slice()) {
+                    ("max" | "min", [a, b]) => {
+                        let a = self.debug_provider(fx, a)?;
+                        let b = self.debug_provider(fx, b)?;
+                        Ok(binary_provider(&name.name, &a, &b))
+                    }
+                    ("abs", [a]) => Ok(unary_provider("abs", &self.debug_provider(fx, a)?)),
+                    _ => self.leaf_in_temporary(fx, expr),
+                }
+            }
+            _ => self.leaf_in_temporary(fx, expr),
+        }
+    }
+
+    fn leaf_in_temporary(&mut self, fx: &mut FnLower, expr: &Expr) -> Lowered<Provider> {
+        let temp = fx.temp();
+        self.lower_into(fx, &temp, expr)?;
+        Ok(Provider {
+            snbt: self.score_leaf(&temp),
+            ops: 0,
+        })
     }
 
     /// The score a bare name denotes, if it is one: a local register, a
@@ -179,6 +189,33 @@ impl Lowerer<'_> {
         )
     }
 
+    /// `execute store success score #<function>.ok seam store result score
+    /// <target> run compute default integer <p>`, then a report when the
+    /// `compute` failed: an overflow or a division by zero is a contract
+    /// violation (D3), and a failed `compute` stores 0, so the report says
+    /// so and the function goes on.
+    pub(super) fn checked_compute(
+        &mut self,
+        fx: &mut FnLower,
+        target: &Score,
+        provider: &Provider,
+        expr: &Expr,
+    ) -> Lowered<()> {
+        let ok = fx.ok_flag();
+        let report = self.arith_report(fx, expr)?;
+        let mut command = Self::compute_into(target, provider);
+        command.modifiers.insert(
+            0,
+            Modifier::StoreSuccessScore {
+                holder: ok.holder.clone(),
+                objective: ok.objective.clone(),
+            },
+        );
+        fx.emit(command);
+        fx.emit(Command::new(Body::Call(report)).with(Modifier::If(super::expr::matches(&ok, "0"))));
+        Ok(())
+    }
+
     /// `execute store result score <target> run compute default integer <p>`
     pub(super) fn compute_into(target: &Score, provider: &Provider) -> Command {
         Command::raw(format!("compute default integer {}", provider.snbt)).with(
@@ -210,5 +247,64 @@ impl Lowerer<'_> {
             "{{type:\"minecraft:int_value_check\",value:{},test:{test}}}",
             left.snbt
         ))
+    }
+}
+
+/// The provider type of an arithmetic operator: floor division and modulo,
+/// as in the scoreboard lowering.
+fn binary_kind(op: BinaryOp) -> Option<&'static str> {
+    Some(match op {
+        BinaryOp::Add => "add",
+        BinaryOp::Sub => "sub",
+        BinaryOp::Mul => "mul",
+        BinaryOp::Div => "floor_div",
+        BinaryOp::Rem => "floor_mod",
+        _ => return None,
+    })
+}
+
+/// `add`, `mul`, `min` and `max` take `inputs`; the rest `left` and `right`.
+fn binary_provider(kind: &str, left: &Provider, right: &Provider) -> Provider {
+    let snbt = match kind {
+        "add" | "mul" | "min" | "max" => format!(
+            "{{type:\"minecraft:{kind}\",inputs:[{},{}]}}",
+            left.snbt, right.snbt
+        ),
+        _ => format!(
+            "{{type:\"minecraft:{kind}\",left:{},right:{}}}",
+            left.snbt, right.snbt
+        ),
+    };
+    Provider {
+        snbt,
+        ops: left.ops + right.ops + 1,
+    }
+}
+
+fn unary_provider(kind: &str, inner: &Provider) -> Provider {
+    Provider {
+        snbt: format!("{{type:\"minecraft:{kind}\",input:{}}}", inner.snbt),
+        ops: inner.ops + 1,
+    }
+}
+
+/// Whether an expression applies an arithmetic operator (`+ - * / %`,
+/// unary minus, `abs`, `min`, `max`) at its top, so that a debug build must
+/// watch it for overflow and division by zero. The wrapping built-ins are
+/// not arithmetic in this sense: wrapping is their meaning.
+pub(super) fn is_arithmetic(expr: &Expr, fx: &FnLower) -> bool {
+    match expr {
+        Expr::Binary { op, .. } => binary_kind(*op).is_some(),
+        Expr::Unary {
+            op: UnaryOp::Neg, ..
+        } => true,
+        Expr::Call { callee, args, .. } => match &**callee {
+            Expr::Name(name) if fx.lookup(&name.name).is_none() => matches!(
+                (name.name.as_str(), args.len()),
+                ("abs", 1) | ("min", 2) | ("max", 2)
+            ),
+            _ => false,
+        },
+        _ => false,
     }
 }

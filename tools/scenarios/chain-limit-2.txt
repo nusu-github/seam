@@ -1,0 +1,35 @@
+# Chain limit, second probe: modifiers after a fork, empty relations, empty functions
+scoreboard objectives add seam dummy
+scoreboard objectives add hp dummy
+forceload add -32 -32 32 32
+!wait 1
+kill @e[type=marker,tag=chain]
+summon marker 0 -60 0 {Tags:["chain","c1"]}
+summon marker 1 -60 0 {Tags:["chain","c2"]}
+summon marker 2 -60 0 {Tags:["chain","c3"]}
+summon marker 3 -60 0 {Tags:["chain","c4"]}
+summon marker 4 -60 0 {Tags:["chain","c5"]}
+scoreboard players set @e[tag=c1] hp 1
+scoreboard players set @e[tag=c2] hp 2
+scoreboard players set @e[tag=c3] hp 3
+scoreboard players set @e[tag=c4] hp 4
+scoreboard players set @e[tag=c5] hp 5
+gamerule max_command_sequence_length 20
+# `as` over five, then `at @s` per context: 8 adds if `at` counts per context, 15 if it is free
+scoreboard players set #n seam 0
+function seam_chain:asat
+scoreboard players get #n seam
+# `as` over five, then a per-context `if` that passes for three: 6 adds if every `if` counts
+scoreboard players set #n seam 0
+function seam_chain:asif
+scoreboard players get #n seam
+# `on passengers` with no passengers, thirty lines, then nothing: how much does an empty relation cost?
+scoreboard players set #n seam 0
+execute as @e[tag=c1] run function seam_chain:on
+scoreboard players get #n seam
+# Fifteen calls of an empty function, then fifteen adds: 4 adds if a call costs 1
+scoreboard players set #n seam 0
+function seam_chain:emptycalls
+scoreboard players get #n seam
+gamerule max_command_sequence_length 65536
+kill @e[type=marker,tag=chain]

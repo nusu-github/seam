@@ -2,6 +2,6 @@
 source: crates/seam/tests/boss.rs
 expression: "lines.join(\"\\n\")"
 ---
-ns:boss/hit = 2
-ns:pulse = 2 + 2*|@e[type=zombie,tag=Boss,distance=..10]|
-ns:tick = 1 + 2*|@a| + 2*|@a|*|@e[type=zombie,tag=Boss,distance=..10]|
+ns:boss/hit = 5
+ns:pulse = 3 + 5*|@e[type=zombie,tag=Boss,distance=..10]|
+ns:tick = 3 + 3*|@a| + 5*|@a|*|@e[type=zombie,tag=Boss,distance=..10]|

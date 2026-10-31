@@ -127,7 +127,7 @@ pub(super) fn operation(target: &Score, op: &str, source: &Score) -> Command {
     ))
 }
 
-fn matches(score: &Score, range: impl Into<String>) -> Cond {
+pub(super) fn matches(score: &Score, range: impl Into<String>) -> Cond {
     Cond::ScoreMatches {
         holder: score.holder.clone(),
         objective: score.objective.clone(),
@@ -226,15 +226,10 @@ impl Lowerer<'_> {
                 expr: inner,
                 ..
             } => Ok(Value::Test(self.refute(fx, inner)?)),
-            Expr::Binary { op, lhs, rhs, .. } => match op {
+            Expr::Binary { op, .. } => match op {
                 BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Rem => {
-                    if let Some(value) = self.const_int(Some(fx), expr) {
-                        return Ok(Value::Const(value));
-                    }
                     let temp = fx.temp();
-                    self.lower_into(fx, &temp, lhs)?;
-                    let right = self.value(fx, rhs)?;
-                    self.apply(fx, &temp, *op, right)?;
+                    self.lower_into(fx, &temp, expr)?;
                     Ok(Value::Score(temp))
                 }
                 _ => Ok(Value::Test(self.test(fx, expr)?)),
@@ -254,19 +249,7 @@ impl Lowerer<'_> {
                 span,
             } => {
                 let temp = fx.temp();
-                let text = self.splice(fx, command, *span)?;
-                let modifier = if *success {
-                    Modifier::StoreSuccessScore {
-                        holder: temp.holder.clone(),
-                        objective: temp.objective.clone(),
-                    }
-                } else {
-                    Modifier::StoreResultScore {
-                        holder: temp.holder.clone(),
-                        objective: temp.objective.clone(),
-                    }
-                };
-                fx.emit(Command::raw(text).with(modifier));
+                self.command_result_into(fx, &temp, *success, command, *span)?;
                 Ok(Value::Score(temp))
             }
         }
@@ -429,6 +412,13 @@ impl Lowerer<'_> {
             fx.emit(set(target, value));
             return Ok(());
         }
+        if self.profile == Profile::Debug && super::provider::is_arithmetic(expr, fx) {
+            // Every arithmetic operation runs inside one `compute` whose
+            // failure is observed (design 3.4): a scoreboard operation
+            // would wrap or leave the target unchanged without a trace.
+            let provider = self.debug_provider(fx, expr)?;
+            return self.checked_compute(fx, target, &provider, expr);
+        }
         if let Some(provider) = self.provider(fx, expr) {
             let temps = fx.temps;
             let (result, trial) = fx.capture(|fx| self.lower_into_scores(fx, target, expr));
@@ -532,22 +522,7 @@ impl Lowerer<'_> {
                 success,
                 command,
                 span,
-            } => {
-                let text = self.splice(fx, command, *span)?;
-                let modifier = if *success {
-                    Modifier::StoreSuccessScore {
-                        holder: target.holder.clone(),
-                        objective: target.objective.clone(),
-                    }
-                } else {
-                    Modifier::StoreResultScore {
-                        holder: target.holder.clone(),
-                        objective: target.objective.clone(),
-                    }
-                };
-                fx.emit(Command::raw(text).with(modifier));
-                Ok(())
-            }
+            } => self.command_result_into(fx, target, *success, command, *span),
             _ => {
                 let value = self.value(fx, expr)?;
                 self.assign_value(fx, target, value)
@@ -555,7 +530,38 @@ impl Lowerer<'_> {
         }
     }
 
-    fn is_builtin(&self, fx: &FnLower, callee: &Expr) -> bool {
+    /// `execute store result|success score <target> run <command>`. A
+    /// `function` that ends without `return` has no result and leaves the
+    /// store untouched (design 2.2), so a command that calls one sets the
+    /// target to 0 first: `result of` then reads 0, not a stale value.
+    pub(super) fn command_result_into(
+        &mut self,
+        fx: &mut FnLower,
+        target: &Score,
+        success: bool,
+        command: &str,
+        span: Span,
+    ) -> Lowered<()> {
+        let text = self.splice(fx, command, span)?;
+        if !success && text.split_whitespace().any(|word| word == "function") {
+            fx.emit(set(target, 0));
+        }
+        let modifier = if success {
+            Modifier::StoreSuccessScore {
+                holder: target.holder.clone(),
+                objective: target.objective.clone(),
+            }
+        } else {
+            Modifier::StoreResultScore {
+                holder: target.holder.clone(),
+                objective: target.objective.clone(),
+            }
+        };
+        fx.emit(Command::raw(text).with(modifier));
+        Ok(())
+    }
+
+    pub(super) fn is_builtin(&self, fx: &FnLower, callee: &Expr) -> bool {
         matches!(callee, Expr::Name(name) if fx.lookup(&name.name).is_none() && crate::check::BUILTIN_FUNCTIONS.contains(&name.name.as_str()))
     }
 
@@ -732,6 +738,17 @@ impl Lowerer<'_> {
                 rhs,
                 ..
             } => {
+                if self.profile == Profile::Debug
+                    && (super::provider::is_arithmetic(lhs, fx)
+                        || super::provider::is_arithmetic(rhs, fx))
+                {
+                    // A failing leaf inside a predicate would make it false
+                    // without a trace: evaluate both sides first, where the
+                    // `compute` is watched, then compare the scores.
+                    let left = self.value(fx, lhs)?;
+                    let right = self.value(fx, rhs)?;
+                    return self.comparison(fx, *op, left, right);
+                }
                 // Arithmetic on either side: one inline predicate instead of
                 // temporaries (bench/results.md).
                 if let (Some(left), Some(right)) = (self.provider(fx, lhs), self.provider(fx, rhs))

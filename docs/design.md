@@ -3,6 +3,9 @@
 > Status: draft 0.2, 2026-10-31. The language is named Seam (decision D10).
 > This document describes the language as designed so far. The reasons and the
 > alternatives that were rejected are in [decisions.md](decisions.md).
+> Paragraphs marked *proposed* (D16, D17, D18) are not decided; everything
+> else is, and the compiler implements it unless the README lists it as not
+> lowered yet.
 
 ## 1. Purpose
 
@@ -129,8 +132,19 @@ items are collected in section 7.
   `max_command_forks`.
 - Selector ranges are closed intervals: `distance=..10` includes 10. There is
   no strict inequality in selectors.
-- How `execute store result` combines the results of a forking command (sum
-  of the forks or the last fork) is not relied upon; see 3.5.
+- Verified on a 26.3 server (`tools/scenarios/chain-limit.txt`,
+  `chain-limit-2.txt`): `max_command_sequence_length` counts, per command
+  line, one for every `execute` modifier (once, however many contexts the
+  line forks into, and a failing `if` still counts) and one for the
+  command after `run` per context it runs in; a `function` call counts
+  one plus the callee's lines, an empty function included; `return run
+  <command>` counts as the command alone and, over a forking command,
+  runs one context only; the top-level call counts too. A fork that
+  exceeds `max_command_forks` fails entirely: no context runs.
+  `execute store result` over a forking command keeps the last context's
+  result (1..5 stored 5), and `store success` stores 1. Score holder
+  names and NBT path keys accept `$`; objective names and tags do not
+  (`[0-9A-Za-z_.+-]`); dots are accepted in both.
 
 ## 3. Core model
 
@@ -176,12 +190,36 @@ Rules:
   `this >= some >= none`, `in` by equality, where a known dimension also
   satisfies `any`.
 - `at: this` means the position is the executor's own, as after
-  `execute at @s`. `execute as` does not move the position, so inside
-  `for b in @e[Boss] { ... }` the row is `{ this: Boss, at: <outer at> }`,
-  not `at: this`. A method that uses `~` relative to its own entity declares
-  `at this` and can only be called from `for b in q at b` or an `at this`
-  block. This catches the "wrong entity's position" bug that string-level
-  `execute` embedding cannot.
+  `execute at @s`, taken when the block was entered: a command that moves
+  the executor afterwards (`tp @s`) does not move the execution position,
+  and the row does not pretend it does. `execute as` does not move the
+  position, so inside `for b in @e[Boss] { ... }` the row is
+  `{ this: Boss, at: some }` when the outer row had any position: still a
+  position, but no longer the executor's. A method that uses `~` relative
+  to its own entity declares `at this` and can only be called from
+  `for b in q at b`, `if let b = r at b` or an `at this` block. This
+  catches the "wrong entity's position" bug that string-level `execute`
+  embedding cannot.
+- How each construct changes the row (the checker's `enter_*` rules):
+
+  | Construct | `this` | `at` | `in` |
+  |---|---|---|---|
+  | `for b in q { }`, `if let b = r { }` | `b` | `this` weakens to `some`; `some` and `none` stay | unchanged |
+  | `for b in q at b { }`, `if let b = r at b { }` | `b` | `this` | forgotten: `execute at` moves to the entity's dimension |
+  | `at this { }` | unchanged | `this` | forgotten, unless `at` already was `this` |
+  | `positioned x y z { }` | unchanged | `some` | unchanged |
+  | `in d { }` | unchanged | unchanged | `d` |
+  | `summon T { }` | `T` | `this` | unchanged |
+  | after `await` | the owner | `this` | forgotten |
+  | after `if`/`else` | unchanged | the weaker branch | kept only when both branches agree |
+
+  `execute at` also sets the rotation, so `at: this` carries the executor's
+  rotation and `^` coordinates measure from it; `positioned` keeps the
+  rotation of the context it is in. The row does not track rotation
+  separately: `^` after `positioned` uses whatever rotation the context
+  had, as in mcfunction. A query bounded by `distance` cannot leave the
+  dimension; the checker does not use that yet and forgets the dimension
+  on every `at b`.
 - Rows are explicit on every named function (D5). Inside an
   `entity T { ... }` block `this: T` is implicit. Free functions default to
   `{ this: none, at: none, in: any }`. `tick` and `load` are fixed at that
@@ -206,9 +244,25 @@ deferred):
 
 | Tier | Form | Compiles to | Type |
 |---|---|---|---|
-| 0 | the executor `@s` | nothing | `Boss`, exactly one; usable only as a context |
-| 1 | a relation: `this.attacker`, `this.owner`, `this.vehicle`, ... | one `execute on <relation>` modifier | `Boss?`, zero or one |
+| 0 | the executor `@s` | nothing | `Boss`, exactly one; usable only as a context. `@s[Boss, hp < 100]` is `Boss?`: the filter can reject the executor |
+| 1 | a relation: `this.attacker`, `this.owner`, `this.vehicle`, ... | one `execute on <relation>` modifier | `Entity?`, zero or one; `Query<Entity>` for `passengers` |
 | 1 | a query: `@e[Boss, distance <= 10]` | the selector, re-evaluated at each use | `Query<Boss>`, a lazy query, zero or more |
+
+The relations are the `execute on` relations of the game, with the
+multiplicity the game gives them; the related entity has no class until a
+binding narrows it:
+
+| Relation | Type |
+|---|---|
+| `attacker`, `controller`, `leasher`, `origin`, `owner`, `target`, `vehicle` | `Entity?` |
+| `passengers` | `Query<Entity>` |
+
+A relation's entity is narrowed by a filtered `@s` inside the binding:
+`if let a = this.attacker { if let p = @s[Player] { ... } }`, where
+`@s[Player]` is `Player?` because the filter can reject the executor.
+Proposed (D18): the filter on the relation itself,
+`if let p = this.attacker[Player] { ... }`, one `if entity @s[...]`
+modifier after the `on`.
 
 - `T` is not a value. Only `this` has this type. It cannot be stored.
 - Binding is entering a context. `if let b = this.attacker { ... }` compiles
@@ -228,18 +282,32 @@ deferred):
   that matches at most one entity (`limit = 1`, `@p`, `@n`), through
   `execute as`.
 - `summon Boss { ... }` is the constructor (D10). It lowers to
-  `execute summon zombie run function <new>`, where `<new>` adds the class
-  tag, sets every `score` field to its default, and runs the block as the
-  new entity with row `{ this: Boss, at: this }`. The statement requires
-  `at`. Invariants therefore hold from birth; an entity tagged by hand is
-  outside the language's guarantees.
+  `execute summon zombie run function <new>`, where `<new>` adds the tags
+  of the class and of every ancestor (so that an `Elite : Boss` answers
+  `@e[Boss]`), sets every `score` field to its default, and runs the block
+  as the new entity with row `{ this: Boss, at: this }`. The statement
+  requires `at`. A debug build checks the invariants of the class chain
+  right after the constructor, reporting only: a default that violates an
+  invariant is the program's mistake, and this check is what "invariants
+  hold from birth" rests on. An entity tagged by hand is outside the
+  language's guarantees; attaching a class to an existing entity is
+  proposed in D18.
 - A query is lazy. `let q = @e[Boss]` names the selector and each use
   re-evaluates it. A snapshot is made explicitly by tagging.
 - A name bound with `let me = this` and used inside a fork captures the
-  outer executor with a scoped tag: `tag @s add seam.cap0` before the fork,
-  `@e[tag=seam.cap0,limit=1]` inside, `tag @e[tag=seam.cap0] remove seam.cap0`
-  after. Two commands plus one scan per use. It is not a type, but it is
-  reported as cost.
+  outer executor. Not lowered yet; the scoped tag first planned for it
+  (`tag @s add seam.cap0` before the fork, `@e[tag=seam.cap0,limit=1]`
+  inside, a removal after) breaks under recursion, where the same site
+  tags a second entity before the first is released, and needs a cleanup
+  on every exit path. Proposed (D18): the capture is the executor's id
+  score (D16): `scoreboard players operation #<function>.$cap<n> <ns>.seam
+  = @s <ns>.id` at the `let`, and a use inside the fork is a fork over the
+  captured entity's class filtered by the id,
+  `execute as @e[<class filter>] if score @s <ns>.id = #<function>.$cap<n>
+  <ns>.seam run ...`. The register is saved like any other across
+  recursive calls, nothing is left on the entity, and the cost is one
+  scan of the class per use, reported as such. It is not a type, but it
+  is reported as cost.
 - An empty selector is the null pointer of mcfunction: `execute as @e[...]`
   with no match runs nothing, silently. The `?` and `Query<>` types make the case
   visible and force a binding construct.
@@ -309,11 +377,20 @@ and strings (limited, see 3.6). Every variable declares where it lives.
   Concatenation and splicing into a command are `dyn` (3.6).
 - `int` semantics (D3): division and modulo are floor-based, matching
   scoreboard `/=` and `%=` and the providers' `floor_div` and `floor_mod`.
-  Overflow is a contract violation: debug builds detect it through `/compute`
-  failure, release builds leave the result unspecified. `wrapping_add`,
-  `wrapping_mul` and friends give two's-complement wrap and lower to
-  scoreboard operations.
-- Division by zero is a contract violation on the same terms.
+  Overflow is a contract violation, and so is division by zero. A debug
+  build runs every arithmetic operation, a single `+= 1` included, inside
+  one `compute` under `execute store success score #<function>.ok seam`,
+  and when the `compute` fails it runs `_dbg/<function>.arith`, which
+  prints the expression; the result stored is 0 and the function goes
+  on. A comparison with arithmetic evaluates its sides the same way
+  before comparing the scores, because a leaf that fails inside a
+  predicate reads as false, which would skip a branch silently. A leaf
+  without a provider (a call, a command result) is evaluated into a
+  temporary first, so that the operations around it are still watched.
+  Release builds use scoreboard operations and predicates and leave the
+  result of a violation unspecified: a wrap, a 0, or a false condition.
+  `wrapping_add`, `wrapping_mul` and friends give two's-complement wrap
+  and lower to scoreboard operations in both builds.
 
 ### 3.5 Functions, calls and forks
 
@@ -330,9 +407,21 @@ and strings (limited, see 3.6). Every variable declares where it lives.
   (MC-258195). Macro parameters only where `dyn` needs literals; recursion
   through `dyn` calls is forbidden because it hides edges from the call
   graph. Async recursion is forbidden (3.8).
+- Arguments are evaluated left to right. When any argument contains a
+  call, every argument is evaluated into a temporary of the caller first
+  and then moved into the callee's registers, so that `f(1, f(2, 3))`
+  does not clobber the outer call's first argument.
 - Loop-invariant arguments are hoisted out of forks.
 - Return values use `return <int>`; callers read them with
   `execute store result score ... run function ...`.
+- What crosses a function boundary: `int` and `bool` parameters and
+  results, through the registers above. `float` and `string` parameters
+  pass the checker but are not lowered yet, and a `float` or `string`
+  result is rejected; entities never cross (D2). Proposed (D18): `float`
+  and `string` parameters and results pass through storage at static
+  paths, `<ns>:seam f.<callee>.<param>` and `<ns>:seam f.<callee>.$ret`,
+  one `data modify ... set from` per argument; recursion frames save
+  them with the registers, and `old()` snapshots them to storage.
 - `return` inside `for b in q { ... }`, `if let` and `summon` bodies is an
   error: they run as another entity, and a fork cannot stop its other
   iterations. Inside `while`, an integer `for` and context blocks, whose
@@ -359,8 +448,10 @@ and strings (limited, see 3.6). Every variable declares where it lives.
 
 ### 3.6 Dynamic features (`dyn`)
 
-Everything that lowers to a macro function is marked `dyn` at the use site, so
-the cost is visible:
+Everything the program asks for that lowers to a macro function is marked
+`dyn` at the use site, so the cost is visible (a macro the layout itself
+needs, as for an entity's `nbt` field, is marked by the declaration
+instead; 3.4):
 
 - dynamic indices into storage lists, dynamic storage paths, dynamic selector
   arguments, dynamic tags;
@@ -423,6 +514,17 @@ the use site.
   (`requires`, invariants) the check is `return run function <report>`,
   so the call is abandoned; after the body (`ensures`, invariants) and for
   `assume` the report only runs.
+- What a failed check does, by clause and by kind of function:
+
+  | Clause | Sync function | Async function, at `start` | Async function, at a resume |
+  |---|---|---|---|
+  | unset score field | abandons the call | abandons the start | not checked |
+  | `requires` | abandons the call | abandons the start | not checked |
+  | invariants on entry | abandons the call | abandons the start | reports |
+  | `assume` | reports, on entry and right before each fork over the bounded query | the same | the same |
+  | `ensures`, invariants on exit | reports | not checked | not checked |
+  | arithmetic failure (3.4) | reports, stores 0 | reports, stores 0 | reports, stores 0 |
+  | invariants after a constructor | reports | reports | reports |
 - Report functions live under `_dbg/`: `_dbg/<function>.<clause>` and
   `_dbg/<class>.invariant`, with `.<n>` when there are several clauses of
   that kind. A report prints the clause and the values it mentions with
@@ -452,7 +554,10 @@ the use site.
   clause `assume count(@e[Boss]) <= 8` binds them and is itself checked in
   debug builds by counting,
   `execute store result score #<function>.t0 seam if entity @e[tag=Boss]`,
-  then a range test.
+  then a range test, on entry and again right before each `for` over the
+  same query, because a body that summons breaks a count taken at entry.
+  A vanilla command that calls a `function` or forks through `execute`
+  has an unknown cost, and a `cost` clause over one is an error (3.11).
 - Context contracts that are decidable from rows are type errors; the rest
   become runtime checks.
 
@@ -489,7 +594,26 @@ Rules forced by `schedule` dropping the context and by the absence of handles:
   `cancel b.phase2()` removes the tag and the program counter.
 - Death cancels silently.
 - Each resume is a new command chain, so `cost` applies per segment, and
-  `await 1t` is the way to split work across ticks.
+  `await 1t` is the way to split work across ticks. One wake function
+  resumes every instance that is due in the tick, though, so the chain of
+  a wake is the dispatcher plus the segment of each instance resumed:
+  `cost` on an async function bounds one instance's segment, the wake as
+  a whole is bounded only through an `assume count` on the class, and
+  `seam cost` prints both the segment and the wake.
+- When only one branch of an `if` awaits, the rows of the branches are
+  met after it (3.2): `if hp < 100 { await 1t }` followed by `burst()` is
+  rejected unless the function already had `at this`.
+- Unloading and reloading (proposed, D18). An instance whose entity is
+  not loaded at its wake tick is not resumed then; it resumes, late, at
+  the next wake or poll of the same coroutine, which another instance or
+  the next `start` causes, and never if none comes. A player who logs out
+  is unloaded the same way; a player's death keeps scores and tags, so a
+  player's coroutine survives a respawn. `load` writes a build id into
+  `<ns>:seam $build`; when it differs from the stored one the program has
+  changed, and every instance is cancelled, because the saved program
+  counters would point into the new automaton at random. The `wake`
+  stamps are the game time, an int that wraps after about 3.4 years of
+  play; nothing guards it.
 
 A global coroutine (`this: none`, proposed, D16) is a singleton: its `pc`,
 `wake` and a `running` flag are registers (`#<function>.$pc` and so on), its
@@ -567,20 +691,35 @@ times. Acceptable at typical instance counts; it is part of the cost model.
 
 Two metrics.
 
-- `chain`: the exact number of commands per entry point per command chain,
-  checked against `max_command_sequence_length`. Forks are counted separately
-  against `max_command_forks`.
+- `chain`: the operations the game counts against
+  `max_command_sequence_length` for one call of a function, worst case,
+  as measured on 26.3 (2.2): one per `execute` modifier of a command
+  line, once however many contexts the line forks into and whether or
+  not a condition holds; one per context the command after `run` runs
+  in; one for a `function` call plus the callee's operations; and one for
+  the call that starts the chain. `execute if a if b run X` is three, not
+  one: conditions are cheap, not free. The number of lines a function has
+  is a different quantity and is not what the rule limits. Forks are
+  counted separately against `max_command_forks`, which fails the whole
+  forking command when exceeded.
 - `time`: a weighted estimate. Weights per command kind come from the
   benchmark data pack (6.1). Known shapes: `/compute` is one command whose
   work grows with the provider tree; `execute if predicate` builds a loot
   context; a macro call costs a parse on a cache miss; `execute as @e[...]`
-  scans entities; entity NBT writes re-serialize the entity.
+  scans entities; entity NBT writes re-serialize the entity. A macro call
+  is expected to cost `6.2 (1 - p) + 17.9 p` scoreboard operations at a
+  miss rate `p`, so it beats a 16-way dispatch tree (8.2) only below a
+  miss rate of about 17%: what matters is how often an argument set
+  repeats, not how many sets there are, and `seam cost` is to print both
+  the hit and the miss figure.
 
-Costs are symbolic: `cost(pulse) = 2 + 3*n` with
-`n = |@e[Boss, distance <= 10]|`. Variables are selector cardinalities and
-loop bounds; `assume` clauses bind them. Async segments are costed separately. The
-compiler prints the cost of every entry point together with the lowering it
-chose.
+Costs are symbolic: `cost(pulse) = 3 + 5*n` with
+`n = |@e[Boss, distance <= 10]|` for the worked example of section 5.
+Variables are selector cardinalities and loop bounds; `assume` clauses
+bind them. A vanilla command that calls a `function` or forks through
+`execute` has an unknown cost, and a `cost` clause over it is an error
+(3.7). Async segments are costed separately (3.8). The compiler prints
+the cost of every entry point together with the lowering it chose.
 
 ### 3.10 Compiler-owned runtime
 
@@ -605,13 +744,23 @@ chose.
   `return` inside a block or by a debug wrapper's body, and
   `#<function>.returned` is the flag such a `return` raises (3.5). Score holder
   names have no length limit (2.2).
-- Proposed (D16): every compiler-owned name carries a `$` segment, which no
-  identifier can contain: `#$now`, `#$c<v>`, `#<function>.$t<n>`,
-  `#<function>.$ret`, `#<function>.$returned`, `#<function>.$old.<name>`,
-  the storage paths `$args` and `$stack`. The objective `seam` and the
-  field name `seam` are reserved. This settles the collisions of 6.2;
-  whether `$` is accepted in score holder names and NBT paths is checked
-  on the server before the rename.
+- Proposed (D18, revising D16): names are scoped to the pack and
+  separated from the user's. Measured on the server: score holder names
+  and NBT path keys accept `$`, objective names and tags do not (2.2). So
+  the objective of registers and globals becomes `<ns>.seam`, the
+  coroutine objectives `<ns>.co.<function>.pc`, `.wake` and `.<local>`,
+  the id objective `<ns>.id`, the class tags `<ns>.<Class>`, the
+  coroutine tags `<ns>.co.<function>`, with the storage `<ns>:seam` as
+  before; a dot cannot appear in an identifier, so none of these collides
+  with a user's field objective or tag, and two packs never share a
+  compiler-owned name. Inside the objective, compiler-owned holders carry
+  a `$` segment: `#$now`, `#$c<v>`, `#<function>.$t<n>`,
+  `#<function>.$ret`, `#<function>.$returned`, `#<function>.$ok`,
+  `#<function>.$old.<name>`, `#<function>.$cap<n>`; user names stay
+  `#<name>` and `#<function>.<name>`; the storage paths `$args` and
+  `$stack` keep their `$`. Field objectives stay the bare field name:
+  they are the user's names, shared with scoreboards and other packs on
+  purpose, and theirs to keep unique.
 
 ### 3.11 Vanilla commands in source
 
@@ -620,13 +769,37 @@ A statement that starts with a vanilla command name is a vanilla command
 and takes three things from the tree: a syntax check; the kinds of the
 arguments, from which a row requirement is inferred (`@s` means `this`;
 relative or local coordinates, `@p`, `@n` and distance-based selector
-arguments mean `at`); and the positions of objective, tag and function
-arguments, where names declared by the program are resolved to their
-generated names and other names pass through. `${NAME}` splices a
-constant; splicing a run-time value is a macro and therefore `dyn`. A
-vanilla command costs one command. `execute` modifiers are not modelled in
-this version: the requirement is inferred from the whole line and the
-context inside `run` is not checked again.
+arguments mean `at`; and so do the commands that act on the executor or
+at its position when their target or position is left out, which the
+tree only marks optional: `kill`, `clear`, `gamemode <mode>`,
+`tp <destination>`, `effect clear`, `team join <team>`, `trigger`,
+`spectate` and `transfer` need `this`, and `summon <type>`,
+`particle <effect>`, `setworldspawn`, `spawnpoint`, `locate` and `place`
+need `at`; the compiler keeps that table, because what an omitted
+argument defaults to is the game's meaning, not the tree's); and the
+positions of objective, tag and function arguments (a table of command
+paths, since the tree types a tag name as a plain word), where names
+declared by the program are resolved to their generated names and other
+names pass through. `${NAME}` splices a constant; splicing a run-time
+value is a macro and therefore `dyn`. A vanilla command counts as the
+game counts it (3.9): one per `execute` modifier and one for the command.
+`execute` modifiers are not modelled in this version: the requirement is
+inferred from the whole line and the context inside `run` is not checked
+again.
+
+What a checked command guarantees: that it parses, that its row
+requirement is counted, and that declared names are resolved. It does not
+keep the language's other guarantees: a command may add or remove a class
+tag, reset a field the program owns, call a function of the program
+through `function`, or change the executor inside `execute`; those are
+outside the type and cost guarantees, and a `cost` clause over a command
+that calls a `function` or forks through `execute as`, `at`, `on` or
+`facing` is an error, because the compiler cannot count what it does not
+see. `result of function ...` sets its target to 0 before the call,
+because a function that returns nothing leaves the store untouched (2.2).
+`result of` over a forking `execute` yields one context's result, the
+last on 26.3, which the game does not promise; `success of` yields 1 when
+any context succeeded.
 
 Unchecked commands (syntax 6.2) are inline assembly: one line between
 backticks or a block between triple backticks, emitted as written, one
@@ -654,8 +827,8 @@ where a place may land; the first version only substitutes the text.
    graph whose nodes are commands with an explicit `execute` prefix (the
    context) and whose edges are sequencing. Function boundaries are decided
    here: forks with multi-command bodies, async segments, constructors, the
-   contract wrappers of debug builds (3.7), and later recursion stacks. Arithmetic is lowered into
-   its destination (`hp = max(hp - dmg, 0)` is two commands on `@s hp`),
+   contract wrappers of debug builds (3.7), and the recursion stacks (3.5). Arithmetic is lowered into
+   its destination (`hp = max(hp - dmg, 0)` is one `compute` into `@s hp`),
    conditions fold into `execute if` chains, and the constant argument sets
    of a fork body are hoisted so that the body stays one command.
 4. Lowering selection, by the weights of 6.1: an integer expression whose
@@ -664,9 +837,9 @@ where a place may land; the first version only substitutes the text.
    inline `int_value_check` predicate; a single scoreboard command stays
    one. Providers are written inline as SNBT, never as registry files: the
    id costs more and a file per expression would clutter the pack. A debug
-   build gives every score leaf a `fallback` that fails the command, so
-   that an unset score is caught (3.7). Dispatch trees versus macros come
-   with `dyn`.
+   build checks on method entry that every score field is set, and runs
+   every arithmetic operation in a watched `compute` (3.4, 3.7). Dispatch
+   trees versus macros come with `dyn`.
 5. Emit: `data/<ns>/function/*.mcfunction`, `predicate/*.json`,
    `context_int_provider/*.json`, `context_float_provider/*.json`,
    `advancement/*.json` (events), `data/minecraft/tags/function/{tick,load}.json`,
@@ -711,12 +884,31 @@ execute store result score @s hp run compute default integer {type:"minecraft:ma
 execute if score @s hp matches ..99 run tag @s add enraged
 ```
 
-`cost(pulse) = 2 + 2*n`. A single operation, `hp = hp - dmg`, would stay
+`cost(pulse) = 3 + 5*n` (3.9): the call of `pulse`, the `set`, the `as`,
+and per boss the call of `hit`, its `store` and `compute`, its `if` and
+`tag`. A single operation, `hp = hp - dmg`, would stay
 `scoreboard players operation @s hp -= #boss.hit.dmg seam`.
 
+`tick` runs `pulse` from every player's position, so a boss within reach
+of two players is hit twice per tick: the loop is over players, and the
+cost is `|@a|` times the pulse. "Every boss near any player, once" is the
+other way round, a loop over bosses with a test for a player nearby:
+
+```
+for b in @e[Boss] at b {
+    if exists(@a[distance <= 10]) { b.hit(5) }
+}
+```
+
+It costs `|@e[Boss]|` tests instead, and hits each boss at most once. The
+two say different things and the compiler takes each as written.
+
 Debug build (`seam build --debug`). The body moves to `boss/hit.body`,
-unchanged; the public function becomes the wrapper, and each check calls a
-report function under `_dbg/`.
+with its `compute` watched for overflow and division by zero (3.4); the
+public function becomes the wrapper, and each check calls a report
+function under `_dbg/`. The `ensures` clause's `old(hp) - dmg` is
+evaluated into a temporary the same way before the comparison, because a
+leaf that fails inside a predicate would read as false.
 
 ```
 # ns:boss/hit        { this: Boss }
@@ -724,21 +916,29 @@ execute unless score #boss.hit.dmg seam matches 1.. run return run function ns:_
 execute unless score @s hp matches 0.. run return run function ns:_dbg/boss.invariant
 scoreboard players operation #boss.hit.old.hp seam = @s hp
 function ns:boss/hit.body
-execute unless predicate {type:"minecraft:int_value_check",value:{type:"minecraft:score",target:"this",score:"hp",fallback:{type:"minecraft:div",left:1,right:0}},test:{type:"minecraft:sub",left:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#boss.hit.old.hp"},score:"seam",fallback:{type:"minecraft:div",left:1,right:0}},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#boss.hit.dmg"},score:"seam",fallback:{type:"minecraft:div",left:1,right:0}}}} unless score @s hp matches 0 run function ns:_dbg/boss.hit.ensures
-execute unless score @s hp matches 0.. run function ns:_dbg/boss.invariant
+execute store success score #boss.hit.ok seam store result score #boss.hit.t0 seam run compute default integer {type:"minecraft:sub",left:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#boss.hit.old.hp"},score:"seam"},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#boss.hit.dmg"},score:"seam"}}
+execute if score #boss.hit.ok seam matches 0 run function ns:_dbg/boss.hit.arith.1
+execute unless score @s hp = #boss.hit.t0 seam unless score @s hp matches 0 run function ns:_dbg/boss.hit.ensures
+execute if score @s hp = @s hp unless score @s hp matches 0.. run function ns:_dbg/boss.invariant
 
 # ns:boss/hit.body   { this: Boss }
-execute store result score @s hp run compute default integer {type:"minecraft:max",inputs:[{type:"minecraft:sub",left:{type:"minecraft:score",target:"this",score:"hp",fallback:{type:"minecraft:div",left:1,right:0}},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#boss.hit.dmg"},score:"seam",fallback:{type:"minecraft:div",left:1,right:0}}},0]}
+execute store success score #boss.hit.ok seam store result score @s hp run compute default integer {type:"minecraft:max",inputs:[{type:"minecraft:sub",left:{type:"minecraft:score",target:"this",score:"hp"},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#boss.hit.dmg"},score:"seam"}},0]}
+execute if score #boss.hit.ok seam matches 0 run function ns:_dbg/boss.hit.arith
 execute if score @s hp matches ..99 run tag @s add enraged
+
+# ns:_dbg/boss.hit.arith
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"boss/hit.body: max(hp - dmg, 0) overflowed or divided by zero; the result is 0"}]
 
 # ns:_dbg/boss.hit.requires
 tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"boss/hit: requires dmg > 0 failed"},{"text":": dmg = "},{"score":{"name":"#boss.hit.dmg","objective":"seam"}}]
 return fail
 ```
 
-The other two report functions have the same shape: `boss.invariant` prints
+The other report functions have the same shape: `boss.invariant` prints
 `Boss: invariant hp >= 0 failed: hp = ...` and is shared by every method of
-`Boss`; `boss.hit.ensures` prints its clause with `hp`, `old(hp)` and `dmg`.
+`Boss`; `boss.hit.ensures` prints its clause with `hp`, `old(hp)` and `dmg`;
+`boss.hit.arith.1` names `old(hp) - dmg`. The wrapper runs the unset-field
+check and the `old()` snapshot before the body call, as 3.7 lists.
 
 Calling `pulse()` directly from `tick` produces the error shown in 3.2.
 
@@ -748,7 +948,9 @@ Ordered by how much each constrains the implementation.
 
 1. **Benchmark data pack.** Measured on 2026-10-31 on a 26.3 dedicated
    server (`bench/results.md`). In scoreboard operations: an inline
-   `compute` costs 1.6 whatever the size of its provider, a provider by
+   `compute` costs 1.6 for the provider sizes the benchmark used (a few
+   nodes; larger trees were not measured, and 3.9 says the work grows
+   with the tree), a provider by
    registry id 2.4, an inline `int_value_check` predicate 2.3 against 4.5
    for the same condition through temporaries, a macro call 6.2 with a
    cached argument set and 17.9 on a miss, a 16-way dispatch tree 8.2, a
@@ -765,7 +967,8 @@ Ordered by how much each constrains the implementation.
    length limit, but the scoreboard is shared by every pack. The compiler's
    own names can also collide with the user's: a global named `now` or
    `c5`, a local named `t0` or `ret`, a function named `load` or `tick`.
-   Proposed in D16: a `$` segment in every compiler-owned name (3.10).
+   Proposed in D18, after the server measured where `$` is accepted:
+   objectives and tags scoped by `<ns>.`, holders by a `$` segment (3.10).
 3. **Events.** Player actions arrive through advancement triggers. A handler
    such as `on player.use_item(...)` would lower to an advancement JSON with
    a function reward plus a `revoke`, with row `{ this: Player, at: this }`.
@@ -778,7 +981,9 @@ Ordered by how much each constrains the implementation.
 6. **Tests.** `/test` and test instances (1.21.5 and later) could host a
    `test` block. Not in v1.
 7. **`nbt` fields on entities.** Proposed in D16 (3.4): allowed, in
-   storage keyed by the entity's UUID, one macro per statement.
+   storage keyed by the entity's id score, one macro per statement; D18
+   proposes one storage id per record, `<ns>:seam/e/<id>`, so that a
+   write copies that record only.
 8. **Handles (`ref T`).** Deferred from v1 (D2). The likely implementation is
    an ID score plus `$execute as @e[scores={id=$(id)},limit=1]`, resolving to
    `T?`.
@@ -806,13 +1011,19 @@ semantics of `/=` and `%=`, the end of the 40-character limit, the JSON of
 the provider registries. Section 2.2 records them as reported.
 
 The same day the compiled example ran on a 26.3 dedicated server
-(`tools/mcserver.py`, scenarios in `tools/scenarios/`). Both builds load
-without errors; `load` and `tick` run; forks with hoisted arguments, the
-contract wrapper (abandoning on `requires` and on the entry invariant, the
-`old()` snapshot, `assume` with its report) and the coroutine (the
-`schedule`-driven wake after 40 ticks, polling until the condition, `kill`)
-behave as designed. The benchmark ran the same day (`bench/results.md`).
-Not yet run in-game: the provider lowering.
+(`tools/mcserver.py`, scenarios in `tools/scenarios/`): the output of
+`seam build` for `examples/boss.seam`, release and debug, as of the commit
+that records this paragraph. Both builds load without errors; `load` and
+`tick` run; forks with hoisted arguments, the inline `compute` and
+predicate lowering (D14), the contract wrapper (abandoning on `requires`
+and on the entry invariant, the `old()` snapshot, `assume` with its
+report, the unset-field check), the watched arithmetic of debug builds
+(`tools/programs/overflow.seam`: an overflow and a division by zero store
+0, raise the flag and take no branch) and the coroutine (the
+`schedule`-driven wake after 40 ticks, polling until the condition,
+`kill`) behave as designed. The benchmark ran the same day
+(`bench/results.md`), and the chain accounting of 3.9 was measured with
+`tools/scenarios/chain-limit.txt` and `chain-limit-2.txt`.
 
 ## References
 
