@@ -106,11 +106,13 @@ fn is_place(expr: &Expr) -> bool {
 }
 
 /// Where a vanilla command that starts at `start` ends: at the line break,
-/// or at a `;` or an unmatched `}` outside double quotes.
+/// or at a `;` or an unmatched `}` outside double quotes and outside any
+/// `{ }` or `[ ]`, so that SNBT arrays such as `[I; 1, 2]` survive.
 fn command_end(text: &str, start: usize) -> usize {
     let bytes = text.as_bytes();
     let mut i = start;
     let mut braces: i32 = 0;
+    let mut brackets: i32 = 0;
     let mut quoted = false;
     while i < bytes.len() {
         let b = bytes[i];
@@ -129,13 +131,11 @@ fn command_end(text: &str, start: usize) -> usize {
             match b {
                 b'"' => quoted = true,
                 b'{' => braces += 1,
-                b'}' => {
-                    if braces == 0 {
-                        return i;
-                    }
-                    braces -= 1;
-                }
-                b';' => return i,
+                b'[' => brackets += 1,
+                b']' => brackets -= 1,
+                b'}' if braces == 0 && brackets == 0 => return i,
+                b'}' => braces -= 1,
+                b';' if braces == 0 && brackets == 0 => return i,
                 _ => {}
             }
         }
@@ -933,6 +933,22 @@ impl<'a> Parser<'a> {
                 let name = self.expect_ident("a name")?;
                 self.expect(&Token::Assign, "`=`")?;
                 let init = self.expr()?;
+                if matches!(
+                    init,
+                    Expr::Int(..) | Expr::Float(..) | Expr::Str(..) | Expr::Bool(..)
+                ) {
+                    let span = init.span();
+                    self.diagnostics.push((
+                        span.start,
+                        Diagnostic::error("`let` names a world-side value, not data")
+                            .with_label(span, "a literal")
+                            .with_help(format!(
+                                "write `score {0} = ...` or `const {0} = ...`; `let` is for queries, relations and `this`",
+                                name.name
+                            )),
+                    ));
+                    return Err(Failed);
+                }
                 self.end_statement()?;
                 Ok(Stmt::Let { name, init })
             }
@@ -1011,22 +1027,23 @@ impl<'a> Parser<'a> {
 
     /// Whether the token after the current one, on the same line, makes the
     /// statement a language statement rather than a vanilla command.
+    /// `(`, `.` and `[` count only when written directly after the name.
     fn operator_follows(&self) -> bool {
-        !self.starts_line(self.pos + 1)
-            && matches!(
-                self.peek_at(1),
-                Some(
-                    Token::Assign
-                        | Token::PlusAssign
-                        | Token::MinusAssign
-                        | Token::StarAssign
-                        | Token::SlashAssign
-                        | Token::PercentAssign
-                        | Token::LParen
-                        | Token::Dot
-                        | Token::LBracket
-                )
-            )
+        if self.starts_line(self.pos + 1) {
+            return false;
+        }
+        match self.peek_at(1) {
+            Some(
+                Token::Assign
+                | Token::PlusAssign
+                | Token::MinusAssign
+                | Token::StarAssign
+                | Token::SlashAssign
+                | Token::PercentAssign,
+            ) => true,
+            Some(Token::LParen | Token::Dot | Token::LBracket) => self.adjacent(self.pos + 1),
+            _ => false,
+        }
     }
 
     fn command_statement(&mut self) -> Parsed<Stmt> {
@@ -1667,6 +1684,32 @@ mod tests {
         assert_eq!(command(&stmts[2]), "say {\"b\":1}");
     }
 
+    #[test]
+    fn a_command_keeps_snbt_arrays_and_nested_brackets() {
+        let stmts = body("data modify storage s:x u set value [I; 1, 2]; say [{a:1}]");
+        assert_eq!(
+            command(&stmts[0]),
+            "data modify storage s:x u set value [I; 1, 2]"
+        );
+        assert_eq!(command(&stmts[1]), "say [{a:1}]");
+    }
+
+    #[test]
+    fn let_with_a_literal_gets_help() {
+        let source = "namespace t\nfn f() {\nlet x = 5\n}\n";
+        let Err(diagnostics) = parse_text(source) else {
+            panic!()
+        };
+        assert_eq!(diagnostics.len(), 1);
+        assert!(
+            diagnostics[0]
+                .help
+                .as_deref()
+                .unwrap_or("")
+                .contains("score x = ..."),
+            "{diagnostics:?}"
+        );
+    }
     #[test]
     fn lexer_errors_inside_commands_are_not_reported() {
         let stmts = body("say it's #1 $x");

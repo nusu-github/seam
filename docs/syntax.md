@@ -57,8 +57,9 @@ Keywords: `as`, `assume`, `async`, `at`, `await`, `cancel`, `const`, `cost`,
 Reserved for later: `break`, `continue`, `enum`, `event`, `import`, `item`,
 `match`, `on`, `pub`, `self`, `struct`, `type`, `yield`.
 
-`alive`, `count`, `exists`, `min`, `max`, `abs`, `swap` and `Query` are
-names, not keywords; they are built in.
+`alive`, `count`, `exists`, `min`, `max`, `abs`, `swap`, `float`, `int`,
+`sqrt`, `sin`, `cos`, `pow`, `floor`, `ceil`, `round`, `truncate`, `avg` and
+`Query` are names, not keywords; they are built in.
 
 Operators and punctuation: `( ) { } [ ] , : ; . .. -> ? ! = += -= *= /= %=
 == != < <= > >= + - * / % && || ~ ^` and the backtick.
@@ -123,7 +124,8 @@ fn pulse() at
 - The row (design 3.2) comes after the parameters, in this order:
   `as Class` (free functions only), then `at` or `at this`, then
   `in <dimension>`. A function without a row requires nothing. `tick` and
-  `load` cannot have a row.
+  `load` cannot have a row. A method that writes a bare `at` gets a warning,
+  because it usually means `at this`.
 - Clauses follow the row, in any order, each on its own line or the same
   line: `requires expr`, `ensures expr`, `assume expr`, `cost <= n`. Inside
   `ensures`, `old(expr)` is the value on entry. `requires alive` is the
@@ -172,8 +174,15 @@ compile time; its type is inferred from the initializer or written as
 | vanilla command | `kill @s`, `particle minecraft:flame ~ ~1 ~ 1 1 1 0 50` (6.1) |
 | unchecked command | `` `kill @s` ``, or a triple-backtick block (6.2) |
 
-- A `let` only names a world-side value: a query or a relation. Data
-  declares its location with `score`, `nbt` or `const`. Assigning between
+- A `let` only names a world-side value: a query, a relation, or `this`.
+  Data declares its location with `score`, `nbt` or `const`; `let x = 5` is
+  an error whose help says to write `score x = 5` or `const x = 5`.
+  `let me = this` keeps a name for the current executor, so that a fork can
+  still reach it; using the name inside the fork costs the scoped tag of
+  design 3.3.
+- Inside `for b in q { }` and `if let b = r { }` the executor is `b`, and
+  `this` names it too. `return` is not allowed inside `for b in q { }`
+  (design 3.5). Assigning between
   variables of different locations is allowed and is the explicit move of
   design 3.4; the declarations make it visible.
 - `place` is a local, a global, a field (`hp`, `this.hp`) or a field of a
@@ -194,11 +203,13 @@ tellraw @a "The boss is enraged"
 scoreboard players set @s hp 0
 ```
 
-A statement whose first token is a vanilla command name, and whose second
-token is not `=`, `+=`, `-=`, `*=`, `/=`, `%=`, `(`, `.` or `[`, is a
-vanilla command. It runs to the end of the line, or to a `;` or an unmatched
-`}` outside quotes, so a one-line block such as `for b in q { kill @s }`
-works. So `kill @s` is a command
+A statement whose first token is a vanilla command name is a vanilla
+command, unless its second token is an assignment operator (`=`, `+=`, `-=`,
+`*=`, `/=`, `%=`) or a `(`, `.` or `[` written directly after the name. It
+runs to the end of the line, or to a `;` or an unmatched `}` that is outside
+quotes and outside any `{ }` or `[ ]`, so a one-line block such as
+`for b in q { kill @s }` works and SNBT arrays such as `[I; 1, 2]` survive.
+So `kill @s` is a command
 and `kill(this)` a call; `time = 5` is an assignment and `time set day` a
 command. The compiler reads the command against the 26.3 command tree, the
 game's own description of its command syntax:
@@ -222,8 +233,11 @@ game's own description of its command syntax:
 - `execute` is allowed. In this version its modifiers are not followed: the
   requirement is inferred from the whole line as above, and the context
   inside `run` is not checked again.
-- `return` is the language's keyword, so `return run` and `return fail`
-  are not available. `function ns:other` calls a function of another pack;
+- A statement that starts with a language keyword is a language statement
+  even when the word is also a command: `return` is the language's keyword,
+  so `return run` and `return fail` are not available. `tag` and `tick` at
+  the start of a statement are commands, because their language uses never
+  appear inside a body. `function ns:other` calls a function of another pack;
   a function of this program is called as `other()`. `schedule` is
   allowed, but `await` is the intended way to wait.
 - A vanilla command may not contain `//`, `/*` or a backtick, and may not
@@ -271,12 +285,16 @@ Precedence, lowest first:
   and friends are built-in functions.
 - `this.attacker`, `this.owner`, `this.vehicle`, `this.target` and the
   other `execute on` relations are fields of type `T?`.
-- Built-ins: `min`, `max`, `abs`, `count(query)`, `exists(query)`,
-  `old(expr)` in `ensures` only, `alive` in `requires` only.
-- `dyn expr` marks an expression that lowers to a macro function:
-  `dyn list[i]` with a non-constant `i`, `dyn a + b` on strings, a call
-  through a function value. Without `dyn` such an expression is a compile
-  error that names the cost.
+- Built-ins on numbers: `min`, `max`, `abs`. On `float`: `sqrt`, `sin`,
+  `cos`, `pow`, `floor`, `ceil`, `round`, `truncate`, `avg`. Conversions:
+  `float(i)` and `int(f)`, the latter toward zero; fixed-point goes through
+  them, as in `score cents = int(price * 100.0)`. On the world:
+  `count(query)`, `exists(query)`. In contracts: `old(expr)` in `ensures`
+  only, `alive` in `requires` only.
+- `dyn expr` marks an expression that lowers to a macro function: `dyn a + b`
+  on strings, a call through a function value. Without `dyn` such an
+  expression is a compile error that names the cost. Indexing with `[ ]` is
+  parsed but reserved for a version with list types.
 - Selectors are expressions (section 8). A query is lazy: every use
   re-evaluates it.
 
@@ -301,6 +319,10 @@ Precedence, lowest first:
 - Ranges are closed intervals. `<` and `>` on a floating-point key such as
   `distance` are errors; use `<=` and `>=`. On integer keys `hp < 100`
   means `..99`.
+- A score field takes `==`, `<`, `<=`, `>` and `>=`; `hp == 100` is
+  `scores={hp=100}`. `!=` is not available on scores, because vanilla has no
+  negated score range. A tag field is written bare or with `!`. A vanilla key
+  takes `=`, and `= !value` where vanilla allows negation.
 - In `name <= 10` the name on the left is the key. In a double comparison
   the key is the name in the middle, so a constant bound is written
   `MIN <= distance <= MAX`.
@@ -317,7 +339,7 @@ Precedence, lowest first:
 |---|---|---|
 | `int` | 32-bit integer | `score`, `nbt`, `const` |
 | `bool` | `true`, `false` | `score`, `nbt`, `const` |
-| `float` | double-precision in NBT | `nbt`, `const` |
+| `float` | 32-bit float in NBT | `nbt`, `const` |
 | `string` | text; operations are `dyn` | `nbt`, `const` |
 | `Boss` | exactly one entity, as the executor | none, context only |
 | `Boss?` | zero or one entity: a relation, `@p`, `limit = 1` | none, bound with `if let` |

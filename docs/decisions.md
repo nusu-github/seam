@@ -214,3 +214,44 @@ Alternatives. Backticks only (rejected: the compiler checks nothing on most
 lines). A built-in function per vanilla command, as Sandstone does
 (rejected: it duplicates the command tree by hand and loses the vanilla
 look).
+
+## D9. Corrections from an external review (2026-10-31)
+
+Context. A review of the three documents, made from the documents alone,
+found inconsistencies and two lowering bugs. The findings that were correct
+are recorded here with their resolution. The review's proposals for new
+features (`summon` with field defaults, `result of` and `success of`,
+`if let ... at`, `result` in `ensures`, `anchored` blocks) are listed in
+design.md section 6 as open questions 10 and 11, not decided.
+
+Decisions.
+
+- `this` always names the current executor. Inside `for b in q` and
+  `if let b = r`, `b` is another name for `this`; the enclosing executor is
+  reachable only through a name bound before the fork with `let me = this`,
+  and using that name inside the fork is the scoped-tag capture of design
+  3.3, paid where the `let` stands. `at this` therefore always means the
+  innermost executor. The alternative, a lexical `this` that keeps naming
+  the method receiver with an implicit capture, was rejected: the `this`
+  slot of a row would then mean something other than the executor, and the
+  capture cost would be hidden.
+- `if let ... else` lowers through a flag score set by the `then` body, not
+  through a second evaluation of the selector: relations have no `unless`
+  form, and a `then` branch that kills the entity would otherwise trigger
+  `else` as well.
+- A coroutine that enters polling sets `wake` to the next tick instead of
+  0, so that another scan in the same tick cannot resume it twice.
+- A vanilla command ends at `;` or an unmatched `}` only outside `{ }` and
+  `[ ]`, so SNBT arrays such as `[I; 1, 2]` survive. `(`, `.` and `[` after
+  a command name make it a language statement only when written directly
+  after the name, so `say [a]` stays a command and `kill(this)` a call.
+- `return` is an error inside `for b in q`; inside `while` and an integer
+  `for` it propagates through a flag. The `ensures` wrapper preserves a
+  return value with `execute store result` and `return run`.
+- `float` is 32-bit, as the game's float providers and `TAG_Float`; to be
+  verified in-game.
+- The built-ins gain the float functions of the providers and the
+  conversions `float()` and `int()`.
+- The design document's list of context-providing constructs follows the
+  syntax: `for`, `if let`, `at this`, `positioned`, `in`. There are no `as`
+  or `on` blocks.

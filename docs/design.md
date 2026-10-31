@@ -55,7 +55,8 @@ items are collected in section 7.
   multiplied by `scale` and floored. The command fails if the provider cannot
   be evaluated in the given context.
 - `/data modify <target> <path> (set|append|insert|merge|prepend) compute (default | block <pos> | entity <target>) (float | integer) <provider>`
-  writes int or float tags with full precision. The context and the mode are
+  writes int tags or float tags. The float providers compute in 32-bit
+  floats and write `TAG_Float` *(verify)*. The context and the mode are
   mandatory and there is no scale argument.
 - Predicates compare numbers with `int_value_check` and `float_value_check`:
   fields `value` and `test`, each an inline value or a provider; `test` is a
@@ -110,7 +111,7 @@ trees. Values here have a location (3.4).
 
 The seam: `execute store result score ... run compute ...`,
 `data modify ... compute ...`, `execute if predicate ...`, and the constructs
-that enter a context (`for`, `if let`, `as`, `at`, `positioned`, `in`, `on`).
+that enter a context (`for`, `if let`, `at this`, `positioned`, `in`).
 Every crossing is visible in the source. A world-side value becomes data only
 through an explicit construct, and a datum reaches the world only through a
 store.
@@ -121,8 +122,8 @@ Every named function declares a requirement row with three slots.
 
 | Slot | Values | A requirement arises from | Provided by |
 |---|---|---|---|
-| `this` | `none`, or an entity class `T` | `this`, field access, method calls | `for b in <query>`, `if let b = <relation>`, `as` blocks, `entity` blocks (implicit) |
-| `at` | `none`, `some`, `this` | `~` and `^` coordinates, `@p`, `@n`, selectors with `distance`, `dx`/`dy`/`dz` or `sort=nearest` | `at <entity>`, `positioned`, `for b in q at b` |
+| `this` | `none`, or an entity class `T` | `this`, field access, method calls | `for b in <query>`, `if let b = <relation>`, `entity` blocks (implicit) |
+| `at` | `none`, `some`, `this` | `~` and `^` coordinates, `@p`, `@n`, selectors with `distance`, `dx`/`dy`/`dz` or `sort=nearest` | `at this`, `positioned`, `for b in q at b` |
 | `in` | a dimension, or `any` | calling a function that requires a dimension | `in` blocks |
 
 Rules:
@@ -132,7 +133,8 @@ Rules:
   providers.
 - A call type-checks when the caller's current row contains the callee's row:
   `this` by subtyping (`Boss <: Zombie <: Entity`), `at` by
-  `this >= some >= none`, `in` by equality or `any`.
+  `this >= some >= none`, `in` by equality, where a known dimension also
+  satisfies `any`.
 - `at: this` means the position is the executor's own, as after
   `execute at @s`. `execute as` does not move the position, so inside
   `for b in @e[Boss] { ... }` the row is `{ this: Boss, at: <outer at> }`,
@@ -171,16 +173,24 @@ deferred):
 - `T` is not a value. Only `this` has this type. It cannot be stored.
 - Binding is entering a context. `if let b = this.attacker { ... }` compiles
   to `execute on attacker run function <body>`; `for b in @e[...] { ... }` to
-  `execute as @e[...] run function <body>`. In the body, `b` is `this`. The
-  `else` branch of `if let` compiles to
-  `execute unless entity <selector> run function <else>`, which evaluates the
-  selector a second time.
+  `execute as @e[...] run function <body>`. In the body the executor is the
+  bound entity: `this` always names the current executor, and `b` is another
+  name for it. The enclosing executor has no name inside the body unless it
+  was bound before the fork with `let me = this`; such a name used inside a
+  fork is the capture below, and the `let` is where its cost is paid.
+- `if let b = rel { then } else { otherwise }` lowers through a flag:
+  `scoreboard players set #m0 mcpp 0`, then
+  `execute on attacker run function <then>` whose first command sets
+  `#m0 mcpp` to 1, then `execute if score #m0 mcpp matches 0 run function <else>`.
+  The relation or selector is evaluated once, and nothing the `then` branch
+  does can trigger the `else` branch. Without `else` the flag is omitted.
 - A query is lazy. `let q = @e[Boss]` names the selector and each use
   re-evaluates it. A snapshot is made explicitly by tagging.
-- Capturing the outer executor inside a fork compiles to a scoped tag:
-  `tag @s add mcpp.cap0` before the fork, `@e[tag=mcpp.cap0,limit=1]` inside,
-  `tag @e[tag=mcpp.cap0] remove mcpp.cap0` after. Two commands plus one scan
-  per use. It is not a type, but it is reported as cost.
+- A name bound with `let me = this` and used inside a fork captures the
+  outer executor with a scoped tag: `tag @s add mcpp.cap0` before the fork,
+  `@e[tag=mcpp.cap0,limit=1]` inside, `tag @e[tag=mcpp.cap0] remove mcpp.cap0`
+  after. Two commands plus one scan per use. It is not a type, but it is
+  reported as cost.
 - An empty selector is the null pointer of mcfunction: `execute as @e[...]`
   with no match runs nothing, silently. The `?` and `Query<>` types make the case
   visible and force a binding construct.
@@ -207,7 +217,8 @@ and strings (limited, see 3.6). Every variable declares where it lives.
   (`score x = ...`, `nbt f = ...`), so an assignment between two variables is
   a visible move. The compiler never chooses a location, so the generated
   commands read like the source.
-- `float` can only live in `nbt`. Fixed-point is a library type over `int` for
+- `float` is a 32-bit float and can only live in `nbt`. Fixed-point is a
+  library type over `int` for
   values that must be compared or looped on. Storing a float expression as
   fixed-point is one command:
   `execute store result score ... run compute default float <p> 100`.
@@ -230,6 +241,10 @@ and strings (limited, see 3.6). Every variable declares where it lives.
 - Loop-invariant arguments are hoisted out of forks.
 - Return values use `return <int>`; callers read them with
   `execute store result score ... run function ...`.
+- `return` inside `for b in q { ... }` is an error: a fork cannot stop its
+  other iterations. Inside `while` and an integer `for`, whose bodies are
+  recursive functions, `return` sets a flag that the enclosing function
+  checks after the loop: one command per loop that contains a `return`.
 - A fork body of one command is inlined into the `execute` chain; longer
   bodies become a function. Aggregation over a query is therefore one command:
   `execute as @e[Boss] run scoreboard players operation #sum mcpp += @s hp`.
@@ -274,7 +289,9 @@ exist in debug builds only; release builds emit none of them.
 - `ensures` needs the body in a separate function, because a `return` in the
   body would skip a check placed after it. The public function becomes a
   wrapper: invariant, preconditions, `old()` snapshots into `#old.<field> mcpp`,
-  `function <body>`, postconditions, invariant.
+  `function <body>`, postconditions, invariant. A return value survives the
+  checks: the wrapper runs `execute store result score #ret mcpp run function <body>`
+  and ends with `return run scoreboard players get #ret mcpp`.
 - `invariant` is checked at method entry and exit and at every resume of an
   async method (3.8).
 - Cost contracts: the clause `cost <= N` is verified statically against the
@@ -319,7 +336,8 @@ Generated shape. `co.phase2.pc` and `co.phase2.wake` are objectives; `#now` is
 the global tick counter (3.10). Timed wake-ups use `append`; polling uses
 `1t replace` so that one poll per tick serves every instance. Both scheduled
 functions carry the same `wake <= #now` guard, and a polling instance sets its
-`wake` to 0 so the guard passes on the next tick.
+`wake` to the next tick, so that no second scan of the current tick resumes it
+twice.
 
 ```
 # ns:boss/phase2         { this: Boss }   start
@@ -343,13 +361,19 @@ execute if score @s co.phase2.pc matches 2 run return run function ns:boss/phase
 # ns:boss/phase2.s1
 function ns:boss/summon_minions
 scoreboard players set @s co.phase2.pc 2
-scoreboard players set @s co.phase2.wake 0
+scoreboard players operation @s co.phase2.wake = #now mcpp
+scoreboard players add @s co.phase2.wake 1
 schedule function ns:boss/phase2.poll 1t replace
 
 # ns:boss/phase2.s2      await until hp < 100
-execute unless score @s hp matches ..99 run return run schedule function ns:boss/phase2.poll 1t replace
+execute unless score @s hp matches ..99 run return run function ns:boss/phase2.s2_wait
 tag @s remove co.phase2
 function ns:boss/die
+
+# ns:boss/phase2.s2_wait
+scoreboard players operation @s co.phase2.wake = #now mcpp
+scoreboard players add @s co.phase2.wake 1
+schedule function ns:boss/phase2.poll 1t replace
 ```
 
 Known cost: when M timed wake-ups fall on the same tick, the scan runs M
@@ -528,6 +552,16 @@ Ordered by how much each constrains the implementation.
    the first version parses (planned: selectors, coordinates, resource
    locations, numbers, strings, balanced JSON and NBT, greedy messages) and
    how `execute` modifiers will be modelled.
+10. **Constructors.** Without them the class tag and the scores of a new
+    entity are set by hand, and an `invariant` may fail on the first call.
+    Proposed: field defaults (`score hp: int = 500`) and
+    `summon Boss { ... }`, lowered to `execute summon zombie run function`
+    that adds the tag, sets every score field, and runs the block as the new
+    entity.
+11. **Ergonomics proposed by review.** `score y = result of <command>` and
+    `success of <command>` for the seam in the other direction; `if let b = r at b`;
+    `result` as the name of the return value inside `ensures`;
+    `anchored eyes { ... }` blocks. Not decided.
 
 ## 7. Assumptions to verify in-game
 
@@ -543,6 +577,8 @@ Ordered by how much each constrains the implementation.
 - How `execute store result` combines the results of a forking command (not
   relied upon, but worth documenting).
 - The relative cost of every lowering (6.1).
+- The width of the float providers' arithmetic and of the tag that
+  `data modify ... compute float` writes (32-bit assumed).
 
 ## References
 
@@ -560,3 +596,11 @@ Ordered by how much each constrains the implementation.
   Debris <https://github.com/Inky-developer/debris>,
   JMC <https://pypi.org/project/jmcfunction>,
   Bolt <https://github.com/mcbeet/bolt>
+- Further related work, reported by an external review on 2026-10-31 and
+  not verified here: Kore (`Ayfri/Kore`, a Kotlin DSL said to target the 26.3
+  providers), CommandCrafter (`Papierkorb2292/CommandCrafter`, said to lower
+  a `command_crafter:term` to providers), MCPPC (`jbarber-phys/MCPPC`, whose
+  name `MCPP` collides with this project's working name, as does the C
+  preprocessor `mcpp`), CBScript (`SethBling/cbscript`), ObjD
+  (`Stevertus/objD`), mc-build (`mc-build/mcb`), Shulkerscript, and the
+  Spyglass `vanilla-mcdoc` schemas.
