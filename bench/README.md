@@ -19,8 +19,9 @@ Use a throwaway world, because `setup` changes game rules and force-loads a chun
    `version.json`). A later game version may refuse or warn about it.
 2. Copy the contents of `bench/` to `<world>/datapacks/mcppbench/`, so that
    `pack.mcmeta` sits directly in that folder.
-3. Quit the world and open it again. `/reload` is not enough:
-   the wiki's list of what `/reload` loads does not include provider registries.
+3. Run `/reload`. A later review reports that the provider registries are
+   reloadable; if the pack still does not show up, quit the world and open
+   it again.
 4. Check that `/datapack list` shows the pack, and look in `logs/latest.log` for
    errors that mention `mcppbench`.
 

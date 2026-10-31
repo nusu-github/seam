@@ -62,14 +62,18 @@ items are collected in section 7.
   fields `value` and `test`, each an inline value or a provider; `test` is a
   range with `min` and `max`, or a single value. The older `value_check` was
   removed in 26.3 Pre-Release 1. `execute if predicate` takes a predicate ID or
-  an inline definition.
+  an inline definition. Since Snapshot 4 a predicate names its kind with
+  `"type"`, no longer `"condition"`, a bare array is no longer an `all_of`,
+  and one malformed predicate or provider file keeps the whole pack from
+  loading (MC-310325).
 - The command limits are the game rules `max_command_sequence_length`
   (commands per chain) and `max_command_forks` (forks per command), both
   defaulting to 65536.
 - The 26.3 release uses data pack format 121.0, written as `min_format` and
   `max_format` in `pack.mcmeta`. *(verify the array form)*
-- `/reload` may not reload the provider registries; the benchmark procedure
-  reopens the world instead. *(verify)*
+- `/reload` reloads the provider registries, which are among the
+  reloadable registries (reported by a review); reopening the world is not
+  needed.
 - The 26.3 command tree, `commands/data.json` in `misode/mcmeta` (branch
   `26.3-summary`), describes every vanilla command and the parser of each
   argument. The compiler embeds it (3.11).
@@ -84,15 +88,26 @@ items are collected in section 7.
   `environment_attribute`, `conditional`, `number_dispatcher`,
   `weighted_list`. Int `div`, `mod` and `avg` round toward zero; `floor_div`
   and `floor_mod` toward negative infinity. An int result outside 32 bits
-  cancels the calculation.
-- Scoreboard `/=` and `%=` are floor-based; `*=` wraps. *(verify in 26.3)*
+  cancels the calculation. `score` and `binomial` exist only in the int
+  registry and `enchantment_level` only in the float one (26.3 registry
+  dump), so a float expression reads a score through `from_int`. Reported
+  by a review and not yet run in-game: a `score` leaf whose score is unset
+  yields its `fallback`, 0 by default, instead of failing, and float `mod`
+  truncates toward zero (Pre-Release 3).
+- Scoreboard `/=` and `%=` are floor-based, `Math.floorDiv` and `floorMod`
+  since 18w32a; `*=` wraps.
 - `data get ... <scale>` multiplies, then rounds down.
 - Macro functions keep the 8 most recent argument sets per function
   (`MacroFunction.MAX_CACHE_ENTRIES`). A call re-parses only on a cache miss.
-- Objective names have had no length limit since 21w37a (1.18). Score holder
-  names (fake players) are limited to 40 characters. *(verify the 40)*
+- 21w37a (1.18) removed the length limits of objective names, score holder
+  names and team names, so generated names may carry a full function path
+  (a review reports 32,767 as the current limit).
 - `schedule function` runs the function from the server's command source: no
-  `@s`, no meaningful position. *(verify)*
+  `@s`, the world spawn as position, the overworld as dimension.
+- Since 1.20.3 a function that executes no `return` has no result, and an
+  `execute store result ... run function` around it stores nothing. Every
+  path of a function with a return type must therefore end in `return`,
+  and a wrapper that forwards a result ends in `return run`.
 - Selector ranges are closed intervals: `distance=..10` includes 10. There is
   no strict inequality in selectors.
 - How `execute store result` combines the results of a forking command (sum
@@ -251,6 +266,9 @@ and strings (limited, see 3.6). Every variable declares where it lives.
   for functions inside a strongly connected component; macro parameters only
   where `dyn` needs literals. Recursion through `dyn` calls is forbidden
   because it hides edges from the call graph.
+- The NBT stack is popped on every exit path, early `return` included:
+  `data modify` re-scans the whole storage on each write (MC-258195), so a
+  stack that leaks makes every later call dearer.
 - Loop-invariant arguments are hoisted out of forks.
 - Return values use `return <int>`; callers read them with
   `execute store result score ... run function ...`.
@@ -258,7 +276,11 @@ and strings (limited, see 3.6). Every variable declares where it lives.
   error: they run as another entity, and a fork cannot stop its other
   iterations. Inside `while`, an integer `for` and context blocks, whose
   bodies are separate functions, `return` sets a flag that the enclosing
-  function checks afterwards: one command per such block.
+  function checks afterwards: one command per such block. The game itself
+  is inconsistent here: `execute as @e run return 1` ends the whole
+  function at the first entity, while a `return` inside a body function
+  only leaves that body, so the rule also keeps the inlining choice of 3.5
+  from changing behaviour.
 - A fork body of one command is inlined into the `execute` chain; longer
   bodies become a function. Aggregation over a query is therefore one command:
   `execute as @e[Boss] run scoreboard players operation #sum seam += @s hp`.
@@ -296,16 +318,24 @@ exist in debug builds only; release builds emit none of them.
 - A failed command is observed for free. The checked command is wrapped as
   `execute store success score #ok seam run <command>`, still one command; the
   report is one more.
-- Reading an unset score fails the command. Definite-assignment analysis
-  rejects it statically; what it cannot prove is checked at run time.
+- Reading an unset score is a contract violation. The scoreboard lowering
+  fails the command, which `execute store success` observes; the provider
+  lowering does not, because a `score` leaf yields its `fallback`, so a
+  debug build points every `fallback` at a provider that cancels
+  (`{"type": "minecraft:div", "left": 1, "right": 0}`), which fails the
+  `/compute`. The compiler sets every field and global it owns, so the
+  check concerns entities tagged by hand.
 - `requires` lowers to `execute unless <cond> run return run function <report>`
-  at function entry.
+  at function entry. The report function ends with `return fail`, so that
+  the failure reaches the caller: a function without a `return` has no
+  result.
 - `ensures` needs the body in a separate function, because a `return` in the
   body would skip a check placed after it. The public function becomes a
-  wrapper: invariant, preconditions, `old()` snapshots into `#old.<field> seam`,
-  `function <body>`, postconditions, invariant. A return value survives the
-  checks: the wrapper runs `execute store result score #ret seam run function <body>`
-  and ends with `return run scoreboard players get #ret seam`.
+  wrapper: invariant, preconditions, `old()` snapshots into
+  `#<function>.old.<field> seam`, `function <body>`, postconditions,
+  invariant. A return value survives the checks: the wrapper runs
+  `execute store result score #<function>.ret seam run function <body>`
+  and ends with `return run scoreboard players get #<function>.ret seam`.
 - `invariant` is checked at method entry and exit and at every resume of an
   async method (3.8).
 - Cost contracts: the clause `cost <= N` is verified statically against the
@@ -539,11 +569,11 @@ Debug build. The wrapper carries the contracts; the body is unchanged.
 # ns:boss/hit        wrapper
 execute unless score #boss.hit.dmg seam matches 1.. run return run function ns:_dbg/hit.requires
 execute unless score @s hp matches 0.. run return run function ns:_dbg/boss.invariant
-scoreboard players operation #old.hp seam = @s hp
+scoreboard players operation #boss.hit.old.hp seam = @s hp
 function ns:boss/hit.body
-scoreboard players operation #t0 seam = #old.hp seam
-scoreboard players operation #t0 seam -= #boss.hit.dmg seam
-execute unless score @s hp = #t0 seam unless score @s hp matches 0 run function ns:_dbg/hit.ensures
+scoreboard players operation #boss.hit.t0 seam = #boss.hit.old.hp seam
+scoreboard players operation #boss.hit.t0 seam -= #boss.hit.dmg seam
+execute unless score @s hp = #boss.hit.t0 seam unless score @s hp matches 0 run function ns:_dbg/hit.ensures
 execute unless score @s hp matches 0.. run function ns:_dbg/boss.invariant
 ```
 
@@ -560,7 +590,8 @@ Ordered by how much each constrains the implementation.
    cases exists in `bench/` (see `bench/README.md`); it has not been run
    in-game yet.
 2. **Modules and name mangling.** Several packs share one scoreboard. Rules
-   for namespaces, objective names and 40-character score holder names.
+   for namespaces, objective names and score holder names; the names have no
+   length limit, but the scoreboard is shared by every pack.
 3. **Events.** Player actions arrive through advancement triggers. A handler
    such as `on player.use_item(...)` would lower to an advancement JSON with
    a function reward plus a `revoke`, with row `{ this: Player, at: this }`.
@@ -586,21 +617,19 @@ Ordered by how much each constrains the implementation.
 
 ## 7. Assumptions to verify in-game
 
-- `schedule function` runs with no `@s` and no meaningful position.
-- Scoreboard `/=` and `%=` are floor-based and `*=` wraps, in 26.3.
-- Score holder names are limited to 40 characters.
-- The exact JSON of `int_value_check` and `float_value_check`; the wiki lists
-  the fields but has no example yet.
-- Whether a `fixed` score target accepts fake player names such as
-  `#boss.hit.dmg`;
-  the wiki says "player name or UUID".
-- Whether a failed `execute if` counts toward `max_command_sequence_length`.
-- The format of an inline provider in a `/compute` argument.
+- The width of the float providers' arithmetic and of the tag that
+  `data modify ... compute float` writes (32-bit assumed).
 - How `execute store result` combines the results of a forking command (not
   relied upon, but worth documenting).
 - The relative cost of every lowering (6.1).
-- The width of the float providers' arithmetic and of the tag that
-  `data modify ... compute float` writes (32-bit assumed).
+
+An external review on 2026-10-31 settled the other items that used to be
+listed here from the game's sources: the `schedule` context, the floor
+semantics of `/=` and `%=`, the end of the 40-character limit, the JSON of
+`int_value_check`, fake player names as `fixed` score targets, how a failed
+`execute if` counts, the SNBT form of an inline provider, and `/reload` of
+the provider registries. Section 2.2 records them as reported; none has been
+run in-game yet.
 
 ## References
 
@@ -612,8 +641,7 @@ Ordered by how much each constrains the implementation.
 - Minecraft 26.3 Pre-Release 1 notes: <https://www.minecraft.net/article/minecraft-26-3-pre-release-1>
 - Tutorial: Optimizing a data pack (macro cache): <https://wiki.ronlab.site/content/minecraftwiki_en_all_maxi_2025-11/Tutorial%3AOptimizing_a_data_pack>
 - `MacroFunction` mappings: <https://mappings.dev/25w10a/net/minecraft/commands/functions/MacroFunction.html>
-- Objective name limit removed in 21w37a, via MCPE-165064: <https://bugs.mojang.com/browse/MCPE-165064>
-- Score holder 40-character limit, via MC-182362: <https://bugs.mojang.com/browse/MC-182362>
+- 21w37a, "Removed length limits for scoreboards, score holders and team names": <https://minecraft.wiki/w/Java_Edition_21w37a>
 - Related work: wasmcraft2 <https://github.com/SuperTails/wasmcraft2>,
   Debris <https://github.com/Inky-developer/debris>,
   JMC <https://pypi.org/project/jmcfunction>,

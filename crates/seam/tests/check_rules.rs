@@ -304,3 +304,13 @@ fn a_bare_at_on_a_method_is_a_warning() {
             .contains("a method usually means `at this`")
     );
 }
+
+#[test]
+fn a_function_with_a_return_type_returns_on_every_path() {
+    rejects(
+        "fn f(x: int) -> int { if x > 0 { return 1 } }\n",
+        "not every path ends in `return`",
+    );
+    accepts("fn f(x: int) -> int { if x > 0 { return 1 } else { return 0 } }\n");
+    accepts("fn f(x: int) -> int { if x > 0 { return 1 }\n return 0 }\n");
+}

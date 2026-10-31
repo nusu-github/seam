@@ -360,5 +360,29 @@ impl Checker {
         }
         cx.clause = Clause::None;
         self.block(&mut cx, row, &decl.body);
+        if let Some(ret) = &info.ret
+            && !returns(&decl.body)
+        {
+            let wanted = self.render(ret);
+            self.error(
+                Diagnostic::error(format!("`{}` returns `{wanted}`, but not every path ends in `return`", info.name))
+                    .with_label(decl.name.span, "declared here")
+                    .with_note("a function that executes no `return` has no result, so a caller would read a stale value"),
+            );
+        }
+    }
+}
+
+/// Whether every path through a block ends in `return`: its last statement
+/// is a `return`, or an `if` whose both branches return.
+fn returns(block: &Block) -> bool {
+    match block.stmts.last() {
+        Some(Stmt::Return(..)) => true,
+        Some(Stmt::If {
+            then,
+            otherwise: Some(otherwise),
+            ..
+        }) => returns(then) && returns(otherwise),
+        _ => false,
     }
 }

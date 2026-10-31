@@ -290,3 +290,35 @@ keeps its old name until the user renames it. The proposals are adopted:
 Consequences. The parser pre-scans the file for entity declarations to tell
 the constructor from the vanilla command. Invariants hold from birth for
 summoned entities; entities tagged by hand stay outside the guarantees.
+
+## D11. Facts from a second external review (2026-10-31)
+
+Context. A second review checked the documents against the game's own
+sources for 26.3 and 1.20.3. Most of its findings concerned the version of
+the documents before D9 (the `if let ... else` lowering, the polling `wake`,
+the `ensures` wrapper's return value, the register names); those were
+already resolved. The rest is adopted here.
+
+Decisions.
+
+- A float expression reads a score through `from_int`; `score` and
+  `binomial` are int-only providers. A `score` leaf whose score is unset
+  yields its `fallback`, so the provider lowering cannot observe an unset
+  read the way the scoreboard lowering does; a debug build points every
+  `fallback` at a provider that cancels.
+- Predicates use `"type"` for their kind, and a malformed registry file
+  keeps the whole pack from loading, so every emitted JSON file is treated
+  as fatal on error.
+- A function that executes no `return` has no result. The checker now
+  rejects a function with a return type unless every path ends in
+  `return`, and report functions of `requires` end in `return fail`.
+- `execute as @e run return` ends the whole function at the first entity,
+  which is one more reason for the rule that `return` cannot appear in a
+  fork body.
+- Score holder names have no practical length limit; the mangling of open
+  question 6.2 no longer has to fit 40 characters. `/reload` reloads the
+  provider registries.
+- The NBT stack of a recursive function is popped on every exit path,
+  because `data modify` re-scans the storage on each write.
+
+Alternatives. None of these were choices; they are the game's behaviour.
