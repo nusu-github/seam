@@ -1,0 +1,126 @@
+---
+source: crates/seam/tests/lower_boss.rs
+expression: pack.dump()
+---
+==> data/boss_fight/function/boss/burst.mcfunction <==
+# boss_fight:boss/burst  { this: Boss, at: this }
+execute anchored eyes run particle minecraft:flame ^ ^ ^1 1 1 1 0 50
+
+==> data/boss_fight/function/boss/hit.0.mcfunction <==
+# boss_fight:boss/hit.0  { this: Boss }
+tag @s add enraged
+function boss_fight:boss/phase2
+
+==> data/boss_fight/function/boss/hit.mcfunction <==
+# boss_fight:boss/hit  { this: Boss }
+scoreboard players operation @s hp -= #boss.hit.dmg seam
+execute if score @s hp matches ..-1 run scoreboard players set @s hp 0
+execute if score @s hp matches ..99 unless entity @s[tag=enraged] run function boss_fight:boss/hit.0
+execute on attacker at @s run particle minecraft:angry_villager ~ ~2 ~ 0 0 0 0 5
+
+==> data/boss_fight/function/boss/new.mcfunction <==
+# boss_fight:boss/new  { this: Boss, at: this }
+tag @s add Boss
+scoreboard players set @s hp 500
+
+==> data/boss_fight/function/boss/phase2.mcfunction <==
+# boss_fight:boss/phase2  { this: Boss }
+tag @s add co.boss.phase2
+tellraw @a "The boss is enraged"
+scoreboard players set @s co.boss.phase2.pc 1
+scoreboard players operation @s co.boss.phase2.wake = #now seam
+scoreboard players add @s co.boss.phase2.wake 40
+schedule function boss_fight:boss/phase2.wake 40t append
+
+==> data/boss_fight/function/boss/phase2.poll.mcfunction <==
+# boss_fight:boss/phase2.poll  {}
+execute as @e[type=zombie,tag=Boss,tag=co.boss.phase2] at @s if score @s co.boss.phase2.wake <= #now seam run function boss_fight:boss/phase2.resume
+
+==> data/boss_fight/function/boss/phase2.resume.mcfunction <==
+# boss_fight:boss/phase2.resume  { this: Boss, at: this }
+execute if score @s co.boss.phase2.pc matches 1 run return run function boss_fight:boss/phase2.s1
+execute if score @s co.boss.phase2.pc matches 2 run return run function boss_fight:boss/phase2.s2
+
+==> data/boss_fight/function/boss/phase2.s1.mcfunction <==
+# boss_fight:boss/phase2.s1  { this: Boss, at: this }
+function boss_fight:boss/burst
+scoreboard players set @s co.boss.phase2.pc 2
+scoreboard players operation @s co.boss.phase2.wake = #now seam
+scoreboard players add @s co.boss.phase2.wake 1
+schedule function boss_fight:boss/phase2.poll 1t replace
+
+==> data/boss_fight/function/boss/phase2.s2.mcfunction <==
+# boss_fight:boss/phase2.s2  { this: Boss, at: this }
+execute unless score @s hp matches 0 run return run function boss_fight:boss/phase2.s2_wait
+kill @s
+tag @s remove co.boss.phase2
+
+==> data/boss_fight/function/boss/phase2.s2_wait.mcfunction <==
+# boss_fight:boss/phase2.s2_wait  { this: Boss, at: this }
+scoreboard players operation @s co.boss.phase2.wake = #now seam
+scoreboard players add @s co.boss.phase2.wake 1
+schedule function boss_fight:boss/phase2.poll 1t replace
+
+==> data/boss_fight/function/boss/phase2.wake.mcfunction <==
+# boss_fight:boss/phase2.wake  {}
+execute as @e[type=zombie,tag=Boss,tag=co.boss.phase2] at @s if score @s co.boss.phase2.wake <= #now seam run function boss_fight:boss/phase2.resume
+
+==> data/boss_fight/function/load.mcfunction <==
+# boss_fight:load  {}
+scoreboard objectives add co.boss.phase2.pc dummy
+scoreboard objectives add co.boss.phase2.wake dummy
+scoreboard objectives add hp dummy
+scoreboard objectives add seam dummy
+scoreboard players set #now seam 0
+scoreboard players set #gametime seam 0
+bossbar add boss_fight:boss "Boss"
+bossbar set boss_fight:boss max 500
+
+==> data/boss_fight/function/pulse.mcfunction <==
+# boss_fight:pulse  { at }
+scoreboard players set #boss.hit.dmg seam 5
+execute as @e[type=zombie,tag=Boss,distance=..10] run function boss_fight:boss/hit
+
+==> data/boss_fight/function/spawn_boss.0.mcfunction <==
+# boss_fight:spawn_boss.0  { this: Boss, at: this }
+function boss_fight:boss/new
+tellraw @a "A boss has appeared"
+
+==> data/boss_fight/function/spawn_boss.mcfunction <==
+# boss_fight:spawn_boss  { at }
+execute summon zombie run function boss_fight:spawn_boss.0
+
+==> data/boss_fight/function/tick.mcfunction <==
+# boss_fight:tick  {}
+scoreboard players add #now seam 1
+execute store result score #gametime seam run time query gametime
+execute as @a at @s run function boss_fight:pulse
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "boss_fight:load"
+  ]
+}
+
+==> data/minecraft/tags/function/tick.json <==
+{
+  "values": [
+    "boss_fight:tick"
+  ]
+}
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "boss_fight (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}

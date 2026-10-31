@@ -26,25 +26,29 @@ server can reuse it; the binary is a thin front end.
 
 | Crate | Contents |
 |---|---|
-| `crates/seam` | `syntax` (tokens, AST, parser, the vanilla command names), `check` (the checker: names, rows, types, multiplicities, contracts), `ctx` (context rows and the call check of design 3.2), `types` (locations, multiplicities), `mir` (the command graph), `cost` (chain cost, symbolic in selector cardinalities), `emit` (the data pack), `examples` (hand-built programs) |
+| `crates/seam` | `syntax` (tokens, AST, parser, the vanilla command names), `check` (the checker: names, rows, types, multiplicities, contracts), `lower` (the checked program to the command graph), `ctx` (context rows and the call check of design 3.2), `types` (locations, multiplicities), `mir` (the command graph), `cost` (chain cost, symbolic in selector cardinalities), `emit` (the data pack), `examples` (hand-built programs) |
 | `crates/seam-cli` | the `seam` binary: `check`, `build`, `cost`, `example` |
 
-The front end parses `docs/syntax.md` into the AST, and the checker
-verifies names, context rows, types, multiplicities, contracts and the async
-rules, so `seam check` reports the errors of design sections 3.2 to 3.8. The
-back end works end to end on hand-built programs; the lowering from the
-checked program to the command graph is the next piece of work, so `build`
-and `cost` stop after checking.
+The pipeline runs end to end: the parser builds the AST of `docs/syntax.md`,
+the checker verifies names, context rows, types, multiplicities, contracts
+and the async rules, and the lowering turns the checked program into the
+command graph that the emitter writes as a data pack. `seam build` compiles a
+file, `seam cost` prints the chain cost of every function, and `seam check`
+stops after the checker. Not lowered yet: `nbt` and `float` values, strings,
+`dyn`, recursion, captured executors, `return` and `await` inside blocks,
+global coroutines, and the debug build with contracts.
 
 ```
 cargo test --workspace
-cargo run -p seam-cli -- example boss -o target/boss-pack
+cargo run -p seam-cli -- build examples/boss.seam -o target/boss-pack
+cargo run -p seam-cli -- cost examples/boss.seam
 cargo run -p seam-cli -- check examples/boss.seam
 ```
 
-`example boss` writes the data pack of design section 5 and prints the chain
-cost of each function, for instance
-`ns:pulse = 2 + 3*|@e[type=zombie,tag=Boss,distance=..10]|`.
+`build` writes the data pack and prints the chain cost of each function,
+for instance `boss_fight:pulse = 2 + 3*|@e[type=zombie,tag=Boss,distance=..10]|`.
+`example boss` writes the hand-built program of design section 5, which the
+lowering of the same source reproduces exactly.
 
 Golden tests use [insta](https://insta.rs); after an intended change to the
 generated output, review and accept the snapshots with `cargo insta review`

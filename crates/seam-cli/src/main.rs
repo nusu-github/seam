@@ -9,6 +9,7 @@ use seam::cost::chain_cost;
 use seam::diag;
 use seam::emit::emit;
 use seam::examples;
+use seam::lower;
 use seam::mir::{FnId, Program};
 use seam::source::SourceFile;
 use seam::syntax::parser;
@@ -43,21 +44,31 @@ enum Command {
 
 fn main() -> ExitCode {
     match Cli::parse().command {
-        Command::Check { file } | Command::Cost { file } | Command::Build { file, .. } => {
-            check(&file)
+        Command::Check { file } => {
+            check_file(&file).map_or(ExitCode::FAILURE, |_| ExitCode::SUCCESS)
         }
+        Command::Build { file, out } => match compile(&file) {
+            Some(program) => write_pack(&program, &out),
+            None => ExitCode::FAILURE,
+        },
+        Command::Cost { file } => match compile(&file) {
+            Some(program) => {
+                print_costs(&program);
+                ExitCode::SUCCESS
+            }
+            None => ExitCode::FAILURE,
+        },
         Command::Example { name, out } => example(&name, &out),
     }
 }
 
-/// `check` parses and checks the file. `build` and `cost` stop there until
-/// the lowering connects the checked program to the back end.
-fn check(path: &Path) -> ExitCode {
+/// Parse and check; print diagnostics and warnings.
+fn check_file(path: &Path) -> Option<(SourceFile, seam::syntax::ast::Module, check::Checked)> {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(error) => {
             eprintln!("error: cannot read {}: {error}", path.display());
-            return ExitCode::FAILURE;
+            return None;
         }
     };
     let file = SourceFile::new(path.display().to_string(), text);
@@ -65,7 +76,7 @@ fn check(path: &Path) -> ExitCode {
         Ok(module) => module,
         Err(diagnostics) => {
             eprint!("{}", diag::render(&file, &diagnostics));
-            return ExitCode::FAILURE;
+            return None;
         }
     };
     match check::check(&module) {
@@ -78,13 +89,38 @@ fn check(path: &Path) -> ExitCode {
                 checked.symbols.info.len(),
                 checked.symbols.functions.len()
             );
-            ExitCode::SUCCESS
+            Some((file, module, checked))
         }
         Err(diagnostics) => {
             eprint!("{}", diag::render(&file, &diagnostics));
-            ExitCode::FAILURE
+            None
         }
     }
+}
+
+/// Parse, check and lower.
+fn compile(path: &Path) -> Option<Program> {
+    let (file, module, checked) = check_file(path)?;
+    match lower::lower(&module, &checked) {
+        Ok(program) => Some(program),
+        Err(diagnostics) => {
+            eprint!("{}", diag::render(&file, &diagnostics));
+            None
+        }
+    }
+}
+
+fn write_pack(program: &Program, out: &Path) -> ExitCode {
+    let pack = emit(program);
+    if let Err(error) = pack.write_to(out) {
+        eprintln!("error: cannot write {}: {error}", out.display());
+        return ExitCode::FAILURE;
+    }
+    for path in pack.files.keys() {
+        println!("wrote {}", out.join(path).display());
+    }
+    print_costs(program);
+    ExitCode::SUCCESS
 }
 
 fn example(name: &str, out: &Path) -> ExitCode {
@@ -95,16 +131,7 @@ fn example(name: &str, out: &Path) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let pack = emit(&program);
-    if let Err(error) = pack.write_to(out) {
-        eprintln!("error: cannot write {}: {error}", out.display());
-        return ExitCode::FAILURE;
-    }
-    for path in pack.files.keys() {
-        println!("wrote {}", out.join(path).display());
-    }
-    print_costs(&program);
-    ExitCode::SUCCESS
+    write_pack(&program, out)
 }
 
 fn print_costs(program: &Program) {

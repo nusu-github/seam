@@ -90,10 +90,18 @@ pub enum Modifier {
     Positioned(String),
     In(String),
     Anchored(String),
+    /// `execute summon <type>`: the new entity is the executor of the rest.
+    Summon(String),
     If(Cond),
     Unless(Cond),
-    StoreResultScore { holder: String, objective: String },
-    StoreSuccessScore { holder: String, objective: String },
+    StoreResultScore {
+        holder: String,
+        objective: String,
+    },
+    StoreSuccessScore {
+        holder: String,
+        objective: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

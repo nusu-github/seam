@@ -245,8 +245,9 @@ and strings (limited, see 3.6). Every variable declares where it lives.
 ### 3.5 Functions, calls and forks
 
 - Arguments pass through a convention chosen per function from the call graph
-  (D4): fixed registers (`#arg0 seam`) for functions outside any recursive
-  cycle; an NBT-list stack (`data modify storage ... append`, index `[-1]`)
+  (D4): fixed registers named after the callee (`#boss.hit.dmg seam`) for
+  functions outside any recursive cycle, so that a nested call cannot clobber
+  them; an NBT-list stack (`data modify storage ... append`, index `[-1]`)
   for functions inside a strongly connected component; macro parameters only
   where `dyn` needs literals. Recursion through `dyn` calls is forbidden
   because it hides edges from the call graph.
@@ -420,9 +421,12 @@ chose.
   every global without an initializer to 0 or `false`, so that no score is
   ever read unset.
 - `tick`: `scoreboard players add #now seam 1`.
-- Naming: one objective `seam` for temporaries and globals (`#t0`, `#arg0`,
-  `#old.<field>`, `#now`); per-entity fields as `<ns>.<field>`; coroutine
-  state as `co.<fn>.pc` and `co.<fn>.wake`. Score holder names must stay
+- Naming: one objective `seam` for registers and globals: parameters
+  `#<function>.<param>`, locals and temporaries `#<function>.<name>` and
+  `#<function>.t<n>`, globals `#<name>`, constants for `*=` and `/=` as
+  `#c<value>`, and `#now`; per-entity fields use the field name as the
+  objective for now (open question 6.2); coroutine state as
+  `co.<function>.pc` and `co.<function>.wake`. Score holder names must stay
   within 40 characters; the mangling scheme (6.2) has to guarantee it.
 
 ### 3.11 Vanilla commands in source
@@ -453,12 +457,17 @@ what the parser cannot read yet.
    multiplicities, contracts and the async rules. Every error in this
    document is reported here. It produces the symbol tables and the type of
    every expression for the lowering.
-3. MIR: a command graph. Nodes are commands with an explicit `execute` prefix
-   (the context), edges are sequencing. Function boundaries are decided here:
-   forks with multi-command bodies, contract wrappers, async segments,
-   recursion stacks. Costs are attached.
+3. The lowering (`lower`): from the checked program to the MIR, a command
+   graph whose nodes are commands with an explicit `execute` prefix (the
+   context) and whose edges are sequencing. Function boundaries are decided
+   here: forks with multi-command bodies, async segments, constructors, and
+   later contract wrappers and recursion stacks. Arithmetic is lowered into
+   its destination (`hp = max(hp - dmg, 0)` is two commands on `@s hp`),
+   conditions fold into `execute if` chains, and the constant argument sets
+   of a fork body are hoisted so that the body stays one command.
 4. Lowering selection: scoreboard operations versus providers and predicates,
-   dispatch trees versus macros, by the measured weight table.
+   dispatch trees versus macros, by the measured weight table. The first
+   version lowers to scoreboard operations only.
 5. Emit: `data/<ns>/function/*.mcfunction`, `predicate/*.json`,
    `context_int_provider/*.json`, `context_float_provider/*.json`,
    `advancement/*.json` (events), `data/minecraft/tags/function/{tick,load}.json`,
@@ -492,11 +501,11 @@ Release build. The argument is loop-invariant and hoisted.
 
 ```
 # ns:pulse           { at }
-scoreboard players set #arg0 seam 5
+scoreboard players set #boss.hit.dmg seam 5
 execute as @e[type=zombie,tag=Boss,distance=..10] run function ns:boss/hit
 
 # ns:boss/hit        { this: Boss }
-scoreboard players operation @s hp -= #arg0 seam
+scoreboard players operation @s hp -= #boss.hit.dmg seam
 execute if score @s hp matches ..-1 run scoreboard players set @s hp 0
 execute if score @s hp matches ..99 run tag @s add enraged
 ```
@@ -512,7 +521,7 @@ single `/compute` with the provider `ns:expr/boss_hit_0`:
       "type": "minecraft:sub",
       "left":  { "type": "minecraft:score", "target": "this", "score": "hp" },
       "right": { "type": "minecraft:score",
-                 "target": { "type": "minecraft:fixed", "name": "#arg0" },
+                 "target": { "type": "minecraft:fixed", "name": "#boss.hit.dmg" },
                  "score": "seam" }
     },
     0
@@ -528,12 +537,12 @@ Debug build. The wrapper carries the contracts; the body is unchanged.
 
 ```
 # ns:boss/hit        wrapper
-execute unless score #arg0 seam matches 1.. run return run function ns:_dbg/hit.requires
+execute unless score #boss.hit.dmg seam matches 1.. run return run function ns:_dbg/hit.requires
 execute unless score @s hp matches 0.. run return run function ns:_dbg/boss.invariant
 scoreboard players operation #old.hp seam = @s hp
 function ns:boss/hit.body
 scoreboard players operation #t0 seam = #old.hp seam
-scoreboard players operation #t0 seam -= #arg0 seam
+scoreboard players operation #t0 seam -= #boss.hit.dmg seam
 execute unless score @s hp = #t0 seam unless score @s hp matches 0 run function ns:_dbg/hit.ensures
 execute unless score @s hp matches 0.. run function ns:_dbg/boss.invariant
 ```
@@ -582,7 +591,8 @@ Ordered by how much each constrains the implementation.
 - Score holder names are limited to 40 characters.
 - The exact JSON of `int_value_check` and `float_value_check`; the wiki lists
   the fields but has no example yet.
-- Whether a `fixed` score target accepts fake player names such as `#arg0`;
+- Whether a `fixed` score target accepts fake player names such as
+  `#boss.hit.dmg`;
   the wiki says "player name or UUID".
 - Whether a failed `execute if` counts toward `max_command_sequence_length`.
 - The format of an inline provider in a `/compute` argument.

@@ -1,0 +1,1065 @@
+//! Expressions: values, conditions, destination-driven arithmetic, calls.
+
+use super::*;
+use crate::mir::{CmpOp, Cond};
+use crate::syntax::ast::{BinaryOp, UnaryOp};
+
+/// A lowered value.
+#[derive(Clone, Debug)]
+pub(super) enum Value {
+    Const(i32),
+    Score(Score),
+    /// A boolean known as a condition.
+    Test(Test),
+}
+
+/// A conjunction of `execute if` / `unless` conditions.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Test {
+    pub conds: Vec<(Cond, bool)>,
+}
+
+impl Test {
+    fn single(cond: Cond) -> Self {
+        Test {
+            conds: vec![(cond, false)],
+        }
+    }
+
+    pub(super) fn modifiers(&self) -> Vec<Modifier> {
+        self.conds
+            .iter()
+            .map(|(cond, negated)| {
+                if *negated {
+                    Modifier::Unless(cond.clone())
+                } else {
+                    Modifier::If(cond.clone())
+                }
+            })
+            .collect()
+    }
+
+    pub(super) fn negated(mut self) -> Option<Self> {
+        if self.conds.len() != 1 {
+            return None;
+        }
+        self.conds[0].1 = !self.conds[0].1;
+        Some(self)
+    }
+}
+
+/// Where an assignment goes.
+#[derive(Clone, Debug)]
+pub(super) enum Place {
+    Score(Score),
+    /// A `tag` field of the entity the selector names.
+    Tag {
+        selector: String,
+        tag: String,
+    },
+}
+
+/// The `execute on` chain or selector an entity expression denotes.
+#[derive(Clone, Debug)]
+pub(super) enum World {
+    Executor,
+    Selector(String),
+    Relation(Vec<String>),
+}
+
+impl World {
+    pub(super) fn modifiers(&self) -> Vec<Modifier> {
+        match self {
+            World::Executor => Vec::new(),
+            World::Selector(selector) => vec![Modifier::As(selector.clone())],
+            World::Relation(chain) => chain
+                .iter()
+                .map(|relation| Modifier::On(relation.clone()))
+                .collect(),
+        }
+    }
+
+    /// The selector to name the entity directly, when there is one.
+    pub(super) fn selector(&self) -> Option<String> {
+        match self {
+            World::Executor => Some("@s".to_owned()),
+            World::Selector(selector) => Some(selector.clone()),
+            World::Relation(_) => None,
+        }
+    }
+}
+
+/// How a call is used.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CallMode {
+    Plain,
+    Start,
+    Cancel,
+}
+
+pub(super) fn set(target: &Score, value: i32) -> Command {
+    Command::raw(format!(
+        "scoreboard players set {} {value}",
+        target.render()
+    ))
+}
+
+pub(super) fn add(target: &Score, value: i32) -> Command {
+    if value >= 0 {
+        Command::raw(format!(
+            "scoreboard players add {} {value}",
+            target.render()
+        ))
+    } else {
+        Command::raw(format!(
+            "scoreboard players remove {} {}",
+            target.render(),
+            -(value as i64)
+        ))
+    }
+}
+
+pub(super) fn operation(target: &Score, op: &str, source: &Score) -> Command {
+    Command::raw(format!(
+        "scoreboard players operation {} {op} {}",
+        target.render(),
+        source.render()
+    ))
+}
+
+fn matches(score: &Score, range: impl Into<String>) -> Cond {
+    Cond::ScoreMatches {
+        holder: score.holder.clone(),
+        objective: score.objective.clone(),
+        range: range.into(),
+    }
+}
+
+fn compare(left: &Score, op: CmpOp, right: &Score) -> Cond {
+    Cond::ScoreCmp {
+        holder: left.holder.clone(),
+        objective: left.objective.clone(),
+        op,
+        other_holder: right.holder.clone(),
+        other_objective: right.objective.clone(),
+    }
+}
+
+/// Whether an expression reads the place `score`, conservatively by name.
+fn reads(expr: &Expr, score: &Score) -> bool {
+    match expr {
+        Expr::Name(ident) => {
+            score.holder.ends_with(&format!(".{}", ident.name)) || score.objective == ident.name
+        }
+        Expr::Field { base, name } => score.objective == name.name || reads(base, score),
+        Expr::Unary { expr, .. } | Expr::Old(expr, _) | Expr::Dyn(expr, _) => reads(expr, score),
+        Expr::Binary { lhs, rhs, .. } => reads(lhs, score) || reads(rhs, score),
+        Expr::Call { args, .. } => args.iter().any(|arg| reads(arg, score)),
+        Expr::Index { base, index, .. } => reads(base, score) || reads(index, score),
+        Expr::CommandResult { .. } | Expr::Selector { .. } => true,
+        _ => false,
+    }
+}
+
+fn contains_call(expr: &Expr) -> bool {
+    match expr {
+        Expr::Call { .. } | Expr::CommandResult { .. } => true,
+        Expr::Unary { expr, .. } | Expr::Old(expr, _) | Expr::Dyn(expr, _) => contains_call(expr),
+        Expr::Binary { lhs, rhs, .. } => contains_call(lhs) || contains_call(rhs),
+        Expr::Field { base, .. } => contains_call(base),
+        _ => false,
+    }
+}
+
+impl Lowerer<'_> {
+    /// The field `name` of the executor's class, if it is one.
+    fn this_field(&self, fx: &FnLower, name: &str) -> Option<crate::check::FieldInfo> {
+        fx.this
+            .and_then(|class| self.checked.symbols.field(class, name).cloned())
+    }
+
+    /// Lower an expression to a value.
+    pub(super) fn value(&mut self, fx: &mut FnLower, expr: &Expr) -> Lowered<Value> {
+        match expr {
+            Expr::Int(value, span) => match i32::try_from(*value) {
+                Ok(value) => Ok(Value::Const(value)),
+                Err(_) => Err(self.error(*span, "literal out of range", "here")),
+            },
+            Expr::Bool(value, _) => Ok(Value::Const(i32::from(*value))),
+            Expr::Float(_, span) => Err(self.unsupported(*span, "a float value")),
+            Expr::Str(_, span) => Err(self.unsupported(*span, "a string value")),
+            Expr::Name(ident) => self.name_value(fx, ident),
+            Expr::This(span) | Expr::Selector { span, .. } => {
+                Err(self.error(*span, "an entity is not a value", "here"))
+            }
+            Expr::Field { base, name } => {
+                let selector = self.entity_selector(fx, base)?;
+                let Some(field) = self.field_of(fx, base, name)? else {
+                    return Err(self.error(name.span, "a relation is not a value", "here"));
+                };
+                Ok(match field.kind {
+                    FieldKind::Tag => Value::Test(Test::single(Cond::Entity(format!(
+                        "{selector}[tag={}]",
+                        name.name
+                    )))),
+                    _ => Value::Score(Score::new(selector, name.name.clone())),
+                })
+            }
+            Expr::Index { span, .. } => Err(self.unsupported(*span, "indexing")),
+            Expr::Call { callee, args, span } => self.call_value(fx, callee, args, *span),
+            Expr::Unary {
+                op: UnaryOp::Neg,
+                expr: inner,
+                ..
+            } => {
+                let temp = fx.temp();
+                self.lower_into(fx, &temp, inner)?;
+                let minus_one = self.const_register(-1);
+                fx.emit(operation(&temp, "*=", &minus_one));
+                Ok(Value::Score(temp))
+            }
+            Expr::Unary {
+                op: UnaryOp::Not,
+                expr: inner,
+                ..
+            } => {
+                let test = self.test(fx, inner)?;
+                match test.negated() {
+                    Some(test) => Ok(Value::Test(test)),
+                    None => {
+                        let temp = fx.temp();
+                        self.lower_into(fx, &temp, inner)?;
+                        Ok(Value::Test(Test {
+                            conds: vec![(matches(&temp, "1"), true)],
+                        }))
+                    }
+                }
+            }
+            Expr::Binary { op, lhs, rhs, .. } => match op {
+                BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Rem => {
+                    if let Some(value) = self.const_int(Some(fx), expr) {
+                        return Ok(Value::Const(value));
+                    }
+                    let temp = fx.temp();
+                    self.lower_into(fx, &temp, lhs)?;
+                    let right = self.value(fx, rhs)?;
+                    self.apply(fx, &temp, *op, right)?;
+                    Ok(Value::Score(temp))
+                }
+                _ => Ok(Value::Test(self.test(fx, expr)?)),
+            },
+            Expr::Old(_, span) => Err(self.unsupported(*span, "`old`")),
+            Expr::Dyn(_, span) => Err(self.unsupported(*span, "`dyn`")),
+            Expr::CommandResult {
+                success,
+                command,
+                span,
+            } => {
+                let temp = fx.temp();
+                let text = self.splice(fx, command, *span)?;
+                let modifier = if *success {
+                    Modifier::StoreSuccessScore {
+                        holder: temp.holder.clone(),
+                        objective: temp.objective.clone(),
+                    }
+                } else {
+                    Modifier::StoreResultScore {
+                        holder: temp.holder.clone(),
+                        objective: temp.objective.clone(),
+                    }
+                };
+                fx.emit(Command::raw(text).with(modifier));
+                Ok(Value::Score(temp))
+            }
+        }
+    }
+
+    fn name_value(&mut self, fx: &mut FnLower, ident: &Ident) -> Lowered<Value> {
+        if let Some(var) = fx.lookup(&ident.name).cloned() {
+            return match var {
+                Var::Score(score) => Ok(Value::Score(score)),
+                Var::Const(value) => Ok(Value::Const(value)),
+                Var::Alias | Var::Query(_) | Var::Relation(_) => {
+                    Err(self.error(ident.span, "an entity is not a value", "here"))
+                }
+            };
+        }
+        if let Some(field) = self.this_field(fx, &ident.name) {
+            return Ok(match field.kind {
+                FieldKind::Tag => Value::Test(Test::single(Cond::Entity(format!(
+                    "@s[tag={}]",
+                    ident.name
+                )))),
+                _ => Value::Score(Score::new("@s", ident.name.clone())),
+            });
+        }
+        if self.checked.symbols.global_named(&ident.name).is_some() {
+            return Ok(Value::Score(Score::register(format!("#{}", ident.name))));
+        }
+        if let Some(value) = self.const_int(Some(fx), &Expr::Name(ident.clone())) {
+            return Ok(Value::Const(value));
+        }
+        Err(self.unsupported(ident.span, "this name"))
+    }
+
+    /// The selector that names the entity `base` denotes, for its fields.
+    fn entity_selector(&mut self, fx: &mut FnLower, base: &Expr) -> Lowered<String> {
+        match self.world(fx, base)? {
+            World::Executor => Ok("@s".to_owned()),
+            World::Selector(selector) => Ok(selector),
+            World::Relation(_) => Err(self.unsupported(base.span(), "a field of a relation")),
+        }
+    }
+
+    /// The field `name` of the class of `base`, or `None` for a relation.
+    fn field_of(
+        &mut self,
+        fx: &FnLower,
+        base: &Expr,
+        name: &Ident,
+    ) -> Lowered<Option<crate::check::FieldInfo>> {
+        let class = match self.checked.types.get(&base.span()) {
+            Some(crate::types::Ty::Entity(class, _)) => *class,
+            _ => fx.this.unwrap_or(self.checked.symbols.entity()),
+        };
+        if crate::check::RELATIONS
+            .iter()
+            .any(|(relation, _)| *relation == name.name)
+        {
+            return Ok(None);
+        }
+        match self.checked.symbols.field(class, &name.name).cloned() {
+            Some(field) => Ok(Some(field)),
+            None => Err(self.error(name.span, format!("unknown field `{}`", name.name), "here")),
+        }
+    }
+
+    /// The entity an expression denotes, as the modifiers that reach it.
+    pub(super) fn world(&mut self, fx: &mut FnLower, expr: &Expr) -> Lowered<World> {
+        match expr {
+            Expr::This(_) => Ok(World::Executor),
+            Expr::Selector { var, args, span } => {
+                Ok(World::Selector(self.selector(fx, *var, args, *span)?))
+            }
+            Expr::Name(ident) => match fx.lookup(&ident.name).cloned() {
+                Some(Var::Alias) => Ok(World::Executor),
+                Some(Var::Query(selector)) => Ok(World::Selector(selector)),
+                Some(Var::Relation(chain)) => Ok(World::Relation(chain)),
+                _ => Err(self.unsupported(ident.span, "this entity name")),
+            },
+            Expr::Field { base, name } => {
+                if !crate::check::RELATIONS
+                    .iter()
+                    .any(|(relation, _)| *relation == name.name)
+                {
+                    return Err(self.error(
+                        name.span,
+                        format!("`{}` is not an entity", name.name),
+                        "here",
+                    ));
+                }
+                match self.world(fx, base)? {
+                    World::Executor => Ok(World::Relation(vec![name.name.clone()])),
+                    World::Relation(mut chain) => {
+                        chain.push(name.name.clone());
+                        Ok(World::Relation(chain))
+                    }
+                    World::Selector(_) => Err(self.unsupported(name.span, "a relation of a query")),
+                }
+            }
+            other => Err(self.error(other.span(), "not an entity", "here")),
+        }
+    }
+
+    /// A value as a score, materializing constants and conditions.
+    pub(super) fn score(&mut self, fx: &mut FnLower, expr: &Expr) -> Lowered<Score> {
+        match self.value(fx, expr)? {
+            Value::Score(score) => Ok(score),
+            Value::Const(value) => {
+                let temp = fx.temp();
+                fx.emit(set(&temp, value));
+                Ok(temp)
+            }
+            Value::Test(test) => {
+                let temp = fx.temp();
+                self.store_test(fx, &temp, &test);
+                Ok(temp)
+            }
+        }
+    }
+
+    /// `execute store success score <target> if ... if ...`
+    pub(super) fn store_test(&self, fx: &mut FnLower, target: &Score, test: &Test) {
+        if test.conds.is_empty() {
+            fx.emit(set(target, 1));
+            return;
+        }
+        let mut modifiers = vec![Modifier::StoreSuccessScore {
+            holder: target.holder.clone(),
+            objective: target.objective.clone(),
+        }];
+        modifiers.extend(test.modifiers());
+        // `execute store ... if ...` has no `run` part, so it is rendered as text.
+        let text = modifiers
+            .iter()
+            .map(render_modifier)
+            .collect::<Vec<_>>()
+            .join(" ");
+        fx.emit(Command::raw(format!("execute {text}")));
+    }
+
+    /// Lower an expression straight into `target`.
+    pub(super) fn lower_into(
+        &mut self,
+        fx: &mut FnLower,
+        target: &Score,
+        expr: &Expr,
+    ) -> Lowered<()> {
+        if let Some(value) = self.const_int(Some(fx), expr) {
+            fx.emit(set(target, value));
+            return Ok(());
+        }
+        match expr {
+            Expr::Binary {
+                op:
+                    op @ (BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Rem),
+                lhs,
+                rhs,
+                ..
+            } => {
+                let lhs_place = self.try_place_score(fx, lhs);
+                if lhs_place.as_ref() == Some(target) {
+                    let right = self.value(fx, rhs)?;
+                    return self.apply(fx, target, *op, right);
+                }
+                if !reads(rhs, target) {
+                    self.lower_into(fx, target, lhs)?;
+                    let right = self.value(fx, rhs)?;
+                    return self.apply(fx, target, *op, right);
+                }
+                let value = self.value(fx, expr)?;
+                self.assign_value(fx, target, value)
+            }
+            Expr::Call {
+                callee: callee_expr,
+                args,
+                ..
+            } if matches!(&**callee_expr, Expr::Name(name) if (name.name == "max" || name.name == "min") && fx.lookup(&name.name).is_none())
+                && args.len() == 2 =>
+            {
+                let Expr::Name(name) = &**callee_expr else {
+                    unreachable!()
+                };
+                let is_max = name.name == "max";
+                if reads(&args[1], target) {
+                    let value = self.value(fx, expr)?;
+                    return self.assign_value(fx, target, value);
+                }
+                self.lower_into(fx, target, &args[0])?;
+                match self.value(fx, &args[1])? {
+                    Value::Const(bound) => {
+                        let range = if is_max {
+                            format!("..{}", bound - 1)
+                        } else {
+                            format!("{}..", bound + 1)
+                        };
+                        let mut command = set(target, bound);
+                        command.modifiers.push(Modifier::If(matches(target, range)));
+                        fx.emit(command);
+                    }
+                    Value::Score(score) => {
+                        fx.emit(operation(target, if is_max { ">" } else { "<" }, &score))
+                    }
+                    Value::Test(_) => {
+                        return Err(self.error(
+                            args[1].span(),
+                            "`min` and `max` need numbers",
+                            "here",
+                        ));
+                    }
+                }
+                Ok(())
+            }
+            Expr::Call {
+                callee: callee_expr,
+                args,
+                ..
+            } if matches!(&**callee_expr, Expr::Name(name) if name.name == "abs" && fx.lookup(&name.name).is_none())
+                && args.len() == 1 =>
+            {
+                self.lower_into(fx, target, &args[0])?;
+                let minus_one = self.const_register(-1);
+                let mut command = operation(target, "*=", &minus_one);
+                command
+                    .modifiers
+                    .push(Modifier::If(matches(target, "..-1")));
+                fx.emit(command);
+                Ok(())
+            }
+            Expr::Call { callee, args, span } if !self.is_builtin(fx, callee) => {
+                let call = self.call(fx, callee, args, *span, CallMode::Plain)?;
+                let mut command = call;
+                command.modifiers.insert(
+                    0,
+                    Modifier::StoreResultScore {
+                        holder: target.holder.clone(),
+                        objective: target.objective.clone(),
+                    },
+                );
+                fx.emit(command);
+                Ok(())
+            }
+            Expr::CommandResult {
+                success,
+                command,
+                span,
+            } => {
+                let text = self.splice(fx, command, *span)?;
+                let modifier = if *success {
+                    Modifier::StoreSuccessScore {
+                        holder: target.holder.clone(),
+                        objective: target.objective.clone(),
+                    }
+                } else {
+                    Modifier::StoreResultScore {
+                        holder: target.holder.clone(),
+                        objective: target.objective.clone(),
+                    }
+                };
+                fx.emit(Command::raw(text).with(modifier));
+                Ok(())
+            }
+            _ => {
+                let value = self.value(fx, expr)?;
+                self.assign_value(fx, target, value)
+            }
+        }
+    }
+
+    fn is_builtin(&self, fx: &FnLower, callee: &Expr) -> bool {
+        matches!(callee, Expr::Name(name) if fx.lookup(&name.name).is_none() && crate::check::BUILTIN_FUNCTIONS.contains(&name.name.as_str()))
+    }
+
+    /// `target = value`
+    pub(super) fn assign_value(
+        &mut self,
+        fx: &mut FnLower,
+        target: &Score,
+        value: Value,
+    ) -> Lowered<()> {
+        match value {
+            Value::Const(value) => fx.emit(set(target, value)),
+            Value::Score(score) => {
+                if score != *target {
+                    fx.emit(operation(target, "=", &score));
+                }
+            }
+            Value::Test(test) => self.store_test(fx, target, &test),
+        }
+        Ok(())
+    }
+
+    /// `target op= value`
+    pub(super) fn apply(
+        &mut self,
+        fx: &mut FnLower,
+        target: &Score,
+        op: BinaryOp,
+        value: Value,
+    ) -> Lowered<()> {
+        let symbol = match op {
+            BinaryOp::Add => "+=",
+            BinaryOp::Sub => "-=",
+            BinaryOp::Mul => "*=",
+            BinaryOp::Div => "/=",
+            BinaryOp::Rem => "%=",
+            _ => return Err(Failed),
+        };
+        match value {
+            Value::Const(value) => match op {
+                BinaryOp::Add => fx.emit(add(target, value)),
+                BinaryOp::Sub => fx.emit(add(target, value.checked_neg().unwrap_or(i32::MAX))),
+                _ => {
+                    let register = self.const_register(value);
+                    fx.emit(operation(target, symbol, &register));
+                }
+            },
+            Value::Score(score) => fx.emit(operation(target, symbol, &score)),
+            Value::Test(test) => {
+                let temp = fx.temp();
+                self.store_test(fx, &temp, &test);
+                fx.emit(operation(target, symbol, &temp));
+            }
+        }
+        Ok(())
+    }
+
+    /// The score an expression is a place for, without emitting anything.
+    fn try_place_score(&mut self, fx: &mut FnLower, expr: &Expr) -> Option<Score> {
+        match expr {
+            Expr::Name(ident) => match fx.lookup(&ident.name).cloned() {
+                Some(Var::Score(score)) => Some(score),
+                Some(_) => None,
+                None => {
+                    if let Some(field) = self.this_field(fx, &ident.name) {
+                        return (field.kind != FieldKind::Tag)
+                            .then(|| Score::new("@s", ident.name.clone()));
+                    }
+                    self.checked
+                        .symbols
+                        .global_named(&ident.name)
+                        .map(|g| Score::register(format!("#{}", g.name)))
+                }
+            },
+            Expr::Field { base, name } => {
+                let world = self.world(fx, base).ok()?;
+                let selector = world.selector()?;
+                let field = self.field_of(fx, base, name).ok()??;
+                (field.kind != FieldKind::Tag).then(|| Score::new(selector, name.name.clone()))
+            }
+            _ => None,
+        }
+    }
+
+    /// The place an assignment writes.
+    pub(super) fn place(&mut self, fx: &mut FnLower, expr: &Expr) -> Lowered<Place> {
+        match expr {
+            Expr::Name(ident) => {
+                if let Some(var) = fx.lookup(&ident.name).cloned() {
+                    return match var {
+                        Var::Score(score) => Ok(Place::Score(score)),
+                        _ => Err(self.error(ident.span, "not assignable", "here")),
+                    };
+                }
+                if let Some(field) = self.this_field(fx, &ident.name) {
+                    return Ok(match field.kind {
+                        FieldKind::Tag => Place::Tag {
+                            selector: "@s".to_owned(),
+                            tag: ident.name.clone(),
+                        },
+                        _ => Place::Score(Score::new("@s", ident.name.clone())),
+                    });
+                }
+                if self.checked.symbols.global_named(&ident.name).is_some() {
+                    return Ok(Place::Score(Score::register(format!("#{}", ident.name))));
+                }
+                Err(self.error(ident.span, format!("unknown name `{}`", ident.name), "here"))
+            }
+            Expr::Field { base, name } => {
+                let selector = self.entity_selector(fx, base)?;
+                let Some(field) = self.field_of(fx, base, name)? else {
+                    return Err(self.error(name.span, "a relation cannot be assigned", "here"));
+                };
+                Ok(match field.kind {
+                    FieldKind::Tag => Place::Tag {
+                        selector,
+                        tag: name.name.clone(),
+                    },
+                    _ => Place::Score(Score::new(selector, name.name.clone())),
+                })
+            }
+            other => Err(self.error(other.span(), "not assignable", "here")),
+        }
+    }
+
+    /// A boolean expression as conditions.
+    pub(super) fn test(&mut self, fx: &mut FnLower, expr: &Expr) -> Lowered<Test> {
+        if let Some(value) = self.const_int(Some(fx), expr) {
+            return Ok(if value != 0 {
+                Test::default()
+            } else {
+                let temp = fx.temp();
+                fx.emit(set(&temp, 0));
+                Test::single(matches(&temp, "1"))
+            });
+        }
+        match expr {
+            Expr::Binary {
+                op: BinaryOp::And,
+                lhs,
+                rhs,
+                ..
+            } => {
+                let mut left = self.test(fx, lhs)?;
+                let right = self.test(fx, rhs)?;
+                left.conds.extend(right.conds);
+                Ok(left)
+            }
+            Expr::Binary {
+                op: BinaryOp::Or,
+                lhs,
+                rhs,
+                ..
+            } => {
+                let temp = fx.temp();
+                fx.emit(set(&temp, 0));
+                for side in [&**lhs, &**rhs] {
+                    let test = self.test(fx, side)?;
+                    let mut command = set(&temp, 1);
+                    command.modifiers = test.modifiers();
+                    fx.emit(command);
+                }
+                Ok(Test::single(matches(&temp, "1")))
+            }
+            Expr::Binary {
+                op:
+                    op @ (BinaryOp::Eq
+                    | BinaryOp::Ne
+                    | BinaryOp::Lt
+                    | BinaryOp::Le
+                    | BinaryOp::Gt
+                    | BinaryOp::Ge),
+                lhs,
+                rhs,
+                ..
+            } => {
+                let left = self.value(fx, lhs)?;
+                let right = self.value(fx, rhs)?;
+                self.comparison(fx, *op, left, right)
+            }
+            Expr::Unary {
+                op: UnaryOp::Not,
+                expr: inner,
+                ..
+            } => {
+                let test = self.test(fx, inner)?;
+                match test.clone().negated() {
+                    Some(test) => Ok(test),
+                    None => {
+                        let temp = fx.temp();
+                        self.store_test(fx, &temp, &test);
+                        Ok(Test {
+                            conds: vec![(matches(&temp, "1"), true)],
+                        })
+                    }
+                }
+            }
+            Expr::Call { callee, args, span } if matches!(&**callee, Expr::Name(name) if name.name == "exists" && fx.lookup(&name.name).is_none()) =>
+            {
+                let [query] = args.as_slice() else {
+                    return Err(self.error(*span, "`exists` takes one query", "here"));
+                };
+                match self.world(fx, query)? {
+                    World::Selector(selector) => Ok(Test::single(Cond::Entity(selector))),
+                    World::Relation(chain) => {
+                        // `execute on a on b if entity @s` has no direct test form; store it.
+                        let temp = fx.temp();
+                        let mut modifiers = vec![Modifier::StoreSuccessScore {
+                            holder: temp.holder.clone(),
+                            objective: temp.objective.clone(),
+                        }];
+                        modifiers
+                            .extend(chain.iter().map(|relation| Modifier::On(relation.clone())));
+                        modifiers.push(Modifier::If(Cond::Entity("@s".to_owned())));
+                        let text = modifiers
+                            .iter()
+                            .map(render_modifier)
+                            .collect::<Vec<_>>()
+                            .join(" ");
+                        fx.emit(Command::raw(format!("execute {text}")));
+                        Ok(Test::single(matches(&temp, "1")))
+                    }
+                    World::Executor => Ok(Test::single(Cond::Entity("@s".to_owned()))),
+                }
+            }
+            _ => match self.value(fx, expr)? {
+                Value::Test(test) => Ok(test),
+                Value::Score(score) => Ok(Test::single(matches(&score, "1"))),
+                Value::Const(value) => Ok(if value != 0 {
+                    Test::default()
+                } else {
+                    let temp = fx.temp();
+                    fx.emit(set(&temp, 0));
+                    Test::single(matches(&temp, "1"))
+                }),
+            },
+        }
+    }
+
+    fn comparison(
+        &mut self,
+        fx: &mut FnLower,
+        op: BinaryOp,
+        left: Value,
+        right: Value,
+    ) -> Lowered<Test> {
+        let (left, right) = match (left, right) {
+            (Value::Test(test), other) => {
+                let temp = fx.temp();
+                self.store_test(fx, &temp, &test);
+                (Value::Score(temp), other)
+            }
+            (other, Value::Test(test)) => {
+                let temp = fx.temp();
+                self.store_test(fx, &temp, &test);
+                (other, Value::Score(temp))
+            }
+            pair => pair,
+        };
+        let flipped = |op: BinaryOp| match op {
+            BinaryOp::Lt => BinaryOp::Gt,
+            BinaryOp::Le => BinaryOp::Ge,
+            BinaryOp::Gt => BinaryOp::Lt,
+            BinaryOp::Ge => BinaryOp::Le,
+            other => other,
+        };
+        match (left, right) {
+            (Value::Score(score), Value::Const(value)) => Ok(range_test(&score, op, value)),
+            (Value::Const(value), Value::Score(score)) => {
+                Ok(range_test(&score, flipped(op), value))
+            }
+            (Value::Score(a), Value::Score(b)) => Ok(match op {
+                BinaryOp::Ne => Test {
+                    conds: vec![(compare(&a, CmpOp::Eq, &b), true)],
+                },
+                _ => Test::single(compare(
+                    &a,
+                    match op {
+                        BinaryOp::Eq => CmpOp::Eq,
+                        BinaryOp::Lt => CmpOp::Lt,
+                        BinaryOp::Le => CmpOp::Le,
+                        BinaryOp::Gt => CmpOp::Gt,
+                        _ => CmpOp::Ge,
+                    },
+                    &b,
+                )),
+            }),
+            (Value::Const(a), Value::Const(b)) => {
+                let temp = fx.temp();
+                fx.emit(set(&temp, a));
+                Ok(range_test(&temp, op, b))
+            }
+            _ => Err(Failed),
+        }
+    }
+
+    /// The call command for a function or method, after setting its arguments.
+    pub(super) fn call(
+        &mut self,
+        fx: &mut FnLower,
+        callee: &Expr,
+        args: &[Expr],
+        span: Span,
+        mode: CallMode,
+    ) -> Lowered<Command> {
+        let symbols = self.checked.symbols.clone();
+        let (reference, world) = match callee {
+            Expr::Name(ident) => {
+                let method = fx.this.and_then(|class| symbols.method(class, &ident.name));
+                let reference =
+                    method.or_else(|| symbols.free_fn_named(&ident.name).map(FnRef::Free));
+                let Some(reference) = reference else {
+                    return Err(self.error(
+                        ident.span,
+                        format!("unknown function `{}`", ident.name),
+                        "here",
+                    ));
+                };
+                (reference, World::Executor)
+            }
+            Expr::Field { base, name } => {
+                let class = match self.checked.types.get(&base.span()) {
+                    Some(crate::types::Ty::Entity(class, _)) => *class,
+                    _ => return Err(self.error(name.span, "method call on a non-entity", "here")),
+                };
+                let Some(reference) = symbols.method(class, &name.name) else {
+                    return Err(self.error(
+                        name.span,
+                        format!("unknown method `{}`", name.name),
+                        "here",
+                    ));
+                };
+                (reference, self.world(fx, base)?)
+            }
+            other => return Err(self.error(other.span(), "not callable", "here")),
+        };
+        let info: FnInfo = symbols.function(reference).clone();
+        let id = self.fn_ids[&reference];
+        let callee_prefix = self.program.function(id).path.replace('/', ".");
+        if mode == CallMode::Cancel {
+            let mut command = Command::raw(format!("tag @s remove co.{callee_prefix}"));
+            command.modifiers = world.modifiers();
+            return Ok(command);
+        }
+        // Arguments: straight into the callee's registers, unless an
+        // argument itself calls something, which would clobber them.
+        let registers: Vec<Score> = info
+            .params
+            .iter()
+            .map(|(name, _)| Score::register(format!("#{callee_prefix}.{name}")))
+            .collect();
+        if args.iter().any(contains_call) {
+            let mut temps = Vec::new();
+            for arg in args {
+                let temp = fx.temp();
+                self.lower_into(fx, &temp, arg)?;
+                temps.push(temp);
+            }
+            for (register, temp) in registers.iter().zip(&temps) {
+                fx.emit(operation(register, "=", temp));
+            }
+        } else {
+            for (register, arg) in registers.iter().zip(args) {
+                self.lower_into(fx, register, arg)?;
+            }
+        }
+        let _ = span;
+        let mut command = Command::new(Body::Call(id));
+        command.modifiers = world.modifiers();
+        Ok(command)
+    }
+
+    /// A call used as a value: its result stored in a temporary.
+    fn call_value(
+        &mut self,
+        fx: &mut FnLower,
+        callee: &Expr,
+        args: &[Expr],
+        span: Span,
+    ) -> Lowered<Value> {
+        if let Expr::Name(name) = callee
+            && fx.lookup(&name.name).is_none()
+            && crate::check::BUILTIN_FUNCTIONS.contains(&name.name.as_str())
+        {
+            return self.builtin_value(fx, &name.name, args, span);
+        }
+        let temp = fx.temp();
+        let mut command = self.call(fx, callee, args, span, CallMode::Plain)?;
+        command.modifiers.insert(
+            0,
+            Modifier::StoreResultScore {
+                holder: temp.holder.clone(),
+                objective: temp.objective.clone(),
+            },
+        );
+        fx.emit(command);
+        Ok(Value::Score(temp))
+    }
+
+    fn builtin_value(
+        &mut self,
+        fx: &mut FnLower,
+        name: &str,
+        args: &[Expr],
+        span: Span,
+    ) -> Lowered<Value> {
+        match name {
+            "count" => {
+                let [query] = args else { return Err(Failed) };
+                let World::Selector(selector) = self.world(fx, query)? else {
+                    return Err(self.unsupported(query.span(), "`count` of a relation"));
+                };
+                let temp = fx.temp();
+                let mut command = Command::raw(format!(
+                    "execute store result score {} if entity {selector}",
+                    temp.render()
+                ));
+                command.modifiers.clear();
+                fx.emit(command);
+                Ok(Value::Score(temp))
+            }
+            "exists" => Ok(Value::Test(self.test(
+                fx,
+                &Expr::Call {
+                    callee: Box::new(Expr::Name(Ident {
+                        name: "exists".to_owned(),
+                        span,
+                    })),
+                    args: args.to_vec(),
+                    span,
+                },
+            )?)),
+            "max" | "min" | "abs" => {
+                let temp = fx.temp();
+                self.lower_into(
+                    fx,
+                    &temp,
+                    &Expr::Call {
+                        callee: Box::new(Expr::Name(Ident {
+                            name: name.to_owned(),
+                            span,
+                        })),
+                        args: args.to_vec(),
+                        span,
+                    },
+                )?;
+                Ok(Value::Score(temp))
+            }
+            "wrapping_add" | "wrapping_sub" | "wrapping_mul" => {
+                let [a, b] = args else { return Err(Failed) };
+                let temp = fx.temp();
+                self.lower_into(fx, &temp, a)?;
+                let right = self.value(fx, b)?;
+                let op = match name {
+                    "wrapping_add" => BinaryOp::Add,
+                    "wrapping_sub" => BinaryOp::Sub,
+                    _ => BinaryOp::Mul,
+                };
+                self.apply(fx, &temp, op, right)?;
+                Ok(Value::Score(temp))
+            }
+            "swap" => Err(self.error(span, "`swap` is a statement, not a value", "here")),
+            other => Err(self.unsupported(span, &format!("`{other}`"))),
+        }
+    }
+}
+
+fn range_test(score: &Score, op: BinaryOp, value: i32) -> Test {
+    let value = value as i64;
+    match op {
+        BinaryOp::Eq => Test::single(matches(score, value.to_string())),
+        BinaryOp::Ne => Test {
+            conds: vec![(matches(score, value.to_string()), true)],
+        },
+        BinaryOp::Lt => Test::single(matches(score, format!("..{}", value - 1))),
+        BinaryOp::Le => Test::single(matches(score, format!("..{value}"))),
+        BinaryOp::Gt => Test::single(matches(score, format!("{}..", value + 1))),
+        _ => Test::single(matches(score, format!("{value}.."))),
+    }
+}
+
+pub(super) fn render_modifier(modifier: &Modifier) -> String {
+    match modifier {
+        Modifier::As(selector) => format!("as {selector}"),
+        Modifier::At(selector) => format!("at {selector}"),
+        Modifier::On(relation) => format!("on {relation}"),
+        Modifier::Positioned(position) => format!("positioned {position}"),
+        Modifier::In(dimension) => format!("in {dimension}"),
+        Modifier::Anchored(anchor) => format!("anchored {anchor}"),
+        Modifier::Summon(entity) => format!("summon {entity}"),
+        Modifier::If(cond) => format!("if {}", render_cond(cond)),
+        Modifier::Unless(cond) => format!("unless {}", render_cond(cond)),
+        Modifier::StoreResultScore { holder, objective } => {
+            format!("store result score {holder} {objective}")
+        }
+        Modifier::StoreSuccessScore { holder, objective } => {
+            format!("store success score {holder} {objective}")
+        }
+    }
+}
+
+fn render_cond(cond: &Cond) -> String {
+    match cond {
+        Cond::ScoreMatches {
+            holder,
+            objective,
+            range,
+        } => format!("score {holder} {objective} matches {range}"),
+        Cond::ScoreCmp {
+            holder,
+            objective,
+            op,
+            other_holder,
+            other_objective,
+        } => {
+            format!(
+                "score {holder} {objective} {} {other_holder} {other_objective}",
+                op.as_str()
+            )
+        }
+        Cond::Entity(selector) => format!("entity {selector}"),
+        Cond::Predicate(id) => format!("predicate {id}"),
+        Cond::Function(id) => format!("function {id}"),
+        Cond::Raw(text) => text.clone(),
+    }
+}

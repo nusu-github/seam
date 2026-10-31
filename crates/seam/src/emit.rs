@@ -122,6 +122,7 @@ fn render_modifier(modifier: &Modifier) -> String {
         Modifier::Positioned(position) => format!("positioned {position}"),
         Modifier::In(dimension) => format!("in {dimension}"),
         Modifier::Anchored(anchor) => format!("anchored {anchor}"),
+        Modifier::Summon(entity) => format!("summon {entity}"),
         Modifier::If(cond) => format!("if {}", render_cond(cond)),
         Modifier::Unless(cond) => format!("unless {}", render_cond(cond)),
         Modifier::StoreResultScore { holder, objective } => {

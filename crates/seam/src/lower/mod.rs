@@ -1,0 +1,620 @@
+//! Lowering: from a checked module to the command graph (`docs/design.md`
+//! section 4, steps 3 and 4), release build.
+//!
+//! Every function body becomes a list of commands. Values live in scores:
+//! parameters in `#<function>.<param> seam`, locals and temporaries in
+//! `#<function>.<name> seam`, globals in `#<name> seam`, fields of the
+//! executor in `@s <field>`. Fork bodies of one command are inlined into
+//! the `execute` chain, longer ones become `<function>.<n>`. Coroutines
+//! become the state machines of design 3.8.
+//!
+//! Not lowered yet, reported as errors: `nbt` and `float` values, strings,
+//! `dyn`, recursion, captured executors, `return` and `await` inside
+//! blocks, and global coroutines.
+
+mod expr;
+mod selector;
+mod stmt;
+
+use std::collections::{BTreeSet, HashMap};
+
+use crate::check::{Checked, FnInfo, FnRef};
+use crate::ctx::{At, ClassId, In, Row, This};
+use crate::diag::Diagnostic;
+use crate::mir::{Body, Command, FnId, Function, Modifier, Program};
+use crate::source::Span;
+use crate::syntax::ast::*;
+use crate::types::Location;
+
+/// The objective of every register the compiler owns.
+pub const OBJECTIVE: &str = "seam";
+
+/// Lower a checked module. Every unsupported construct is reported; the
+/// program is returned only when there was none.
+pub fn lower(module: &Module, checked: &Checked) -> Result<Program, Vec<Diagnostic>> {
+    let mut lowerer = Lowerer::new(module, checked);
+    lowerer.run();
+    if lowerer.errors.is_empty() {
+        Ok(lowerer.program)
+    } else {
+        lowerer
+            .errors
+            .sort_by_key(|d| d.labels.first().map_or(0, |label| label.span.start));
+        Err(lowerer.errors)
+    }
+}
+
+/// An error that has already been recorded.
+#[derive(Debug)]
+struct Failed;
+
+type Lowered<T> = Result<T, Failed>;
+
+/// A score holder and objective.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Score {
+    pub holder: String,
+    pub objective: String,
+}
+
+impl Score {
+    fn new(holder: impl Into<String>, objective: impl Into<String>) -> Self {
+        Self {
+            holder: holder.into(),
+            objective: objective.into(),
+        }
+    }
+
+    /// A compiler register in the `seam` objective.
+    fn register(holder: impl Into<String>) -> Self {
+        Self::new(holder, OBJECTIVE)
+    }
+
+    fn render(&self) -> String {
+        format!("{} {}", self.holder, self.objective)
+    }
+}
+
+/// What a name in scope denotes while lowering.
+#[derive(Clone, Debug)]
+enum Var {
+    Score(Score),
+    Const(i32),
+    /// A bound entity that is the current executor.
+    Alias,
+    /// `let q = @e[...]`: a rendered selector.
+    Query(String),
+    /// `let a = this.attacker`: a chain of relations from the executor.
+    Relation(Vec<String>),
+}
+
+/// The state of one output function while its body is lowered.
+struct FnLower {
+    /// `boss/hit`: the function's path, the base of its sub-functions.
+    path: String,
+    /// `boss.hit`: the prefix of its registers.
+    prefix: String,
+    /// The class of the current executor, for bare field names.
+    this: Option<ClassId>,
+    /// Commands lowered so far into the current output.
+    out: Vec<Command>,
+    scopes: Vec<HashMap<String, Var>>,
+    temps: u32,
+    subs: u32,
+    /// Nesting of blocks whose bodies become separate functions.
+    depth: u32,
+}
+
+impl FnLower {
+    fn new(path: &str, this: Option<ClassId>) -> Self {
+        Self {
+            path: path.to_owned(),
+            prefix: path.replace('/', "."),
+            this,
+            out: Vec::new(),
+            scopes: vec![HashMap::new()],
+            temps: 0,
+            subs: 0,
+            depth: 0,
+        }
+    }
+
+    fn push(&mut self) {
+        self.scopes.push(HashMap::new());
+    }
+
+    fn pop(&mut self) {
+        self.scopes.pop();
+    }
+
+    fn lookup(&self, name: &str) -> Option<&Var> {
+        self.scopes.iter().rev().find_map(|scope| scope.get(name))
+    }
+
+    fn declare(&mut self, name: &str, var: Var) {
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.insert(name.to_owned(), var);
+        }
+    }
+
+    /// A fresh temporary register.
+    fn temp(&mut self) -> Score {
+        let score = Score::register(format!("#{}.t{}", self.prefix, self.temps));
+        self.temps += 1;
+        score
+    }
+
+    /// The register of a local, unique within the function.
+    fn local(&mut self, name: &str) -> Score {
+        let taken = self.scopes.iter().any(|scope| scope.contains_key(name));
+        if taken {
+            let score = Score::register(format!("#{}.{}.{}", self.prefix, name, self.temps));
+            self.temps += 1;
+            score
+        } else {
+            Score::register(format!("#{}.{}", self.prefix, name))
+        }
+    }
+
+    fn emit(&mut self, command: Command) {
+        self.out.push(command);
+    }
+
+    /// Lower into a fresh buffer and return it, leaving `out` as it was.
+    fn capture<T>(&mut self, body: impl FnOnce(&mut Self) -> T) -> (T, Vec<Command>) {
+        let saved = std::mem::take(&mut self.out);
+        self.depth += 1;
+        let result = body(self);
+        self.depth -= 1;
+        let captured = std::mem::replace(&mut self.out, saved);
+        (result, captured)
+    }
+}
+
+struct Lowerer<'a> {
+    module: &'a Module,
+    checked: &'a Checked,
+    program: Program,
+    fn_ids: HashMap<FnRef, FnId>,
+    constructors: HashMap<ClassId, FnId>,
+    /// Constants that need a register, for `*=`, `/=` and `%=`.
+    const_registers: BTreeSet<i32>,
+    objectives: BTreeSet<String>,
+    /// Whether any coroutine exists, so that `#now` must advance.
+    uses_now: bool,
+    errors: Vec<Diagnostic>,
+}
+
+impl<'a> Lowerer<'a> {
+    fn new(module: &'a Module, checked: &'a Checked) -> Self {
+        let program = Program::new(
+            module.namespace.name.clone(),
+            checked.symbols.classes.clone(),
+        );
+        let mut objectives = BTreeSet::new();
+        objectives.insert(OBJECTIVE.to_owned());
+        Self {
+            module,
+            checked,
+            program,
+            fn_ids: HashMap::new(),
+            constructors: HashMap::new(),
+            const_registers: BTreeSet::new(),
+            objectives,
+            uses_now: false,
+            errors: Vec::new(),
+        }
+    }
+
+    fn error(
+        &mut self,
+        span: Span,
+        message: impl Into<String>,
+        label: impl Into<String>,
+    ) -> Failed {
+        self.errors
+            .push(Diagnostic::error(message).with_label(span, label));
+        Failed
+    }
+
+    fn unsupported(&mut self, span: Span, what: &str) -> Failed {
+        self.errors.push(
+            Diagnostic::error(format!("{what} is not lowered yet"))
+                .with_label(span, "here")
+                .with_note(
+                    "the checker accepts it; the lowering of this construct is still to be written",
+                ),
+        );
+        Failed
+    }
+
+    /// `ns:path`
+    fn resource(&self, id: FnId) -> String {
+        self.program.resource(id)
+    }
+
+    /// The register that holds a constant, created on `load`.
+    fn const_register(&mut self, value: i32) -> Score {
+        self.const_registers.insert(value);
+        Score::register(format!("#c{value}"))
+    }
+
+    fn add_function(&mut self, path: impl Into<String>, row: Row) -> FnId {
+        self.program.add_function(Function {
+            path: path.into(),
+            row,
+            commands: Vec::new(),
+        })
+    }
+
+    fn set_commands(&mut self, id: FnId, commands: Vec<Command>) {
+        self.program.functions[id.0].commands = commands;
+    }
+
+    /// A sub-function of the current one, `<path>.<n>`.
+    fn sub(&mut self, fx: &mut FnLower, row: Row, commands: Vec<Command>) -> FnId {
+        let path = format!("{}.{}", fx.path, fx.subs);
+        fx.subs += 1;
+        let id = self.add_function(path, row);
+        self.set_commands(id, commands);
+        id
+    }
+
+    fn run(&mut self) {
+        let checked = self.checked;
+        let module = self.module;
+        let symbols = &checked.symbols;
+        // Declare every function first, so that calls can refer to later ones.
+        for (index, info) in symbols.info.iter().enumerate() {
+            if info.builtin {
+                continue;
+            }
+            let class = ClassId(index);
+            for (method_index, method) in info.methods.iter().enumerate() {
+                let path = format!("{}/{}", info.name.to_lowercase(), method.name);
+                let id = self.program.add_function(Function {
+                    path,
+                    row: method.row.clone(),
+                    commands: Vec::new(),
+                });
+                self.fn_ids.insert(FnRef::Method(class, method_index), id);
+            }
+            for field in &info.fields {
+                if field.kind != FieldKind::Tag {
+                    self.objectives.insert(field.name.clone());
+                }
+            }
+        }
+        for (index, info) in symbols.functions.iter().enumerate() {
+            let id = self.program.add_function(Function {
+                path: info.name.clone(),
+                row: info.row.clone(),
+                commands: Vec::new(),
+            });
+            self.fn_ids.insert(FnRef::Free(index), id);
+        }
+        for (index, info) in symbols.info.iter().enumerate() {
+            let class = ClassId(index);
+            if info.builtin || symbols.vanilla_type(class).is_none() {
+                continue;
+            }
+            let row = Row {
+                this: This::Entity(class),
+                at: At::This,
+                dim: In::Any,
+            };
+            let id = self.program.add_function(Function {
+                path: format!("{}/new", info.name.to_lowercase()),
+                row,
+                commands: Vec::new(),
+            });
+            self.constructors.insert(class, id);
+        }
+
+        // Bodies.
+        for item in &module.items {
+            match item {
+                Item::Entity(decl) => {
+                    let Some(class) = symbols.class_named(&decl.name.name) else {
+                        continue;
+                    };
+                    for (method_index, method) in decl.methods.iter().enumerate() {
+                        let reference = FnRef::Method(class, method_index);
+                        if self.fn_ids.contains_key(&reference) {
+                            self.function(method, reference);
+                        }
+                    }
+                }
+                Item::Fn(decl) => {
+                    if let Some(index) = symbols.free_fn_named(&decl.name.name) {
+                        self.function(decl, FnRef::Free(index));
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.constructor_bodies();
+        self.entry_points();
+    }
+
+    fn function(&mut self, decl: &FnDecl, reference: FnRef) {
+        let info = self.checked.symbols.function(reference).clone();
+        let id = self.fn_ids[&reference];
+        let path = self.program.function(id).path.clone();
+        let this = match info.row.this {
+            This::Entity(class) => Some(class),
+            This::None => None,
+        };
+        let mut fx = FnLower::new(&path, this);
+        for (name, _) in &info.params {
+            let register = Score::register(format!("#{}.{}", fx.prefix, name));
+            fx.declare(name, Var::Score(register));
+        }
+        let result = if info.is_async {
+            self.coroutine(&mut fx, decl, &info, id)
+        } else {
+            self.block(&mut fx, &decl.body).map(|()| {
+                let commands = std::mem::take(&mut fx.out);
+                self.set_commands(id, commands);
+            })
+        };
+        let _ = result;
+    }
+
+    /// `<class>/new`: the class tags, then every score field at its default.
+    fn constructor_bodies(&mut self) {
+        let module = self.module;
+        let symbols = self.checked.symbols.clone();
+        for (class, id) in self.constructors.clone() {
+            let mut commands = Vec::new();
+            let mut current = Some(class);
+            let mut chain = Vec::new();
+            while let Some(c) = current {
+                chain.push(c);
+                current = symbols.classes.parent(c);
+            }
+            for c in chain.iter().rev() {
+                if !symbols.class(*c).builtin {
+                    commands.push(Command::raw(format!(
+                        "tag @s add {}",
+                        symbols.class(*c).name
+                    )));
+                }
+            }
+            for c in chain.iter().rev() {
+                let decl = module.items.iter().find_map(|item| match item {
+                    Item::Entity(decl) if decl.name.name == symbols.class(*c).name => Some(decl),
+                    _ => None,
+                });
+                for field in &symbols.class(*c).fields {
+                    if field.kind == FieldKind::Tag {
+                        continue;
+                    }
+                    let default = decl
+                        .and_then(|decl| decl.fields.iter().find(|f| f.name.name == field.name))
+                        .and_then(|f| f.default.as_ref());
+                    let value = match default {
+                        Some(expr) => match self.const_int(None, expr) {
+                            Some(value) => value,
+                            None => {
+                                self.unsupported(expr.span(), "a non-constant field default");
+                                0
+                            }
+                        },
+                        None => 0,
+                    };
+                    commands.push(Command::raw(format!(
+                        "scoreboard players set @s {} {value}",
+                        field.name
+                    )));
+                }
+            }
+            self.set_commands(id, commands);
+        }
+    }
+
+    /// `load` and `tick`: the compiler's runtime, then the user's blocks.
+    fn entry_points(&mut self) {
+        let module = self.module;
+        let mut tick_blocks = Vec::new();
+        let mut load_blocks = Vec::new();
+        for item in &module.items {
+            match item {
+                Item::Tick(block) => tick_blocks.push(block),
+                Item::Load(block) => load_blocks.push(block),
+                _ => {}
+            }
+        }
+        // User blocks first, so that the registers they need are known.
+        let mut tick_commands = Vec::new();
+        let mut fx = FnLower::new("tick", None);
+        for block in &tick_blocks {
+            if self.block(&mut fx, block).is_ok() {
+                tick_commands.append(&mut fx.out);
+            }
+        }
+        let mut load_user = Vec::new();
+        let mut fx = FnLower::new("load", None);
+        for block in &load_blocks {
+            if self.block(&mut fx, block).is_ok() {
+                load_user.append(&mut fx.out);
+            }
+        }
+        let mut load_commands = Vec::new();
+        for objective in &self.objectives {
+            load_commands.push(Command::raw(format!(
+                "scoreboard objectives add {objective} dummy"
+            )));
+        }
+        for value in &self.const_registers {
+            load_commands.push(Command::raw(format!(
+                "scoreboard players set #c{value} {OBJECTIVE} {value}"
+            )));
+        }
+        if self.uses_now {
+            load_commands.push(Command::raw(format!(
+                "scoreboard players set #now {OBJECTIVE} 0"
+            )));
+        }
+        let globals: Vec<(String, Option<Expr>)> = module
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Global(decl) if decl.location == Location::Score => {
+                    Some((decl.name.name.clone(), decl.init.clone()))
+                }
+                _ => None,
+            })
+            .collect();
+        let mut fx = FnLower::new("load", None);
+        for (name, init) in globals {
+            let target = Score::register(format!("#{name}"));
+            match init {
+                None => fx.emit(Command::raw(format!(
+                    "scoreboard players set {} 0",
+                    target.render()
+                ))),
+                Some(expr) => {
+                    let _ = self.lower_into(&mut fx, &target, &expr);
+                }
+            }
+        }
+        load_commands.append(&mut fx.out);
+        load_commands.append(&mut load_user);
+
+        if self.uses_now {
+            tick_commands.insert(
+                0,
+                Command::raw(format!("scoreboard players add #now {OBJECTIVE} 1")),
+            );
+        }
+        if !tick_commands.is_empty() {
+            let id = self.add_function("tick", Row::EMPTY);
+            self.set_commands(id, tick_commands);
+            self.program.tick.push(id);
+        }
+        if !load_commands.is_empty() {
+            let id = self.add_function("load", Row::EMPTY);
+            self.set_commands(id, load_commands);
+            self.program.load.push(id);
+        }
+    }
+
+    /// The value of a constant expression, if it is an integer constant.
+    pub(crate) fn const_int(&self, fx: Option<&FnLower>, expr: &Expr) -> Option<i32> {
+        match expr {
+            Expr::Int(value, _) => i32::try_from(*value).ok(),
+            Expr::Bool(value, _) => Some(i32::from(*value)),
+            Expr::Name(ident) => {
+                if let Some(Var::Const(value)) = fx.and_then(|fx| fx.lookup(&ident.name)) {
+                    return Some(*value);
+                }
+                let constant = self.checked.symbols.const_named(&ident.name)?;
+                let decl = self.module.items.iter().find_map(|item| match item {
+                    Item::Const(decl) if decl.name.name == constant.name => Some(decl),
+                    _ => None,
+                })?;
+                self.const_int(None, &decl.init)
+            }
+            Expr::Unary {
+                op: UnaryOp::Neg,
+                expr: inner,
+                ..
+            } => self.const_int(fx, inner)?.checked_neg(),
+            Expr::Unary {
+                op: UnaryOp::Not,
+                expr: inner,
+                ..
+            } => Some(i32::from(self.const_int(fx, inner)? == 0)),
+            Expr::Binary { op, lhs, rhs, .. } => {
+                let (l, r) = (self.const_int(fx, lhs)?, self.const_int(fx, rhs)?);
+                match op {
+                    BinaryOp::Add => l.checked_add(r),
+                    BinaryOp::Sub => l.checked_sub(r),
+                    BinaryOp::Mul => l.checked_mul(r),
+                    BinaryOp::Div if r != 0 => {
+                        Some(l.div_euclid(r) - i32::from(r < 0 && l.rem_euclid(r) != 0))
+                    }
+                    BinaryOp::Rem if r != 0 => Some(l - r * (l as i64).div_euclid(r as i64) as i32),
+                    BinaryOp::Eq => Some(i32::from(l == r)),
+                    BinaryOp::Ne => Some(i32::from(l != r)),
+                    BinaryOp::Lt => Some(i32::from(l < r)),
+                    BinaryOp::Le => Some(i32::from(l <= r)),
+                    BinaryOp::Gt => Some(i32::from(l > r)),
+                    BinaryOp::Ge => Some(i32::from(l >= r)),
+                    BinaryOp::And => Some(i32::from(l != 0 && r != 0)),
+                    BinaryOp::Or => Some(i32::from(l != 0 || r != 0)),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// `${NAME}` in a vanilla command: constants spliced in.
+    fn splice(&mut self, fx: &FnLower, text: &str, span: Span) -> Lowered<String> {
+        let mut out = String::new();
+        let mut rest = text;
+        while let Some(start) = rest.find("${") {
+            out.push_str(&rest[..start]);
+            let after = &rest[start + 2..];
+            let Some(end) = after.find('}') else {
+                return Err(self.error(span, "unclosed `${` in a command", "here"));
+            };
+            let name = after[..end].trim();
+            let value = match fx.lookup(name) {
+                Some(Var::Const(value)) => Some(*value),
+                _ => self.checked.symbols.const_named(name).and_then(|c| {
+                    self.module.items.iter().find_map(|item| match item {
+                        Item::Const(decl) if decl.name.name == c.name => {
+                            self.const_int(None, &decl.init)
+                        }
+                        _ => None,
+                    })
+                }),
+            };
+            let Some(value) = value else {
+                return Err(self.error(
+                    span,
+                    format!("`${{{name}}}` is not a constant; a run-time value needs `dyn`"),
+                    "here",
+                ));
+            };
+            out.push_str(&value.to_string());
+            rest = &after[end + 1..];
+        }
+        out.push_str(rest);
+        Ok(out)
+    }
+}
+
+/// `execute <modifiers> run <body>` over a list of commands: one command is
+/// inlined, more become a sub-function.
+fn wrap(
+    lowerer: &mut Lowerer,
+    fx: &mut FnLower,
+    modifiers: Vec<Modifier>,
+    commands: Vec<Command>,
+    row: Row,
+) {
+    match commands.len() {
+        0 => {}
+        1 => {
+            let mut command = commands.into_iter().next().expect("one command");
+            if modifiers.is_empty() {
+                fx.emit(command);
+                return;
+            }
+            let mut all = modifiers;
+            all.append(&mut command.modifiers);
+            command.modifiers = all;
+            fx.emit(command);
+        }
+        _ => {
+            let id = lowerer.sub(fx, row, commands);
+            let mut command = Command::new(Body::Call(id));
+            command.modifiers = modifiers;
+            fx.emit(command);
+        }
+    }
+}

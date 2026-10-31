@@ -47,7 +47,7 @@ pub struct VarInfo {
     pub span: Span,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum FnRef {
     Free(usize),
     Method(ClassId, usize),

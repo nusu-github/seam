@@ -5,8 +5,8 @@
 //! 1. [`syntax`]: tokens, the AST and the parser of `docs/syntax.md`.
 //! 2. [`check`]: the checker, built on [`ctx`] (context requirement rows)
 //!    and [`types`] (value locations and multiplicities).
-//! 3. [`mir`]: the command graph, every command with its explicit `execute`
-//!    prefix.
+//! 3. [`lower`]: from the checked program to [`mir`], the command graph,
+//!    every command with its explicit `execute` prefix.
 //! 4. [`cost`]: chain cost, symbolic in selector cardinalities.
 //! 5. [`emit`]: the data pack.
 //!
@@ -20,6 +20,7 @@ pub mod ctx;
 pub mod diag;
 pub mod emit;
 pub mod examples;
+pub mod lower;
 pub mod mir;
 pub mod source;
 pub mod syntax;

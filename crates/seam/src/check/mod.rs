@@ -19,6 +19,7 @@ use crate::source::Span;
 use crate::syntax::ast::*;
 use crate::types::{Location, Ty};
 
+pub use symbols::{BUILTIN_FUNCTIONS, RELATIONS};
 pub use symbols::{ClassInfo, FieldInfo, FnInfo, FnRef, Symbols, VarInfo};
 
 /// A program that passed the checker.
