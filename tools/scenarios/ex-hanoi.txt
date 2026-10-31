@@ -1,0 +1,25 @@
+# examples/08_hanoi.seam: 31 moves, the tower ends on peg 2, the stack is empty
+forceload add 300 0 340 16
+!wait 1
+fill 290 100 8 340 106 8 minecraft:air
+execute positioned 300 100 8 run function hanoi:solve
+scoreboard players get #moves hanoi.seam
+!expect has 31
+scoreboard players get #h2 hanoi.seam
+!expect has 5
+scoreboard players get #h0 hanoi.seam
+!expect has 0
+data get storage hanoi:seam/stack frames
+!expect []
+execute if block 324 100 8 minecraft:gold_block
+!expect Test passed
+execute if block 329 100 8 minecraft:gold_block
+!expect Test passed
+execute if block 329 101 8 minecraft:gold_block
+!expect Test failed
+execute if block 325 104 8 minecraft:gold_block
+!expect Test passed
+execute if block 326 104 8 minecraft:gold_block
+!expect Test failed
+execute if block 300 100 8 minecraft:gold_block
+!expect Test failed

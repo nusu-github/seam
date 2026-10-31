@@ -1,0 +1,60 @@
+// Level 5: a fractal in the sky, one column per tick.
+//
+// 4096 cells of up to 16 iterations are too much for one tick. `await 1t` ends
+// the command chain after each column, and `gx`, which has to outlive the wait,
+// moves to a score on the painter by itself.
+//
+//   /execute positioned ~ ~20 ~ run function mandelbrot:draw
+//
+// It draws in the 64 by 64 square to the south-east of that position, which
+// must be loaded.
+//
+// `tp` does not move the position a command runs at (design 3.2), so a second
+// `~` after it would still measure from the old place. Each cell therefore takes
+// a fresh `at this`.
+namespace mandelbrot
+
+const SCALE = 1000
+const MAX_ITER = 16
+const SIZE = 64
+
+fn escape(cr: int, ci: int) -> int {
+    score zr = 0
+    score zi = 0
+    for iter in 0..MAX_ITER {
+        score zr2 = zr * zr / SCALE
+        score zi2 = zi * zi / SCALE
+        if zr2 + zi2 > 4 * SCALE { return iter }
+        zi = 2 * zr * zi / SCALE + ci
+        zr = zr2 - zi2 + cr
+    }
+    return MAX_ITER
+}
+
+entity Painter : minecraft:marker {
+    async fn draw() {
+        for gx in 0..SIZE {
+            for gz in 0..SIZE {
+                score n = escape((gx - 32) * 45 - 500, (gz - 32) * 45)
+                at this {
+                    if n == MAX_ITER {
+                        setblock ~ ~ ~ minecraft:black_concrete
+                    } else if n > 8 {
+                        setblock ~ ~ ~ minecraft:cyan_concrete
+                    } else if n > 4 {
+                        setblock ~ ~ ~ minecraft:blue_concrete
+                    }
+                    tp @s ~ ~ ~1
+                }
+            }
+            at this { tp @s ~1 ~ ~-64 }
+            await 1t
+        }
+        tellraw @a "The fractal is finished"
+        kill @s
+    }
+}
+
+fn draw() at {
+    summon Painter { start draw() }
+}

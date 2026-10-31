@@ -1,0 +1,10 @@
+# examples/01_gaze.seam: `^` measures from the eyes along the view
+forceload add 192 0 208 16
+!wait 1
+setblock 200 101 5 minecraft:air
+kill @e[type=armor_stand,tag=gaze]
+summon armor_stand 200 100 0 {NoGravity:1b,Rotation:[0f,0f],Tags:["gaze"]}
+execute as @e[type=armor_stand,tag=gaze] at @s run function gaze:midas
+execute if block 200 101 5 minecraft:diamond_block
+!expect Test passed
+kill @e[type=armor_stand,tag=gaze]

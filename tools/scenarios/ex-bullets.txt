@@ -1,0 +1,20 @@
+# examples/06_bullets.seam: the emitter never goes over the bound the proof assumes
+forceload add 0 0 16 16
+!wait 1
+kill @e[type=armor_stand,tag=bullets.Bullet]
+execute positioned 8 100 8 run function bullets:fire
+!wait 3
+execute store result score #n bullets.seam if entity @e[type=armor_stand,tag=bullets.Bullet]
+execute if score #n bullets.seam matches 90..100
+!expect Test passed
+!wait 4
+execute if score #n bullets.seam matches ..100
+!expect Test passed
+execute store result score #n bullets.seam if entity @e[type=armor_stand,tag=bullets.Bullet]
+execute if score #n bullets.seam matches ..100
+!expect Test passed
+!wait 8
+execute if entity @e[type=marker,tag=bullets.Emitter]
+!expect Test failed
+execute if entity @e[type=armor_stand,tag=bullets.Bullet]
+!expect Test failed

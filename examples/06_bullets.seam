@@ -1,0 +1,66 @@
+// Level 5: a bullet hell with its budget proved at compile time.
+//
+// A data pack that outgrows `max_command_sequence_length` loses the rest of its
+// tick silently. Here the worst case is a build error instead. The clauses are
+// tight on purpose: add one command to `Bullet.step` and the build refuses,
+// before the game is even started.
+//
+//   /function bullets:fire
+//
+// The compiler does not guess how many bullets exist: `assume` states the bound
+// that the proof rests on, a debug build checks it, and `Emitter.fire` keeps it
+// true by refusing to go over. `seam cost` prints the formula with the count
+// left open.
+namespace bullets
+
+const MAX_BULLETS = 100
+
+entity Bullet : minecraft:armor_stand {
+    score life: int = 100
+
+    fn step() at this
+        cost <= 8
+    {
+        particle minecraft:end_rod ~ ~1 ~ 0 0 0 0 1
+        if exists(@a[distance <= 1]) {
+            damage @a[distance=..1,limit=1] 1 minecraft:magic
+        }
+        tp @s ^ ^ ^0.4
+        life -= 1
+        if life <= 0 { kill @s }
+    }
+}
+
+// 3 + 8 * 100
+fn update_all()
+    assume count(@e[Bullet]) <= 100
+    cost <= 803
+{
+    for b in @e[Bullet] at b { b.step() }
+}
+
+entity Emitter : minecraft:marker {
+    async fn fire() {
+        for wave in 0..20 {
+            at this {
+                for i in 0..12 {
+                    if count(@e[Bullet]) < MAX_BULLETS {
+                        score yaw = i * 30 + wave * 7
+                        summon Bullet {
+                            data merge entity @s {NoGravity:1b,Invisible:1b,Marker:1b}
+                            rotate @s dyn ${yaw} 0
+                        }
+                    }
+                }
+            }
+            await 5t
+        }
+        kill @s
+    }
+}
+
+fn fire() at {
+    summon Emitter { start fire() }
+}
+
+tick { update_all() }

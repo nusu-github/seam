@@ -1,0 +1,41 @@
+# examples/03_slime_king.seam: the attacker is thrown, the king splits once
+forceload add 0 0 16 16
+!wait 1
+!wait 0.1
+execute as @e[type=slime] run data merge entity @s {Size:0}
+kill @e[type=slime]
+kill @e[type=pig]
+!wait 2
+summon pig 4 -50 4 {NoAI:1b,NoGravity:1b,Tags:["sk"]}
+execute positioned 8 -59 8 run function slime_king:spawn
+!wait 0.5
+scoreboard players get @e[type=slime,tag=slime_king.King,limit=1] health
+!expect has 100
+damage @e[type=slime,tag=slime_king.King,limit=1] 10 minecraft:player_attack by @e[type=pig,tag=sk,limit=1]
+!wait 0.5
+scoreboard players get @e[type=slime,tag=slime_king.King,limit=1] health
+!expect has 90
+execute if entity @e[type=pig,tag=sk,nbt={active_effects:[{id:"minecraft:levitation"}]}]
+!expect Test passed
+execute if entity @e[type=slime,tag=slime_king.MiniSlime]
+!expect Test failed
+!wait 1
+damage @e[type=slime,tag=slime_king.King,limit=1] 50 minecraft:player_attack
+!wait 0.5
+execute if entity @e[type=slime,tag=slime_king.MiniSlime]
+!expect Count: 3
+!wait 1
+damage @e[type=slime,tag=slime_king.King,limit=1] 5 minecraft:player_attack
+!wait 0.5
+execute if entity @e[type=slime,tag=slime_king.MiniSlime]
+!expect Count: 3
+# vanilla splits a dead slime, and the children of a king keep its tags
+kill @e[type=slime,tag=slime_king.King,limit=1]
+!wait 1
+execute if entity @e[type=slime,tag=slime_king.King]
+!expect Count: 3
+execute if entity @e[type=slime,tag=!slime_king.King,tag=!slime_king.MiniSlime]
+!expect Test failed
+execute as @e[type=slime] run data merge entity @s {Size:0}
+kill @e[type=slime]
+kill @e[type=pig]

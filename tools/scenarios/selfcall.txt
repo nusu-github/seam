@@ -1,0 +1,6 @@
+# tools/programs/selfcall.seam: a recursive call with its parameters reordered
+function sc:go
+scoreboard players get #trace sc.seam
+!expect has 80491
+data get storage sc:seam/stack frames
+!expect []

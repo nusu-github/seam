@@ -1581,3 +1581,21 @@ fn an_awaited_coroutine_is_inlined_with_its_locals_under_the_caller() {
         ]
     );
 }
+
+#[test]
+fn a_call_to_itself_reads_its_parameters_before_writing_them() {
+    let lines = function(
+        "fn h(n: int, a: int, b: int) {\n  if n == 0 { return }\n  h(n - 1, b, a)\n}\n",
+        "h",
+    );
+    let write_a = lines
+        .iter()
+        .position(|line| line.starts_with("scoreboard players operation #h.a t.seam ="))
+        .expect("a is written");
+    let write_b = lines
+        .iter()
+        .position(|line| line.starts_with("scoreboard players operation #h.b t.seam ="))
+        .expect("b is written");
+    assert!(!lines[write_a].ends_with("= #h.b t.seam"), "{lines:#?}");
+    assert!(!lines[write_b].ends_with("= #h.a t.seam"), "{lines:#?}");
+}

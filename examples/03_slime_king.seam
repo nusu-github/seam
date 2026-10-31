@@ -1,0 +1,61 @@
+// Level 3: who is who. Three entities in one function, and no mix-ups.
+//
+// Hit the king: whoever hit it is thrown into the air, and at half health three
+// small slimes split off. `this.attacker` has type `Entity?`, because a fall or
+// a vanished arrow leaves no attacker, so it can only be used through `if let`.
+// Inside that block `@s` and `~` are the attacker; inside `summon` they are the
+// new slime; everywhere else they are the king.
+//
+//   /execute positioned ~ ~ ~5 run function slime_king:spawn
+//
+// Try: `0..3` to `0..20`; replace the levitation with another effect. `result
+// of` takes any command's result into a score: there is no damage event yet
+// (issue #7), so the king watches its own health.
+//
+// When a king dies, vanilla splits it, and the children keep its tags but not
+// its scores: they are small kings, whose first `watch` takes their health.
+namespace slime_king
+
+const MAX_HEALTH = 100
+
+entity MiniSlime : minecraft:slime { }
+
+entity King : minecraft:slime {
+    score health: int = MAX_HEALTH
+    tag   split
+
+    fn watch() at this {
+        score now = result of data get entity @s Health
+        if now < health { hurt(health - now) }
+        health = now
+    }
+
+    fn hurt(dmg: int) at this
+        requires dmg > 0
+    {
+        if let a = this.attacker at a {
+            effect give @s minecraft:levitation 2 5
+            particle minecraft:angry_villager ~ ~2 ~ 0 0 0 0 5
+        }
+        if health - dmg <= MAX_HEALTH / 2 && !split {
+            split = true
+            for i in 0..3 {
+                summon MiniSlime {
+                    data merge entity @s {Size:0}
+                }
+            }
+        }
+    }
+}
+
+fn spawn() at {
+    summon King {
+        data merge entity @s {Size:7}
+        attribute @s minecraft:max_health base set ${MAX_HEALTH}
+        data modify entity @s Health set value 100f
+    }
+}
+
+tick {
+    for k in @e[King] at k { k.watch() }
+}

@@ -1,0 +1,59 @@
+// Level 5: recursion in a language of functions without a stack.
+//
+// mcfunction has no arguments, no locals and no call stack, and this is the
+// ordinary recursive solution anyway. Open the built pack: `hanoi` saves its
+// registers around its own two calls in the storage `hanoi:seam/stack`, and
+// `move_disc` and `draw`, which are not part of the cycle, contain no stack code.
+//
+//   /execute positioned ~ ~1 ~ run function hanoi:solve
+//
+// It solves in a single tick: an async function cannot await itself, so there
+// is no animated version of this one. Try DISCS = 8: 255 moves.
+namespace hanoi
+
+const DISCS = 5
+const GAP = 12
+
+score h0: int
+score h1: int
+score h2: int
+score moves: int
+
+fn draw(peg: int, y: int, n: int, on: bool) at {
+    score lo = peg * GAP - n
+    score hi = peg * GAP + n
+    if on {
+        fill ~dyn ${lo} ~dyn ${y} ~ ~dyn ${hi} ~dyn ${y} ~ minecraft:gold_block
+    } else {
+        fill ~dyn ${lo} ~dyn ${y} ~ ~dyn ${hi} ~dyn ${y} ~ minecraft:air
+    }
+}
+
+fn move_disc(n: int, from: int, to: int) at {
+    score y = 0
+    if from == 0 { h0 -= 1; y = h0 } else if from == 1 { h1 -= 1; y = h1 } else { h2 -= 1; y = h2 }
+    draw(from, y, n, false)
+    if to == 0 { y = h0; h0 += 1 } else if to == 1 { y = h1; h1 += 1 } else { y = h2; h2 += 1 }
+    draw(to, y, n, true)
+    moves += 1
+}
+
+fn hanoi(n: int, from: int, to: int, via: int) at {
+    if n == 0 { return }
+    hanoi(n - 1, from, via, to)
+    move_disc(n, from, to)
+    hanoi(n - 1, via, to, from)
+}
+
+fn solve() at {
+    h0 = 0
+    h1 = 0
+    h2 = 0
+    moves = 0
+    for i in 0..DISCS {
+        draw(0, h0, DISCS - i, true)
+        h0 += 1
+    }
+    hanoi(DISCS, 0, 2, 1)
+    tellraw @a "Solved"
+}

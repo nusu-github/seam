@@ -1,0 +1,22 @@
+// A recursive call that passes its own parameters in another order: the
+// arguments must be read before any of them is written. `trace` folds the
+// order of the moves, so a wrong peg anywhere changes it.
+namespace sc
+
+score trace: int
+
+fn step(a: int, b: int) {
+    trace = (trace * 9 + a * 3 + b) % 100003
+}
+
+fn hanoi(n: int, a: int, b: int, c: int) {
+    if n == 0 { return }
+    hanoi(n - 1, a, c, b)
+    step(a, b)
+    hanoi(n - 1, c, b, a)
+}
+
+fn go() {
+    trace = 0
+    hanoi(5, 0, 2, 1)
+}

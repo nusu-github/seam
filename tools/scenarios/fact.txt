@@ -3,7 +3,7 @@ scoreboard players set #fact.n recursion.seam 5
 execute store result score #t recursion.seam run function recursion:fact
 scoreboard players get #t recursion.seam
 !expect has 120
-data get storage recursion:seam stack
+data get storage recursion:seam/stack frames
 !expect []
 scoreboard players set #even.n recursion.seam 7
 execute store result score #t recursion.seam run function recursion:even

@@ -1,0 +1,37 @@
+# examples/07_mandelbrot.seam: sampled cells against a reference in Python
+forceload add 0 0 64 64
+!wait 1
+fill 0 100 0 63 100 63 minecraft:air
+execute positioned 0 100 0 run function mandelbrot:draw
+!wait 5
+execute if entity @e[type=marker,tag=mandelbrot.Painter]
+!expect Test failed
+execute if block 32 100 32 minecraft:black_concrete
+!expect Test passed
+execute if block 10 100 32 minecraft:black_concrete
+!expect Test passed
+execute if block 0 100 32 minecraft:black_concrete
+!expect Test passed
+execute if block 40 100 50 minecraft:black_concrete
+!expect Test passed
+execute if block 30 100 20 minecraft:cyan_concrete
+!expect Test passed
+execute if block 22 100 44 minecraft:blue_concrete
+!expect Test passed
+execute if block 55 100 32 minecraft:blue_concrete
+!expect Test passed
+execute if block 44 100 15 minecraft:blue_concrete
+!expect Test passed
+execute if block 0 100 0 minecraft:air
+!expect Test passed
+execute if block 63 100 63 minecraft:air
+!expect Test passed
+execute store result score #c mandelbrot.seam run fill 0 100 0 63 100 63 minecraft:air replace minecraft:black_concrete
+scoreboard players get #c mandelbrot.seam
+!expect has 907
+execute store result score #c mandelbrot.seam run fill 0 100 0 63 100 63 minecraft:air replace minecraft:blue_concrete
+scoreboard players get #c mandelbrot.seam
+!expect has 517
+execute store result score #c mandelbrot.seam run fill 0 100 0 63 100 63 minecraft:air replace minecraft:cyan_concrete
+scoreboard players get #c mandelbrot.seam
+!expect has 182

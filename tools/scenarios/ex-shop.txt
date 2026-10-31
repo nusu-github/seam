@@ -1,0 +1,17 @@
+# examples/04_shop.seam
+function shop:open
+scoreboard players get #gold shop.seam
+!expect has 100
+scoreboard players set #buy.price shop.seam 30
+execute store result score #r shop.seam run function shop:buy
+scoreboard players get #r shop.seam
+!expect has 1
+scoreboard players get #gold shop.seam
+!expect has 70
+scoreboard players set #gold shop.seam 10
+scoreboard players set #buy.price shop.seam 30
+execute store result score #r shop.seam run function shop:buy
+scoreboard players get #r shop.seam
+!expect has 0
+scoreboard players get #gold shop.seam
+!expect has 10

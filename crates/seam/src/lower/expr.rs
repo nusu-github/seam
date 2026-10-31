@@ -207,6 +207,18 @@ fn contains_call(expr: &Expr) -> bool {
     }
 }
 
+/// Whether `expr` reads the name `name`.
+fn mentions(expr: &Expr, name: &str) -> bool {
+    match expr {
+        Expr::Name(ident) => ident.name == name,
+        Expr::Unary { expr, .. } | Expr::Old(expr, _) | Expr::Dyn(expr, _) => mentions(expr, name),
+        Expr::Binary { lhs, rhs, .. } => mentions(lhs, name) || mentions(rhs, name),
+        Expr::Field { base, .. } => mentions(base, name),
+        Expr::Call { args, .. } => args.iter().any(|arg| mentions(arg, name)),
+        _ => false,
+    }
+}
+
 impl Lowerer<'_> {
     /// The field `name` of the executor's class, if it is one.
     pub(super) fn this_field(&self, fx: &FnLower, name: &str) -> Option<crate::check::FieldInfo> {
@@ -1289,9 +1301,16 @@ impl Lowerer<'_> {
         }
         // Arguments: straight into the callee's registers (or storage places
         // for `float` and string parameters, 3.5), unless an argument itself
-        // calls something, which would clobber them: then into temporaries
-        // first.
-        let any_call = args.iter().any(contains_call);
+        // calls something, which would clobber them, or a function passes its
+        // own parameters around, as `f(b, a)` inside `f(a, b)`, where writing
+        // one before reading it would lose it: then into temporaries first.
+        let reads_written = fx.reference == Some(reference)
+            && args.iter().enumerate().any(|(index, arg)| {
+                info.params[..index]
+                    .iter()
+                    .any(|(name, _)| mentions(arg, name))
+            });
+        let any_call = reads_written || args.iter().any(contains_call);
         let mut pending: Vec<(Score, Score)> = Vec::new();
         let mut pending_nbt: Vec<(Nbt, Nbt)> = Vec::new();
         for ((name, ty), arg) in info.params.iter().zip(args) {

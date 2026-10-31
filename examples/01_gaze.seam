@@ -1,0 +1,27 @@
+// Level 1: vanilla commands, and the position they run at.
+//
+// A flame hangs in the air wherever you look. Vanilla commands are written as
+// they are; the compiler reads each one and works out what it needs. `^` needs
+// a position, so delete `at p` below and the build fails, where a hand-written
+// `execute as @a run particle ...` would quietly burn at the world spawn.
+//
+//   /function gaze:midas        turns the block you look at into diamond
+//
+// Try: set DISTANCE to 1 or 20; swap `minecraft:flame` for `minecraft:heart`.
+namespace gaze
+
+const DISTANCE = 5
+
+tick {
+    for p in @a at p {
+        anchored eyes {
+            particle minecraft:flame ^ ^ ^${DISTANCE} 0 0 0 0 10
+        }
+    }
+}
+
+fn midas() as Entity at this {
+    anchored eyes {
+        setblock ^ ^ ^${DISTANCE} minecraft:diamond_block
+    }
+}

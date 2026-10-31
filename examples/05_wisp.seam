@@ -1,0 +1,43 @@
+// Level 4: real numbers. Spirits that circle whoever is nearest.
+//
+// `nbt` declares a float that lives in storage, and sin and cos are game
+// providers: no lookup table, no Taylor series on scores. `dyn` is the visible
+// price of putting a value into command text: a macro function.
+//
+//   /function wisp:spawn        three wisps at your feet
+//
+// Try: RADIUS, SPEED; three wisps to thirty, and read the cost line of `tick`.
+namespace wisp
+
+const RADIUS = 2.5
+const SPEED = 0.1
+const TAU = 6.2831855
+
+entity Wisp : minecraft:allay {
+    nbt angle: float
+}
+
+// `at` without `this`: the position is the caller's, which is the player the
+// wisp circles. Writing `at this` here would be a different, checked promise.
+fn orbit() as Wisp at {
+    angle += SPEED
+    if angle > TAU { angle -= TAU }
+    nbt x: float = cos(angle) * RADIUS
+    nbt z: float = sin(angle) * RADIUS
+    tp @s ~dyn ${x} ~1 ~dyn ${z}
+}
+
+fn spawn() at {
+    for i in 0..3 {
+        summon Wisp {
+            data merge entity @s {NoAI:1b,Invulnerable:1b}
+            angle = float(i) * TAU / 3.0
+        }
+    }
+}
+
+tick {
+    for p in @a at p {
+        for w in @e[Wisp, distance <= 16] { orbit() }
+    }
+}

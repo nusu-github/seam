@@ -1,0 +1,18 @@
+# examples/02_rocket.seam: countdown, then levitation, then slow falling
+forceload add 0 0 16 16
+!wait 1
+kill @e[type=pig]
+summon pig 8 100 8 {NoAI:1b,Tags:["rk"]}
+execute as @e[type=pig,tag=rk] run function rocket:launch
+!wait 1.5
+execute if entity @e[type=pig,tag=rk,nbt={active_effects:[{id:"minecraft:levitation"}]}]
+!expect Test failed
+!wait 2
+execute if entity @e[type=pig,tag=rk,nbt={active_effects:[{id:"minecraft:levitation"}]}]
+!expect Test passed
+!wait 2.5
+execute if entity @e[type=pig,tag=rk,nbt={active_effects:[{id:"minecraft:slow_falling"}]}]
+!expect Test passed
+execute if entity @e[type=pig,tag=rocket.co.launch]
+!expect Test failed
+kill @e[type=pig]

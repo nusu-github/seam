@@ -1,0 +1,40 @@
+// Level 4: contracts. A shop whose books cannot drift unnoticed.
+//
+// `requires` and `ensures` cost nothing in a release build. Build with --debug
+// and each is checked at every call, and a failure names the clause in chat.
+//
+//   /function shop:open
+//   /function shop:buy_sword
+//   /scoreboard players get #gold shop.seam
+//
+// Try: plant a bug by writing `gold -= price + 1` in `buy`. It still builds and
+// the shop still sells; the debug build reports the broken `ensures` at once.
+namespace shop
+
+const SWORD_PRICE = 30
+
+score gold: int
+score sold: int
+
+fn buy(price: int) -> bool
+    requires price > 0
+    ensures  result && gold == old(gold) - price || !result && gold == old(gold)
+{
+    if gold < price { return false }
+    gold -= price
+    sold += 1
+    return true
+}
+
+fn open() {
+    gold = 100
+    sold = 0
+}
+
+fn buy_sword() as Entity {
+    if buy(SWORD_PRICE) {
+        give @s minecraft:iron_sword
+    } else {
+        tellraw @s "Not enough gold"
+    }
+}
