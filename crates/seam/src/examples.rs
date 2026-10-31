@@ -23,7 +23,7 @@ pub fn boss() -> Program {
             Command::raw(concat!(
                 "compute default integer {type:\"minecraft:max\",inputs:[{type:\"minecraft:sub\",",
                 "left:{type:\"minecraft:score\",target:\"this\",score:\"hp\"},",
-                "right:{type:\"minecraft:score\",target:{type:\"minecraft:fixed\",name:\"#boss.hit.dmg\"},score:\"seam\"}},0]}"
+                "right:{type:\"minecraft:score\",target:{type:\"minecraft:fixed\",name:\"#boss.hit.dmg\"},score:\"ns.seam\"}},0]}"
             ))
             .with(Modifier::StoreResultScore {
                 holder: "@s".to_owned(),
@@ -42,9 +42,9 @@ pub fn boss() -> Program {
         path: "pulse".to_owned(),
         row: Row::EMPTY.requiring_at(At::Some),
         commands: vec![
-            Command::raw("scoreboard players set #boss.hit.dmg seam 5"),
+            Command::raw("scoreboard players set #boss.hit.dmg ns.seam 5"),
             Command::new(Body::Call(hit)).with(Modifier::As(
-                "@e[type=zombie,tag=Boss,distance=..10]".to_owned(),
+                "@e[type=zombie,tag=ns.Boss,distance=..10]".to_owned(),
             )),
         ],
     });

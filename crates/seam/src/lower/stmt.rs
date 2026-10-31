@@ -647,7 +647,7 @@ fn const_register_set(command: &Command) -> Option<String> {
     let objective = words.next()?;
     let value = words.next()?;
     if holder.starts_with('#')
-        && objective == OBJECTIVE
+        && !objective.is_empty()
         && value.parse::<i64>().is_ok()
         && words.next().is_none()
     {

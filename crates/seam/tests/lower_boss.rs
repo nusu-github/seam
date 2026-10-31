@@ -62,7 +62,7 @@ fn the_design_example_lowers_to_the_hand_built_program() {
             .get("data/ns/function/load.mcfunction")
             .map(String::as_str),
         Some(
-            "# ns:load  {}\nscoreboard objectives add hp dummy\nscoreboard objectives add seam dummy\n"
+            "# ns:load  {}\nscoreboard objectives add hp dummy\nscoreboard objectives add ns.seam dummy\n"
         )
     );
     insta::assert_snapshot!(from_source.dump());
@@ -95,21 +95,21 @@ fn the_design_example_in_debug_wraps_the_contracts() {
         commands(&pack, "boss/hit"),
         [
             "execute unless score @s hp = @s hp run return run function ns:_dbg/boss.unset",
-            "execute unless score #boss.hit.dmg seam matches 1.. run return run function ns:_dbg/boss.hit.requires",
+            "execute unless score #boss.hit.dmg ns.seam matches 1.. run return run function ns:_dbg/boss.hit.requires",
             "execute unless score @s hp matches 0.. run return run function ns:_dbg/boss.invariant",
-            "scoreboard players operation #boss.hit.old.hp seam = @s hp",
+            "scoreboard players operation #boss.hit.$old.hp ns.seam = @s hp",
             "function ns:boss/hit.body",
-            r##"execute store success score #boss.hit.ok seam store result score #boss.hit.t0 seam run compute default integer {type:"minecraft:sub",left:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#boss.hit.old.hp"},score:"seam"},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#boss.hit.dmg"},score:"seam"}}"##,
-            "execute if score #boss.hit.ok seam matches 0 run function ns:_dbg/boss.hit.arith.1",
-            "execute unless score @s hp = #boss.hit.t0 seam unless score @s hp matches 0 run function ns:_dbg/boss.hit.ensures",
+            r##"execute store success score #boss.hit.$ok ns.seam store result score #boss.hit.$t0 ns.seam run compute default integer {type:"minecraft:sub",left:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#boss.hit.$old.hp"},score:"ns.seam"},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#boss.hit.dmg"},score:"ns.seam"}}"##,
+            "execute if score #boss.hit.$ok ns.seam matches 0 run function ns:_dbg/boss.hit.arith.1",
+            "execute unless score @s hp = #boss.hit.$t0 ns.seam unless score @s hp matches 0 run function ns:_dbg/boss.hit.ensures",
             "execute if score @s hp = @s hp unless score @s hp matches 0.. run function ns:_dbg/boss.invariant",
         ]
     );
     assert_eq!(
         commands(&pack, "boss/hit.body"),
         [
-            r##"execute store success score #boss.hit.ok seam store result score @s hp run compute default integer {type:"minecraft:max",inputs:[{type:"minecraft:sub",left:{type:"minecraft:score",target:"this",score:"hp"},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#boss.hit.dmg"},score:"seam"}},0]}"##,
-            "execute if score #boss.hit.ok seam matches 0 run function ns:_dbg/boss.hit.arith",
+            r##"execute store success score #boss.hit.$ok ns.seam store result score @s hp run compute default integer {type:"minecraft:max",inputs:[{type:"minecraft:sub",left:{type:"minecraft:score",target:"this",score:"hp"},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#boss.hit.dmg"},score:"ns.seam"}},0]}"##,
+            "execute if score #boss.hit.$ok ns.seam matches 0 run function ns:_dbg/boss.hit.arith",
             "execute if score @s hp matches ..99 run tag @s add enraged",
         ]
     );

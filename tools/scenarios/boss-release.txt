@@ -14,32 +14,32 @@ function boss_fight:_dbg/boss.hit.requires
 !expect Unknown function
 # One boss, one pulse
 function boss_fight:spawn_boss
-scoreboard players get @e[type=zombie,tag=Boss,limit=1] hp
+scoreboard players get @e[type=zombie,tag=boss_fight.Boss,limit=1] hp
 !expect has 500
-tp @e[type=zombie,tag=Boss] ~ ~ ~
+tp @e[type=zombie,tag=boss_fight.Boss] ~ ~ ~
 function boss_fight:pulse
-scoreboard players get @e[type=zombie,tag=Boss,limit=1] hp
+scoreboard players get @e[type=zombie,tag=boss_fight.Boss,limit=1] hp
 !expect has 495
 # No contract check in release: dmg = 0 is just a hit of 0
-scoreboard players set #boss.hit.dmg seam 0
-scoreboard players set #t seam 7
-execute as @e[type=zombie,tag=Boss,limit=1] store success score #t seam run function boss_fight:boss/hit
-scoreboard players get #t seam
-scoreboard players get @e[type=zombie,tag=Boss,limit=1] hp
+scoreboard players set #boss.hit.dmg boss_fight.seam 0
+scoreboard players set #t boss_fight.seam 7
+execute as @e[type=zombie,tag=boss_fight.Boss,limit=1] store success score #t boss_fight.seam run function boss_fight:boss/hit
+scoreboard players get #t boss_fight.seam
+scoreboard players get @e[type=zombie,tag=boss_fight.Boss,limit=1] hp
 !expect has 495
 # The big hit and phase2
-scoreboard players set #boss.hit.dmg seam 400
-execute as @e[type=zombie,tag=Boss,limit=1] run function boss_fight:boss/hit
-scoreboard players get @e[type=zombie,tag=Boss,limit=1] hp
+scoreboard players set #boss.hit.dmg boss_fight.seam 400
+execute as @e[type=zombie,tag=boss_fight.Boss,limit=1] run function boss_fight:boss/hit
+scoreboard players get @e[type=zombie,tag=boss_fight.Boss,limit=1] hp
 !expect has 95
-execute if entity @e[type=zombie,tag=Boss,tag=co.boss.phase2]
+execute if entity @e[type=zombie,tag=boss_fight.Boss,tag=boss_fight.co.boss.phase2]
 !expect Test passed
 !wait 3
-scoreboard players get @e[type=zombie,tag=Boss,limit=1] co.boss.phase2.pc
+scoreboard players get @e[type=zombie,tag=boss_fight.Boss,limit=1] boss_fight.co.boss.phase2.pc
 !expect has 2
-scoreboard players set @e[type=zombie,tag=Boss,limit=1] hp 0
+scoreboard players set @e[type=zombie,tag=boss_fight.Boss,limit=1] hp 0
 !wait 1
-execute if entity @e[type=zombie,tag=Boss]
+execute if entity @e[type=zombie,tag=boss_fight.Boss]
 !expect Test failed
 # Clean up
 kill @e[type=zombie]

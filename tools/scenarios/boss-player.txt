@@ -4,20 +4,20 @@ forceload add -32 -32 32 32
 gamerule advance_time false
 time set midnight
 kill @e[type=zombie]
-scoreboard players set #testpulse seam 0
+scoreboard players set #testpulse boss_fight.seam 0
 !wait 1
 # A boss at the spawn, hit every tick from a tick function, as a player standing there would
 function boss_fight:spawn_boss
-tp @e[type=zombie,tag=Boss] ~ ~ ~
-scoreboard players set #testpulse seam 1
+tp @e[type=zombie,tag=boss_fight.Boss] ~ ~ ~
+scoreboard players set #testpulse boss_fight.seam 1
 !wait 3
-scoreboard players get @e[type=zombie,tag=Boss,limit=1] hp
-scoreboard players get @e[type=zombie,tag=Boss,limit=1] co.boss.phase2.pc
-scoreboard players get @e[type=zombie,tag=Boss,limit=1] co.boss.phase2.wake
+scoreboard players get @e[type=zombie,tag=boss_fight.Boss,limit=1] hp
+scoreboard players get @e[type=zombie,tag=boss_fight.Boss,limit=1] boss_fight.co.boss.phase2.pc
+scoreboard players get @e[type=zombie,tag=boss_fight.Boss,limit=1] boss_fight.co.boss.phase2.wake
 time query gametime
 # 500 hp at 5 per tick: enraged after 4s, the wake 2s later, dead a tick after; 8s is plenty
 !wait 8
-execute if entity @e[type=zombie,tag=Boss]
+execute if entity @e[type=zombie,tag=boss_fight.Boss]
 !expect Test failed
-scoreboard players set #testpulse seam 0
+scoreboard players set #testpulse boss_fight.seam 0
 kill @e[type=zombie]

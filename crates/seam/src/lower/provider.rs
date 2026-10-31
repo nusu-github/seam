@@ -170,7 +170,7 @@ impl Lowerer<'_> {
             return (field.kind != FieldKind::Tag).then(|| Score::new("@s", name.to_owned()));
         }
         if self.checked.symbols.global_named(name).is_some() {
-            return Some(Score::register(format!("#{name}")));
+            return Some(fx.register(format!("#{name}")));
         }
         None
     }

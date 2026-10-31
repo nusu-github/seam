@@ -5,12 +5,12 @@ datapack list
 !expect seam-overflow
 # The debug build: the wrapped `compute` fails, stores 0, and the `ok` flag says so
 function ovf:f
-scoreboard players get #big seam
+scoreboard players get #big ovf.seam
 !expect has 0
-scoreboard players get #f.ok seam
+scoreboard players get #f.$ok ovf.seam
 !expect has 0
-scoreboard players get #quotient seam
+scoreboard players get #quotient ovf.seam
 !expect has 0
 # The condition `10 / zero > 2` is a failed evaluation, not a false one: the branch does not run
-scoreboard players get #inside seam
+scoreboard players get #inside ovf.seam
 !expect has 0

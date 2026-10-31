@@ -33,8 +33,6 @@ use crate::syntax::ast::*;
 use crate::types::Location;
 
 /// The objective of every register the compiler owns.
-pub const OBJECTIVE: &str = "seam";
-
 /// Which build is produced: a release build emits no contract check, a
 /// debug build wraps every function that has contracts (design 3.7).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -84,11 +82,6 @@ impl Score {
         }
     }
 
-    /// A compiler register in the `seam` objective.
-    fn register(holder: impl Into<String>) -> Self {
-        Self::new(holder, OBJECTIVE)
-    }
-
     fn render(&self) -> String {
         format!("{} {}", self.holder, self.objective)
     }
@@ -113,6 +106,8 @@ struct FnLower {
     path: String,
     /// `boss.hit`: the prefix of its registers.
     prefix: String,
+    /// `<ns>.seam`: the objective of the registers and globals (3.10).
+    objective: String,
     /// The class of the current executor, for bare field names.
     this: Option<ClassId>,
     /// Commands lowered so far into the current output.
@@ -147,10 +142,11 @@ struct FnLower {
 }
 
 impl FnLower {
-    fn new(path: &str, this: Option<ClassId>) -> Self {
+    fn new(path: &str, this: Option<ClassId>, objective: &str) -> Self {
         Self {
             path: path.to_owned(),
             prefix: path.replace('/', "."),
+            objective: objective.to_owned(),
             this,
             out: Vec::new(),
             scopes: vec![HashMap::new()],
@@ -169,10 +165,15 @@ impl FnLower {
         }
     }
 
-    /// `#<function>.ok`: the success of a watched `compute` in a debug
+    /// A register: a fake player in the pack's objective.
+    fn register(&self, holder: impl Into<String>) -> Score {
+        Score::new(holder, &self.objective)
+    }
+
+    /// `#<function>.$ok`: the success of a watched `compute` in a debug
     /// build, consumed by the command right after it.
     fn ok_flag(&self) -> Score {
-        Score::register(format!("#{}.ok", self.prefix))
+        self.register(format!("#{}.$ok", self.prefix))
     }
 
     /// The registers a recursive call must save: the parameters and locals
@@ -193,7 +194,7 @@ impl FnLower {
             }
         }
         for n in 0..self.temps {
-            live.push(Score::register(format!("#{}.t{n}", self.prefix)));
+            live.push(self.register(format!("#{}.$t{n}", self.prefix)));
         }
         let mut olds: Vec<&Score> = self.olds.values().collect();
         olds.sort_by(|a, b| a.holder.cmp(&b.holder));
@@ -206,9 +207,9 @@ impl FnLower {
         live
     }
 
-    /// `#<function>.returned`: set by a `return` inside a block.
+    /// `#<function>.$returned`: set by a `return` inside a block.
     fn returned_flag(&self) -> Score {
-        Score::register(format!("#{}.returned", self.prefix))
+        self.register(format!("#{}.$returned", self.prefix))
     }
 
     /// The commands lowered so far, with the block-return flag cleared on
@@ -239,9 +240,9 @@ impl FnLower {
         }
     }
 
-    /// A fresh temporary register.
+    /// A fresh temporary register, `#<function>.$t<n>`.
     fn temp(&mut self) -> Score {
-        let score = Score::register(format!("#{}.t{}", self.prefix, self.temps));
+        let score = self.register(format!("#{}.$t{}", self.prefix, self.temps));
         self.temps += 1;
         score
     }
@@ -261,7 +262,7 @@ impl FnLower {
             Some(prefix) if self.entity_names.contains(name) => {
                 Score::new("@s", format!("{prefix}.{unique}"))
             }
-            _ => Score::register(format!("#{}.{unique}", self.prefix)),
+            _ => self.register(format!("#{}.{unique}", self.prefix)),
         }
     }
 
@@ -285,6 +286,8 @@ struct Lowerer<'a> {
     checked: &'a Checked,
     profile: Profile,
     program: Program,
+    /// `<ns>.seam`: the objective of registers and globals (3.10).
+    objective: String,
     fn_ids: HashMap<FnRef, FnId>,
     constructors: HashMap<ClassId, FnId>,
     /// Constants that need a register, for `*=`, `/=` and `%=`.
@@ -309,13 +312,15 @@ impl<'a> Lowerer<'a> {
             module.namespace.name.clone(),
             checked.symbols.classes.clone(),
         );
+        let objective = format!("{}.seam", module.namespace.name);
         let mut objectives = BTreeSet::new();
-        objectives.insert(OBJECTIVE.to_owned());
+        objectives.insert(objective.clone());
         Self {
             module,
             checked,
             profile,
             program,
+            objective,
             fn_ids: HashMap::new(),
             constructors: HashMap::new(),
             const_registers: BTreeSet::new(),
@@ -377,10 +382,21 @@ impl<'a> Lowerer<'a> {
         self.program.resource(id)
     }
 
-    /// The register that holds a constant, created on `load`.
+    /// A register: a fake player in the pack's objective.
+    fn register(&self, holder: impl Into<String>) -> Score {
+        Score::new(holder, &self.objective)
+    }
+
+    /// A compiler-owned name scoped to the pack: `<ns>.<name>`, for
+    /// objectives and tags, which cannot carry a `$` (3.10).
+    fn scoped(&self, name: &str) -> String {
+        format!("{}.{name}", self.program.namespace)
+    }
+
+    /// The register that holds a constant, `#$c<value>`, created on `load`.
     fn const_register(&mut self, value: i32) -> Score {
         self.const_registers.insert(value);
-        Score::register(format!("#c{value}"))
+        self.register(format!("#$c{value}"))
     }
 
     /// A per-entity score needs its objective created on load.
@@ -501,13 +517,13 @@ impl<'a> Lowerer<'a> {
             This::Entity(class) => Some(class),
             This::None => None,
         };
-        let mut fx = FnLower::new(&path, this);
+        let mut fx = FnLower::new(&path, this, &self.objective);
         for (name, _) in &info.params {
-            let register = Score::register(format!("#{}.{}", fx.prefix, name));
+            let register = fx.register(format!("#{}.{}", fx.prefix, name));
             fx.declare(name, Var::Score(register));
         }
         if info.ret.is_some() {
-            fx.ret = Some(Score::register(format!("#{}.ret", fx.prefix)));
+            fx.ret = Some(fx.register(format!("#{}.$ret", fx.prefix)));
         }
         fx.reference = Some(reference);
         fx.has_block_returns = recursion::returns_inside_blocks(&decl.body.stmts, false);
@@ -540,7 +556,7 @@ impl<'a> Lowerer<'a> {
                 if !symbols.class(*c).builtin {
                     commands.push(Command::raw(format!(
                         "tag @s add {}",
-                        symbols.class(*c).name
+                        self.scoped(&symbols.class(*c).name)
                     )));
                 }
             }
@@ -589,12 +605,12 @@ impl<'a> Lowerer<'a> {
             }
         }
         // User blocks first, so that the registers they need are known.
-        let mut fx = FnLower::new("tick", None);
+        let mut fx = FnLower::new("tick", None, &self.objective);
         for block in &tick_blocks {
             let _ = self.block(&mut fx, block);
         }
         let tick_commands = fx.finish();
-        let mut fx = FnLower::new("load", None);
+        let mut fx = FnLower::new("load", None, &self.objective);
         for block in &load_blocks {
             let _ = self.block(&mut fx, block);
         }
@@ -607,7 +623,8 @@ impl<'a> Lowerer<'a> {
         }
         for value in &self.const_registers {
             load_commands.push(Command::raw(format!(
-                "scoreboard players set #c{value} {OBJECTIVE} {value}"
+                "scoreboard players set #$c{value} {} {value}",
+                self.objective
             )));
         }
         let globals: Vec<(String, Option<Expr>)> = module
@@ -620,9 +637,9 @@ impl<'a> Lowerer<'a> {
                 _ => None,
             })
             .collect();
-        let mut fx = FnLower::new("load", None);
+        let mut fx = FnLower::new("load", None, &self.objective);
         for (name, init) in globals {
-            let target = Score::register(format!("#{name}"));
+            let target = fx.register(format!("#{name}"));
             match init {
                 // Only when unset, so that the state survives `/reload`.
                 None => fx.emit(Command::raw(format!(

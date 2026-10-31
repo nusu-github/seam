@@ -4,7 +4,7 @@
 //! Registers are fixed per function, so a call that may re-enter the
 //! caller would clobber them. Around every call that stays inside a
 //! strongly connected component of the call graph, the caller pushes a
-//! frame onto the list `stack` of the storage `<namespace>:seam`, saves its
+//! frame onto the list `frames` of the storage `<namespace>:seam/stack`, saves its
 //! registers into it (parameters, locals and the temporaries used so far,
 //! except the register that receives the result), makes the call, restores
 //! them and pops the frame. The callee never touches the stack, so an early

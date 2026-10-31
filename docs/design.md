@@ -3,9 +3,8 @@
 > Status: draft 0.2, 2026-10-31. The language is named Seam (decision D10).
 > This document describes the language as designed so far. The reasons and the
 > alternatives that were rejected are in [decisions.md](decisions.md).
-> Paragraphs marked *proposed* (D16, D17, D18) are not decided; everything
-> else is, and the compiler implements it unless the README lists it as not
-> lowered yet.
+> D16, D17 and D18 were decided on 2026-10-31; the README lists what the
+> compiler does not lower yet.
 
 ## 1. Purpose
 
@@ -236,7 +235,7 @@ error: `pulse` requires a position, but `tick` has none
 
 A class is an entity type filter plus a set of tags. `entity Boss : minecraft:zombie`
 means `type=zombie` plus the tag `Boss`. The compiler is the only writer of
-class tags, so `@e[Boss]` is sugar for `@e[type=zombie,tag=Boss]` and the type
+class tags, so `@e[Boss]` is sugar for `@e[type=zombie,tag=ns.Boss]` and the type
 is trusted.
 
 An entity appears in a program at exactly three costs (D2; handles are
@@ -260,7 +259,7 @@ binding narrows it:
 A relation's entity is narrowed by a filtered `@s` inside the binding:
 `if let a = this.attacker { if let p = @s[Player] { ... } }`, where
 `@s[Player]` is `Player?` because the filter can reject the executor.
-Proposed (D18): the filter on the relation itself,
+Decided (D18): the filter on the relation itself,
 `if let p = this.attacker[Player] { ... }`, one `if entity @s[...]`
 modifier after the `on`.
 
@@ -273,9 +272,9 @@ modifier after the `on`.
   was bound before the fork with `let me = this`; such a name used inside a
   fork is the capture below, and the `let` is where its cost is paid.
 - `if let b = rel { then } else { otherwise }` lowers through a flag:
-  `scoreboard players set #m0 seam 0`, then
+  `scoreboard players set #m0 ns.seam 0`, then
   `execute on attacker run function <then>` whose first command sets
-  `#m0 seam` to 1, then `execute if score #m0 seam matches 0 run function <else>`.
+  `#m0 ns.seam` to 1, then `execute if score #m0 ns.seam matches 0 run function <else>`.
   The relation or selector is evaluated once, and nothing the `then` branch
   does can trigger the `else` branch. Without `else` the flag is omitted.
 - `if let b = @e[Boss, limit = 1] { ... }` does the same for a selector
@@ -291,7 +290,7 @@ modifier after the `on`.
   invariant is the program's mistake, and this check is what "invariants
   hold from birth" rests on. An entity tagged by hand is outside the
   language's guarantees; attaching a class to an existing entity is
-  proposed in D18.
+  decided in D18 (`attach`).
 - A query is lazy. `let q = @e[Boss]` names the selector and each use
   re-evaluates it. A snapshot is made explicitly by tagging.
 - A name bound with `let me = this` and used inside a fork captures the
@@ -299,7 +298,7 @@ modifier after the `on`.
   (`tag @s add seam.cap0` before the fork, `@e[tag=seam.cap0,limit=1]`
   inside, a removal after) breaks under recursion, where the same site
   tags a second entity before the first is released, and needs a cleanup
-  on every exit path. Proposed (D18): the capture is the executor's id
+  on every exit path. Decided (D18): the capture is the executor's id
   score (D16): `scoreboard players operation #<function>.$cap<n> <ns>.seam
   = @s <ns>.id` at the `let`, and a use inside the fork is a fork over the
   captured entity's class filtered by the id,
@@ -336,10 +335,10 @@ and strings (limited, see 3.6). Every variable declares where it lives.
   (`score x = ...`, `nbt f = ...`), so an assignment between two variables is
   a visible move. The compiler never chooses a location, so the generated
   commands read like the source.
-- Where `nbt` lives (proposed, D16): the storage `<namespace>:seam`. A
+- Where `nbt` lives (D16, D18): the storage `<namespace>:seam`. A
   global at `g.<name>`, a local at `f.<function>.<name>`, a field of an
   entity at `e.<id>.<name>`, keyed by an id score of the entity
-  (objective `seam.id`, drawn from the counter `#$id` the first time an
+  (objective `<ns>.id`, drawn from the counter `#$id` the first time an
   entity needs one). Mobs cannot carry custom NBT (only markers have a
   `data` compound) and players' NBT is read-only, so storage is the only
   place for a field; an entity write also costs sixteen scoreboard
@@ -348,7 +347,7 @@ and strings (limited, see 3.6). Every variable declares where it lives.
   statement that reads or writes an entity's `nbt` field becomes one macro
   function: the statement stores the ids it needs into the macro's
   compound (`execute store result storage ... int 1 run scoreboard players
-  get @s seam.id`, after `execute unless score @s seam.id = @s seam.id run
+  get @s <ns>.id`, after `execute unless score @s <ns>.id = @s <ns>.id run
   function <ns>:_rt/id` has given the entity one) and calls it
   `with storage`: about six operations with a cached argument set,
   eighteen without. Passing the id rather than the entity keeps the
@@ -379,7 +378,7 @@ and strings (limited, see 3.6). Every variable declares where it lives.
   scoreboard `/=` and `%=` and the providers' `floor_div` and `floor_mod`.
   Overflow is a contract violation, and so is division by zero. A debug
   build runs every arithmetic operation, a single `+= 1` included, inside
-  one `compute` under `execute store success score #<function>.ok seam`,
+  one `compute` under `execute store success score #<function>.$ok ns.seam`,
   and when the `compute` fails it runs `_dbg/<function>.arith`, which
   prints the expression; the result stored is 0 and the function goes
   on. A comparison with arithmetic evaluates its sides the same way
@@ -395,10 +394,10 @@ and strings (limited, see 3.6). Every variable declares where it lives.
 ### 3.5 Functions, calls and forks
 
 - Arguments pass through fixed registers named after the callee
-  (`#boss.hit.dmg seam`), so that a nested call into another function cannot
+  (`#boss.hit.dmg ns.seam`), so that a nested call into another function cannot
   clobber them (D4). A call that stays inside a strongly connected component
   of the call graph could, so the caller saves itself around it on an
-  NBT-list stack (`<namespace>:seam stack`, index `[-1]`): it pushes a
+  NBT-list stack (`<namespace>:seam/stack frames`, index `[-1]`): it pushes a
   frame, stores its parameters, its locals in scope and the temporaries used
   so far (except the register that receives the result), makes the call,
   restores them and pops. The callee never touches the stack, so every exit
@@ -417,7 +416,7 @@ and strings (limited, see 3.6). Every variable declares where it lives.
 - What crosses a function boundary: `int` and `bool` parameters and
   results, through the registers above. `float` and `string` parameters
   pass the checker but are not lowered yet, and a `float` or `string`
-  result is rejected; entities never cross (D2). Proposed (D18): `float`
+  result is rejected; entities never cross (D2). Decided (D18): `float`
   and `string` parameters and results pass through storage at static
   paths, `<ns>:seam f.<callee>.<param>` and `<ns>:seam f.<callee>.$ret`,
   one `data modify ... set from` per argument; recursion frames save
@@ -433,14 +432,14 @@ and strings (limited, see 3.6). Every variable declares where it lives.
   from changing behaviour.
 - A fork body of one command is inlined into the `execute` chain; longer
   bodies become a function. Aggregation over a query is therefore one command:
-  `execute as @e[Boss] run scoreboard players operation #sum seam += @s hp`.
+  `execute as @e[Boss] run scoreboard players operation #sum ns.seam += @s hp`.
   The compiler never relies on how `execute store result` combines a forking
   command's results; aggregation is always an explicit `+=` in the body.
 - Conditions: `&&` chains `if` modifiers for free. `||` in positive position
   costs a temporary or a second command; in negative position (contract
   checks) it is one command by De Morgan: `execute unless A unless B run ...`.
 
-- Proposed (D17): `continue` skips the rest of the current iteration of
+- Decided (D17): `continue` skips the rest of the current iteration of
   the innermost `for` or `while`, the fork `for b in q` included. It lowers
   like a `return` inside a block, with its own flag that stops at the loop
   body's function: one command per block it leaves, none when the body is
@@ -469,7 +468,7 @@ loop over distinct indices misses on every iteration; a `dyn` call repeated
 with the same arguments is cheap after the first. Measured (6.1): about six
 scoreboard operations for a hit, eighteen for a miss.
 
-Lowering (proposed, D16). A statement with `dyn` becomes a macro function
+Lowering (D16, D18). A statement with `dyn` becomes a macro function
 `<function>.m<n>` whose text carries `$(name)` for each spliced value. The
 call site writes the values into that macro's own compound,
 `<namespace>:seam $args.<function>.m<n>` (`execute store result storage ...
@@ -490,7 +489,7 @@ the use site.
 (`seam build --debug`); release builds emit none of them.
 
 - A failed command is observed for free. The checked command is wrapped as
-  `execute store success score #ok seam run <command>`, still one command; the
+  `execute store success score #ok ns.seam run <command>`, still one command; the
   report is one more.
 - Reading an unset score is a contract violation. The compiler sets every
   field and global it owns, so an unset score comes from an entity that
@@ -505,7 +504,7 @@ the use site.
   to `<function>.body`, so that a `return` in the body still reaches the
   checks placed after it. The wrapper runs, in this order: the `requires`
   clauses, the invariants of the class and its ancestors, the `assume`
-  clauses, the `old()` snapshots into `#<function>.old.<name> seam`, the
+  clauses, the `old()` snapshots into `#<function>.$old.<name> ns.seam`, the
   body, the `ensures` clauses, the invariants again. A function with entry
   checks only keeps its body in place.
 - Each check is `execute unless <clause> run function <report>`, with the
@@ -532,9 +531,9 @@ the use site.
   `return fail`, so that an abandoned call fails at its call site too: a
   function without a `return` has no result.
 - A return value survives the checks: the wrapper runs
-  `execute store result score #<function>.ret seam run function <body>`,
+  `execute store result score #<function>.$ret ns.seam run function <body>`,
   `result` in `ensures` reads that register, and the wrapper ends with
-  `return run scoreboard players get #<function>.ret seam`.
+  `return run scoreboard players get #<function>.$ret ns.seam`.
 - `invariant` is checked at method entry and exit, and at the start and at
   every resume of an async method (3.8), where a violation is only
   reported, because abandoning a resume would leave the coroutine scheduled
@@ -553,7 +552,7 @@ the use site.
   Selector cardinalities and unbounded loops appear as variables; the
   clause `assume count(@e[Boss]) <= 8` binds them and is itself checked in
   debug builds by counting,
-  `execute store result score #<function>.t0 seam if entity @e[tag=Boss]`,
+  `execute store result score #<function>.t0 ns.seam if entity @e[tag=ns.Boss]`,
   then a range test, on entry and again right before each `for` over the
   same query, because a body that summons breaks a count taken at entry.
   A vanilla command that calls a `function` or forks through `execute`
@@ -582,10 +581,10 @@ Rules forced by `schedule` dropping the context and by the absence of handles:
 - Sync code starts an async function with `start` (fire and forget). Async
   code calls async functions with `await f()`; the callee is inlined into the
   caller's automaton, with its locals namespaced under the caller
-  (`co.<caller>.<callee>.<name>`), so that a callee also started on its own
+  (`ns.co.<caller>.<callee>.<name>`), so that a callee also started on its own
   does not share them. Async recursion is forbidden.
 - Only `score` locals survive an await; each gets an objective
-  `co.<fn>.<name>`. A `nbt` local that is live across an await is a compile
+  `ns.co.<fn>.<name>`. A `nbt` local that is live across an await is a compile
   error.
 - Contracts: `requires` at start, `invariant` at every resume, no `ensures`
   and no `old()`.
@@ -603,7 +602,7 @@ Rules forced by `schedule` dropping the context and by the absence of handles:
 - When only one branch of an `if` awaits, the rows of the branches are
   met after it (3.2): `if hp < 100 { await 1t }` followed by `burst()` is
   rejected unless the function already had `at this`.
-- Unloading and reloading (proposed, D18). An instance whose entity is
+- Unloading and reloading (D18). An instance whose entity is
   not loaded at its wake tick is not resumed then; it resumes, late, at
   the next wake or poll of the same coroutine, which another instance or
   the next `start` causes, and never if none comes. A player who logs out
@@ -615,61 +614,61 @@ Rules forced by `schedule` dropping the context and by the absence of handles:
   stamps are the game time, an int that wraps after about 3.4 years of
   play; nothing guards it.
 
-A global coroutine (`this: none`, proposed, D16) is a singleton: its `pc`,
+A global coroutine (`this: none`, D16) is a singleton: its `pc`,
 `wake` and a `running` flag are registers (`#<function>.$pc` and so on), its
 wake and poll functions test the flag and the time without forking,
 `cancel` clears the flag, and `start` while it runs restarts it in release
 builds and is a contract violation in debug builds, as for entities. Its
 locals stay in registers.
 
-Generated shape. `co.phase2.pc` and `co.phase2.wake` are objectives. The
+Generated shape. `ns.co.boss.phase2.pc` and `ns.co.boss.phase2.wake` are objectives. The
 clock is the game time: an instance that starts to wait stamps its `wake`
 with `time query gametime` plus the delay, and the scheduled wake and poll
-functions read the game time into `#now` before they compare, so that both
+functions read the game time into `#$now` before they compare, so that both
 sides see the same clock whichever phase of the tick started the wait (a
 wait started from the tick function, as a player's `pulse` does, is one
-tick ahead of a `#now` kept by `tick`, and never woke). Timed wake-ups use
+tick ahead of a `#$now` kept by `tick`, and never woke). Timed wake-ups use
 `append`; polling uses `1t replace` so that one poll per tick serves every
-instance. Both scheduled functions carry the same `wake <= #now` guard, and
+instance. Both scheduled functions carry the same `wake <= #$now` guard, and
 a polling instance sets its `wake` to the next tick, so that no second scan
 of the current tick resumes it twice.
 
 ```
 # ns:boss/phase2         { this: Boss }   start
 tag @s add enraged
-scoreboard players set @s co.phase2.pc 1
-execute store result score @s co.phase2.wake run time query gametime
-scoreboard players add @s co.phase2.wake 40
-tag @s add co.phase2
+scoreboard players set @s ns.co.boss.phase2.pc 1
+execute store result score @s ns.co.boss.phase2.wake run time query gametime
+scoreboard players add @s ns.co.boss.phase2.wake 40
+tag @s add ns.co.boss.phase2
 schedule function ns:boss/phase2.wake 40t append
 
 # ns:boss/phase2.wake    scheduled, empty row
-execute store result score #now seam run time query gametime
-execute as @e[type=zombie,tag=Boss,tag=co.phase2] at @s if score @s co.phase2.wake <= #now seam run function ns:boss/phase2.resume
+execute store result score #$now ns.seam run time query gametime
+execute as @e[type=zombie,tag=ns.Boss,tag=ns.co.boss.phase2] at @s if score @s ns.co.boss.phase2.wake <= #$now ns.seam run function ns:boss/phase2.resume
 
 # ns:boss/phase2.poll    scheduled, empty row, same body as wake
-execute store result score #now seam run time query gametime
-execute as @e[type=zombie,tag=Boss,tag=co.phase2] at @s if score @s co.phase2.wake <= #now seam run function ns:boss/phase2.resume
+execute store result score #$now ns.seam run time query gametime
+execute as @e[type=zombie,tag=ns.Boss,tag=ns.co.boss.phase2] at @s if score @s ns.co.boss.phase2.wake <= #$now ns.seam run function ns:boss/phase2.resume
 
 # ns:boss/phase2.resume  { this: Boss, at: this }
-execute if score @s co.phase2.pc matches 1 run return run function ns:boss/phase2.s1
-execute if score @s co.phase2.pc matches 2 run return run function ns:boss/phase2.s2
+execute if score @s ns.co.boss.phase2.pc matches 1 run return run function ns:boss/phase2.s1
+execute if score @s ns.co.boss.phase2.pc matches 2 run return run function ns:boss/phase2.s2
 
 # ns:boss/phase2.s1
 function ns:boss/summon_minions
-scoreboard players set @s co.phase2.pc 2
-execute store result score @s co.phase2.wake run time query gametime
-scoreboard players add @s co.phase2.wake 1
+scoreboard players set @s ns.co.boss.phase2.pc 2
+execute store result score @s ns.co.boss.phase2.wake run time query gametime
+scoreboard players add @s ns.co.boss.phase2.wake 1
 schedule function ns:boss/phase2.poll 1t replace
 
 # ns:boss/phase2.s2      await until hp < 100
 execute unless score @s hp matches ..99 run return run function ns:boss/phase2.s2_wait
-tag @s remove co.phase2
+tag @s remove ns.co.boss.phase2
 function ns:boss/die
 
 # ns:boss/phase2.s2_wait
-execute store result score @s co.phase2.wake run time query gametime
-scoreboard players add @s co.phase2.wake 1
+execute store result score @s ns.co.boss.phase2.wake run time query gametime
+scoreboard players add @s ns.co.boss.phase2.wake 1
 schedule function ns:boss/phase2.poll 1t replace
 ```
 
@@ -681,7 +680,7 @@ which removes the tag. The resume target of such an await is the
 continuation of the statements after it, so a loop that awaits at the end
 of its body resumes straight into the loop head. Locals used after an
 await, or anywhere in a loop that awaits, are per-entity scores in
-`co.<function>.<name>`, and the parameters among them are copied there at
+`ns.co.<function>.<name>`, and the parameters among them are copied there at
 the start; the rest stay in registers.
 
 Known cost: when M timed wake-ups fall on the same tick, the scan runs M
@@ -724,43 +723,39 @@ the cost of every entry point together with the lowering it chose.
 ### 3.10 Compiler-owned runtime
 
 - `load`: creates every objective the pack uses, initializes constants
-  (`#c5 seam = 5` for multiplication and division by constants), sets every
+  (`#$c5 ns.seam = 5` for multiplication and division by constants), sets every
   global without an initializer to 0 or `false` when it is unset, so that
   no score is ever read unset and the state survives `/reload`. A global
   with an initializer is set on every load.
 - `tick` carries only the user's `tick` blocks.
-- `#now` is the game time, read with
-  `execute store result score #now seam run time query gametime` by the
+- `#$now` is the game time, read with
+  `execute store result score #$now ns.seam run time query gametime` by the
   scheduled wake and poll functions of 3.8 right before they compare it
   with an instance's `wake`; neither `load` nor `tick` touches it.
-- Naming: one objective `seam` for registers and globals: parameters
-  `#<function>.<param>`, locals and temporaries `#<function>.<name>` and
-  `#<function>.t<n>`, globals `#<name>`, constants for `*=` and `/=` as
-  `#c<value>`, and `#now`; per-entity fields use the field name as the
-  objective for now (open question 6.2); coroutine state as
-  `co.<function>.pc` and `co.<function>.wake`. Debug builds add
-  `#<function>.old.<name>` for the `old()` snapshots and the report
-  functions under `_dbg/`; `#<function>.ret` holds a result stored by a
-  `return` inside a block or by a debug wrapper's body, and
-  `#<function>.returned` is the flag such a `return` raises (3.5). Score holder
+- Naming (D18): every compiler-owned name is scoped to the pack and
+  separated from the user's. Score holder names and NBT path keys accept
+  `$`, objective names and tags do not (2.2), so the scoping takes two
+  forms. The objective of registers and globals is `<ns>.seam`; the
+  coroutine objectives are `<ns>.ns.co.<function>.pc`, `.wake` and
+  `.<local>`, the id objective `<ns>.id`, the class tags `<ns>.<Class>`,
+  the coroutine tags `<ns>.ns.co.<function>`, the storages `<ns>:seam`
+  (globals and locals in NBT), `<ns>:seam/args` (macro arguments),
+  `<ns>:seam/stack` (the recursion frames, list `frames`) and
+  `<ns>:seam/e/<id>` (one entity record each). A dot cannot appear in an
+  identifier, so none of these collides with a user's field objective or
+  tag, and two packs never share a compiler-owned name. Inside the
+  objective, compiler-owned holders carry a `$` segment: `#$now`,
+  `#$c<value>` (the constants of `*=` and `/=`), `#$id` (the id counter),
+  `#<function>.$t<n>` (temporaries), `#<function>.$ret` (a result stored
+  by a `return` inside a block or by a debug wrapper's body),
+  `#<function>.$returned` (the flag such a `return` raises, 3.5),
+  `#<function>.$ok` (the success of a watched `compute`, 3.4),
+  `#<function>.$old.<name>` (the `old()` snapshots), `#<function>.$cap<n>`
+  (captures, 3.3); user names stay `#<name>` for globals and
+  `#<function>.<name>` for parameters and locals. Field objectives stay
+  the bare field name: they are the user's names, shared with scoreboards
+  and other packs on purpose, and theirs to keep unique. Score holder
   names have no length limit (2.2).
-- Proposed (D18, revising D16): names are scoped to the pack and
-  separated from the user's. Measured on the server: score holder names
-  and NBT path keys accept `$`, objective names and tags do not (2.2). So
-  the objective of registers and globals becomes `<ns>.seam`, the
-  coroutine objectives `<ns>.co.<function>.pc`, `.wake` and `.<local>`,
-  the id objective `<ns>.id`, the class tags `<ns>.<Class>`, the
-  coroutine tags `<ns>.co.<function>`, with the storage `<ns>:seam` as
-  before; a dot cannot appear in an identifier, so none of these collides
-  with a user's field objective or tag, and two packs never share a
-  compiler-owned name. Inside the objective, compiler-owned holders carry
-  a `$` segment: `#$now`, `#$c<v>`, `#<function>.$t<n>`,
-  `#<function>.$ret`, `#<function>.$returned`, `#<function>.$ok`,
-  `#<function>.$old.<name>`, `#<function>.$cap<n>`; user names stay
-  `#<name>` and `#<function>.<name>`; the storage paths `$args` and
-  `$stack` keep their `$`. Field objectives stay the bare field name:
-  they are the user's names, shared with scoreboards and other packs on
-  purpose, and theirs to keep unique.
 
 ### 3.11 Vanilla commands in source
 
@@ -806,7 +801,7 @@ backticks or a block between triple backticks, emitted as written, one
 command of cost per line, no row requirement, no resolution. They exist for
 what the parser cannot read yet.
 
-Proposed (D17): `${name}` in a vanilla command splices the *place* of a
+Decided (D17): `${name}` in a vanilla command splices the *place* of a
 `score` variable, `<holder> <objective>`, or of an `nbt` variable,
 `storage <id> <path>`, so that a computed value reaches the world without a
 macro: `execute store result bossbar b value run scoreboard players get
@@ -876,18 +871,18 @@ inline provider at 1.6 of them.
 
 ```
 # ns:pulse           { at }
-scoreboard players set #boss.hit.dmg seam 5
-execute as @e[type=zombie,tag=Boss,distance=..10] run function ns:boss/hit
+scoreboard players set #boss.hit.dmg ns.seam 5
+execute as @e[type=zombie,tag=ns.Boss,distance=..10] run function ns:boss/hit
 
 # ns:boss/hit        { this: Boss }
-execute store result score @s hp run compute default integer {type:"minecraft:max",inputs:[{type:"minecraft:sub",left:{type:"minecraft:score",target:"this",score:"hp"},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#boss.hit.dmg"},score:"seam"}},0]}
+execute store result score @s hp run compute default integer {type:"minecraft:max",inputs:[{type:"minecraft:sub",left:{type:"minecraft:score",target:"this",score:"hp"},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#boss.hit.dmg"},score:"ns.seam"}},0]}
 execute if score @s hp matches ..99 run tag @s add enraged
 ```
 
 `cost(pulse) = 3 + 5*n` (3.9): the call of `pulse`, the `set`, the `as`,
 and per boss the call of `hit`, its `store` and `compute`, its `if` and
 `tag`. A single operation, `hp = hp - dmg`, would stay
-`scoreboard players operation @s hp -= #boss.hit.dmg seam`.
+`scoreboard players operation @s hp -= #boss.hit.dmg ns.seam`.
 
 `tick` runs `pulse` from every player's position, so a boss within reach
 of two players is hit twice per tick: the loop is over players, and the
@@ -912,25 +907,25 @@ leaf that fails inside a predicate would read as false.
 
 ```
 # ns:boss/hit        { this: Boss }
-execute unless score #boss.hit.dmg seam matches 1.. run return run function ns:_dbg/boss.hit.requires
+execute unless score #boss.hit.dmg ns.seam matches 1.. run return run function ns:_dbg/boss.hit.requires
 execute unless score @s hp matches 0.. run return run function ns:_dbg/boss.invariant
-scoreboard players operation #boss.hit.old.hp seam = @s hp
+scoreboard players operation #boss.hit.$old.hp ns.seam = @s hp
 function ns:boss/hit.body
-execute store success score #boss.hit.ok seam store result score #boss.hit.t0 seam run compute default integer {type:"minecraft:sub",left:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#boss.hit.old.hp"},score:"seam"},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#boss.hit.dmg"},score:"seam"}}
-execute if score #boss.hit.ok seam matches 0 run function ns:_dbg/boss.hit.arith.1
-execute unless score @s hp = #boss.hit.t0 seam unless score @s hp matches 0 run function ns:_dbg/boss.hit.ensures
+execute store success score #boss.hit.$ok ns.seam store result score #boss.hit.$t0 ns.seam run compute default integer {type:"minecraft:sub",left:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#boss.hit.$old.hp"},score:"ns.seam"},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#boss.hit.dmg"},score:"ns.seam"}}
+execute if score #boss.hit.$ok ns.seam matches 0 run function ns:_dbg/boss.hit.arith.1
+execute unless score @s hp = #boss.hit.$t0 ns.seam unless score @s hp matches 0 run function ns:_dbg/boss.hit.ensures
 execute if score @s hp = @s hp unless score @s hp matches 0.. run function ns:_dbg/boss.invariant
 
 # ns:boss/hit.body   { this: Boss }
-execute store success score #boss.hit.ok seam store result score @s hp run compute default integer {type:"minecraft:max",inputs:[{type:"minecraft:sub",left:{type:"minecraft:score",target:"this",score:"hp"},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#boss.hit.dmg"},score:"seam"}},0]}
-execute if score #boss.hit.ok seam matches 0 run function ns:_dbg/boss.hit.arith
+execute store success score #boss.hit.$ok ns.seam store result score @s hp run compute default integer {type:"minecraft:max",inputs:[{type:"minecraft:sub",left:{type:"minecraft:score",target:"this",score:"hp"},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#boss.hit.dmg"},score:"ns.seam"}},0]}
+execute if score #boss.hit.$ok ns.seam matches 0 run function ns:_dbg/boss.hit.arith
 execute if score @s hp matches ..99 run tag @s add enraged
 
 # ns:_dbg/boss.hit.arith
 tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"boss/hit.body: max(hp - dmg, 0) overflowed or divided by zero; the result is 0"}]
 
 # ns:_dbg/boss.hit.requires
-tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"boss/hit: requires dmg > 0 failed"},{"text":": dmg = "},{"score":{"name":"#boss.hit.dmg","objective":"seam"}}]
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"boss/hit: requires dmg > 0 failed"},{"text":": dmg = "},{"score":{"name":"#boss.hit.dmg","objective":"ns.seam"}}]
 return fail
 ```
 
@@ -967,23 +962,23 @@ Ordered by how much each constrains the implementation.
    length limit, but the scoreboard is shared by every pack. The compiler's
    own names can also collide with the user's: a global named `now` or
    `c5`, a local named `t0` or `ret`, a function named `load` or `tick`.
-   Proposed in D18, after the server measured where `$` is accepted:
+   Decided in D18, after the server measured where `$` is accepted:
    objectives and tags scoped by `<ns>.`, holders by a `$` segment (3.10).
 3. **Events.** Player actions arrive through advancement triggers. A handler
    such as `on player.use_item(...)` would lower to an advancement JSON with
    a function reward plus a `revoke`, with row `{ this: Player, at: this }`.
    Entity events are polled.
-4. **Strings and the `dyn` surface.** Proposed in D16 (3.4, 3.6):
+4. **Strings and the `dyn` surface.** Decided in D16 and D18 (3.4, 3.6):
    literals, copies, `len`, equality with a literal and display are plain;
-   concatenation and splices are `dyn`.
+   splices are `dyn`; concatenation is not in the first version.
 5. **Syntax.** Decided on 2026-10-31 (D7); see [syntax.md](syntax.md). The
    name is Seam (D10).
 6. **Tests.** `/test` and test instances (1.21.5 and later) could host a
    `test` block. Not in v1.
-7. **`nbt` fields on entities.** Proposed in D16 (3.4): allowed, in
-   storage keyed by the entity's id score, one macro per statement; D18
-   proposes one storage id per record, `<ns>:seam/e/<id>`, so that a
-   write copies that record only.
+7. **`nbt` fields on entities.** Decided in D16 and D18 (3.4): allowed, in
+   storage keyed by the entity's id score, one macro per statement, one
+   storage id per record (`<ns>:seam/e/<id>`), so that a write copies
+   that record only.
 8. **Handles (`ref T`).** Deferred from v1 (D2). The likely implementation is
    an ID score plus `$execute as @e[scores={id=$(id)},limit=1]`, resolving to
    `T?`.

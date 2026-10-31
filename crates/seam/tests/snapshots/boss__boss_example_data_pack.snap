@@ -11,13 +11,13 @@ expression: pack.dump()
 
 ==> data/ns/function/boss/hit.mcfunction <==
 # ns:boss/hit  { this: Boss }
-execute store result score @s hp run compute default integer {type:"minecraft:max",inputs:[{type:"minecraft:sub",left:{type:"minecraft:score",target:"this",score:"hp"},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#boss.hit.dmg"},score:"seam"}},0]}
+execute store result score @s hp run compute default integer {type:"minecraft:max",inputs:[{type:"minecraft:sub",left:{type:"minecraft:score",target:"this",score:"hp"},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#boss.hit.dmg"},score:"ns.seam"}},0]}
 execute if score @s hp matches ..99 run tag @s add enraged
 
 ==> data/ns/function/pulse.mcfunction <==
 # ns:pulse  { at }
-scoreboard players set #boss.hit.dmg seam 5
-execute as @e[type=zombie,tag=Boss,distance=..10] run function ns:boss/hit
+scoreboard players set #boss.hit.dmg ns.seam 5
+execute as @e[type=zombie,tag=ns.Boss,distance=..10] run function ns:boss/hit
 
 ==> data/ns/function/tick.mcfunction <==
 # ns:tick  {}

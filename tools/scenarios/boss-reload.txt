@@ -7,33 +7,33 @@ kill @e[type=zombie]
 !wait 1
 # hp reaches 0 before the 40-tick wake: the boss must still die
 function boss_fight:spawn_boss
-tp @e[type=zombie,tag=Boss] ~ ~ ~
-scoreboard players set #boss.hit.dmg seam 410
-execute as @e[type=zombie,tag=Boss,limit=1] run function boss_fight:boss/hit
-scoreboard players get @e[type=zombie,tag=Boss,limit=1] co.boss.phase2.pc
+tp @e[type=zombie,tag=boss_fight.Boss] ~ ~ ~
+scoreboard players set #boss.hit.dmg boss_fight.seam 410
+execute as @e[type=zombie,tag=boss_fight.Boss,limit=1] run function boss_fight:boss/hit
+scoreboard players get @e[type=zombie,tag=boss_fight.Boss,limit=1] boss_fight.co.boss.phase2.pc
 !expect has 1
-scoreboard players set #boss.hit.dmg seam 90
-execute as @e[type=zombie,tag=Boss,limit=1] run function boss_fight:boss/hit
-scoreboard players get @e[type=zombie,tag=Boss,limit=1] hp
+scoreboard players set #boss.hit.dmg boss_fight.seam 90
+execute as @e[type=zombie,tag=boss_fight.Boss,limit=1] run function boss_fight:boss/hit
+scoreboard players get @e[type=zombie,tag=boss_fight.Boss,limit=1] hp
 !expect has 0
 !wait 3
-execute if entity @e[type=zombie,tag=Boss]
+execute if entity @e[type=zombie,tag=boss_fight.Boss]
 !expect Test failed
 # A reload while the coroutine waits: the boss must still die afterwards
 function boss_fight:spawn_boss
-tp @e[type=zombie,tag=Boss] ~ ~ ~
-scoreboard players set #boss.hit.dmg seam 410
-execute as @e[type=zombie,tag=Boss,limit=1] run function boss_fight:boss/hit
-scoreboard players get @e[type=zombie,tag=Boss,limit=1] co.boss.phase2.wake
+tp @e[type=zombie,tag=boss_fight.Boss] ~ ~ ~
+scoreboard players set #boss.hit.dmg boss_fight.seam 410
+execute as @e[type=zombie,tag=boss_fight.Boss,limit=1] run function boss_fight:boss/hit
+scoreboard players get @e[type=zombie,tag=boss_fight.Boss,limit=1] boss_fight.co.boss.phase2.wake
 reload
 !wait 1
-scoreboard players get #now seam
-scoreboard players get @e[type=zombie,tag=Boss,limit=1] co.boss.phase2.wake
-scoreboard players set #boss.hit.dmg seam 90
-execute as @e[type=zombie,tag=Boss,limit=1] run function boss_fight:boss/hit
+scoreboard players get #$now boss_fight.seam
+scoreboard players get @e[type=zombie,tag=boss_fight.Boss,limit=1] boss_fight.co.boss.phase2.wake
+scoreboard players set #boss.hit.dmg boss_fight.seam 90
+execute as @e[type=zombie,tag=boss_fight.Boss,limit=1] run function boss_fight:boss/hit
 # The coroutine is already polling by now, so the boss dies within a tick of reaching 0
 !wait 3
-execute if entity @e[type=zombie,tag=Boss]
+execute if entity @e[type=zombie,tag=boss_fight.Boss]
 !expect Test failed
 # Clean up
 kill @e[type=zombie]

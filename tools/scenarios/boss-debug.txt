@@ -11,71 +11,71 @@ kill @e[type=zombie]
 datapack list
 !expect seam-boss-debug
 scoreboard objectives list
-!expect seam
+!expect boss_fight.seam
 bossbar list
 !expect [Boss]
 # One boss at the world spawn
 function boss_fight:spawn_boss
-execute if entity @e[type=zombie,tag=Boss]
+execute if entity @e[type=zombie,tag=boss_fight.Boss]
 !expect Test passed. Count: 1
-scoreboard players get @e[type=zombie,tag=Boss,limit=1] hp
+scoreboard players get @e[type=zombie,tag=boss_fight.Boss,limit=1] hp
 !expect has 500
 # pulse from the console, which stands at the world spawn: hit(5) on every boss within 10 blocks
-tp @e[type=zombie,tag=Boss] ~ ~ ~
+tp @e[type=zombie,tag=boss_fight.Boss] ~ ~ ~
 function boss_fight:pulse
-scoreboard players get @e[type=zombie,tag=Boss,limit=1] hp
+scoreboard players get @e[type=zombie,tag=boss_fight.Boss,limit=1] hp
 !expect has 495
 # requires dmg > 0 violated: the call is abandoned and fails at its call site
-scoreboard players set #boss.hit.dmg seam 0
-scoreboard players set #t seam 7
-execute as @e[type=zombie,tag=Boss,limit=1] store success score #t seam run function boss_fight:boss/hit
-scoreboard players get #t seam
+scoreboard players set #boss.hit.dmg boss_fight.seam 0
+scoreboard players set #t boss_fight.seam 7
+execute as @e[type=zombie,tag=boss_fight.Boss,limit=1] store success score #t boss_fight.seam run function boss_fight:boss/hit
+scoreboard players get #t boss_fight.seam
 !expect has 0
-scoreboard players get @e[type=zombie,tag=Boss,limit=1] hp
+scoreboard players get @e[type=zombie,tag=boss_fight.Boss,limit=1] hp
 !expect has 495
 # A valid hit(5): the wrapper executes no return, so does store success write anything?
-scoreboard players set #boss.hit.dmg seam 5
-scoreboard players set #t seam 7
-execute as @e[type=zombie,tag=Boss,limit=1] store success score #t seam run function boss_fight:boss/hit
-scoreboard players get #t seam
-scoreboard players get @e[type=zombie,tag=Boss,limit=1] hp
+scoreboard players set #boss.hit.dmg boss_fight.seam 5
+scoreboard players set #t boss_fight.seam 7
+execute as @e[type=zombie,tag=boss_fight.Boss,limit=1] store success score #t boss_fight.seam run function boss_fight:boss/hit
+scoreboard players get #t boss_fight.seam
+scoreboard players get @e[type=zombie,tag=boss_fight.Boss,limit=1] hp
 !expect has 490
-scoreboard players get #boss.hit.old.hp seam
+scoreboard players get #boss.hit.$old.hp boss_fight.seam
 !expect has 495
 # A big hit: hp drops under 100, the boss becomes enraged and phase2 starts
-scoreboard players set #boss.hit.dmg seam 400
-execute as @e[type=zombie,tag=Boss,limit=1] run function boss_fight:boss/hit
-scoreboard players get @e[type=zombie,tag=Boss,limit=1] hp
+scoreboard players set #boss.hit.dmg boss_fight.seam 400
+execute as @e[type=zombie,tag=boss_fight.Boss,limit=1] run function boss_fight:boss/hit
+scoreboard players get @e[type=zombie,tag=boss_fight.Boss,limit=1] hp
 !expect has 90
-execute if entity @e[type=zombie,tag=Boss,tag=enraged]
+execute if entity @e[type=zombie,tag=boss_fight.Boss,tag=enraged]
 !expect Test passed
-execute if entity @e[type=zombie,tag=Boss,tag=co.boss.phase2]
+execute if entity @e[type=zombie,tag=boss_fight.Boss,tag=boss_fight.co.boss.phase2]
 !expect Test passed
-scoreboard players get @e[type=zombie,tag=Boss,limit=1] co.boss.phase2.pc
+scoreboard players get @e[type=zombie,tag=boss_fight.Boss,limit=1] boss_fight.co.boss.phase2.pc
 !expect has 1
-scoreboard players get @e[type=zombie,tag=Boss,limit=1] co.boss.phase2.wake
+scoreboard players get @e[type=zombie,tag=boss_fight.Boss,limit=1] boss_fight.co.boss.phase2.wake
 time query gametime
 # 40 ticks later the coroutine wakes: burst runs, pc becomes 2 and the polling starts
 !wait 3
 time query gametime
-scoreboard players get @e[type=zombie,tag=Boss,limit=1] co.boss.phase2.pc
+scoreboard players get @e[type=zombie,tag=boss_fight.Boss,limit=1] boss_fight.co.boss.phase2.pc
 !expect has 2
 # hp == 0 ends the wait: the next poll kills the boss
-scoreboard players set @e[type=zombie,tag=Boss,limit=1] hp 0
+scoreboard players set @e[type=zombie,tag=boss_fight.Boss,limit=1] hp 0
 !wait 1
-execute if entity @e[type=zombie,tag=Boss]
+execute if entity @e[type=zombie,tag=boss_fight.Boss]
 !expect Test failed
 # invariant hp >= 0 violated on entry: burst is abandoned; restored, it runs
 function boss_fight:spawn_boss
-scoreboard players set @e[type=zombie,tag=Boss,limit=1] hp -5
-scoreboard players set #t seam 7
-execute as @e[type=zombie,tag=Boss,limit=1] store success score #t seam run function boss_fight:boss/burst
-scoreboard players get #t seam
+scoreboard players set @e[type=zombie,tag=boss_fight.Boss,limit=1] hp -5
+scoreboard players set #t boss_fight.seam 7
+execute as @e[type=zombie,tag=boss_fight.Boss,limit=1] store success score #t boss_fight.seam run function boss_fight:boss/burst
+scoreboard players get #t boss_fight.seam
 !expect has 0
-scoreboard players set @e[type=zombie,tag=Boss,limit=1] hp 500
-scoreboard players set #t seam 7
-execute as @e[type=zombie,tag=Boss,limit=1] store success score #t seam run function boss_fight:boss/burst
-scoreboard players get #t seam
+scoreboard players set @e[type=zombie,tag=boss_fight.Boss,limit=1] hp 500
+scoreboard players set #t boss_fight.seam 7
+execute as @e[type=zombie,tag=boss_fight.Boss,limit=1] store success score #t boss_fight.seam run function boss_fight:boss/burst
+scoreboard players get #t boss_fight.seam
 # assume count(@e[Boss, distance <= 10]) <= 8 violated: nine bosses, and the report counts them again
 function boss_fight:spawn_boss
 function boss_fight:spawn_boss
@@ -85,13 +85,13 @@ function boss_fight:spawn_boss
 function boss_fight:spawn_boss
 function boss_fight:spawn_boss
 function boss_fight:spawn_boss
-execute if entity @e[type=zombie,tag=Boss]
+execute if entity @e[type=zombie,tag=boss_fight.Boss]
 !expect Count: 9
-tp @e[type=zombie,tag=Boss] ~ ~ ~
+tp @e[type=zombie,tag=boss_fight.Boss] ~ ~ ~
 function boss_fight:pulse
-scoreboard players get #pulse.t0 seam
+scoreboard players get #pulse.$t0 boss_fight.seam
 !expect has 9
-scoreboard players get #_dbg.pulse.assume.t0 seam
+scoreboard players get #_dbg.pulse.assume.$t0 boss_fight.seam
 !expect has 9
 # Clean up
 kill @e[type=zombie]

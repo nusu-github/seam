@@ -35,7 +35,7 @@ impl Lowerer<'_> {
                     vanilla.strip_prefix("minecraft:").unwrap_or(vanilla)
                 ));
             }
-            parts.push(format!("tag={}", symbols.class(class).name));
+            parts.push(format!("tag={}", self.scoped(&symbols.class(class).name)));
         }
         let field_class = class.unwrap_or(match var {
             'a' | 'p' | 'r' => symbols.player(),

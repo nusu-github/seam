@@ -63,23 +63,23 @@ fn arithmetic_is_destination_driven() {
     assert_eq!(
         function("fn f() as Boss { score x = 2; hp = x * hp }\n", "f"),
         [
-            "scoreboard players set #f.x seam 2",
-            r##"execute store result score @s hp run compute default integer {type:"minecraft:mul",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#f.x"},score:"seam"},{type:"minecraft:score",target:"this",score:"hp"}]}"##,
+            "scoreboard players set #f.x t.seam 2",
+            r##"execute store result score @s hp run compute default integer {type:"minecraft:mul",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#f.x"},score:"t.seam"},{type:"minecraft:score",target:"this",score:"hp"}]}"##,
         ]
     );
     assert_eq!(
         function("score g: int\nfn f() { g = g * 7 }\n", "f"),
-        ["scoreboard players operation #g seam *= #c7 seam"]
+        ["scoreboard players operation #g t.seam *= #$c7 t.seam"]
     );
     assert_eq!(
         function("score g: int\nfn f() { g = g * 7 }\n", "load"),
         [
-            "scoreboard objectives add co.boss.phase2.pc dummy",
-            "scoreboard objectives add co.boss.phase2.wake dummy",
             "scoreboard objectives add hp dummy",
-            "scoreboard objectives add seam dummy",
-            "scoreboard players set #c7 seam 7",
-            "execute unless score #g seam = #g seam run scoreboard players set #g seam 0",
+            "scoreboard objectives add t.co.boss.phase2.pc dummy",
+            "scoreboard objectives add t.co.boss.phase2.wake dummy",
+            "scoreboard objectives add t.seam dummy",
+            "scoreboard players set #$c7 t.seam 7",
+            "execute unless score #g t.seam = #g t.seam run scoreboard players set #g t.seam 0",
         ]
     );
 }
@@ -98,10 +98,10 @@ fn conditions_fold_into_execute() {
     assert_eq!(
         function("fn f() as Boss { if hp < 1 || hp > 9 { kill @s } }\n", "f"),
         [
-            "scoreboard players set #f.t0 seam 0",
-            "execute if score @s hp matches ..0 run scoreboard players set #f.t0 seam 1",
-            "execute if score @s hp matches 10.. run scoreboard players set #f.t0 seam 1",
-            "execute if score #f.t0 seam matches 1 run kill @s",
+            "scoreboard players set #f.$t0 t.seam 0",
+            "execute if score @s hp matches ..0 run scoreboard players set #f.$t0 t.seam 1",
+            "execute if score @s hp matches 10.. run scoreboard players set #f.$t0 t.seam 1",
+            "execute if score #f.$t0 t.seam matches 1 run kill @s",
         ]
     );
     assert_eq!(
@@ -110,9 +110,9 @@ fn conditions_fold_into_execute() {
             "f"
         ),
         [
-            "execute store success score #f.t0 seam if score @s hp matches ..4",
-            "execute if score #f.t0 seam matches 1 run scoreboard players set @s hp 5",
-            "execute if score #f.t0 seam matches 0 run scoreboard players set @s hp 1",
+            "execute store success score #f.$t0 t.seam if score @s hp matches ..4",
+            "execute if score #f.$t0 t.seam matches 1 run scoreboard players set @s hp 5",
+            "execute if score #f.$t0 t.seam matches 0 run scoreboard players set @s hp 1",
         ]
     );
 }
@@ -125,8 +125,8 @@ fn forks_inline_one_command_and_hoist_constant_arguments() {
             "f"
         ),
         [
-            "scoreboard players set #boss.hit.dmg seam 2",
-            "execute as @e[type=zombie,tag=Boss,distance=..4] run function t:boss/hit"
+            "scoreboard players set #boss.hit.dmg t.seam 2",
+            "execute as @e[type=zombie,tag=t.Boss,distance=..4] run function t:boss/hit"
         ]
     );
     assert_eq!(
@@ -134,7 +134,7 @@ fn forks_inline_one_command_and_hoist_constant_arguments() {
             "fn f() { for b in @e[Boss] at b { b.hp = 1; kill @s } }\n",
             "f"
         ),
-        ["execute as @e[type=zombie,tag=Boss] at @s run function t:f.0"]
+        ["execute as @e[type=zombie,tag=t.Boss] at @s run function t:f.0"]
     );
     assert_eq!(
         function(
@@ -160,9 +160,9 @@ fn if_let_uses_a_flag_when_there_is_an_else() {
             "f"
         ),
         [
-            "scoreboard players set #f.t0 seam 0",
+            "scoreboard players set #f.$t0 t.seam 0",
             "execute on attacker run function t:f.0",
-            "execute if score #f.t0 seam matches 0 run scoreboard players set @s hp 0",
+            "execute if score #f.$t0 t.seam matches 0 run scoreboard players set @s hp 0",
         ]
     );
     assert_eq!(
@@ -170,7 +170,7 @@ fn if_let_uses_a_flag_when_there_is_an_else() {
             "fn f() as Boss { if let a = this.attacker { kill @s } else { hp = 0 } }\n",
             "f.0"
         ),
-        ["scoreboard players set #f.t0 seam 1", "kill @s"]
+        ["scoreboard players set #f.$t0 t.seam 1", "kill @s"]
     );
 }
 
@@ -182,9 +182,9 @@ fn loops_become_recursive_functions() {
             "f"
         ),
         [
-            "scoreboard players set #f.n seam 0",
-            "scoreboard players set #f.i seam 0",
-            "execute if score #f.i seam matches ..2 run function t:f.0",
+            "scoreboard players set #f.n t.seam 0",
+            "scoreboard players set #f.i t.seam 0",
+            "execute if score #f.i t.seam matches ..2 run function t:f.0",
         ]
     );
     assert_eq!(
@@ -193,16 +193,16 @@ fn loops_become_recursive_functions() {
             "f.0"
         ),
         [
-            "scoreboard players operation #f.n seam += #f.i seam",
-            "scoreboard players add #f.i seam 1",
-            "execute if score #f.i seam matches ..2 run function t:f.0",
+            "scoreboard players operation #f.n t.seam += #f.i t.seam",
+            "scoreboard players add #f.i t.seam 1",
+            "execute if score #f.i t.seam matches ..2 run function t:f.0",
         ]
     );
     assert_eq!(
         function("fn f() { score n = 5\n while n > 0 { n = n - 1 } }\n", "f"),
         [
-            "scoreboard players set #f.n seam 5",
-            "execute if score #f.n seam matches 1.. run function t:f.0"
+            "scoreboard players set #f.n t.seam 5",
+            "execute if score #f.n t.seam matches 1.. run function t:f.0"
         ]
     );
 }
@@ -215,7 +215,7 @@ fn summon_calls_the_constructor_then_the_body() {
     );
     assert_eq!(
         function("fn f() at { summon Boss }\n", "boss/new"),
-        ["tag @s add Boss", "scoreboard players set @s hp 100"]
+        ["tag @s add t.Boss", "scoreboard players set @s hp 100"]
     );
     assert_eq!(
         function(
@@ -242,40 +242,40 @@ fn coroutines_become_state_machines() {
     let body = "entity Elite : Boss {\n  async fn rage() {\n    hp = 1\n    await 20t\n    hp = 2\n    await until hp == 0\n    kill @s\n  }\n}\nfn f() as Elite { start rage(); cancel rage() }\n";
     assert_eq!(
         function(body, "f"),
-        ["function t:elite/rage", "tag @s remove co.elite.rage"]
+        ["function t:elite/rage", "tag @s remove t.co.elite.rage"]
     );
     assert_eq!(
         function(body, "elite/rage"),
         [
-            "tag @s add co.elite.rage",
+            "tag @s add t.co.elite.rage",
             "scoreboard players set @s hp 1",
-            "scoreboard players set @s co.elite.rage.pc 1",
-            "execute store result score @s co.elite.rage.wake run time query gametime",
-            "scoreboard players add @s co.elite.rage.wake 20",
+            "scoreboard players set @s t.co.elite.rage.pc 1",
+            "execute store result score @s t.co.elite.rage.wake run time query gametime",
+            "scoreboard players add @s t.co.elite.rage.wake 20",
             "schedule function t:elite/rage.wake 20t append",
         ]
     );
     assert_eq!(
         function(body, "elite/rage.wake"),
         [
-            "execute store result score #now seam run time query gametime",
-            "execute as @e[type=zombie,tag=Elite,tag=co.elite.rage] at @s if score @s co.elite.rage.wake <= #now seam run function t:elite/rage.resume"
+            "execute store result score #$now t.seam run time query gametime",
+            "execute as @e[type=zombie,tag=t.Elite,tag=t.co.elite.rage] at @s if score @s t.co.elite.rage.wake <= #$now t.seam run function t:elite/rage.resume"
         ]
     );
     assert_eq!(
         function(body, "elite/rage.resume"),
         [
-            "execute if score @s co.elite.rage.pc matches 1 run return run function t:elite/rage.s1",
-            "execute if score @s co.elite.rage.pc matches 2 run return run function t:elite/rage.s2",
+            "execute if score @s t.co.elite.rage.pc matches 1 run return run function t:elite/rage.s1",
+            "execute if score @s t.co.elite.rage.pc matches 2 run return run function t:elite/rage.s2",
         ]
     );
     assert_eq!(
         function(body, "elite/rage.s1"),
         [
             "scoreboard players set @s hp 2",
-            "scoreboard players set @s co.elite.rage.pc 2",
-            "execute store result score @s co.elite.rage.wake run time query gametime",
-            "scoreboard players add @s co.elite.rage.wake 1",
+            "scoreboard players set @s t.co.elite.rage.pc 2",
+            "execute store result score @s t.co.elite.rage.wake run time query gametime",
+            "scoreboard players add @s t.co.elite.rage.wake 1",
             "schedule function t:elite/rage.poll 1t replace",
         ]
     );
@@ -284,14 +284,14 @@ fn coroutines_become_state_machines() {
         [
             "execute unless score @s hp matches 0 run return run function t:elite/rage.s2_wait",
             "kill @s",
-            "tag @s remove co.elite.rage"
+            "tag @s remove t.co.elite.rage"
         ]
     );
     assert_eq!(
         function(body, "elite/rage.s2_wait"),
         [
-            "execute store result score @s co.elite.rage.wake run time query gametime",
-            "scoreboard players add @s co.elite.rage.wake 1",
+            "execute store result score @s t.co.elite.rage.wake run time query gametime",
+            "scoreboard players add @s t.co.elite.rage.wake 1",
             "schedule function t:elite/rage.poll 1t replace",
         ]
     );
@@ -305,7 +305,7 @@ fn command_results_and_splices() {
             "f"
         ),
         [
-            "execute store result score #f.t seam run time query gametime",
+            "execute store result score #f.t t.seam run time query gametime",
             "say 3"
         ]
     );
@@ -315,14 +315,14 @@ fn command_results_and_splices() {
 fn debug_builds_wrap_contracts() {
     let elite = "entity Elite : Boss {\n  invariant hp >= 0\n  fn hurt(dmg: int) -> int requires dmg > 0 ensures hp == old(hp) - dmg || hp == 0 {\n    hp = max(hp - dmg, 0)\n    return hp\n  }\n}\n";
     let body = [
-        r##"execute store result score @s hp run compute default integer {type:"minecraft:max",inputs:[{type:"minecraft:sub",left:{type:"minecraft:score",target:"this",score:"hp"},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#elite.hurt.dmg"},score:"seam"}},0]}"##,
+        r##"execute store result score @s hp run compute default integer {type:"minecraft:max",inputs:[{type:"minecraft:sub",left:{type:"minecraft:score",target:"this",score:"hp"},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#elite.hurt.dmg"},score:"t.seam"}},0]}"##,
         "return run scoreboard players get @s hp",
     ];
     // In debug the `compute` is watched: a failure is reported, and the
     // report of the body comes first in the numbering.
     let body_debug = [
-        r##"execute store success score #elite.hurt.ok seam store result score @s hp run compute default integer {type:"minecraft:max",inputs:[{type:"minecraft:sub",left:{type:"minecraft:score",target:"this",score:"hp"},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#elite.hurt.dmg"},score:"seam"}},0]}"##,
-        "execute if score #elite.hurt.ok seam matches 0 run function t:_dbg/elite.hurt.arith",
+        r##"execute store success score #elite.hurt.$ok t.seam store result score @s hp run compute default integer {type:"minecraft:max",inputs:[{type:"minecraft:sub",left:{type:"minecraft:score",target:"this",score:"hp"},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#elite.hurt.dmg"},score:"t.seam"}},0]}"##,
+        "execute if score #elite.hurt.$ok t.seam matches 0 run function t:_dbg/elite.hurt.arith",
         "return run scoreboard players get @s hp",
     ];
     // A release build has no wrapper.
@@ -331,31 +331,31 @@ fn debug_builds_wrap_contracts() {
         debug(elite, "elite/hurt"),
         [
             "execute unless score @s hp = @s hp run return run function t:_dbg/elite.unset",
-            "execute unless score #elite.hurt.dmg seam matches 1.. run return run function t:_dbg/elite.hurt.requires",
+            "execute unless score #elite.hurt.dmg t.seam matches 1.. run return run function t:_dbg/elite.hurt.requires",
             "execute unless score @s hp matches 0.. run return run function t:_dbg/elite.invariant",
-            "scoreboard players operation #elite.hurt.old.hp seam = @s hp",
-            "execute store result score #elite.hurt.ret seam run function t:elite/hurt.body",
+            "scoreboard players operation #elite.hurt.$old.hp t.seam = @s hp",
+            "execute store result score #elite.hurt.$ret t.seam run function t:elite/hurt.body",
             // `old(hp) - dmg` is evaluated first, where its failure is
             // seen; inside a predicate it would read as false.
-            r##"execute store success score #elite.hurt.ok seam store result score #elite.hurt.t0 seam run compute default integer {type:"minecraft:sub",left:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#elite.hurt.old.hp"},score:"seam"},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#elite.hurt.dmg"},score:"seam"}}"##,
-            "execute if score #elite.hurt.ok seam matches 0 run function t:_dbg/elite.hurt.arith.1",
-            "execute unless score @s hp = #elite.hurt.t0 seam unless score @s hp matches 0 run function t:_dbg/elite.hurt.ensures",
+            r##"execute store success score #elite.hurt.$ok t.seam store result score #elite.hurt.$t0 t.seam run compute default integer {type:"minecraft:sub",left:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#elite.hurt.$old.hp"},score:"t.seam"},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#elite.hurt.dmg"},score:"t.seam"}}"##,
+            "execute if score #elite.hurt.$ok t.seam matches 0 run function t:_dbg/elite.hurt.arith.1",
+            "execute unless score @s hp = #elite.hurt.$t0 t.seam unless score @s hp matches 0 run function t:_dbg/elite.hurt.ensures",
             "execute if score @s hp = @s hp unless score @s hp matches 0.. run function t:_dbg/elite.invariant",
-            "return run scoreboard players get #elite.hurt.ret seam",
+            "return run scoreboard players get #elite.hurt.$ret t.seam",
         ]
     );
     assert_eq!(debug(elite, "elite/hurt.body"), body_debug);
     assert_eq!(
         debug(elite, "_dbg/elite.hurt.requires"),
         [
-            r##"tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"elite/hurt: requires dmg > 0 failed"},{"text":": dmg = "},{"score":{"name":"#elite.hurt.dmg","objective":"seam"}}]"##,
+            r##"tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"elite/hurt: requires dmg > 0 failed"},{"text":": dmg = "},{"score":{"name":"#elite.hurt.dmg","objective":"t.seam"}}]"##,
             "return fail",
         ]
     );
     assert_eq!(
         debug(elite, "_dbg/elite.hurt.ensures"),
         [
-            r##"tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"elite/hurt: ensures hp == old(hp) - dmg || hp == 0 failed"},{"text":": hp = "},{"score":{"name":"@s","objective":"hp"}},{"text":", old(hp) = "},{"score":{"name":"#elite.hurt.old.hp","objective":"seam"}},{"text":", dmg = "},{"score":{"name":"#elite.hurt.dmg","objective":"seam"}}]"##,
+            r##"tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"elite/hurt: ensures hp == old(hp) - dmg || hp == 0 failed"},{"text":": hp = "},{"score":{"name":"@s","objective":"hp"}},{"text":", old(hp) = "},{"score":{"name":"#elite.hurt.$old.hp","objective":"t.seam"}},{"text":", dmg = "},{"score":{"name":"#elite.hurt.dmg","objective":"t.seam"}}]"##,
             "return fail",
         ]
     );
@@ -375,16 +375,16 @@ fn entry_checks_keep_the_body_in_place() {
     assert_eq!(
         debug(source, "f"),
         [
-            "execute store result score #f.t0 seam if entity @e[type=zombie,tag=Boss]",
-            "execute unless score #f.t0 seam matches ..8 run function t:_dbg/f.assume",
+            "execute store result score #f.$t0 t.seam if entity @e[type=zombie,tag=t.Boss]",
+            "execute unless score #f.$t0 t.seam matches ..8 run function t:_dbg/f.assume",
             "say hi",
         ]
     );
     assert_eq!(
         debug(source, "_dbg/f.assume"),
         [
-            "execute store result score #_dbg.f.assume.t0 seam if entity @e[type=zombie,tag=Boss]",
-            r##"tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"f: assume count(@e[Boss]) <= 8 failed"},{"text":": count(@e[Boss]) = "},{"score":{"name":"#_dbg.f.assume.t0","objective":"seam"}}]"##,
+            "execute store result score #_dbg.f.assume.$t0 t.seam if entity @e[type=zombie,tag=t.Boss]",
+            r##"tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"f: assume count(@e[Boss]) <= 8 failed"},{"text":": count(@e[Boss]) = "},{"score":{"name":"#_dbg.f.assume.$t0","objective":"t.seam"}}]"##,
             "return fail",
         ]
     );
@@ -406,13 +406,13 @@ fn coroutines_check_contracts_at_start_and_resume() {
         debug(source, "elite/rage"),
         [
             "execute unless score @s hp = @s hp run return run function t:_dbg/elite.unset",
-            "execute unless score #elite.rage.n seam matches 1.. run return run function t:_dbg/elite.rage.requires",
+            "execute unless score #elite.rage.n t.seam matches 1.. run return run function t:_dbg/elite.rage.requires",
             "execute unless score @s hp matches 0.. run return run function t:_dbg/elite.invariant",
-            "tag @s add co.elite.rage",
-            "scoreboard players operation @s hp = #elite.rage.n seam",
-            "scoreboard players set @s co.elite.rage.pc 1",
-            "execute store result score @s co.elite.rage.wake run time query gametime",
-            "scoreboard players add @s co.elite.rage.wake 20",
+            "tag @s add t.co.elite.rage",
+            "scoreboard players operation @s hp = #elite.rage.n t.seam",
+            "scoreboard players set @s t.co.elite.rage.pc 1",
+            "execute store result score @s t.co.elite.rage.wake run time query gametime",
+            "scoreboard players add @s t.co.elite.rage.wake 20",
             "schedule function t:elite/rage.wake 20t append",
         ]
     );
@@ -421,7 +421,7 @@ fn coroutines_check_contracts_at_start_and_resume() {
         [
             "execute if score @s hp = @s hp unless score @s hp matches 0.. run function t:_dbg/elite.invariant",
             "scoreboard players set @s hp 2",
-            "tag @s remove co.elite.rage",
+            "tag @s remove t.co.elite.rage",
         ]
     );
 }
@@ -443,7 +443,7 @@ fn cost_budgets_are_checked_against_the_chain_cost() {
     assert!(
         errors
             .iter()
-            .any(|m| m.contains("nothing bounds |@e[type=zombie,tag=Boss,distance=..4]|")),
+            .any(|m| m.contains("nothing bounds |@e[type=zombie,tag=t.Boss,distance=..4]|")),
         "{errors:?}"
     );
     let looping = "fn g() cost <= 5 { score n = 3\n while n > 0 { n = n - 1 } }\n";
@@ -464,17 +464,17 @@ fn returns_inside_blocks_raise_a_flag_the_callers_check() {
     assert_eq!(
         function(early, "f"),
         [
-            "scoreboard players set #f.returned seam 0",
-            "execute if score #f.x seam matches 1.. run function t:f.0",
-            "execute if score #f.returned seam matches 1 run return run scoreboard players get #f.ret seam",
+            "scoreboard players set #f.$returned t.seam 0",
+            "execute if score #f.x t.seam matches 1.. run function t:f.0",
+            "execute if score #f.$returned t.seam matches 1 run return run scoreboard players get #f.$ret t.seam",
             "return 0",
         ]
     );
     assert_eq!(
         function(early, "f.0"),
         [
-            "scoreboard players set #f.ret seam 1",
-            "scoreboard players set #f.returned seam 1",
+            "scoreboard players set #f.$ret t.seam 1",
+            "scoreboard players set #f.$returned t.seam 1",
             "return 1",
         ]
     );
@@ -482,27 +482,27 @@ fn returns_inside_blocks_raise_a_flag_the_callers_check() {
     assert_eq!(
         function(search, "g"),
         [
-            "scoreboard players set #g.returned seam 0",
-            "scoreboard players set #g.i seam 0",
-            "execute if score #g.i seam matches ..9 run function t:g.1",
-            "execute if score #g.returned seam matches 1 run return run scoreboard players get #g.ret seam",
+            "scoreboard players set #g.$returned t.seam 0",
+            "scoreboard players set #g.i t.seam 0",
+            "execute if score #g.i t.seam matches ..9 run function t:g.1",
+            "execute if score #g.$returned t.seam matches 1 run return run scoreboard players get #g.$ret t.seam",
             "return -1",
         ]
     );
     assert_eq!(
         function(search, "g.1"),
         [
-            "execute if score #g.i seam matches 3 run function t:g.0",
-            "execute if score #g.returned seam matches 1 run return run scoreboard players get #g.ret seam",
-            "scoreboard players add #g.i seam 1",
-            "execute if score #g.i seam matches ..9 run function t:g.1",
+            "execute if score #g.i t.seam matches 3 run function t:g.0",
+            "execute if score #g.$returned t.seam matches 1 run return run scoreboard players get #g.$ret t.seam",
+            "scoreboard players add #g.i t.seam 1",
+            "execute if score #g.i t.seam matches ..9 run function t:g.1",
         ]
     );
     assert_eq!(
         function(search, "g.0"),
         [
-            "scoreboard players operation #g.ret seam = #g.i seam",
-            "scoreboard players set #g.returned seam 1",
+            "scoreboard players operation #g.$ret t.seam = #g.i t.seam",
+            "scoreboard players set #g.$returned t.seam 1",
             "return 1",
         ]
     );
@@ -510,22 +510,22 @@ fn returns_inside_blocks_raise_a_flag_the_callers_check() {
     assert_eq!(
         function(unit, "h"),
         [
-            "scoreboard players set #h.returned seam 0",
+            "scoreboard players set #h.$returned t.seam 0",
             "execute at @s run function t:h.1",
-            "execute if score #h.returned seam matches 1 run return 1",
+            "execute if score #h.$returned t.seam matches 1 run return 1",
             "say after",
         ]
     );
     assert_eq!(
         function(unit, "h.1"),
         [
-            "execute if score #h.x seam matches 1.. run function t:h.0",
-            "execute if score #h.returned seam matches 1 run return 1",
+            "execute if score #h.x t.seam matches 1.. run function t:h.0",
+            "execute if score #h.$returned t.seam matches 1 run return 1",
         ]
     );
     assert_eq!(
         function(unit, "h.0"),
-        ["scoreboard players set #h.returned seam 1", "return 1"]
+        ["scoreboard players set #h.$returned t.seam 1", "return 1"]
     );
 }
 
@@ -535,18 +535,18 @@ fn a_return_in_a_coroutine_ends_the_instance() {
     assert_eq!(
         function(body, "elite/rage.s1"),
         [
-            "scoreboard players set #elite.rage.returned seam 0",
+            "scoreboard players set #elite.rage.$returned t.seam 0",
             "execute if score @s hp matches 0 run function t:elite/rage.s1.0",
-            "execute if score #elite.rage.returned seam matches 1 run return 1",
+            "execute if score #elite.rage.$returned t.seam matches 1 run return 1",
             "scoreboard players set @s hp 2",
-            "tag @s remove co.elite.rage",
+            "tag @s remove t.co.elite.rage",
         ]
     );
     assert_eq!(
         function(body, "elite/rage.s1.0"),
         [
-            "tag @s remove co.elite.rage",
-            "scoreboard players set #elite.rage.returned seam 1",
+            "tag @s remove t.co.elite.rage",
+            "scoreboard players set #elite.rage.$returned t.seam 1",
             "return 1",
         ]
     );
@@ -558,19 +558,19 @@ fn awaits_inside_blocks_split_the_coroutine_into_continuations() {
     assert_eq!(
         function(body, "elite/rage"),
         [
-            "tag @s add co.elite.rage",
+            "tag @s add t.co.elite.rage",
             "scoreboard players set @s hp 1",
-            "execute store success score #elite.rage.t0 seam if entity @s[tag=enraged]",
-            "execute if score #elite.rage.t0 seam matches 1 run function t:elite/rage.0",
-            "execute if score #elite.rage.t0 seam matches 0 run function t:elite/rage.k1",
+            "execute store success score #elite.rage.$t0 t.seam if entity @s[tag=enraged]",
+            "execute if score #elite.rage.$t0 t.seam matches 1 run function t:elite/rage.0",
+            "execute if score #elite.rage.$t0 t.seam matches 0 run function t:elite/rage.k1",
         ]
     );
     assert_eq!(
         function(body, "elite/rage.0"),
         [
-            "scoreboard players set @s co.elite.rage.pc 1",
-            "execute store result score @s co.elite.rage.wake run time query gametime",
-            "scoreboard players add @s co.elite.rage.wake 10",
+            "scoreboard players set @s t.co.elite.rage.pc 1",
+            "execute store result score @s t.co.elite.rage.wake run time query gametime",
+            "scoreboard players add @s t.co.elite.rage.wake 10",
             "schedule function t:elite/rage.wake 10t append",
         ]
     );
@@ -582,12 +582,12 @@ fn awaits_inside_blocks_split_the_coroutine_into_continuations() {
         function(body, "elite/rage.k1"),
         [
             "scoreboard players set @s hp 3",
-            "tag @s remove co.elite.rage"
+            "tag @s remove t.co.elite.rage"
         ]
     );
     assert_eq!(
         function(body, "elite/rage.resume"),
-        ["execute if score @s co.elite.rage.pc matches 1 run return run function t:elite/rage.s1"]
+        ["execute if score @s t.co.elite.rage.pc matches 1 run return run function t:elite/rage.s1"]
     );
 }
 
@@ -596,82 +596,82 @@ fn a_loop_that_awaits_resumes_into_its_head() {
     let pace = "entity Elite : Boss {\n  async fn pace() {\n    while hp > 0 {\n      hp = hp - 1\n      await 1t\n    }\n  }\n}\n";
     assert_eq!(
         function(pace, "elite/pace"),
-        ["tag @s add co.elite.pace", "function t:elite/pace.0"]
+        ["tag @s add t.co.elite.pace", "function t:elite/pace.0"]
     );
     assert_eq!(
         function(pace, "elite/pace.0"),
         [
-            "execute store success score #elite.pace.t0 seam if score @s hp matches 1..",
-            "execute if score #elite.pace.t0 seam matches 1 run function t:elite/pace.0.0",
-            "execute if score #elite.pace.t0 seam matches 0 run tag @s remove co.elite.pace",
+            "execute store success score #elite.pace.$t0 t.seam if score @s hp matches 1..",
+            "execute if score #elite.pace.$t0 t.seam matches 1 run function t:elite/pace.0.0",
+            "execute if score #elite.pace.$t0 t.seam matches 0 run tag @s remove t.co.elite.pace",
         ]
     );
     assert_eq!(
         function(pace, "elite/pace.0.0"),
         [
             "scoreboard players remove @s hp 1",
-            "scoreboard players set @s co.elite.pace.pc 1",
-            "execute store result score @s co.elite.pace.wake run time query gametime",
-            "scoreboard players add @s co.elite.pace.wake 1",
+            "scoreboard players set @s t.co.elite.pace.pc 1",
+            "execute store result score @s t.co.elite.pace.wake run time query gametime",
+            "scoreboard players add @s t.co.elite.pace.wake 1",
             "schedule function t:elite/pace.wake 1t append",
         ]
     );
     assert_eq!(
         function(pace, "elite/pace.resume"),
-        ["execute if score @s co.elite.pace.pc matches 1 run return run function t:elite/pace.0"]
+        ["execute if score @s t.co.elite.pace.pc matches 1 run return run function t:elite/pace.0"]
     );
     let count = "entity Elite : Boss {\n  async fn count(n: int) {\n    for i in 0..n { await 5t }\n    hp = 9\n  }\n}\n";
     assert_eq!(
         function(count, "elite/count"),
         [
-            "tag @s add co.elite.count",
-            "scoreboard players operation @s co.elite.count.n = #elite.count.n seam",
-            "scoreboard players set @s co.elite.count.i 0",
-            "scoreboard players operation @s co.elite.count.i.bound = @s co.elite.count.n",
+            "tag @s add t.co.elite.count",
+            "scoreboard players operation @s t.co.elite.count.n = #elite.count.n t.seam",
+            "scoreboard players set @s t.co.elite.count.i 0",
+            "scoreboard players operation @s t.co.elite.count.i.bound = @s t.co.elite.count.n",
             "function t:elite/count.0",
         ]
     );
     assert_eq!(
         function(count, "elite/count.0"),
         [
-            "execute if score @s co.elite.count.i < @s co.elite.count.i.bound run function t:elite/count.0.1",
-            "execute unless score @s co.elite.count.i < @s co.elite.count.i.bound run function t:elite/count.k1",
+            "execute if score @s t.co.elite.count.i < @s t.co.elite.count.i.bound run function t:elite/count.0.1",
+            "execute unless score @s t.co.elite.count.i < @s t.co.elite.count.i.bound run function t:elite/count.k1",
         ]
     );
     assert_eq!(
         function(count, "elite/count.0.0"),
         [
-            "scoreboard players add @s co.elite.count.i 1",
+            "scoreboard players add @s t.co.elite.count.i 1",
             "function t:elite/count.0"
         ]
     );
     assert_eq!(
         function(count, "elite/count.0.1"),
         [
-            "scoreboard players set @s co.elite.count.pc 1",
-            "execute store result score @s co.elite.count.wake run time query gametime",
-            "scoreboard players add @s co.elite.count.wake 5",
+            "scoreboard players set @s t.co.elite.count.pc 1",
+            "execute store result score @s t.co.elite.count.wake run time query gametime",
+            "scoreboard players add @s t.co.elite.count.wake 5",
             "schedule function t:elite/count.wake 5t append",
         ]
     );
     assert_eq!(
         function(count, "elite/count.resume"),
         [
-            "execute if score @s co.elite.count.pc matches 1 run return run function t:elite/count.0.0"
+            "execute if score @s t.co.elite.count.pc matches 1 run return run function t:elite/count.0.0"
         ]
     );
     assert_eq!(
         function(count, "load"),
         [
-            "scoreboard objectives add co.boss.phase2.pc dummy",
-            "scoreboard objectives add co.boss.phase2.wake dummy",
-            "scoreboard objectives add co.elite.count.i dummy",
-            "scoreboard objectives add co.elite.count.i.bound dummy",
-            "scoreboard objectives add co.elite.count.n dummy",
-            "scoreboard objectives add co.elite.count.pc dummy",
-            "scoreboard objectives add co.elite.count.wake dummy",
             "scoreboard objectives add hp dummy",
-            "scoreboard objectives add seam dummy",
+            "scoreboard objectives add t.co.boss.phase2.pc dummy",
+            "scoreboard objectives add t.co.boss.phase2.wake dummy",
+            "scoreboard objectives add t.co.elite.count.i dummy",
+            "scoreboard objectives add t.co.elite.count.i.bound dummy",
+            "scoreboard objectives add t.co.elite.count.n dummy",
+            "scoreboard objectives add t.co.elite.count.pc dummy",
+            "scoreboard objectives add t.co.elite.count.wake dummy",
+            "scoreboard objectives add t.seam dummy",
         ]
     );
 }
@@ -682,39 +682,39 @@ fn recursive_calls_save_the_callers_registers_on_the_nbt_stack() {
     assert_eq!(
         function(fact, "fact"),
         [
-            "scoreboard players set #fact.returned seam 0",
-            "execute if score #fact.n seam matches ..1 run function t:fact.0",
-            "execute if score #fact.returned seam matches 1 run return run scoreboard players get #fact.ret seam",
-            "scoreboard players operation #fact.t0 seam = #fact.n seam",
-            "data modify storage t:seam stack append value {}",
-            r##"execute store result storage t:seam stack[-1]."#fact.n" int 1 run scoreboard players get #fact.n seam"##,
-            r##"execute store result storage t:seam stack[-1]."#fact.t0" int 1 run scoreboard players get #fact.t0 seam"##,
-            "scoreboard players remove #fact.n seam 1",
-            "execute store result score #fact.t1 seam run function t:fact",
-            r##"execute store result score #fact.n seam run data get storage t:seam stack[-1]."#fact.n""##,
-            r##"execute store result score #fact.t0 seam run data get storage t:seam stack[-1]."#fact.t0""##,
-            "data remove storage t:seam stack[-1]",
-            "scoreboard players set #fact.returned seam 0",
-            "scoreboard players operation #fact.t0 seam *= #fact.t1 seam",
-            "return run scoreboard players get #fact.t0 seam",
+            "scoreboard players set #fact.$returned t.seam 0",
+            "execute if score #fact.n t.seam matches ..1 run function t:fact.0",
+            "execute if score #fact.$returned t.seam matches 1 run return run scoreboard players get #fact.$ret t.seam",
+            "scoreboard players operation #fact.$t0 t.seam = #fact.n t.seam",
+            "data modify storage t:seam/stack frames append value {}",
+            r##"execute store result storage t:seam/stack frames[-1]."#fact.n" int 1 run scoreboard players get #fact.n t.seam"##,
+            r##"execute store result storage t:seam/stack frames[-1]."#fact.$t0" int 1 run scoreboard players get #fact.$t0 t.seam"##,
+            "scoreboard players remove #fact.n t.seam 1",
+            "execute store result score #fact.$t1 t.seam run function t:fact",
+            r##"execute store result score #fact.n t.seam run data get storage t:seam/stack frames[-1]."#fact.n""##,
+            r##"execute store result score #fact.$t0 t.seam run data get storage t:seam/stack frames[-1]."#fact.$t0""##,
+            "data remove storage t:seam/stack frames[-1]",
+            "scoreboard players set #fact.$returned t.seam 0",
+            "scoreboard players operation #fact.$t0 t.seam *= #fact.$t1 t.seam",
+            "return run scoreboard players get #fact.$t0 t.seam",
         ]
     );
     // Mutual recursion frames both directions; a call out of the cycle does not.
     let pair = "fn even(n: int) -> bool { if n == 0 { return true }\n return odd(n - 1) }\nfn odd(n: int) -> bool { if n == 0 { return false }\n return even(n - 1) }\nfn f() -> bool { return even(4) }\n";
     assert!(
         function(pair, "even")
-            .contains(&"data modify storage t:seam stack append value {}".to_owned())
+            .contains(&"data modify storage t:seam/stack frames append value {}".to_owned())
     );
     assert!(
         function(pair, "odd")
-            .contains(&"data modify storage t:seam stack append value {}".to_owned())
+            .contains(&"data modify storage t:seam/stack frames append value {}".to_owned())
     );
     assert_eq!(
         function(pair, "f"),
         [
-            "scoreboard players set #even.n seam 4",
-            "execute store result score #f.t0 seam run function t:even",
-            "return run scoreboard players get #f.t0 seam",
+            "scoreboard players set #even.n t.seam 4",
+            "execute store result score #f.$t0 t.seam run function t:even",
+            "return run scoreboard players get #f.$t0 t.seam",
         ]
     );
 }
@@ -731,8 +731,8 @@ fn debug_builds_watch_every_arithmetic_operation() {
     assert_eq!(
         debug("fn f() as Boss { hp += 1 }\n", "f"),
         [
-            r##"execute store success score #f.ok seam store result score @s hp run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:"this",score:"hp"},1]}"##,
-            "execute if score #f.ok seam matches 0 run function t:_dbg/f.arith",
+            r##"execute store success score #f.$ok t.seam store result score @s hp run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:"this",score:"hp"},1]}"##,
+            "execute if score #f.$ok t.seam matches 0 run function t:_dbg/f.arith",
         ]
     );
     assert_eq!(
@@ -751,17 +751,17 @@ fn debug_builds_watch_every_arithmetic_operation() {
     assert_eq!(
         debug(body, "f"),
         [
-            r##"execute store success score #f.ok seam store result score #f.t0 seam run compute default integer {type:"minecraft:floor_div",left:{type:"minecraft:score",target:"this",score:"hp"},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#f.d"},score:"seam"}}"##,
-            "execute if score #f.ok seam matches 0 run function t:_dbg/f.arith",
-            "execute if score #f.t0 seam matches 3.. run tag @s add enraged",
+            r##"execute store success score #f.$ok t.seam store result score #f.$t0 t.seam run compute default integer {type:"minecraft:floor_div",left:{type:"minecraft:score",target:"this",score:"hp"},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#f.d"},score:"t.seam"}}"##,
+            "execute if score #f.$ok t.seam matches 0 run function t:_dbg/f.arith",
+            "execute if score #f.$t0 t.seam matches 3.. run tag @s add enraged",
         ]
     );
     // A leaf without a provider, such as a call, is evaluated into a
     // temporary and the arithmetic around it is still one watched compute.
     let call = "fn g() -> int { return 7 }\nfn f() as Boss { hp = g() * 2 }\n";
     let lowered = debug(call, "f");
-    assert_eq!(lowered[0], "execute store result score #f.t0 seam run function t:g");
-    assert!(lowered[1].contains(r##"{type:"minecraft:mul",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#f.t0"},score:"seam"},2]}"##), "{lowered:?}");
+    assert_eq!(lowered[0], "execute store result score #f.$t0 t.seam run function t:g");
+    assert!(lowered[1].contains(r##"{type:"minecraft:mul",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#f.$t0"},score:"t.seam"},2]}"##), "{lowered:?}");
     // Wrapping is the meaning of the wrapping built-ins: no watch.
     let wrapping = "fn f() as Boss { hp = wrapping_add(hp, 1) }\n";
     assert_eq!(debug(wrapping, "f"), function(wrapping, "f"));
@@ -788,8 +788,8 @@ fn assumed_bounds_are_rechecked_where_the_query_forks() {
             .unwrap_or_else(|| panic!("no {prefix} in {lowered:?}"))
     };
     let summon = position("execute summon zombie");
-    let fork = position("execute as @e[type=zombie,tag=Boss,distance=..4] run");
-    let recheck = position("execute unless score #f.t1 seam matches ..8 run function t:_dbg/f.assume");
+    let fork = position("execute as @e[type=zombie,tag=t.Boss,distance=..4] run");
+    let recheck = position("execute unless score #f.$t1 t.seam matches ..8 run function t:_dbg/f.assume");
     assert!(summon < recheck && recheck < fork, "{lowered:?}");
 }
 
@@ -814,13 +814,13 @@ fn a_function_result_is_zero_when_the_function_returns_nothing() {
     assert_eq!(
         function("fn f() { score x = result of function other:task }\n", "f"),
         [
-            "scoreboard players set #f.x seam 0",
-            "execute store result score #f.x seam run function other:task",
+            "scoreboard players set #f.x t.seam 0",
+            "execute store result score #f.x t.seam run function other:task",
         ]
     );
     assert_eq!(
         function("fn f() { score y = result of time query gametime }\n", "f"),
-        ["execute store result score #f.y seam run time query gametime"]
+        ["execute store result score #f.y t.seam run time query gametime"]
     );
 }
 
@@ -842,7 +842,7 @@ fn vanilla_function_calls_and_forks_make_a_budget_unknown() {
         "{errors:?}"
     );
     assert_eq!(
-        lowering_errors("fn f() cost <= 5 { execute if score #x seam matches 1 run say hi }\n"),
+        lowering_errors("fn f() cost <= 5 { execute if score #x t.seam matches 1 run say hi }\n"),
         Vec::<String>::new()
     );
 }
@@ -852,7 +852,7 @@ fn a_return_in_the_else_of_an_if_let_leaves_the_function() {
     let body = "fn f() -> int as Boss { if let a = this.attacker { kill @s } else { return 0 }\n return 1 }\n";
     let lowered = function(body, "f");
     assert!(
-        lowered.iter().any(|c| c.contains("#f.returned seam matches 1")),
+        lowered.iter().any(|c| c.contains("#f.$returned t.seam matches 1")),
         "{lowered:?}"
     );
 }

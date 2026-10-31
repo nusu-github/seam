@@ -134,7 +134,7 @@ impl<'a> Lowerer<'a> {
         for (key, register, _) in &plan {
             fx.olds.insert(key.clone(), register.clone());
         }
-        let mut bx = FnLower::new(&path, fx.this);
+        let mut bx = FnLower::new(&path, fx.this, &self.objective);
         bx.path = format!("{path}.body");
         bx.scopes = fx.scopes.clone();
         bx.ret = fx.ret.clone();
@@ -447,19 +447,19 @@ impl<'a> Lowerer<'a> {
                 continue;
             }
             let name = match inner {
-                Expr::Name(ident) => format!("old.{}", ident.name),
+                Expr::Name(ident) => format!("$old.{}", ident.name),
                 Expr::Field { base, name } if matches!(**base, Expr::This(_)) => {
-                    format!("old.{}", name.name)
+                    format!("$old.{}", name.name)
                 }
                 _ => {
                     let n = counter;
                     counter += 1;
-                    format!("old{n}")
+                    format!("$old{n}")
                 }
             };
             plan.push((
                 key,
-                Score::register(format!("#{}.{name}", fx.prefix)),
+                fx.register(format!("#{}.{name}", fx.prefix)),
                 inner,
             ));
         }
@@ -491,7 +491,7 @@ impl<'a> Lowerer<'a> {
         }
         let path = format!("_dbg/{}.{suffix}", fx.prefix);
         let headline = format!("{}: {} {}", fx.path, kind.keyword(), render_expr(expr));
-        let mut rx = FnLower::new(&path, fx.this);
+        let mut rx = FnLower::new(&path, fx.this, &self.objective);
         rx.scopes = fx.scopes.clone();
         rx.olds = fx.olds.clone();
         rx.ret = fx.ret.clone();
@@ -522,7 +522,7 @@ impl<'a> Lowerer<'a> {
             at: At::None,
             dim: In::Any,
         };
-        let rx = FnLower::new(&path, Some(class));
+        let rx = FnLower::new(&path, Some(class), &self.objective);
         let id = self.report(path, row, headline, expr, rx)?;
         self.invariant_reports.insert((class, index), id);
         Ok(id)

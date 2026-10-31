@@ -284,7 +284,7 @@ impl Lowerer<'_> {
             });
         }
         if self.checked.symbols.global_named(&ident.name).is_some() {
-            return Ok(Value::Score(Score::register(format!("#{}", ident.name))));
+            return Ok(Value::Score(fx.register(format!("#{}", ident.name))));
         }
         if let Some(value) = self.const_int(Some(fx), &Expr::Name(ident.clone())) {
             return Ok(Value::Const(value));
@@ -633,7 +633,7 @@ impl Lowerer<'_> {
                     self.checked
                         .symbols
                         .global_named(&ident.name)
-                        .map(|g| Score::register(format!("#{}", g.name)))
+                        .map(|g| fx.register(format!("#{}", g.name)))
                 }
             },
             Expr::Field { base, name } => {
@@ -666,7 +666,7 @@ impl Lowerer<'_> {
                     });
                 }
                 if self.checked.symbols.global_named(&ident.name).is_some() {
-                    return Ok(Place::Score(Score::register(format!("#{}", ident.name))));
+                    return Ok(Place::Score(fx.register(format!("#{}", ident.name))));
                 }
                 Err(self.error(ident.span, format!("unknown name `{}`", ident.name), "here"))
             }
@@ -953,7 +953,7 @@ impl Lowerer<'_> {
         let id = self.fn_ids[&reference];
         let callee_prefix = self.program.function(id).path.replace('/', ".");
         if mode == CallMode::Cancel {
-            let mut command = Command::raw(format!("tag @s remove co.{callee_prefix}"));
+            let mut command = Command::raw(format!("tag @s remove {}", self.scoped(&format!("co.{callee_prefix}"))));
             command.modifiers = world.modifiers();
             fx.emit(command);
             return Ok(());
@@ -961,7 +961,7 @@ impl Lowerer<'_> {
         let framed = fx
             .reference
             .is_some_and(|caller| self.same_cycle(caller, reference));
-        let storage = format!("{}:seam", self.program.namespace);
+        let storage = format!("{}:seam/stack", self.program.namespace);
         let saved = if framed {
             fx.live_registers(store)
         } else {
@@ -969,11 +969,11 @@ impl Lowerer<'_> {
         };
         if framed {
             fx.emit(Command::raw(format!(
-                "data modify storage {storage} stack append value {{}}"
+                "data modify storage {storage} frames append value {{}}"
             )));
             for register in &saved {
                 fx.emit(Command::raw(format!(
-                    "execute store result storage {storage} stack[-1].\"{}\" int 1 run scoreboard players get {}",
+                    "execute store result storage {storage} frames[-1].\"{}\" int 1 run scoreboard players get {}",
                     register.holder,
                     register.render()
                 )));
@@ -984,7 +984,7 @@ impl Lowerer<'_> {
         let registers: Vec<Score> = info
             .params
             .iter()
-            .map(|(name, _)| Score::register(format!("#{callee_prefix}.{name}")))
+            .map(|(name, _)| fx.register(format!("#{callee_prefix}.{name}")))
             .collect();
         if args.iter().any(contains_call) {
             let mut temps = Vec::new();
@@ -1017,13 +1017,13 @@ impl Lowerer<'_> {
         if framed {
             for register in &saved {
                 fx.emit(Command::raw(format!(
-                    "execute store result score {} run data get storage {storage} stack[-1].\"{}\"",
+                    "execute store result score {} run data get storage {storage} frames[-1].\"{}\"",
                     register.render(),
                     register.holder
                 )));
             }
             fx.emit(Command::raw(format!(
-                "data remove storage {storage} stack[-1]"
+                "data remove storage {storage} frames[-1]"
             )));
             if fx.has_block_returns {
                 fx.emit(set(&fx.returned_flag(), 0));

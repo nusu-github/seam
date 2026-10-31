@@ -366,7 +366,7 @@ Precedence, lowest first:
 
 | Argument | Meaning | Vanilla |
 |---|---|---|
-| a class name `Boss` | the class's type filter and tag | `type=zombie,tag=Boss` |
+| a class name `Boss` | the class's type filter and tag | `type=zombie,tag=<ns>.Boss` (design 3.10) |
 | a `tag` field `enraged`, negated `!enraged` | the entity tag | `tag=enraged`, `tag=!enraged` |
 | a `score` field with a comparison `hp <= 100` | a score range | `scores={hp=..100}` |
 | a vanilla numeric key with a comparison `distance <= 10`, `level >= 5`, `5 <= distance <= 10` | a range | `distance=..10`, `level=5..`, `distance=5..10` |
@@ -397,7 +397,7 @@ Precedence, lowest first:
 | `int` | 32-bit integer | `score`, `nbt`, `const` |
 | `bool` | `true`, `false` | `score`, `nbt`, `const` |
 | `float` | 32-bit float in NBT | `nbt`, `const` |
-| `string` | text; literals, copies, `len`, equality with a literal and display are plain, concatenation and splices are `dyn` (proposed, D16) | `nbt`, `const` |
+| `string` | text; literals, copies, `len`, equality with a literal and display are plain, splices are `dyn`, concatenation is not in the first version (D16, D18) | `nbt`, `const` |
 | `Boss` | exactly one entity, as the executor | none, context only |
 | `Boss?` | zero or one entity: `@p`, `limit = 1`, a filtered `@s`; a relation is `Entity?` | none, bound with `if let` |
 | `Query<Boss>` | zero or more entities, re-evaluated at use | none, bound with `for` |

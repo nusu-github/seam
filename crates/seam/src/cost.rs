@@ -196,12 +196,12 @@ mod tests {
         // The call, the `set`, the `as`, and per boss the call of `hit`.
         assert_eq!(
             by_path("pulse"),
-            "3 + 5*|@e[type=zombie,tag=Boss,distance=..10]|"
+            "3 + 5*|@e[type=zombie,tag=ns.Boss,distance=..10]|"
         );
         // The call, `as` and `at` once, and per player the call of `pulse`.
         assert_eq!(
             by_path("tick"),
-            "3 + 3*|@a| + 5*|@a|*|@e[type=zombie,tag=Boss,distance=..10]|"
+            "3 + 3*|@a| + 5*|@a|*|@e[type=zombie,tag=ns.Boss,distance=..10]|"
         );
     }
 

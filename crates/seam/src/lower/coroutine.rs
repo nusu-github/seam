@@ -62,7 +62,7 @@ impl Lowerer<'_> {
             This::None => return Err(self.unsupported(decl.name.span, "a global coroutine")),
         };
         let prefix = fx.prefix.clone();
-        let tag = format!("co.{prefix}");
+        let tag = self.scoped(&format!("co.{prefix}"));
         if !block_awaits(&decl.body.stmts) {
             // No await: an ordinary function, with its entry checks when debugging.
             if self.profile == Profile::Debug {
@@ -75,9 +75,9 @@ impl Lowerer<'_> {
             return Ok(());
         }
         let symbols = self.checked.symbols.clone();
-        let pc = Score::new("@s", format!("co.{prefix}.pc"));
-        let wake = Score::new("@s", format!("co.{prefix}.wake"));
-        let now = Score::register("#now");
+        let pc = Score::new("@s", self.scoped(&format!("co.{prefix}.pc")));
+        let wake = Score::new("@s", self.scoped(&format!("co.{prefix}.wake")));
+        let now = fx.register("#$now");
         self.objectives.insert(pc.objective.clone());
         self.objectives.insert(wake.objective.clone());
         let scan = {
@@ -97,7 +97,7 @@ impl Lowerer<'_> {
                 ));
             }
             if !class_info.builtin {
-                parts.push(format!("tag={}", class_info.name));
+                parts.push(format!("tag={}", self.scoped(&class_info.name)));
             }
             parts.push(format!("tag={tag}"));
             format!("@{var}[{}]", parts.join(","))
@@ -147,7 +147,7 @@ impl Lowerer<'_> {
         // The start function: entry checks, the tag, the parameters that
         // live per entity, then the body up to its first await.
         fx.finish_tag = Some(tag.clone());
-        fx.entity_prefix = Some(format!("co.{prefix}"));
+        fx.entity_prefix = Some(self.scoped(&format!("co.{prefix}")));
         fx.entity_names = entity_names;
         if self.profile == Profile::Debug {
             self.entry_checks(fx, decl, info)?;
@@ -155,8 +155,8 @@ impl Lowerer<'_> {
         fx.emit(Command::raw(format!("tag @s add {tag}")));
         for (name, _) in &info.params {
             if fx.entity_names.contains(name) {
-                let register = Score::register(format!("#{prefix}.{name}"));
-                let stored = Score::new("@s", format!("co.{prefix}.{name}"));
+                let register = fx.register(format!("#{prefix}.{name}"));
+                let stored = Score::new("@s", self.scoped(&format!("co.{prefix}.{name}")));
                 self.objectives.insert(stored.objective.clone());
                 fx.emit(operation(&stored, "=", &register));
                 fx.declare(name, Var::Score(stored));
@@ -282,7 +282,7 @@ impl Lowerer<'_> {
                     None => {
                         // The bound outlives awaits too.
                         let bound =
-                            Score::new("@s", format!("co.{}.{}.bound", co.prefix, name.name));
+                            Score::new("@s", self.scoped(&format!("co.{}.{}.bound", co.prefix, name.name)));
                         self.note_objective(&bound);
                         self.lower_into(fx, &bound, to)?;
                         Cond::ScoreCmp {
@@ -372,7 +372,7 @@ impl Lowerer<'_> {
         if let Some(cond) = until {
             // Still false: wait another tick.
             let wait = self.add_function(format!("{path}_wait"), co.resumed_row.clone());
-            let mut wx = FnLower::new(&path, Some(co.owner));
+            let mut wx = FnLower::new(&path, Some(co.owner), &self.objective);
             self.co_poll_next_tick(co, &mut wx);
             self.set_commands(wait, wx.out);
             let modifiers = self.refute(&mut kx, cond)?.modifiers();
@@ -408,7 +408,7 @@ impl Lowerer<'_> {
     /// A new function of the coroutine, seeing the parent's scopes.
     fn co_fn(&mut self, co: &Co, parent: &FnLower, path: String, row: Row) -> (FnId, FnLower) {
         let id = self.add_function(path.clone(), row);
-        let mut kx = FnLower::new(&path, Some(co.owner));
+        let mut kx = FnLower::new(&path, Some(co.owner), &self.objective);
         kx.prefix = co.prefix.clone();
         kx.scopes = parent.scopes.clone();
         kx.temps = co.temps.max(parent.temps);

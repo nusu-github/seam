@@ -26,12 +26,12 @@ tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"boss/hit.body: max(hp -
 
 ==> data/ns/function/_dbg/boss.hit.ensures.mcfunction <==
 # ns:_dbg/boss.hit.ensures  { this: Boss }
-tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"boss/hit: ensures hp == old(hp) - dmg || hp == 0 failed"},{"text":": hp = "},{"score":{"name":"@s","objective":"hp"}},{"text":", old(hp) = "},{"score":{"name":"#boss.hit.old.hp","objective":"seam"}},{"text":", dmg = "},{"score":{"name":"#boss.hit.dmg","objective":"seam"}}]
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"boss/hit: ensures hp == old(hp) - dmg || hp == 0 failed"},{"text":": hp = "},{"score":{"name":"@s","objective":"hp"}},{"text":", old(hp) = "},{"score":{"name":"#boss.hit.$old.hp","objective":"ns.seam"}},{"text":", dmg = "},{"score":{"name":"#boss.hit.dmg","objective":"ns.seam"}}]
 return fail
 
 ==> data/ns/function/_dbg/boss.hit.requires.mcfunction <==
 # ns:_dbg/boss.hit.requires  { this: Boss }
-tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"boss/hit: requires dmg > 0 failed"},{"text":": dmg = "},{"score":{"name":"#boss.hit.dmg","objective":"seam"}}]
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"boss/hit: requires dmg > 0 failed"},{"text":": dmg = "},{"score":{"name":"#boss.hit.dmg","objective":"ns.seam"}}]
 return fail
 
 ==> data/ns/function/_dbg/boss.invariant.mcfunction <==
@@ -46,36 +46,36 @@ return fail
 
 ==> data/ns/function/boss/hit.body.mcfunction <==
 # ns:boss/hit.body  { this: Boss }
-execute store success score #boss.hit.ok seam store result score @s hp run compute default integer {type:"minecraft:max",inputs:[{type:"minecraft:sub",left:{type:"minecraft:score",target:"this",score:"hp"},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#boss.hit.dmg"},score:"seam"}},0]}
-execute if score #boss.hit.ok seam matches 0 run function ns:_dbg/boss.hit.arith
+execute store success score #boss.hit.$ok ns.seam store result score @s hp run compute default integer {type:"minecraft:max",inputs:[{type:"minecraft:sub",left:{type:"minecraft:score",target:"this",score:"hp"},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#boss.hit.dmg"},score:"ns.seam"}},0]}
+execute if score #boss.hit.$ok ns.seam matches 0 run function ns:_dbg/boss.hit.arith
 execute if score @s hp matches ..99 run tag @s add enraged
 
 ==> data/ns/function/boss/hit.mcfunction <==
 # ns:boss/hit  { this: Boss }
 execute unless score @s hp = @s hp run return run function ns:_dbg/boss.unset
-execute unless score #boss.hit.dmg seam matches 1.. run return run function ns:_dbg/boss.hit.requires
+execute unless score #boss.hit.dmg ns.seam matches 1.. run return run function ns:_dbg/boss.hit.requires
 execute unless score @s hp matches 0.. run return run function ns:_dbg/boss.invariant
-scoreboard players operation #boss.hit.old.hp seam = @s hp
+scoreboard players operation #boss.hit.$old.hp ns.seam = @s hp
 function ns:boss/hit.body
-execute store success score #boss.hit.ok seam store result score #boss.hit.t0 seam run compute default integer {type:"minecraft:sub",left:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#boss.hit.old.hp"},score:"seam"},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#boss.hit.dmg"},score:"seam"}}
-execute if score #boss.hit.ok seam matches 0 run function ns:_dbg/boss.hit.arith.1
-execute unless score @s hp = #boss.hit.t0 seam unless score @s hp matches 0 run function ns:_dbg/boss.hit.ensures
+execute store success score #boss.hit.$ok ns.seam store result score #boss.hit.$t0 ns.seam run compute default integer {type:"minecraft:sub",left:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#boss.hit.$old.hp"},score:"ns.seam"},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#boss.hit.dmg"},score:"ns.seam"}}
+execute if score #boss.hit.$ok ns.seam matches 0 run function ns:_dbg/boss.hit.arith.1
+execute unless score @s hp = #boss.hit.$t0 ns.seam unless score @s hp matches 0 run function ns:_dbg/boss.hit.ensures
 execute if score @s hp = @s hp unless score @s hp matches 0.. run function ns:_dbg/boss.invariant
 
 ==> data/ns/function/boss/new.mcfunction <==
 # ns:boss/new  { this: Boss, at: this }
-tag @s add Boss
+tag @s add ns.Boss
 scoreboard players set @s hp 0
 
 ==> data/ns/function/load.mcfunction <==
 # ns:load  {}
 scoreboard objectives add hp dummy
-scoreboard objectives add seam dummy
+scoreboard objectives add ns.seam dummy
 
 ==> data/ns/function/pulse.mcfunction <==
 # ns:pulse  { at }
-scoreboard players set #boss.hit.dmg seam 5
-execute as @e[type=zombie,tag=Boss,distance=..10] run function ns:boss/hit
+scoreboard players set #boss.hit.dmg ns.seam 5
+execute as @e[type=zombie,tag=ns.Boss,distance=..10] run function ns:boss/hit
 
 ==> data/ns/function/tick.mcfunction <==
 # ns:tick  {}

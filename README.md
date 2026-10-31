@@ -79,7 +79,7 @@ server at the end; the debug reports go to `tellraw @a`, so only a player
 who joins the server at `localhost:25599` during a run sees them.
 
 `build` writes the data pack and prints the chain cost of each function,
-for instance `boss_fight:pulse = 2 + 11*|@e[type=zombie,tag=Boss,distance=..10]|`.
+for instance `boss_fight:pulse = 3 + 17*|@e[type=zombie,tag=boss_fight.Boss,distance=..10]|`.
 `example boss` writes the hand-built program of design section 5, which the
 lowering of the same source reproduces exactly.
 

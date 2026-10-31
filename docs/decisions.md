@@ -451,10 +451,10 @@ path would have to pop, and a `return` inside a block has several. Saving
 only the registers live across the call: a liveness pass for a saving of a
 few commands per recursive call; later, if recursion turns out common.
 
-## D16. The remaining values: storage, floats, strings, `dyn`, global coroutines, names (proposed 2026-10-31)
+## D16. The remaining values: storage, floats, strings, `dyn`, global coroutines, names (2026-10-31)
 
-Status: proposed, awaiting the decision. Sections 3.4, 3.6, 3.8 and 3.10
-carry the text marked "proposed".
+Status: decided on 2026-10-31 together with D17 and D18, which revise
+points 1, 3, 4 and 6 (the storage ids, strings, the names).
 
 Context. What is left after the first in-game runs: `nbt` and `float`
 values, strings, `dyn`, global coroutines, and the name collisions of 6.2.
@@ -531,7 +531,7 @@ Applied.
   grammar's `summon`, `old`, `swap` and keyword selector keys are fixed;
   the name is recorded as settled.
 
-Proposed.
+Decided (2026-10-31, with D18).
 
 - `${name}` in a vanilla command splices the place of a `score` or `nbt`
   variable, and `${expr}` evaluates into a temporary first (3.11), so that
@@ -608,7 +608,7 @@ Not applied, with the reason.
 - Row merging after an `await` in one branch: the checker already meets
   the branches' rows; 3.8 says so now.
 
-Proposed, pending the decision.
+Decided on 2026-10-31, together with D16 and D17 as revised here.
 
 - Names scoped to the pack (3.10): objectives `<ns>.seam`, `<ns>.id`,
   `<ns>.co.<function>.*`, class tags `<ns>.<Class>`, `$` segments in
