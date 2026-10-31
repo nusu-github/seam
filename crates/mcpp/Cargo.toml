@@ -1,0 +1,15 @@
+[package]
+name = "mcpp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Core of the MCFunctionPP compiler (working name): syntax, context rows, command graph, cost model, data pack emitter"
+publish = false
+
+[dependencies]
+logos.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+insta.workspace = true

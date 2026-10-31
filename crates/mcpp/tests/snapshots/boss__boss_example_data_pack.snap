@@ -1,0 +1,40 @@
+---
+source: crates/mcpp/tests/boss.rs
+expression: pack.dump()
+---
+==> data/minecraft/tags/function/tick.json <==
+{
+  "values": [
+    "ns:tick"
+  ]
+}
+
+==> data/ns/function/boss/hit.mcfunction <==
+# ns:boss/hit  { this: Boss }
+scoreboard players operation @s hp -= #arg0 mcpp
+execute if score @s hp matches ..-1 run scoreboard players set @s hp 0
+execute if score @s hp matches ..99 run tag @s add enraged
+
+==> data/ns/function/pulse.mcfunction <==
+# ns:pulse  { at }
+scoreboard players set #arg0 mcpp 5
+execute as @e[type=zombie,tag=Boss,distance=..10] run function ns:boss/hit
+
+==> data/ns/function/tick.mcfunction <==
+# ns:tick  {}
+execute as @a at @s run function ns:pulse
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "ns (compiled by mcpp)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}

@@ -1,0 +1,15 @@
+[package]
+name = "mcpp-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Command-line front end of the MCFunctionPP compiler (working name)"
+publish = false
+
+[[bin]]
+name = "mcpp"
+path = "src/main.rs"
+
+[dependencies]
+mcpp = { path = "../mcpp" }
+clap.workspace = true

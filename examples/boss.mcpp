@@ -1,0 +1,25 @@
+// The worked example of docs/design.md section 5, in the sketch syntax.
+// The syntax is open question 6.5; this file exists so that the lexer has
+// something real to chew on, and so that `mcpp check` has an input.
+
+entity Boss : Zombie {
+    score hp: int
+    tag   enraged
+    invariant hp >= 0
+
+    fn hit(dmg: int)
+        requires dmg > 0
+        ensures  hp == old(hp) - dmg || hp == 0
+    {
+        hp = max(hp - dmg, 0)
+        if hp < 100 { enraged = true }
+    }
+}
+
+fn pulse() at {
+    for b in @e[Boss, distance <= 10] { b.hit(5) }
+}
+
+tick {
+    for p in @a at p { pulse() }
+}
