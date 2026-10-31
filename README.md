@@ -24,8 +24,8 @@ later.
 - [tools/](tools/mcserver.py): the server driver, its scenarios
   (`tools/scenarios/`), the probe packs (`tools/packs/`) and the probe
   programs (`tools/programs/`) that verified the facts of design 2.2.
-- [examples/](examples/README.md): eight programs by level, from a flame on
-  your gaze to a recursive solver;
+- [examples/](examples/README.md): ten programs by level, from a flame on
+  your gaze to a ray tracer;
   [examples/boss.seam](examples/boss.seam): the complete example of the
   syntax document.
 

@@ -52,13 +52,13 @@ impl Lowerer<'_> {
                 }
                 SelectorArg::Not(ident) => parts.push(format!("tag=!{}", ident.name)),
                 SelectorArg::Compare { key, op, value } => {
-                    let value = self.selector_int(fx, value)?;
-                    let range = match op {
-                        BinaryOp::Eq => value.to_string(),
-                        BinaryOp::Le => format!("..{value}"),
-                        BinaryOp::Lt => format!("..{}", value - 1),
-                        BinaryOp::Ge => format!("{value}.."),
-                        BinaryOp::Gt => format!("{}..", value + 1),
+                    let value = self.selector_bound(fx, value)?;
+                    let range = match (op, value) {
+                        (BinaryOp::Eq, value) => value.to_string(),
+                        (BinaryOp::Le, value) => format!("..{value}"),
+                        (BinaryOp::Lt, Bound::Int(value)) => format!("..{}", value - 1),
+                        (BinaryOp::Ge, value) => format!("{value}.."),
+                        (BinaryOp::Gt, Bound::Int(value)) => format!("{}..", value + 1),
                         _ => {
                             return Err(self.error(
                                 key.span,
@@ -80,13 +80,13 @@ impl Lowerer<'_> {
                     high_op,
                     high,
                 } => {
-                    let mut lo = self.selector_int(fx, low)?;
-                    let mut hi = self.selector_int(fx, high)?;
-                    if matches!(low_op, BinaryOp::Lt) {
-                        lo += 1;
+                    let mut lo = self.selector_bound(fx, low)?;
+                    let mut hi = self.selector_bound(fx, high)?;
+                    if let (BinaryOp::Lt, Bound::Int(value)) = (low_op, &mut lo) {
+                        *value += 1;
                     }
-                    if matches!(high_op, BinaryOp::Lt) {
-                        hi -= 1;
+                    if let (BinaryOp::Lt, Bound::Int(value)) = (high_op, &mut hi) {
+                        *value -= 1;
                     }
                     let range = format!("{lo}..{hi}");
                     if symbols.field(field_class, &key.name).is_some() {
@@ -112,10 +112,29 @@ impl Lowerer<'_> {
     }
 
     /// Selector arguments are compile-time constants in this version.
-    fn selector_int(&mut self, fx: &FnLower, expr: &Expr) -> Lowered<i32> {
-        match self.const_int(Some(fx), expr) {
-            Some(value) => Ok(value),
-            None => Err(self.unsupported(expr.span(), "a run-time value in a selector")),
+    fn selector_bound(&mut self, fx: &FnLower, expr: &Expr) -> Lowered<Bound> {
+        if let Some(value) = self.const_int(Some(fx), expr) {
+            return Ok(Bound::Int(value));
+        }
+        match self.const_value(Some(fx), expr) {
+            Some(expr::Value::Float(value)) => Ok(Bound::Float(value)),
+            _ => Err(self.unsupported(expr.span(), "a run-time value in a selector")),
+        }
+    }
+}
+
+/// A selector range's bound: `distance` and the like take a fraction.
+#[derive(Clone, Copy)]
+enum Bound {
+    Int(i32),
+    Float(f64),
+}
+
+impl std::fmt::Display for Bound {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Bound::Int(value) => write!(f, "{value}"),
+            Bound::Float(value) => write!(f, "{value}"),
         }
     }
 }

@@ -1,0 +1,147 @@
+// Level 5: a flock, with the price of every bird known at compile time.
+//
+// Each bird looks at its neighbours, so the work grows with the square of the
+// flock. `seam cost` prints that as a formula. The two `assume` clauses on `steer`
+// turn it into a number, which `cost <= 889` proves for one bird; remove them
+// and the build refuses, because the budget can no longer be checked.
+//
+//   /function boids:spawn
+//
+// The flock is 48 because of that formula. One tick costs 889 + 37 commands per
+// bird at worst, 44448 in all. At 64 birds packed together it is 77696, over
+// `max_command_sequence_length`: the tick is cut off before `fly`, nobody moves,
+// and they stay packed. Nothing proves this for the whole tick yet, because an
+// `assume` on `distance` has no position to measure from in `update`.
+//
+// Position and velocity are scores in thousandths of a block, so the flock needs
+// no macro and no per-entity storage. Reading a neighbour's field inside `for n in ...` is simply `n` being
+// the executor; what the bird itself knows was copied to locals first.
+//
+// Try: the three weights, where smaller is stronger. A small COHESION makes a
+// tight ball, a small SEPARATION an explosion, a small ALIGNMENT a school that
+// turns as one.
+namespace boids
+
+const FLOCK = 48
+const SPEED = 300
+const RANGE = 24000
+
+const COHESION = 200
+const ALIGNMENT = 4
+const SEPARATION = 8
+
+score home_x: int
+score home_y: int
+score home_z: int
+
+entity Bird : minecraft:block_display {
+    score px: int
+    score py: int
+    score pz: int
+    score vx: int
+    score vy: int
+    score vz: int
+
+    // Steer by the neighbours within 6 blocks and away from those within 1.5.
+    fn steer() at this
+        assume count(@e[Bird, distance <= 6]) <= 48
+        assume count(@e[Bird, distance <= 1.5]) <= 48
+        cost <= 889
+    {
+        score me_x = px
+        score me_y = py
+        score me_z = pz
+        score seen = 0
+        score sum_x = 0
+        score sum_y = 0
+        score sum_z = 0
+        score avg_x = 0
+        score avg_y = 0
+        score avg_z = 0
+        for n in @e[Bird, distance <= 6] {
+            seen += 1
+            sum_x += px
+            sum_y += py
+            sum_z += pz
+            avg_x += vx
+            avg_y += vy
+            avg_z += vz
+        }
+        score push_x = 0
+        score push_y = 0
+        score push_z = 0
+        for n in @e[Bird, distance <= 1.5] {
+            push_x += me_x - px
+            push_y += me_y - py
+            push_z += me_z - pz
+        }
+        // `seen` counts the bird itself, so it is never zero.
+        vx += (sum_x / seen - px) / COHESION + (avg_x / seen - vx) / ALIGNMENT + push_x / SEPARATION
+        vy += (sum_y / seen - py) / COHESION + (avg_y / seen - vy) / ALIGNMENT + push_y / SEPARATION
+        vz += (sum_z / seen - pz) / COHESION + (avg_z / seen - vz) / ALIGNMENT + push_z / SEPARATION
+    }
+
+    // Turn back at the edge of the sky, keep a constant speed, and move.
+    fn fly() {
+        if px > home_x + RANGE { vx -= 30 }
+        if px < home_x - RANGE { vx += 30 }
+        if py > home_y + RANGE / 2 { vy -= 30 }
+        if py < home_y - RANGE / 2 { vy += 30 }
+        if pz > home_z + RANGE { vz -= 30 }
+        if pz < home_z - RANGE { vz += 30 }
+        // A bird always flies: without this the pushes cancel out and the flock
+        // hangs in the air. The limit keeps the squares inside an `int`.
+        vx = max(min(vx, 2000), -2000)
+        vy = max(min(vy, 500), -500)
+        vz = max(min(vz, 2000), -2000)
+        score speed = int(sqrt(float(vx * vx + vy * vy + vz * vz)))
+        if speed > 0 {
+            vx = vx * SPEED / speed
+            vy = vy * SPEED / speed
+            vz = vz * SPEED / speed
+        }
+        px += vx
+        py += vy
+        pz += vz
+        store_position()
+    }
+
+    fn store_position() {
+        execute store result entity @s Pos[0] double 0.001 run scoreboard players get @s px
+        execute store result entity @s Pos[1] double 0.001 run scoreboard players get @s py
+        execute store result entity @s Pos[2] double 0.001 run scoreboard players get @s pz
+    }
+}
+
+fn spawn() as Entity at this {
+    home_x = result of data get entity @s Pos[0] 1000
+    home_y = result of data get entity @s Pos[1] 1000
+    home_z = result of data get entity @s Pos[2] 1000
+    home_y += 15000
+    for i in 0..FLOCK {
+        positioned ~ ~15 ~ {
+            summon Bird {
+                data merge entity @s {teleport_duration:1,transformation:{left_rotation:[0f,0f,0f,1f],right_rotation:[0f,0f,0f,1f],translation:[0f,0f,0f],scale:[0.4f,0.2f,0.4f]},block_state:"minecraft:yellow_concrete"}
+                px = result of random value -8000..8000
+                py = result of random value -4000..4000
+                pz = result of random value -8000..8000
+                px += home_x
+                py += home_y
+                pz += home_z
+                vx = result of random value -200..200
+                vy = result of random value -60..60
+                vz = result of random value -200..200
+                store_position()
+            }
+        }
+    }
+}
+
+tick {
+    update()
+}
+
+fn update() {
+    for b in @e[Bird] at b { b.steer() }
+    for b in @e[Bird] { b.fly() }
+}

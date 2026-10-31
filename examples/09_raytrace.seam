@@ -1,0 +1,187 @@
+// Level 5: a ray tracer, drawn on a wall one column per tick.
+//
+// A mirror ball and a red ball over a checkered floor, with shadows and with
+// reflections, computed in real floats by game providers. `trace` is recursive:
+// a ray that meets the mirror calls `trace` again, and its floats are saved on
+// the stack around that call. Recursion cannot await, so each pixel is solved
+// whole, and `Painter.draw` awaits between the columns.
+//
+//   /execute positioned ~-96 ~ ~-40 run function raytrace:draw
+//
+// Stand to the south and look north: the picture grows east and upward from
+// that position, W by H blocks in a plane, which must be loaded.
+//
+// Try: DEPTH = 0 for a mirror with no reflection; move a sphere; W and H. There
+// are no vectors yet (issue #24), hence the x, y, z everywhere.
+namespace raytrace
+
+const W = 192
+const H = 128
+const DEPTH = 3
+
+const FLOOR_Y = -1.0
+const EPS = 0.01
+
+// The camera sits at (0, 0.4, -5) and looks along +z.
+const CAM_Y = 0.4
+const CAM_Z = -5.0
+
+const MIRROR_X = -0.7
+const MIRROR_Y = 0.4
+const MIRROR_Z = 1.0
+const MIRROR_R = 1.4
+
+const RED_X = 1.5
+const RED_Y = -0.3
+const RED_Z = -1.0
+const RED_R = 0.7
+
+// The direction to the light, normalized.
+const LIGHT_X = 0.48
+const LIGHT_Y = 0.8
+const LIGHT_Z = -0.36
+
+// What a ray sees, as a palette index.
+const WHITE = 0
+const LIGHT_GRAY = 1
+const GRAY = 2
+const BLACK = 3
+const RED = 4
+const DARK_RED = 5
+const BROWN = 6
+const SKY_HIGH = 7
+const SKY_LOW = 8
+const CYAN = 9
+const TEAL = 10
+
+// What the mirror does to the colour it reflects, so that the ball stands out
+// from the scene it shows.
+fn tint(color: int) -> int {
+    if color == WHITE || color == SKY_LOW { return CYAN }
+    if color == LIGHT_GRAY { return TEAL }
+    if color == SKY_HIGH { return WHITE }
+    if color == GRAY { return BLACK }
+    return color
+}
+
+// The distance along the ray to a sphere, negative when it misses.
+fn sphere_t(cx: float, cy: float, cz: float, r: float,
+            ox: float, oy: float, oz: float,
+            dx: float, dy: float, dz: float) -> float {
+    nbt lx: float = ox - cx
+    nbt ly: float = oy - cy
+    nbt lz: float = oz - cz
+    nbt b: float = lx * dx + ly * dy + lz * dz
+    nbt h: float = b * b - (lx * lx + ly * ly + lz * lz - r * r)
+    if h < 0.0 { return -1.0 }
+    nbt t: float = -b - sqrt(h)
+    if t < EPS { return -1.0 }
+    return t
+}
+
+fn in_shadow(px: float, py: float, pz: float) -> bool {
+    nbt a: float = sphere_t(MIRROR_X, MIRROR_Y, MIRROR_Z, MIRROR_R, px, py, pz, LIGHT_X, LIGHT_Y, LIGHT_Z)
+    if a > 0.0 { return true }
+    nbt b: float = sphere_t(RED_X, RED_Y, RED_Z, RED_R, px, py, pz, LIGHT_X, LIGHT_Y, LIGHT_Z)
+    return b > 0.0
+}
+
+fn trace(ox: float, oy: float, oz: float, dx: float, dy: float, dz: float, depth: int) -> int {
+    nbt mirror: float = sphere_t(MIRROR_X, MIRROR_Y, MIRROR_Z, MIRROR_R, ox, oy, oz, dx, dy, dz)
+    nbt red: float = sphere_t(RED_X, RED_Y, RED_Z, RED_R, ox, oy, oz, dx, dy, dz)
+    nbt ground: float = -1.0
+    if dy < -0.001 { ground = (FLOOR_Y - oy) / dy }
+
+    if mirror > 0.0 && (red < 0.0 || mirror < red) && (ground < 0.0 || mirror < ground) {
+        if depth == 0 { return GRAY }
+        nbt px: float = ox + dx * mirror
+        nbt py: float = oy + dy * mirror
+        nbt pz: float = oz + dz * mirror
+        nbt nx: float = (px - MIRROR_X) / MIRROR_R
+        nbt ny: float = (py - MIRROR_Y) / MIRROR_R
+        nbt nz: float = (pz - MIRROR_Z) / MIRROR_R
+        nbt facing: float = dx * nx + dy * ny + dz * nz
+        // The rim of the ball, where the surface turns away from the ray.
+        if facing > -0.2 { return BLACK }
+        nbt k: float = 2.0 * facing
+        score seen = trace(px, py, pz, dx - k * nx, dy - k * ny, dz - k * nz, depth - 1)
+        return tint(seen)
+    }
+
+    if red > 0.0 && (ground < 0.0 || red < ground) {
+        nbt px: float = ox + dx * red
+        nbt py: float = oy + dy * red
+        nbt pz: float = oz + dz * red
+        nbt lit: float = ((px - RED_X) * LIGHT_X + (py - RED_Y) * LIGHT_Y + (pz - RED_Z) * LIGHT_Z) / RED_R
+        if lit < 0.15 { return BROWN }
+        if in_shadow(px, py, pz) { return BROWN }
+        if lit < 0.6 { return DARK_RED }
+        return RED
+    }
+
+    if ground > 0.0 && ground < 30.0 {
+        nbt px: float = ox + dx * ground
+        nbt pz: float = oz + dz * ground
+        score cell = int(floor(px)) + int(floor(pz))
+        if in_shadow(px, FLOOR_Y, pz) {
+            if cell % 2 == 0 { return GRAY }
+            return BLACK
+        }
+        if cell % 2 == 0 { return WHITE }
+        return LIGHT_GRAY
+    }
+
+    if dy > 0.25 { return SKY_HIGH }
+    return SKY_LOW
+}
+
+entity Painter : minecraft:marker {
+    fn paint(color: int) at this {
+        if color == WHITE {
+            setblock ~ ~ ~ minecraft:white_concrete
+        } else if color == LIGHT_GRAY {
+            setblock ~ ~ ~ minecraft:light_gray_concrete
+        } else if color == GRAY {
+            setblock ~ ~ ~ minecraft:gray_concrete
+        } else if color == BLACK {
+            setblock ~ ~ ~ minecraft:black_concrete
+        } else if color == RED {
+            setblock ~ ~ ~ minecraft:red_concrete
+        } else if color == DARK_RED {
+            setblock ~ ~ ~ minecraft:red_terracotta
+        } else if color == BROWN {
+            setblock ~ ~ ~ minecraft:brown_concrete
+        } else if color == CYAN {
+            setblock ~ ~ ~ minecraft:cyan_concrete
+        } else if color == TEAL {
+            setblock ~ ~ ~ minecraft:cyan_terracotta
+        } else if color == SKY_HIGH {
+            setblock ~ ~ ~ minecraft:blue_concrete
+        } else {
+            setblock ~ ~ ~ minecraft:light_blue_concrete
+        }
+    }
+
+    async fn draw() {
+        for gx in 0..W {
+            for gy in 0..H {
+                nbt sx: float = (float(gx) - float(W) / 2.0) / float(H)
+                nbt sy: float = (float(gy) - float(H) / 2.0) / float(H)
+                nbt len: float = sqrt(sx * sx + sy * sy + 1.0)
+                score color = trace(0.0, CAM_Y, CAM_Z, sx / len, sy / len, 1.0 / len, DEPTH)
+                at this {
+                    paint(color)
+                    tp @s ~ ~1 ~
+                }
+            }
+            at this { tp @s ~1 ~-${H} ~ }
+            await 1t
+        }
+        tellraw @a "The picture is finished"
+        kill @s
+    }
+}
+
+fn draw() at {
+    summon Painter { start draw() }
+}

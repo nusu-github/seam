@@ -1599,3 +1599,14 @@ fn a_call_to_itself_reads_its_parameters_before_writing_them() {
     assert!(!lines[write_a].ends_with("= #h.b t.seam"), "{lines:#?}");
     assert!(!lines[write_b].ends_with("= #h.a t.seam"), "{lines:#?}");
 }
+
+#[test]
+fn selector_ranges_take_fractions() {
+    let lines = function(
+        "const NEAR = 2.5\nfn near() at {\n  for b in @e[Boss, distance <= 1.5] { b.hit(1) }\n  for b in @e[Boss, 0.5 <= distance <= NEAR] { b.hit(1) }\n}\n",
+        "near",
+    );
+    let text = lines.join("\n");
+    assert!(text.contains("distance=..1.5"), "{text}");
+    assert!(text.contains("distance=0.5..2.5"), "{text}");
+}

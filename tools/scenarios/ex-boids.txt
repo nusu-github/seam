@@ -1,0 +1,24 @@
+# examples/10_boids.seam: the flock forms, flies and stays inside its box
+forceload add -48 -48 48 48
+!wait 1
+kill @e[type=block_display,tag=boids.Bird]
+summon marker 0 100 0 {Tags:["bh"]}
+execute as @e[type=marker,tag=bh] at @s run function boids:spawn
+kill @e[type=marker,tag=bh]
+execute if entity @e[type=block_display,tag=boids.Bird]
+!expect Count: 48
+data get entity @e[type=block_display,tag=boids.Bird,limit=1] block_state
+!expect yellow_concrete
+!wait 20
+tick query
+# Nobody is still at the spawn point: a tick cut off before `fly` would leave them.
+execute positioned 0.5 115 0.5 if entity @e[type=block_display,tag=boids.Bird,distance=..0.01]
+!expect Test failed
+execute positioned 0 115 0 if entity @e[type=block_display,tag=boids.Bird,distance=..50]
+!expect Count: 48
+execute as @e[type=block_display,tag=boids.Bird] run scoreboard players get @s vx
+execute as @e[type=block_display,tag=boids.Bird] run scoreboard players get @s vz
+execute as @e[type=block_display,tag=boids.Bird] run data get entity @s Pos
+!wait 2
+execute as @e[type=block_display,tag=boids.Bird] run data get entity @s Pos
+kill @e[type=block_display,tag=boids.Bird]

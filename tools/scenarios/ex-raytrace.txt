@@ -1,0 +1,17 @@
+# examples/09_raytrace.seam: then compare with tools/raytrace_reference.py
+forceload add 0 0 192 0
+!wait 1
+fill 0 100 0 191 227 0 minecraft:air
+execute positioned 0 100 0 run function raytrace:draw
+!wait 5
+tick query
+!wait 12
+tick query
+execute if entity @e[type=marker,tag=raytrace.Painter]
+!expect Test failed
+data get storage raytrace:seam/stack frames
+!expect []
+execute if block 0 227 0 minecraft:air
+!expect Test failed
+execute if block 191 100 0 minecraft:air
+!expect Test failed

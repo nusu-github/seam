@@ -1,9 +1,9 @@
 # Examples
 
-Eight small programs, from a flame on the end of your gaze to a recursive
-solver, each a single file with what to try in its header comment. Every one
-compiles in the test suite, in release and in debug, and has a server scenario
-in `tools/scenarios/ex-*.txt`.
+Ten programs, from a flame on the end of your gaze to a ray tracer, each a
+single file with what to try in its header comment. Every one compiles in the
+test suite, in release and in debug, and has a server scenario in
+`tools/scenarios/ex-*.txt`.
 
 | Level | File | What it shows | Change this |
 |---|---|---|---|
@@ -15,6 +15,8 @@ in `tools/scenarios/ex-*.txt`.
 | 5 Showcase | [06_bullets](06_bullets.seam) | `assume` and `cost <= n`: the tick budget as a build error | add a command to `step` |
 | 5 Showcase | [07_mandelbrot](07_mandelbrot.seam) | a heavy loop spread over ticks with one `await` | `MAX_ITER`, the palette |
 | 5 Showcase | [08_hanoi](08_hanoi.seam) | recursion, with stack code only in the recursive function | `DISCS` |
+| 5 Showcase | [09_raytrace](09_raytrace.seam) | floats, recursive reflection and `await` in one picture | the spheres, `DEPTH` |
+| 5 Showcase | [10_boids](10_boids.seam) | a cost that grows with the square of the flock, and what happens past the limit | the three weights |
 
 [boss.seam](boss.seam) is the complete example of the syntax document, and
 [fact.seam](fact.seam) the smallest recursion.
@@ -35,6 +37,13 @@ the pack `seam-*`, so that the driver replaces it on the next run:
 ```
 cargo run -p seam-cli -- build examples/08_hanoi.seam -o target/seam-ex-hanoi
 python tools/mcserver.py run server tools/scenarios/ex-hanoi.txt --pack target/seam-ex-hanoi --report server/reports/ex-hanoi
+```
+
+The picture of `09_raytrace` is compared with a reference in 32-bit floats, pixel
+by pixel, after a run of its scenario:
+
+```
+python tools/read_blocks.py server/world 0 100 0 191 227 0 | python tools/raytrace_reference.py target/raytrace
 ```
 
 The scenarios run without a player, so they call the functions as a mob. The
