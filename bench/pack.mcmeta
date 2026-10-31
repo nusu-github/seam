@@ -1,0 +1,13 @@
+{
+  "pack": {
+    "description": "mcppbench: lowering cost benchmark for Java Edition 26.3",
+    "min_format": [
+      121,
+      0
+    ],
+    "max_format": [
+      121,
+      0
+    ]
+  }
+}

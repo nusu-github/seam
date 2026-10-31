@@ -1,0 +1,10 @@
+function mcppbench:fork/summon_10
+function mcppbench:fork/summon_10
+function mcppbench:fork/summon_10
+function mcppbench:fork/summon_10
+function mcppbench:fork/summon_10
+function mcppbench:fork/summon_10
+function mcppbench:fork/summon_10
+function mcppbench:fork/summon_10
+function mcppbench:fork/summon_10
+function mcppbench:fork/summon_10

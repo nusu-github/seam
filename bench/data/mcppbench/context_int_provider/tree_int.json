@@ -1,0 +1,33 @@
+{
+  "type": "minecraft:add",
+  "inputs": [
+    {
+      "type": "minecraft:abs",
+      "input": {
+        "type": "minecraft:negate",
+        "input": {
+          "type": "minecraft:score",
+          "target": {
+            "type": "minecraft:fixed",
+            "name": "#i"
+          },
+          "score": "mcppbench"
+        }
+      }
+    },
+    {
+      "type": "minecraft:negate",
+      "input": {
+        "type": "minecraft:abs",
+        "input": {
+          "type": "minecraft:score",
+          "target": {
+            "type": "minecraft:fixed",
+            "name": "#b"
+          },
+          "score": "mcppbench"
+        }
+      }
+    }
+  ]
+}

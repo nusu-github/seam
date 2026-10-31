@@ -1,0 +1,33 @@
+{
+  "type": "minecraft:add",
+  "inputs": [
+    {
+      "type": "minecraft:sqrt",
+      "input": {
+        "type": "minecraft:from_int",
+        "input": {
+          "type": "minecraft:score",
+          "target": {
+            "type": "minecraft:fixed",
+            "name": "#i"
+          },
+          "score": "mcppbench"
+        }
+      }
+    },
+    {
+      "type": "minecraft:sin",
+      "input": {
+        "type": "minecraft:from_int",
+        "input": {
+          "type": "minecraft:score",
+          "target": {
+            "type": "minecraft:fixed",
+            "name": "#b"
+          },
+          "score": "mcppbench"
+        }
+      }
+    }
+  ]
+}
