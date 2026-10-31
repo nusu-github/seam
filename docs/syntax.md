@@ -36,7 +36,7 @@ spelling.
 - A statement whose first token is a vanilla command name is a vanilla
   command and runs to the end of the line (section 6.1). Its text is taken
   from the source as written; the tokens above are not applied inside it.
-  It may not contain `/*` or a backtick.
+  It may not contain `//`, `/*` or a backtick.
 - Unchecked command text is inline assembly (section 6.2): one line between
   single backticks, `` `kill @s` ``, or any number of lines between a line
   holding only three backticks and another such line. Nothing inside is
@@ -87,9 +87,10 @@ entity Boss : minecraft:zombie {
 }
 ```
 
-- `entity Name [ : parent ] { members }`. The parent is a vanilla entity
-  type as a resource location, or another entity class. Without a parent
-  the class matches any entity type and consists of its tag alone.
+- `entity Name [ : parent ] { members }`. The parent is another entity
+  class, or a vanilla entity type written with its namespace, such as
+  `minecraft:zombie`; a bare name is always a class. Without a parent the
+  class matches any entity type and consists of its tag alone.
 - Fields declare their location (design 3.3): `score name` holds an `int`;
   `score name: bool` a boolean; `tag name` is a boolean that compiles to an
   entity tag; `nbt name: type` is parsed but rejected by the checker until
@@ -195,7 +196,9 @@ scoreboard players set @s hp 0
 
 A statement whose first token is a vanilla command name, and whose second
 token is not `=`, `+=`, `-=`, `*=`, `/=`, `%=`, `(`, `.` or `[`, is a
-vanilla command. It runs to the end of the line. So `kill @s` is a command
+vanilla command. It runs to the end of the line, or to a `;` or an unmatched
+`}` outside quotes, so a one-line block such as `for b in q { kill @s }`
+works. So `kill @s` is a command
 and `kill(this)` a call; `time = 5` is an assignment and `time set day` a
 command. The compiler reads the command against the 26.3 command tree, the
 game's own description of its command syntax:
@@ -223,8 +226,8 @@ game's own description of its command syntax:
   are not available. `function ns:other` calls a function of another pack;
   a function of this program is called as `other()`. `schedule` is
   allowed, but `await` is the intended way to wait.
-- A vanilla command may not contain `/*` or a backtick, and may not be a
-  macro line (`$...`); `dyn` generates those.
+- A vanilla command may not contain `//`, `/*` or a backtick, and may not
+  be a macro line (`$...`); `dyn` generates those.
 
 ### 6.2 Unchecked commands
 
@@ -298,6 +301,9 @@ Precedence, lowest first:
 - Ranges are closed intervals. `<` and `>` on a floating-point key such as
   `distance` are errors; use `<=` and `>=`. On integer keys `hp < 100`
   means `..99`.
+- In `name <= 10` the name on the left is the key. In a double comparison
+  the key is the name in the middle, so a constant bound is written
+  `MIN <= distance <= MAX`.
 - Field names in a selector are resolved against the class named in the
   same selector; a selector without a class may only use vanilla keys.
 - The type of a selector: `@s` is `this`; `@p`, `@n` and `@r` are `T?`;

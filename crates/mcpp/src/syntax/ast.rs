@@ -278,6 +278,27 @@ pub enum Expr {
     Dyn(Box<Expr>, Span),
 }
 
+impl Expr {
+    pub fn span(&self) -> Span {
+        match self {
+            Expr::Int(_, span)
+            | Expr::Float(_, span)
+            | Expr::Bool(_, span)
+            | Expr::Str(_, span)
+            | Expr::This(span)
+            | Expr::Selector { span, .. }
+            | Expr::Index { span, .. }
+            | Expr::Call { span, .. }
+            | Expr::Unary { span, .. }
+            | Expr::Binary { span, .. }
+            | Expr::Old(_, span)
+            | Expr::Dyn(_, span) => *span,
+            Expr::Name(ident) => ident.span,
+            Expr::Field { base, name } => base.span().merge(name.span),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum SelectorArg {
     /// `Boss` or `enraged`: a class or a tag field, resolved by the checker.

@@ -53,7 +53,8 @@ fn main() -> ExitCode {
     }
 }
 
-/// Until the parser exists, every command on a source file ends here.
+/// `check` parses the file. `build` and `cost` stop after parsing until the
+/// checker connects the AST to the back end.
 fn check(path: &Path) -> ExitCode {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
@@ -64,8 +65,12 @@ fn check(path: &Path) -> ExitCode {
     };
     let file = SourceFile::new(path.display().to_string(), text);
     match parser::parse(&file) {
-        Ok(_module) => {
-            println!("ok");
+        Ok(module) => {
+            println!(
+                "ok: {} items in namespace `{}`",
+                module.items.len(),
+                module.namespace.name
+            );
             ExitCode::SUCCESS
         }
         Err(diagnostics) => {

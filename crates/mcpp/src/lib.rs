@@ -2,8 +2,7 @@
 //!
 //! The pipeline follows section 4 of the design document:
 //!
-//! 1. [`syntax`]: tokens and the AST of `docs/syntax.md`. The parser is the
-//!    next piece of work and is still a stub.
+//! 1. [`syntax`]: tokens, the AST and the parser of `docs/syntax.md`.
 //! 2. [`ctx`] and [`types`]: context requirement rows, value locations and
 //!    multiplicities. The checker will be built on these.
 //! 3. [`mir`]: the command graph, every command with its explicit `execute`

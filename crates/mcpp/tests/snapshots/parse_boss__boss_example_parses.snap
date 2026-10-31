@@ -1,0 +1,860 @@
+---
+source: crates/mcpp/tests/parse_boss.rs
+expression: module
+---
+Module {
+    namespace: Ident {
+        name: "boss_fight",
+        span: Span {
+            start: 206,
+            end: 216,
+        },
+    },
+    items: [
+        Const(
+            ConstDecl {
+                name: Ident {
+                    name: "BASE_DAMAGE",
+                    span: Span {
+                        start: 224,
+                        end: 235,
+                    },
+                },
+                ty: None,
+                init: Int(
+                    5,
+                    Span {
+                        start: 238,
+                        end: 239,
+                    },
+                ),
+                span: Span {
+                    start: 218,
+                    end: 239,
+                },
+            },
+        ),
+        Entity(
+            EntityDecl {
+                name: Ident {
+                    name: "Boss",
+                    span: Span {
+                        start: 248,
+                        end: 252,
+                    },
+                },
+                parent: Some(
+                    Vanilla(
+                        Resource {
+                            namespace: Some(
+                                "minecraft",
+                            ),
+                            path: "zombie",
+                            span: Span {
+                                start: 255,
+                                end: 271,
+                            },
+                        },
+                    ),
+                ),
+                fields: [
+                    FieldDecl {
+                        kind: Score,
+                        name: Ident {
+                            name: "hp",
+                            span: Span {
+                                start: 284,
+                                end: 286,
+                            },
+                        },
+                        ty: Some(
+                            Named(
+                                Ident {
+                                    name: "int",
+                                    span: Span {
+                                        start: 288,
+                                        end: 291,
+                                    },
+                                },
+                            ),
+                        ),
+                        span: Span {
+                            start: 278,
+                            end: 291,
+                        },
+                    },
+                    FieldDecl {
+                        kind: Tag,
+                        name: Ident {
+                            name: "enraged",
+                            span: Span {
+                                start: 302,
+                                end: 309,
+                            },
+                        },
+                        ty: None,
+                        span: Span {
+                            start: 296,
+                            end: 309,
+                        },
+                    },
+                ],
+                invariants: [
+                    Binary {
+                        op: Ge,
+                        lhs: Name(
+                            Ident {
+                                name: "hp",
+                                span: Span {
+                                    start: 324,
+                                    end: 326,
+                                },
+                            },
+                        ),
+                        rhs: Int(
+                            0,
+                            Span {
+                                start: 330,
+                                end: 331,
+                            },
+                        ),
+                        span: Span {
+                            start: 324,
+                            end: 331,
+                        },
+                    },
+                ],
+                methods: [
+                    FnDecl {
+                        name: Ident {
+                            name: "hit",
+                            span: Span {
+                                start: 340,
+                                end: 343,
+                            },
+                        },
+                        is_async: false,
+                        params: [
+                            Param {
+                                name: Ident {
+                                    name: "dmg",
+                                    span: Span {
+                                        start: 344,
+                                        end: 347,
+                                    },
+                                },
+                                ty: Named(
+                                    Ident {
+                                        name: "int",
+                                        span: Span {
+                                            start: 349,
+                                            end: 352,
+                                        },
+                                    },
+                                ),
+                            },
+                        ],
+                        ret: None,
+                        row: RowSyntax {
+                            this: None,
+                            at: None,
+                            dim: None,
+                        },
+                        requires: [
+                            Binary {
+                                op: Gt,
+                                lhs: Name(
+                                    Ident {
+                                        name: "dmg",
+                                        span: Span {
+                                            start: 371,
+                                            end: 374,
+                                        },
+                                    },
+                                ),
+                                rhs: Int(
+                                    0,
+                                    Span {
+                                        start: 377,
+                                        end: 378,
+                                    },
+                                ),
+                                span: Span {
+                                    start: 371,
+                                    end: 378,
+                                },
+                            },
+                        ],
+                        ensures: [
+                            Binary {
+                                op: Or,
+                                lhs: Binary {
+                                    op: Eq,
+                                    lhs: Name(
+                                        Ident {
+                                            name: "hp",
+                                            span: Span {
+                                                start: 396,
+                                                end: 398,
+                                            },
+                                        },
+                                    ),
+                                    rhs: Binary {
+                                        op: Sub,
+                                        lhs: Old(
+                                            Name(
+                                                Ident {
+                                                    name: "hp",
+                                                    span: Span {
+                                                        start: 406,
+                                                        end: 408,
+                                                    },
+                                                },
+                                            ),
+                                            Span {
+                                                start: 402,
+                                                end: 409,
+                                            },
+                                        ),
+                                        rhs: Name(
+                                            Ident {
+                                                name: "dmg",
+                                                span: Span {
+                                                    start: 412,
+                                                    end: 415,
+                                                },
+                                            },
+                                        ),
+                                        span: Span {
+                                            start: 402,
+                                            end: 415,
+                                        },
+                                    },
+                                    span: Span {
+                                        start: 396,
+                                        end: 415,
+                                    },
+                                },
+                                rhs: Binary {
+                                    op: Eq,
+                                    lhs: Name(
+                                        Ident {
+                                            name: "hp",
+                                            span: Span {
+                                                start: 419,
+                                                end: 421,
+                                            },
+                                        },
+                                    ),
+                                    rhs: Int(
+                                        0,
+                                        Span {
+                                            start: 425,
+                                            end: 426,
+                                        },
+                                    ),
+                                    span: Span {
+                                        start: 419,
+                                        end: 426,
+                                    },
+                                },
+                                span: Span {
+                                    start: 396,
+                                    end: 426,
+                                },
+                            },
+                        ],
+                        assumes: [],
+                        cost: None,
+                        body: Block {
+                            stmts: [
+                                Assign {
+                                    place: Name(
+                                        Ident {
+                                            name: "hp",
+                                            span: Span {
+                                                start: 441,
+                                                end: 443,
+                                            },
+                                        },
+                                    ),
+                                    op: Set,
+                                    value: Call {
+                                        callee: Name(
+                                            Ident {
+                                                name: "max",
+                                                span: Span {
+                                                    start: 446,
+                                                    end: 449,
+                                                },
+                                            },
+                                        ),
+                                        args: [
+                                            Binary {
+                                                op: Sub,
+                                                lhs: Name(
+                                                    Ident {
+                                                        name: "hp",
+                                                        span: Span {
+                                                            start: 450,
+                                                            end: 452,
+                                                        },
+                                                    },
+                                                ),
+                                                rhs: Name(
+                                                    Ident {
+                                                        name: "dmg",
+                                                        span: Span {
+                                                            start: 455,
+                                                            end: 458,
+                                                        },
+                                                    },
+                                                ),
+                                                span: Span {
+                                                    start: 450,
+                                                    end: 458,
+                                                },
+                                            },
+                                            Int(
+                                                0,
+                                                Span {
+                                                    start: 460,
+                                                    end: 461,
+                                                },
+                                            ),
+                                        ],
+                                        span: Span {
+                                            start: 446,
+                                            end: 462,
+                                        },
+                                    },
+                                },
+                                If {
+                                    cond: Binary {
+                                        op: And,
+                                        lhs: Binary {
+                                            op: Lt,
+                                            lhs: Name(
+                                                Ident {
+                                                    name: "hp",
+                                                    span: Span {
+                                                        start: 474,
+                                                        end: 476,
+                                                    },
+                                                },
+                                            ),
+                                            rhs: Int(
+                                                100,
+                                                Span {
+                                                    start: 479,
+                                                    end: 482,
+                                                },
+                                            ),
+                                            span: Span {
+                                                start: 474,
+                                                end: 482,
+                                            },
+                                        },
+                                        rhs: Unary {
+                                            op: Not,
+                                            expr: Name(
+                                                Ident {
+                                                    name: "enraged",
+                                                    span: Span {
+                                                        start: 487,
+                                                        end: 494,
+                                                    },
+                                                },
+                                            ),
+                                            span: Span {
+                                                start: 486,
+                                                end: 494,
+                                            },
+                                        },
+                                        span: Span {
+                                            start: 474,
+                                            end: 494,
+                                        },
+                                    },
+                                    then: Block {
+                                        stmts: [
+                                            Assign {
+                                                place: Name(
+                                                    Ident {
+                                                        name: "enraged",
+                                                        span: Span {
+                                                            start: 509,
+                                                            end: 516,
+                                                        },
+                                                    },
+                                                ),
+                                                op: Set,
+                                                value: Bool(
+                                                    true,
+                                                    Span {
+                                                        start: 519,
+                                                        end: 523,
+                                                    },
+                                                ),
+                                            },
+                                            Start(
+                                                Call {
+                                                    callee: Name(
+                                                        Ident {
+                                                            name: "phase2",
+                                                            span: Span {
+                                                                start: 542,
+                                                                end: 548,
+                                                            },
+                                                        },
+                                                    ),
+                                                    args: [],
+                                                    span: Span {
+                                                        start: 542,
+                                                        end: 550,
+                                                    },
+                                                },
+                                            ),
+                                        ],
+                                        span: Span {
+                                            start: 495,
+                                            end: 560,
+                                        },
+                                    },
+                                    otherwise: None,
+                                },
+                            ],
+                            span: Span {
+                                start: 431,
+                                end: 566,
+                            },
+                        },
+                        span: Span {
+                            start: 337,
+                            end: 566,
+                        },
+                    },
+                    FnDecl {
+                        name: Ident {
+                            name: "burst",
+                            span: Span {
+                                start: 575,
+                                end: 580,
+                            },
+                        },
+                        is_async: false,
+                        params: [],
+                        ret: None,
+                        row: RowSyntax {
+                            this: None,
+                            at: Some(
+                                This,
+                            ),
+                            dim: None,
+                        },
+                        requires: [],
+                        ensures: [],
+                        assumes: [],
+                        cost: None,
+                        body: Block {
+                            stmts: [
+                                Command(
+                                    "particle minecraft:flame ~ ~1 ~ 1 1 1 0 50",
+                                    Span {
+                                        start: 601,
+                                        end: 643,
+                                    },
+                                ),
+                            ],
+                            span: Span {
+                                start: 591,
+                                end: 649,
+                            },
+                        },
+                        span: Span {
+                            start: 572,
+                            end: 649,
+                        },
+                    },
+                    FnDecl {
+                        name: Ident {
+                            name: "phase2",
+                            span: Span {
+                                start: 664,
+                                end: 670,
+                            },
+                        },
+                        is_async: true,
+                        params: [],
+                        ret: None,
+                        row: RowSyntax {
+                            this: None,
+                            at: None,
+                            dim: None,
+                        },
+                        requires: [],
+                        ensures: [],
+                        assumes: [],
+                        cost: None,
+                        body: Block {
+                            stmts: [
+                                Command(
+                                    "tellraw @a \"The boss is enraged\"",
+                                    Span {
+                                        start: 683,
+                                        end: 715,
+                                    },
+                                ),
+                                AwaitTime(
+                                    40,
+                                    Span {
+                                        start: 724,
+                                        end: 733,
+                                    },
+                                ),
+                                Expr(
+                                    Call {
+                                        callee: Name(
+                                            Ident {
+                                                name: "burst",
+                                                span: Span {
+                                                    start: 742,
+                                                    end: 747,
+                                                },
+                                            },
+                                        ),
+                                        args: [],
+                                        span: Span {
+                                            start: 742,
+                                            end: 749,
+                                        },
+                                    },
+                                ),
+                                AwaitUntil(
+                                    Binary {
+                                        op: Eq,
+                                        lhs: Name(
+                                            Ident {
+                                                name: "hp",
+                                                span: Span {
+                                                    start: 770,
+                                                    end: 772,
+                                                },
+                                            },
+                                        ),
+                                        rhs: Int(
+                                            0,
+                                            Span {
+                                                start: 776,
+                                                end: 777,
+                                            },
+                                        ),
+                                        span: Span {
+                                            start: 770,
+                                            end: 777,
+                                        },
+                                    },
+                                ),
+                                Command(
+                                    "kill @s",
+                                    Span {
+                                        start: 786,
+                                        end: 793,
+                                    },
+                                ),
+                            ],
+                            span: Span {
+                                start: 673,
+                                end: 799,
+                            },
+                        },
+                        span: Span {
+                            start: 655,
+                            end: 799,
+                        },
+                    },
+                ],
+                span: Span {
+                    start: 241,
+                    end: 801,
+                },
+            },
+        ),
+        Fn(
+            FnDecl {
+                name: Ident {
+                    name: "pulse",
+                    span: Span {
+                        start: 806,
+                        end: 811,
+                    },
+                },
+                is_async: false,
+                params: [],
+                ret: None,
+                row: RowSyntax {
+                    this: None,
+                    at: Some(
+                        Some,
+                    ),
+                    dim: None,
+                },
+                requires: [],
+                ensures: [],
+                assumes: [
+                    Binary {
+                        op: Le,
+                        lhs: Call {
+                            callee: Name(
+                                Ident {
+                                    name: "count",
+                                    span: Span {
+                                        start: 828,
+                                        end: 833,
+                                    },
+                                },
+                            ),
+                            args: [
+                                Selector {
+                                    var: 'e',
+                                    args: [
+                                        Name(
+                                            Ident {
+                                                name: "Boss",
+                                                span: Span {
+                                                    start: 837,
+                                                    end: 841,
+                                                },
+                                            },
+                                        ),
+                                        Compare {
+                                            key: Ident {
+                                                name: "distance",
+                                                span: Span {
+                                                    start: 843,
+                                                    end: 851,
+                                                },
+                                            },
+                                            op: Le,
+                                            value: Int(
+                                                10,
+                                                Span {
+                                                    start: 855,
+                                                    end: 857,
+                                                },
+                                            ),
+                                        },
+                                    ],
+                                    span: Span {
+                                        start: 834,
+                                        end: 858,
+                                    },
+                                },
+                            ],
+                            span: Span {
+                                start: 828,
+                                end: 859,
+                            },
+                        },
+                        rhs: Int(
+                            8,
+                            Span {
+                                start: 863,
+                                end: 864,
+                            },
+                        ),
+                        span: Span {
+                            start: 828,
+                            end: 864,
+                        },
+                    },
+                ],
+                cost: Some(
+                    (
+                        40,
+                        Span {
+                            start: 877,
+                            end: 879,
+                        },
+                    ),
+                ),
+                body: Block {
+                    stmts: [
+                        ForQuery {
+                            name: Ident {
+                                name: "b",
+                                span: Span {
+                                    start: 890,
+                                    end: 891,
+                                },
+                            },
+                            query: Selector {
+                                var: 'e',
+                                args: [
+                                    Name(
+                                        Ident {
+                                            name: "Boss",
+                                            span: Span {
+                                                start: 898,
+                                                end: 902,
+                                            },
+                                        },
+                                    ),
+                                    Compare {
+                                        key: Ident {
+                                            name: "distance",
+                                            span: Span {
+                                                start: 904,
+                                                end: 912,
+                                            },
+                                        },
+                                        op: Le,
+                                        value: Int(
+                                            10,
+                                            Span {
+                                                start: 916,
+                                                end: 918,
+                                            },
+                                        ),
+                                    },
+                                ],
+                                span: Span {
+                                    start: 895,
+                                    end: 919,
+                                },
+                            },
+                            at: false,
+                            body: Block {
+                                stmts: [
+                                    Expr(
+                                        Call {
+                                            callee: Field {
+                                                base: Name(
+                                                    Ident {
+                                                        name: "b",
+                                                        span: Span {
+                                                            start: 922,
+                                                            end: 923,
+                                                        },
+                                                    },
+                                                ),
+                                                name: Ident {
+                                                    name: "hit",
+                                                    span: Span {
+                                                        start: 924,
+                                                        end: 927,
+                                                    },
+                                                },
+                                            },
+                                            args: [
+                                                Name(
+                                                    Ident {
+                                                        name: "BASE_DAMAGE",
+                                                        span: Span {
+                                                            start: 928,
+                                                            end: 939,
+                                                        },
+                                                    },
+                                                ),
+                                            ],
+                                            span: Span {
+                                                start: 922,
+                                                end: 940,
+                                            },
+                                        },
+                                    ),
+                                ],
+                                span: Span {
+                                    start: 920,
+                                    end: 942,
+                                },
+                            },
+                        },
+                    ],
+                    span: Span {
+                        start: 880,
+                        end: 944,
+                    },
+                },
+                span: Span {
+                    start: 803,
+                    end: 944,
+                },
+            },
+        ),
+        Tick(
+            Block {
+                stmts: [
+                    ForQuery {
+                        name: Ident {
+                            name: "p",
+                            span: Span {
+                                start: 961,
+                                end: 962,
+                            },
+                        },
+                        query: Selector {
+                            var: 'a',
+                            args: [],
+                            span: Span {
+                                start: 966,
+                                end: 968,
+                            },
+                        },
+                        at: true,
+                        body: Block {
+                            stmts: [
+                                Expr(
+                                    Call {
+                                        callee: Name(
+                                            Ident {
+                                                name: "pulse",
+                                                span: Span {
+                                                    start: 976,
+                                                    end: 981,
+                                                },
+                                            },
+                                        ),
+                                        args: [],
+                                        span: Span {
+                                            start: 976,
+                                            end: 983,
+                                        },
+                                    },
+                                ),
+                            ],
+                            span: Span {
+                                start: 974,
+                                end: 985,
+                            },
+                        },
+                    },
+                ],
+                span: Span {
+                    start: 951,
+                    end: 987,
+                },
+            },
+        ),
+        Load(
+            Block {
+                stmts: [
+                    Unchecked(
+                        [
+                            "bossbar add boss_fight:boss \"Boss\"",
+                            "bossbar set boss_fight:boss max 500",
+                        ],
+                        Span {
+                            start: 1062,
+                            end: 1152,
+                        },
+                    ),
+                ],
+                span: Span {
+                    start: 994,
+                    end: 1154,
+                },
+            },
+        ),
+    ],
+}

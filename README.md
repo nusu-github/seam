@@ -23,12 +23,13 @@ server can reuse it; the binary is a thin front end.
 
 | Crate | Contents |
 |---|---|
-| `crates/mcpp` | `syntax` (tokens, AST, a parser stub), `ctx` (context rows and the call check of design 3.2), `types` (locations, multiplicities), `mir` (the command graph), `cost` (chain cost, symbolic in selector cardinalities), `emit` (the data pack), `examples` (hand-built programs) |
+| `crates/mcpp` | `syntax` (tokens, AST, parser, the vanilla command names), `ctx` (context rows and the call check of design 3.2), `types` (locations, multiplicities), `mir` (the command graph), `cost` (chain cost, symbolic in selector cardinalities), `emit` (the data pack), `examples` (hand-built programs) |
 | `crates/mcpp-cli` | the `mcpp` binary: `check`, `build`, `cost`, `example` |
 
-The back end works end to end on hand-built programs. The lexer and the AST
-follow `docs/syntax.md`; the parser is the next piece of work, so
-`mcpp check` lexes a file and stops with a diagnostic.
+The back end works end to end on hand-built programs, and the front end
+parses `docs/syntax.md` into the AST, so `mcpp check` reports syntax errors.
+The checker that connects the AST to the rows and the back end is the next
+piece of work; `build` and `cost` stop after parsing.
 
 ```
 cargo test --workspace
