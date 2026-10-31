@@ -465,6 +465,17 @@ scoreboard players add @s co.phase2.wake 1
 schedule function ns:boss/phase2.poll 1t replace
 ```
 
+An `await` inside `if`, `while` or an integer-range `for` cuts the body at
+the statement that contains it: what follows that statement in its block
+becomes a continuation function (`<function>.k<n>`) that ends by calling
+the continuation of the enclosing block, up to the end of the function,
+which removes the tag. The resume target of such an await is the
+continuation of the statements after it, so a loop that awaits at the end
+of its body resumes straight into the loop head. Locals used after an
+await, or anywhere in a loop that awaits, are per-entity scores in
+`co.<function>.<name>`, and the parameters among them are copied there at
+the start; the rest stay in registers.
+
 Known cost: when M timed wake-ups fall on the same tick, the scan runs M
 times. Acceptable at typical instance counts; it is part of the cost model.
 

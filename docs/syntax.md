@@ -505,7 +505,10 @@ entity Boss : minecraft:zombie {
     async fn phase2() {
         tellraw @a "The boss is enraged"
         await 40t
-        burst()
+        for i in 0..3 {
+            burst()
+            await 10t
+        }
         await until hp == 0
         kill @s
     }

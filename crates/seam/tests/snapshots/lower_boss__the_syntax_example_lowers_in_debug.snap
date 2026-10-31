@@ -61,6 +61,13 @@ execute unless score @s hp matches 0.. run function boss_fight:_dbg/boss.invaria
 tag @s add Boss
 scoreboard players set @s hp 500
 
+==> data/boss_fight/function/boss/phase2.k1.mcfunction <==
+# boss_fight:boss/phase2.k1  { this: Boss }
+scoreboard players set @s co.boss.phase2.pc 2
+execute store result score @s co.boss.phase2.wake run time query gametime
+scoreboard players add @s co.boss.phase2.wake 1
+schedule function boss_fight:boss/phase2.poll 1t replace
+
 ==> data/boss_fight/function/boss/phase2.mcfunction <==
 # boss_fight:boss/phase2  { this: Boss }
 execute unless score @s hp matches 0.. run return run function boss_fight:_dbg/boss.invariant
@@ -80,15 +87,31 @@ execute as @e[type=zombie,tag=Boss,tag=co.boss.phase2] at @s if score @s co.boss
 # boss_fight:boss/phase2.resume  { this: Boss, at: this }
 execute if score @s co.boss.phase2.pc matches 1 run return run function boss_fight:boss/phase2.s1
 execute if score @s co.boss.phase2.pc matches 2 run return run function boss_fight:boss/phase2.s2
+execute if score @s co.boss.phase2.pc matches 3 run return run function boss_fight:boss/phase2.s3
+
+==> data/boss_fight/function/boss/phase2.s1.0.0.mcfunction <==
+# boss_fight:boss/phase2.s1.0.0  { this: Boss }
+scoreboard players add @s co.boss.phase2.i 1
+function boss_fight:boss/phase2.s1.0
+
+==> data/boss_fight/function/boss/phase2.s1.0.1.mcfunction <==
+# boss_fight:boss/phase2.s1.0.1  { this: Boss }
+function boss_fight:boss/burst
+scoreboard players set @s co.boss.phase2.pc 3
+execute store result score @s co.boss.phase2.wake run time query gametime
+scoreboard players add @s co.boss.phase2.wake 10
+schedule function boss_fight:boss/phase2.wake 10t append
+
+==> data/boss_fight/function/boss/phase2.s1.0.mcfunction <==
+# boss_fight:boss/phase2.s1.0  { this: Boss }
+execute if score @s co.boss.phase2.i matches ..2 run function boss_fight:boss/phase2.s1.0.1
+execute unless score @s co.boss.phase2.i matches ..2 run function boss_fight:boss/phase2.k1
 
 ==> data/boss_fight/function/boss/phase2.s1.mcfunction <==
 # boss_fight:boss/phase2.s1  { this: Boss, at: this }
 execute unless score @s hp matches 0.. run function boss_fight:_dbg/boss.invariant
-function boss_fight:boss/burst
-scoreboard players set @s co.boss.phase2.pc 2
-execute store result score @s co.boss.phase2.wake run time query gametime
-scoreboard players add @s co.boss.phase2.wake 1
-schedule function boss_fight:boss/phase2.poll 1t replace
+scoreboard players set @s co.boss.phase2.i 0
+function boss_fight:boss/phase2.s1.0
 
 ==> data/boss_fight/function/boss/phase2.s2.mcfunction <==
 # boss_fight:boss/phase2.s2  { this: Boss, at: this }
@@ -103,6 +126,11 @@ execute store result score @s co.boss.phase2.wake run time query gametime
 scoreboard players add @s co.boss.phase2.wake 1
 schedule function boss_fight:boss/phase2.poll 1t replace
 
+==> data/boss_fight/function/boss/phase2.s3.mcfunction <==
+# boss_fight:boss/phase2.s3  { this: Boss, at: this }
+execute unless score @s hp matches 0.. run function boss_fight:_dbg/boss.invariant
+function boss_fight:boss/phase2.s1.0.0
+
 ==> data/boss_fight/function/boss/phase2.wake.mcfunction <==
 # boss_fight:boss/phase2.wake  {}
 execute store result score #now seam run time query gametime
@@ -110,6 +138,7 @@ execute as @e[type=zombie,tag=Boss,tag=co.boss.phase2] at @s if score @s co.boss
 
 ==> data/boss_fight/function/load.mcfunction <==
 # boss_fight:load  {}
+scoreboard objectives add co.boss.phase2.i dummy
 scoreboard objectives add co.boss.phase2.pc dummy
 scoreboard objectives add co.boss.phase2.wake dummy
 scoreboard objectives add hp dummy

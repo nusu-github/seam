@@ -10,16 +10,17 @@
 //! become the state machines of design 3.8.
 //!
 //! Not lowered yet, reported as errors: `nbt` and `float` values, strings,
-//! `dyn`, recursion, captured executors, `await` inside blocks, and global
-//! coroutines.
+//! `dyn`, recursion, captured executors, `await` inside forks and context
+//! blocks, and global coroutines.
 
 mod contract;
+mod coroutine;
 mod cost_check;
 mod expr;
 mod selector;
 mod stmt;
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::check::{Checked, FnInfo, FnRef};
 use crate::ctx::{At, ClassId, In, Row, This};
@@ -130,6 +131,10 @@ struct FnLower {
     returns: u32,
     /// The coroutine tag a `return` removes, so that the instance ends.
     finish_tag: Option<String>,
+    /// In a coroutine with awaits: the objective prefix `co.<function>` of
+    /// the locals that live per entity, and their names.
+    entity_prefix: Option<String>,
+    entity_names: HashSet<String>,
 }
 
 impl FnLower {
@@ -147,6 +152,8 @@ impl FnLower {
             ret: None,
             returns: 0,
             finish_tag: None,
+            entity_prefix: None,
+            entity_names: HashSet::new(),
         }
     }
 
@@ -190,15 +197,22 @@ impl FnLower {
         score
     }
 
-    /// The register of a local, unique within the function.
+    /// The score of a local, unique within the function: a register, or a
+    /// per-entity score in a coroutine when the local outlives an await.
     fn local(&mut self, name: &str) -> Score {
         let taken = self.scopes.iter().any(|scope| scope.contains_key(name));
-        if taken {
-            let score = Score::register(format!("#{}.{}.{}", self.prefix, name, self.temps));
+        let unique = if taken {
+            let n = self.temps;
             self.temps += 1;
-            score
+            format!("{name}.{n}")
         } else {
-            Score::register(format!("#{}.{}", self.prefix, name))
+            name.to_owned()
+        };
+        match &self.entity_prefix {
+            Some(prefix) if self.entity_names.contains(name) => {
+                Score::new("@s", format!("{prefix}.{unique}"))
+            }
+            _ => Score::register(format!("#{}.{unique}", self.prefix)),
         }
     }
 
@@ -285,6 +299,13 @@ impl<'a> Lowerer<'a> {
     fn const_register(&mut self, value: i32) -> Score {
         self.const_registers.insert(value);
         Score::register(format!("#c{value}"))
+    }
+
+    /// A per-entity score needs its objective created on load.
+    fn note_objective(&mut self, score: &Score) {
+        if score.holder == "@s" {
+            self.objectives.insert(score.objective.clone());
+        }
     }
 
     fn add_function(&mut self, path: impl Into<String>, row: Row) -> FnId {

@@ -544,3 +544,127 @@ fn a_return_in_a_coroutine_ends_the_instance() {
         ]
     );
 }
+
+#[test]
+fn awaits_inside_blocks_split_the_coroutine_into_continuations() {
+    let body = "entity Elite : Boss {\n  async fn rage() {\n    hp = 1\n    if enraged {\n      await 10t\n      hp = 2\n    }\n    hp = 3\n  }\n}\n";
+    assert_eq!(
+        function(body, "elite/rage"),
+        [
+            "tag @s add co.elite.rage",
+            "scoreboard players set @s hp 1",
+            "execute store success score #elite.rage.t0 seam if entity @s[tag=enraged]",
+            "execute if score #elite.rage.t0 seam matches 1 run function t:elite/rage.0",
+            "execute if score #elite.rage.t0 seam matches 0 run function t:elite/rage.k1",
+        ]
+    );
+    assert_eq!(
+        function(body, "elite/rage.0"),
+        [
+            "scoreboard players set @s co.elite.rage.pc 1",
+            "execute store result score @s co.elite.rage.wake run time query gametime",
+            "scoreboard players add @s co.elite.rage.wake 10",
+            "schedule function t:elite/rage.wake 10t append",
+        ]
+    );
+    assert_eq!(
+        function(body, "elite/rage.s1"),
+        ["scoreboard players set @s hp 2", "function t:elite/rage.k1"]
+    );
+    assert_eq!(
+        function(body, "elite/rage.k1"),
+        [
+            "scoreboard players set @s hp 3",
+            "tag @s remove co.elite.rage"
+        ]
+    );
+    assert_eq!(
+        function(body, "elite/rage.resume"),
+        ["execute if score @s co.elite.rage.pc matches 1 run return run function t:elite/rage.s1"]
+    );
+}
+
+#[test]
+fn a_loop_that_awaits_resumes_into_its_head() {
+    let pace = "entity Elite : Boss {\n  async fn pace() {\n    while hp > 0 {\n      hp = hp - 1\n      await 1t\n    }\n  }\n}\n";
+    assert_eq!(
+        function(pace, "elite/pace"),
+        ["tag @s add co.elite.pace", "function t:elite/pace.0"]
+    );
+    assert_eq!(
+        function(pace, "elite/pace.0"),
+        [
+            "execute store success score #elite.pace.t0 seam if score @s hp matches 1..",
+            "execute if score #elite.pace.t0 seam matches 1 run function t:elite/pace.0.0",
+            "execute if score #elite.pace.t0 seam matches 0 run tag @s remove co.elite.pace",
+        ]
+    );
+    assert_eq!(
+        function(pace, "elite/pace.0.0"),
+        [
+            "scoreboard players remove @s hp 1",
+            "scoreboard players set @s co.elite.pace.pc 1",
+            "execute store result score @s co.elite.pace.wake run time query gametime",
+            "scoreboard players add @s co.elite.pace.wake 1",
+            "schedule function t:elite/pace.wake 1t append",
+        ]
+    );
+    assert_eq!(
+        function(pace, "elite/pace.resume"),
+        ["execute if score @s co.elite.pace.pc matches 1 run return run function t:elite/pace.0"]
+    );
+    let count = "entity Elite : Boss {\n  async fn count(n: int) {\n    for i in 0..n { await 5t }\n    hp = 9\n  }\n}\n";
+    assert_eq!(
+        function(count, "elite/count"),
+        [
+            "tag @s add co.elite.count",
+            "scoreboard players operation @s co.elite.count.n = #elite.count.n seam",
+            "scoreboard players set @s co.elite.count.i 0",
+            "scoreboard players operation @s co.elite.count.i.bound = @s co.elite.count.n",
+            "function t:elite/count.0",
+        ]
+    );
+    assert_eq!(
+        function(count, "elite/count.0"),
+        [
+            "execute if score @s co.elite.count.i < @s co.elite.count.i.bound run function t:elite/count.0.1",
+            "execute unless score @s co.elite.count.i < @s co.elite.count.i.bound run function t:elite/count.k1",
+        ]
+    );
+    assert_eq!(
+        function(count, "elite/count.0.0"),
+        [
+            "scoreboard players add @s co.elite.count.i 1",
+            "function t:elite/count.0"
+        ]
+    );
+    assert_eq!(
+        function(count, "elite/count.0.1"),
+        [
+            "scoreboard players set @s co.elite.count.pc 1",
+            "execute store result score @s co.elite.count.wake run time query gametime",
+            "scoreboard players add @s co.elite.count.wake 5",
+            "schedule function t:elite/count.wake 5t append",
+        ]
+    );
+    assert_eq!(
+        function(count, "elite/count.resume"),
+        [
+            "execute if score @s co.elite.count.pc matches 1 run return run function t:elite/count.0.0"
+        ]
+    );
+    assert_eq!(
+        function(count, "load"),
+        [
+            "scoreboard objectives add co.boss.phase2.pc dummy",
+            "scoreboard objectives add co.boss.phase2.wake dummy",
+            "scoreboard objectives add co.elite.count.i dummy",
+            "scoreboard objectives add co.elite.count.i.bound dummy",
+            "scoreboard objectives add co.elite.count.n dummy",
+            "scoreboard objectives add co.elite.count.pc dummy",
+            "scoreboard objectives add co.elite.count.wake dummy",
+            "scoreboard objectives add hp dummy",
+            "scoreboard objectives add seam dummy",
+        ]
+    );
+}

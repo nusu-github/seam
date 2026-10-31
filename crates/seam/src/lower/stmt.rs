@@ -1,5 +1,5 @@
-//! Statements: assignments, forks, loops, context blocks, constructors and
-//! coroutines.
+//! Statements: assignments, forks, loops, context blocks and constructors.
+//! Coroutines are in `coroutine`.
 
 use super::expr::{CallMode, Place, Value, World, add, operation, set};
 use super::*;
@@ -25,7 +25,7 @@ impl Lowerer<'_> {
         result.map(|()| commands)
     }
 
-    fn stmt(&mut self, fx: &mut FnLower, stmt: &Stmt) -> Lowered<()> {
+    pub(super) fn stmt(&mut self, fx: &mut FnLower, stmt: &Stmt) -> Lowered<()> {
         match stmt {
             Stmt::Local {
                 location,
@@ -42,6 +42,7 @@ impl Lowerer<'_> {
                 }
                 Location::Score => {
                     let register = fx.local(&name.name);
+                    self.note_objective(&register);
                     self.lower_into(fx, &register, init)?;
                     fx.declare(&name.name, Var::Score(register));
                     Ok(())
@@ -210,6 +211,7 @@ impl Lowerer<'_> {
                 body,
             } => {
                 let counter = fx.local(&name.name);
+                self.note_objective(&counter);
                 self.lower_into(fx, &counter, from)?;
                 let bound = match self.const_int(Some(fx), to) {
                     Some(value) => Value::Const(value),
@@ -466,7 +468,7 @@ impl Lowerer<'_> {
 
     /// The row of a sub-function created here: the executor's class, and a
     /// position when the function has one. Only the header comment uses it.
-    fn row_here(&self, fx: &FnLower) -> Row {
+    pub(super) fn row_here(&self, fx: &FnLower) -> Row {
         Row {
             this: fx.this.map_or(This::None, This::Entity),
             at: At::None,
@@ -598,199 +600,6 @@ impl Lowerer<'_> {
             }
         }
     }
-
-    /// An `async fn`: the state machine of design 3.8, segments split at the
-    /// top-level `await`s.
-    pub(super) fn coroutine(
-        &mut self,
-        fx: &mut FnLower,
-        decl: &FnDecl,
-        info: &FnInfo,
-        start: FnId,
-    ) -> Lowered<()> {
-        let owner = match info.row.this {
-            This::Entity(class) => class,
-            This::None => return Err(self.unsupported(decl.name.span, "a global coroutine")),
-        };
-        // Split at awaits.
-        let mut segments: Vec<(Vec<&Stmt>, Option<&Stmt>)> = vec![(Vec::new(), None)];
-        for stmt in &decl.body.stmts {
-            match stmt {
-                Stmt::AwaitTime(..) | Stmt::AwaitUntil(_) => {
-                    segments.last_mut().expect("one segment").1 = Some(stmt);
-                    segments.push((Vec::new(), None));
-                }
-                other => segments.last_mut().expect("one segment").0.push(other),
-            }
-        }
-        if segments.len() == 1 {
-            // No await: an ordinary function, with its entry checks when debugging.
-            if self.profile == Profile::Debug {
-                self.entry_checks(fx, decl, info)?;
-            }
-            fx.finish_tag = Some(format!("co.{}", fx.prefix));
-            self.block(fx, &decl.body)?;
-            let commands = fx.finish();
-            self.set_commands(start, commands);
-            return Ok(());
-        }
-        let symbols = self.checked.symbols.clone();
-        let base = fx.path.clone();
-        let prefix = fx.prefix.clone();
-        let tag = format!("co.{prefix}");
-        let pc = Score::new("@s", format!("co.{prefix}.pc"));
-        let wake = Score::new("@s", format!("co.{prefix}.wake"));
-        let now = Score::register("#now");
-        self.objectives.insert(pc.objective.clone());
-        self.objectives.insert(wake.objective.clone());
-        let scan = {
-            let class_info = symbols.class(owner);
-            let mut parts = Vec::new();
-            let var = if symbols.classes.is_subclass(owner, symbols.player()) {
-                'a'
-            } else {
-                'e'
-            };
-            if var == 'e'
-                && let Some(vanilla) = symbols.vanilla_type(owner)
-            {
-                parts.push(format!(
-                    "type={}",
-                    vanilla.strip_prefix("minecraft:").unwrap_or(vanilla)
-                ));
-            }
-            if !class_info.builtin {
-                parts.push(format!("tag={}", class_info.name));
-            }
-            parts.push(format!("tag={tag}"));
-            format!("@{var}[{}]", parts.join(","))
-        };
-        let resumed_row = Row {
-            this: This::Entity(owner),
-            at: At::This,
-            dim: In::Any,
-        };
-        let wake_id = self.add_function(format!("{base}.wake"), Row::EMPTY);
-        let poll_id = self.add_function(format!("{base}.poll"), Row::EMPTY);
-        let resume_id = self.add_function(format!("{base}.resume"), resumed_row.clone());
-        let segment_count = segments.len();
-        let segment_ids: Vec<FnId> = (0..segment_count)
-            .map(|index| {
-                if index == 0 {
-                    start
-                } else {
-                    self.add_function(format!("{base}.s{index}"), resumed_row.clone())
-                }
-            })
-            .collect();
-        for id in [wake_id, poll_id] {
-            let guard = Cond::ScoreCmp {
-                holder: wake.holder.clone(),
-                objective: wake.objective.clone(),
-                op: crate::mir::CmpOp::Le,
-                other_holder: now.holder.clone(),
-                other_objective: now.objective.clone(),
-            };
-            let command = Command::new(Body::Call(resume_id))
-                .with(Modifier::As(scan.clone()))
-                .with(Modifier::At("@s".to_owned()))
-                .with(Modifier::If(guard));
-            self.set_commands(id, vec![Command::raw(game_time_into(&now)), command]);
-        }
-        let dispatch: Vec<Command> = (1..segment_count)
-            .map(|index| {
-                let cond = Cond::ScoreMatches {
-                    holder: pc.holder.clone(),
-                    objective: pc.objective.clone(),
-                    range: index.to_string(),
-                };
-                Command::new(Body::ReturnRun(Box::new(Command::new(Body::Call(
-                    segment_ids[index],
-                )))))
-                .with(Modifier::If(cond))
-            })
-            .collect();
-        self.set_commands(resume_id, dispatch);
-
-        let mut previous_until: Option<&Expr> = None;
-        for (index, (stmts, awaited)) in segments.iter().enumerate() {
-            let id = segment_ids[index];
-            let path = self.program.function(id).path.clone();
-            let mut sx = FnLower::new(&path, Some(owner));
-            sx.prefix = prefix.clone();
-            sx.finish_tag = Some(tag.clone());
-            sx.temps = fx.temps;
-            for (name, _) in &info.params {
-                sx.declare(
-                    name,
-                    Var::Score(Score::register(format!("#{prefix}.{name}"))),
-                );
-            }
-            if index == 0 {
-                if self.profile == Profile::Debug {
-                    self.entry_checks(&mut sx, decl, info)?;
-                }
-                sx.emit(Command::raw(format!("tag @s add {tag}")));
-            } else if self.profile == Profile::Debug {
-                self.resume_checks(&mut sx, info)?;
-            }
-            if let Some(cond) = previous_until {
-                // Re-check the condition; if it still fails, wait another tick.
-                let wait_id = self.add_function(format!("{path}_wait"), resumed_row.clone());
-                self.set_commands(
-                    wait_id,
-                    vec![
-                        Command::raw(game_time_into(&wake)),
-                        add(&wake, 1),
-                        Command::raw(format!(
-                            "schedule function {} 1t replace",
-                            self.resource(poll_id)
-                        )),
-                    ],
-                );
-                let modifiers = self.refute(&mut sx, cond)?.modifiers();
-                let mut retry =
-                    Command::new(Body::ReturnRun(Box::new(Command::new(Body::Call(wait_id)))));
-                retry.modifiers = modifiers;
-                sx.emit(retry);
-            }
-            sx.push();
-            for stmt in stmts {
-                self.stmt(&mut sx, stmt)?;
-            }
-            sx.pop();
-            match awaited {
-                Some(Stmt::AwaitTime(ticks, _)) => {
-                    sx.emit(set(&pc, index as i32 + 1));
-                    sx.emit(Command::raw(game_time_into(&wake)));
-                    sx.emit(add(&wake, *ticks as i32));
-                    sx.emit(Command::raw(format!(
-                        "schedule function {} {ticks}t append",
-                        self.resource(wake_id)
-                    )));
-                    previous_until = None;
-                }
-                Some(Stmt::AwaitUntil(cond)) => {
-                    sx.emit(set(&pc, index as i32 + 1));
-                    sx.emit(Command::raw(game_time_into(&wake)));
-                    sx.emit(add(&wake, 1));
-                    sx.emit(Command::raw(format!(
-                        "schedule function {} 1t replace",
-                        self.resource(poll_id)
-                    )));
-                    previous_until = Some(cond);
-                }
-                Some(_) => unreachable!("only awaits split segments"),
-                None => {
-                    sx.emit(Command::raw(format!("tag @s remove {tag}")));
-                }
-            }
-            fx.temps = sx.temps;
-            let commands = sx.finish();
-            self.set_commands(id, commands);
-        }
-        Ok(())
-    }
 }
 
 /// `scoreboard players set #register seam <int>`: the register it writes.
@@ -831,7 +640,7 @@ fn writes(command: &Command, register: &str) -> bool {
     }
 }
 
-fn matches_one(score: &Score) -> Cond {
+pub(super) fn matches_one(score: &Score) -> Cond {
     Cond::ScoreMatches {
         holder: score.holder.clone(),
         objective: score.objective.clone(),
@@ -839,7 +648,7 @@ fn matches_one(score: &Score) -> Cond {
     }
 }
 
-fn matches_zero(score: &Score) -> Cond {
+pub(super) fn matches_zero(score: &Score) -> Cond {
     Cond::ScoreMatches {
         holder: score.holder.clone(),
         objective: score.objective.clone(),

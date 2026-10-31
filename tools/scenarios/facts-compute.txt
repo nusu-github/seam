@@ -1,0 +1,57 @@
+# Facts about /compute and predicates, straight from the console
+scoreboard objectives add seam dummy
+scoreboard objectives add hp dummy
+forceload add -32 -32 32 32
+!wait 1
+# Arithmetic, floor division and floor modulo
+execute store result score #t seam run compute default integer {type:"minecraft:add",inputs:[2,3]}
+scoreboard players get #t seam
+!expect has 5
+execute store result score #t seam run compute default integer {type:"minecraft:floor_div",left:-7,right:2}
+scoreboard players get #t seam
+!expect has -4
+execute store result score #t seam run compute default integer {type:"minecraft:div",left:-7,right:2}
+scoreboard players get #t seam
+!expect has -3
+execute store result score #t seam run compute default integer {type:"minecraft:floor_mod",left:-7,right:2}
+scoreboard players get #t seam
+!expect has 1
+# An unset score leaf yields its fallback; a cancelling fallback should fail the command
+scoreboard players reset #nosuch seam
+scoreboard players set #t seam 7
+execute store result score #t seam run compute default integer {type:"minecraft:score",target:{type:"minecraft:fixed",name:"#nosuch"},score:"seam"}
+scoreboard players get #t seam
+scoreboard players set #t seam 7
+execute store result score #t seam run compute default integer {type:"minecraft:score",target:{type:"minecraft:fixed",name:"#nosuch"},score:"seam",fallback:{type:"minecraft:div",left:1,right:0}}
+scoreboard players get #t seam
+scoreboard players set #t seam 7
+execute store result score #t seam run compute default integer {type:"minecraft:score",target:{type:"minecraft:fixed",name:"#nosuch"},score:"seam",fallback:99}
+scoreboard players get #t seam
+# Overflow cancels the calculation
+scoreboard players set #t seam 7
+execute store result score #t seam run compute default integer {type:"minecraft:mul",inputs:[2000000000,2]}
+scoreboard players get #t seam
+scoreboard players set #t seam 7
+execute store success score #t seam run compute default integer {type:"minecraft:mul",inputs:[2000000000,2]}
+scoreboard players get #t seam
+# Inline predicates
+execute if predicate {type:"minecraft:int_value_check",value:{type:"minecraft:sub",left:5,right:3},test:{min:1}}
+!expect Test passed
+execute if predicate {type:"minecraft:int_value_check",value:{type:"minecraft:sub",left:3,right:5},test:{min:1}}
+!expect Test failed
+execute if predicate {type:"minecraft:int_value_check",value:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#t"},score:"seam"},test:7}
+# The executor's score through target "this"
+kill @e[type=marker,tag=facts]
+summon marker 0 -60 0 {Tags:["facts"]}
+scoreboard players set @e[type=marker,tag=facts,limit=1] hp 42
+execute as @e[type=marker,tag=facts,limit=1] store result score #t seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:"this",score:"hp"},1]}
+scoreboard players get #t seam
+!expect has 43
+execute as @e[type=marker,tag=facts,limit=1] store result score #t seam run compute default integer {type:"minecraft:score",target:"this",score:"hp",fallback:{type:"minecraft:div",left:1,right:0}}
+scoreboard players get #t seam
+!expect has 42
+# A float tree stored with a scale
+execute store result score #t seam run compute default float {type:"minecraft:mul",inputs:[{type:"minecraft:from_int",input:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#t"},score:"seam"}},0.5]} 100
+scoreboard players get #t seam
+!expect has 2100
+kill @e[type=marker,tag=facts]

@@ -602,24 +602,62 @@ Module {
                                         end: 916,
                                     },
                                 ),
-                                Expr(
-                                    Call {
-                                        callee: Name(
-                                            Ident {
-                                                name: "burst",
-                                                span: Span {
-                                                    start: 925,
-                                                    end: 930,
-                                                },
-                                            },
-                                        ),
-                                        args: [],
+                                ForRange {
+                                    name: Ident {
+                                        name: "i",
                                         span: Span {
-                                            start: 925,
-                                            end: 932,
+                                            start: 929,
+                                            end: 930,
                                         },
                                     },
-                                ),
+                                    from: Int(
+                                        0,
+                                        Span {
+                                            start: 934,
+                                            end: 935,
+                                        },
+                                    ),
+                                    to: Int(
+                                        3,
+                                        Span {
+                                            start: 937,
+                                            end: 938,
+                                        },
+                                    ),
+                                    body: Block {
+                                        stmts: [
+                                            Expr(
+                                                Call {
+                                                    callee: Name(
+                                                        Ident {
+                                                            name: "burst",
+                                                            span: Span {
+                                                                start: 953,
+                                                                end: 958,
+                                                            },
+                                                        },
+                                                    ),
+                                                    args: [],
+                                                    span: Span {
+                                                        start: 953,
+                                                        end: 960,
+                                                    },
+                                                },
+                                            ),
+                                            AwaitTime(
+                                                10,
+                                                Span {
+                                                    start: 973,
+                                                    end: 982,
+                                                },
+                                            ),
+                                        ],
+                                        span: Span {
+                                            start: 939,
+                                            end: 992,
+                                        },
+                                    },
+                                },
                                 AwaitUntil(
                                     Binary {
                                         op: Eq,
@@ -627,46 +665,46 @@ Module {
                                             Ident {
                                                 name: "hp",
                                                 span: Span {
-                                                    start: 953,
-                                                    end: 955,
+                                                    start: 1013,
+                                                    end: 1015,
                                                 },
                                             },
                                         ),
                                         rhs: Int(
                                             0,
                                             Span {
-                                                start: 959,
-                                                end: 960,
+                                                start: 1019,
+                                                end: 1020,
                                             },
                                         ),
                                         span: Span {
-                                            start: 953,
-                                            end: 960,
+                                            start: 1013,
+                                            end: 1020,
                                         },
                                     },
                                 ),
                                 Command(
                                     "kill @s",
                                     Span {
-                                        start: 969,
-                                        end: 976,
+                                        start: 1029,
+                                        end: 1036,
                                     },
                                 ),
                             ],
                             span: Span {
                                 start: 856,
-                                end: 982,
+                                end: 1042,
                             },
                         },
                         span: Span {
                             start: 838,
-                            end: 982,
+                            end: 1042,
                         },
                     },
                 ],
                 span: Span {
                     start: 267,
-                    end: 984,
+                    end: 1044,
                 },
             },
         ),
@@ -675,8 +713,8 @@ Module {
                 name: Ident {
                     name: "spawn_boss",
                     span: Span {
-                        start: 989,
-                        end: 999,
+                        start: 1049,
+                        end: 1059,
                     },
                 },
                 is_async: false,
@@ -699,8 +737,8 @@ Module {
                             class: Ident {
                                 name: "Boss",
                                 span: Span {
-                                    start: 1018,
-                                    end: 1022,
+                                    start: 1078,
+                                    end: 1082,
                                 },
                             },
                             body: Some(
@@ -709,31 +747,31 @@ Module {
                                         Command(
                                             "tellraw @a \"A boss has appeared\"",
                                             Span {
-                                                start: 1033,
-                                                end: 1065,
+                                                start: 1093,
+                                                end: 1125,
                                             },
                                         ),
                                     ],
                                     span: Span {
-                                        start: 1023,
-                                        end: 1071,
+                                        start: 1083,
+                                        end: 1131,
                                     },
                                 },
                             ),
                             span: Span {
-                                start: 1011,
-                                end: 1071,
+                                start: 1071,
+                                end: 1131,
                             },
                         },
                     ],
                     span: Span {
-                        start: 1005,
-                        end: 1073,
+                        start: 1065,
+                        end: 1133,
                     },
                 },
                 span: Span {
-                    start: 986,
-                    end: 1073,
+                    start: 1046,
+                    end: 1133,
                 },
             },
         ),
@@ -742,8 +780,8 @@ Module {
                 name: Ident {
                     name: "pulse",
                     span: Span {
-                        start: 1078,
-                        end: 1083,
+                        start: 1138,
+                        end: 1143,
                     },
                 },
                 is_async: false,
@@ -766,8 +804,8 @@ Module {
                                 Ident {
                                     name: "count",
                                     span: Span {
-                                        start: 1100,
-                                        end: 1105,
+                                        start: 1160,
+                                        end: 1165,
                                     },
                                 },
                             ),
@@ -779,8 +817,8 @@ Module {
                                             Ident {
                                                 name: "Boss",
                                                 span: Span {
-                                                    start: 1109,
-                                                    end: 1113,
+                                                    start: 1169,
+                                                    end: 1173,
                                                 },
                                             },
                                         ),
@@ -788,41 +826,41 @@ Module {
                                             key: Ident {
                                                 name: "distance",
                                                 span: Span {
-                                                    start: 1115,
-                                                    end: 1123,
+                                                    start: 1175,
+                                                    end: 1183,
                                                 },
                                             },
                                             op: Le,
                                             value: Int(
                                                 10,
                                                 Span {
-                                                    start: 1127,
-                                                    end: 1129,
+                                                    start: 1187,
+                                                    end: 1189,
                                                 },
                                             ),
                                         },
                                     ],
                                     span: Span {
-                                        start: 1106,
-                                        end: 1130,
+                                        start: 1166,
+                                        end: 1190,
                                     },
                                 },
                             ],
                             span: Span {
-                                start: 1100,
-                                end: 1131,
+                                start: 1160,
+                                end: 1191,
                             },
                         },
                         rhs: Int(
                             8,
                             Span {
-                                start: 1135,
-                                end: 1136,
+                                start: 1195,
+                                end: 1196,
                             },
                         ),
                         span: Span {
-                            start: 1100,
-                            end: 1136,
+                            start: 1160,
+                            end: 1196,
                         },
                     },
                 ],
@@ -830,8 +868,8 @@ Module {
                     (
                         100,
                         Span {
-                            start: 1149,
-                            end: 1152,
+                            start: 1209,
+                            end: 1212,
                         },
                     ),
                 ),
@@ -841,8 +879,8 @@ Module {
                             name: Ident {
                                 name: "b",
                                 span: Span {
-                                    start: 1163,
-                                    end: 1164,
+                                    start: 1223,
+                                    end: 1224,
                                 },
                             },
                             query: Selector {
@@ -852,8 +890,8 @@ Module {
                                         Ident {
                                             name: "Boss",
                                             span: Span {
-                                                start: 1171,
-                                                end: 1175,
+                                                start: 1231,
+                                                end: 1235,
                                             },
                                         },
                                     ),
@@ -861,23 +899,23 @@ Module {
                                         key: Ident {
                                             name: "distance",
                                             span: Span {
-                                                start: 1177,
-                                                end: 1185,
+                                                start: 1237,
+                                                end: 1245,
                                             },
                                         },
                                         op: Le,
                                         value: Int(
                                             10,
                                             Span {
-                                                start: 1189,
-                                                end: 1191,
+                                                start: 1249,
+                                                end: 1251,
                                             },
                                         ),
                                     },
                                 ],
                                 span: Span {
-                                    start: 1168,
-                                    end: 1192,
+                                    start: 1228,
+                                    end: 1252,
                                 },
                             },
                             at: false,
@@ -890,16 +928,16 @@ Module {
                                                     Ident {
                                                         name: "b",
                                                         span: Span {
-                                                            start: 1195,
-                                                            end: 1196,
+                                                            start: 1255,
+                                                            end: 1256,
                                                         },
                                                     },
                                                 ),
                                                 name: Ident {
                                                     name: "hit",
                                                     span: Span {
-                                                        start: 1197,
-                                                        end: 1200,
+                                                        start: 1257,
+                                                        end: 1260,
                                                     },
                                                 },
                                             },
@@ -908,34 +946,34 @@ Module {
                                                     Ident {
                                                         name: "BASE_DAMAGE",
                                                         span: Span {
-                                                            start: 1201,
-                                                            end: 1212,
+                                                            start: 1261,
+                                                            end: 1272,
                                                         },
                                                     },
                                                 ),
                                             ],
                                             span: Span {
-                                                start: 1195,
-                                                end: 1213,
+                                                start: 1255,
+                                                end: 1273,
                                             },
                                         },
                                     ),
                                 ],
                                 span: Span {
-                                    start: 1193,
-                                    end: 1215,
+                                    start: 1253,
+                                    end: 1275,
                                 },
                             },
                         },
                     ],
                     span: Span {
-                        start: 1153,
-                        end: 1217,
+                        start: 1213,
+                        end: 1277,
                     },
                 },
                 span: Span {
-                    start: 1075,
-                    end: 1217,
+                    start: 1135,
+                    end: 1277,
                 },
             },
         ),
@@ -947,8 +985,8 @@ Module {
                             Ident {
                                 name: "gametime",
                                 span: Span {
-                                    start: 1230,
-                                    end: 1238,
+                                    start: 1290,
+                                    end: 1298,
                                 },
                             },
                         ),
@@ -957,24 +995,24 @@ Module {
                             success: false,
                             command: "time query gametime",
                             span: Span {
-                                start: 1241,
-                                end: 1270,
+                                start: 1301,
+                                end: 1330,
                             },
                         },
                     },
                     Command(
                         "bossbar set boss_fight:boss players @a",
                         Span {
-                            start: 1349,
-                            end: 1387,
+                            start: 1409,
+                            end: 1447,
                         },
                     ),
                     IfLet {
                         name: Ident {
                             name: "b",
                             span: Span {
-                                start: 1399,
-                                end: 1400,
+                                start: 1459,
+                                end: 1460,
                             },
                         },
                         value: Selector {
@@ -984,8 +1022,8 @@ Module {
                                     Ident {
                                         name: "Boss",
                                         span: Span {
-                                            start: 1406,
-                                            end: 1410,
+                                            start: 1466,
+                                            end: 1470,
                                         },
                                     },
                                 ),
@@ -993,8 +1031,8 @@ Module {
                                     key: Ident {
                                         name: "limit",
                                         span: Span {
-                                            start: 1412,
-                                            end: 1417,
+                                            start: 1472,
+                                            end: 1477,
                                         },
                                     },
                                     value: Int(
@@ -1003,8 +1041,8 @@ Module {
                                 },
                             ],
                             span: Span {
-                                start: 1403,
-                                end: 1422,
+                                start: 1463,
+                                end: 1482,
                             },
                         },
                         at: false,
@@ -1013,21 +1051,21 @@ Module {
                                 Command(
                                     "bossbar set boss_fight:boss visible true",
                                     Span {
-                                        start: 1433,
-                                        end: 1473,
+                                        start: 1493,
+                                        end: 1533,
                                     },
                                 ),
                                 Command(
                                     "execute store result bossbar boss_fight:boss value run scoreboard players get @s hp",
                                     Span {
-                                        start: 1482,
-                                        end: 1565,
+                                        start: 1542,
+                                        end: 1625,
                                     },
                                 ),
                             ],
                             span: Span {
-                                start: 1423,
-                                end: 1571,
+                                start: 1483,
+                                end: 1631,
                             },
                         },
                         otherwise: Some(
@@ -1036,14 +1074,14 @@ Module {
                                     Command(
                                         "bossbar set boss_fight:boss visible false",
                                         Span {
-                                            start: 1587,
-                                            end: 1628,
+                                            start: 1647,
+                                            end: 1688,
                                         },
                                     ),
                                 ],
                                 span: Span {
-                                    start: 1577,
-                                    end: 1634,
+                                    start: 1637,
+                                    end: 1694,
                                 },
                             },
                         ),
@@ -1052,16 +1090,16 @@ Module {
                         name: Ident {
                             name: "p",
                             span: Span {
-                                start: 1643,
-                                end: 1644,
+                                start: 1703,
+                                end: 1704,
                             },
                         },
                         query: Selector {
                             var: 'a',
                             args: [],
                             span: Span {
-                                start: 1648,
-                                end: 1650,
+                                start: 1708,
+                                end: 1710,
                             },
                         },
                         at: true,
@@ -1073,29 +1111,29 @@ Module {
                                             Ident {
                                                 name: "pulse",
                                                 span: Span {
-                                                    start: 1658,
-                                                    end: 1663,
+                                                    start: 1718,
+                                                    end: 1723,
                                                 },
                                             },
                                         ),
                                         args: [],
                                         span: Span {
-                                            start: 1658,
-                                            end: 1665,
+                                            start: 1718,
+                                            end: 1725,
                                         },
                                     },
                                 ),
                             ],
                             span: Span {
-                                start: 1656,
-                                end: 1667,
+                                start: 1716,
+                                end: 1727,
                             },
                         },
                     },
                 ],
                 span: Span {
-                    start: 1224,
-                    end: 1669,
+                    start: 1284,
+                    end: 1729,
                 },
             },
         ),
@@ -1108,14 +1146,14 @@ Module {
                             "bossbar set boss_fight:boss max 500",
                         ],
                         Span {
-                            start: 1744,
-                            end: 1834,
+                            start: 1804,
+                            end: 1894,
                         },
                     ),
                 ],
                 span: Span {
-                    start: 1676,
-                    end: 1836,
+                    start: 1736,
+                    end: 1896,
                 },
             },
         ),
