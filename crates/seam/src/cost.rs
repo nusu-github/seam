@@ -156,14 +156,14 @@ mod tests {
             );
             chain_cost(&program, id).unwrap().to_string()
         };
-        assert_eq!(by_path("boss/hit"), "3");
+        assert_eq!(by_path("boss/hit"), "2");
         assert_eq!(
             by_path("pulse"),
-            "2 + 3*|@e[type=zombie,tag=Boss,distance=..10]|"
+            "2 + 2*|@e[type=zombie,tag=Boss,distance=..10]|"
         );
         assert_eq!(
             by_path("tick"),
-            "1 + 2*|@a| + 3*|@a|*|@e[type=zombie,tag=Boss,distance=..10]|"
+            "1 + 2*|@a| + 2*|@a|*|@e[type=zombie,tag=Boss,distance=..10]|"
         );
     }
 

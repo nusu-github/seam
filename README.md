@@ -26,7 +26,7 @@ server can reuse it; the binary is a thin front end.
 
 | Crate | Contents |
 |---|---|
-| `crates/seam` | `syntax` (tokens, AST, parser, the vanilla command names), `check` (the checker: names, rows, types, multiplicities, contracts), `lower` (the checked program to the command graph; `lower/contract` adds the checks of a debug build), `ctx` (context rows and the call check of design 3.2), `types` (locations, multiplicities), `mir` (the command graph), `cost` (chain cost, symbolic in selector cardinalities), `emit` (the data pack), `examples` (hand-built programs) |
+| `crates/seam` | `syntax` (tokens, AST, parser, the vanilla command names), `check` (the checker: names, rows, types, multiplicities, contracts), `lower` (the checked program to the command graph; `lower/contract` adds the checks of a debug build, `lower/coroutine` the state machines, `lower/provider` the `compute` and predicate forms), `ctx` (context rows and the call check of design 3.2), `types` (locations, multiplicities), `mir` (the command graph), `cost` (chain cost, symbolic in selector cardinalities), `emit` (the data pack), `examples` (hand-built programs) |
 | `crates/seam-cli` | the `seam` binary: `check`, `build`, `cost`, `example` |
 
 The pipeline runs end to end: the parser builds the AST of `docs/syntax.md`,
@@ -73,7 +73,7 @@ server at the end; the debug reports go to `tellraw @a`, so only a player
 who joins the server at `localhost:25599` during a run sees them.
 
 `build` writes the data pack and prints the chain cost of each function,
-for instance `boss_fight:pulse = 2 + 3*|@e[type=zombie,tag=Boss,distance=..10]|`.
+for instance `boss_fight:pulse = 2 + 11*|@e[type=zombie,tag=Boss,distance=..10]|`.
 `example boss` writes the hand-built program of design section 5, which the
 lowering of the same source reproduces exactly.
 

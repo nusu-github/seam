@@ -1,0 +1,22 @@
+# Can the bounds of an int_value_check be providers?
+scoreboard objectives add seam dummy
+scoreboard players set #a seam 5
+scoreboard players set #b seam 3
+execute if predicate {type:"minecraft:int_value_check",value:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#a"},score:"seam"},test:{min:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#b"},score:"seam"}}}
+!expect Test passed
+execute if predicate {type:"minecraft:int_value_check",value:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#a"},score:"seam"},test:{max:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#b"},score:"seam"}}}
+!expect Test failed
+execute if predicate {type:"minecraft:int_value_check",value:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#a"},score:"seam"},test:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#b"},score:"seam"}}
+!expect Test failed
+scoreboard players set #b seam 5
+execute if predicate {type:"minecraft:int_value_check",value:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#a"},score:"seam"},test:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#b"},score:"seam"}}
+!expect Test passed
+execute if predicate {type:"minecraft:int_value_check",value:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#a"},score:"seam"},test:{min:{type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#b"},score:"seam"},1]}}}
+!expect Test failed
+execute if predicate {type:"minecraft:int_value_check",value:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#a"},score:"seam"},test:{max:{type:"minecraft:sub",left:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#b"},score:"seam"},right:1}}}
+!expect Test failed
+# Negative literals and a predicate inside a function chain as a unless
+scoreboard players set #a seam -2
+execute unless predicate {type:"minecraft:int_value_check",value:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#a"},score:"seam"},test:{max:-1}} run say nope
+execute if predicate {type:"minecraft:int_value_check",value:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#a"},score:"seam"},test:{max:-1}}
+!expect Test passed

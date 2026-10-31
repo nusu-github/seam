@@ -57,17 +57,14 @@ fn arithmetic_is_destination_driven() {
     assert_eq!(
         function("fn f() as Boss { hp = max(hp - 3, 0) }\n", "f"),
         [
-            "scoreboard players remove @s hp 3",
-            "execute if score @s hp matches ..-1 run scoreboard players set @s hp 0"
+            r##"execute store result score @s hp run compute default integer {type:"minecraft:max",inputs:[{type:"minecraft:sub",left:{type:"minecraft:score",target:"this",score:"hp"},right:3},0]}"##
         ]
     );
     assert_eq!(
         function("fn f() as Boss { score x = 2; hp = x * hp }\n", "f"),
         [
             "scoreboard players set #f.x seam 2",
-            "scoreboard players operation #f.t0 seam = #f.x seam",
-            "scoreboard players operation #f.t0 seam *= @s hp",
-            "scoreboard players operation @s hp = #f.t0 seam",
+            r##"execute store result score @s hp run compute default integer {type:"minecraft:mul",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#f.x"},score:"seam"},{type:"minecraft:score",target:"this",score:"hp"}]}"##,
         ]
     );
     assert_eq!(
@@ -318,8 +315,11 @@ fn command_results_and_splices() {
 fn debug_builds_wrap_contracts() {
     let elite = "entity Elite : Boss {\n  invariant hp >= 0\n  fn hurt(dmg: int) -> int requires dmg > 0 ensures hp == old(hp) - dmg || hp == 0 {\n    hp = max(hp - dmg, 0)\n    return hp\n  }\n}\n";
     let body = [
-        "scoreboard players operation @s hp -= #elite.hurt.dmg seam",
-        "execute if score @s hp matches ..-1 run scoreboard players set @s hp 0",
+        r##"execute store result score @s hp run compute default integer {type:"minecraft:max",inputs:[{type:"minecraft:sub",left:{type:"minecraft:score",target:"this",score:"hp"},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#elite.hurt.dmg"},score:"seam"}},0]}"##,
+        "return run scoreboard players get @s hp",
+    ];
+    let body_debug = [
+        r##"execute store result score @s hp run compute default integer {type:"minecraft:max",inputs:[{type:"minecraft:sub",left:{type:"minecraft:score",target:"this",score:"hp",fallback:{type:"minecraft:div",left:1,right:0}},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#elite.hurt.dmg"},score:"seam",fallback:{type:"minecraft:div",left:1,right:0}}},0]}"##,
         "return run scoreboard players get @s hp",
     ];
     // A release build has no wrapper.
@@ -331,14 +331,12 @@ fn debug_builds_wrap_contracts() {
             "execute unless score @s hp matches 0.. run return run function t:_dbg/elite.invariant",
             "scoreboard players operation #elite.hurt.old.hp seam = @s hp",
             "execute store result score #elite.hurt.ret seam run function t:elite/hurt.body",
-            "scoreboard players operation #elite.hurt.t0 seam = #elite.hurt.old.hp seam",
-            "scoreboard players operation #elite.hurt.t0 seam -= #elite.hurt.dmg seam",
-            "execute unless score @s hp = #elite.hurt.t0 seam unless score @s hp matches 0 run function t:_dbg/elite.hurt.ensures",
+            r##"execute unless predicate {type:"minecraft:int_value_check",value:{type:"minecraft:score",target:"this",score:"hp",fallback:{type:"minecraft:div",left:1,right:0}},test:{type:"minecraft:sub",left:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#elite.hurt.old.hp"},score:"seam",fallback:{type:"minecraft:div",left:1,right:0}},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#elite.hurt.dmg"},score:"seam",fallback:{type:"minecraft:div",left:1,right:0}}}} unless score @s hp matches 0 run function t:_dbg/elite.hurt.ensures"##,
             "execute unless score @s hp matches 0.. run function t:_dbg/elite.invariant",
             "return run scoreboard players get #elite.hurt.ret seam",
         ]
     );
-    assert_eq!(debug(elite, "elite/hurt.body"), body);
+    assert_eq!(debug(elite, "elite/hurt.body"), body_debug);
     assert_eq!(
         debug(elite, "_dbg/elite.hurt.requires"),
         [

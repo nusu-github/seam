@@ -415,7 +415,10 @@ impl Lowerer<'_> {
         fx.emit(Command::raw(format!("execute {text}")));
     }
 
-    /// Lower an expression straight into `target`.
+    /// Lower an expression straight into `target`: a constant as one `set`,
+    /// pure arithmetic as one `compute` when its scoreboard lowering would
+    /// take two or more commands (the weights of `bench/results.md`), the
+    /// rest through scoreboard commands.
     pub(super) fn lower_into(
         &mut self,
         fx: &mut FnLower,
@@ -426,6 +429,25 @@ impl Lowerer<'_> {
             fx.emit(set(target, value));
             return Ok(());
         }
+        if let Some(provider) = self.provider(fx, expr) {
+            let temps = fx.temps;
+            let (result, trial) = fx.capture(|fx| self.lower_into_scores(fx, target, expr));
+            result?;
+            if trial.len() >= 2 {
+                fx.temps = temps;
+                fx.emit(Self::compute_into(target, &provider));
+            } else {
+                for command in trial {
+                    fx.emit(command);
+                }
+            }
+            return Ok(());
+        }
+        self.lower_into_scores(fx, target, expr)
+    }
+
+    /// The scoreboard lowering of an expression into `target`.
+    fn lower_into_scores(&mut self, fx: &mut FnLower, target: &Score, expr: &Expr) -> Lowered<()> {
         match expr {
             Expr::Binary {
                 op:
@@ -720,6 +742,17 @@ impl Lowerer<'_> {
                 rhs,
                 ..
             } => {
+                // Arithmetic on either side: one inline predicate instead of
+                // temporaries (bench/results.md).
+                if let (Some(left), Some(right)) = (self.provider(fx, lhs), self.provider(fx, rhs))
+                    && left.ops + right.ops >= 1
+                    && let Some(predicate) = Self::predicate(*op, &left, &right)
+                {
+                    let cond = Cond::Predicate(predicate);
+                    return Ok(Test {
+                        conds: vec![(cond, *op == BinaryOp::Ne)],
+                    });
+                }
                 let left = self.value(fx, lhs)?;
                 let right = self.value(fx, rhs)?;
                 self.comparison(fx, *op, left, right)

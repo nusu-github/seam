@@ -552,9 +552,9 @@ load {
 `burst()` inside `phase2` type-checks because the row after an `await` is
 `{ this: Boss, at: this }`; the same call inside `hit` would be rejected,
 because `hit` has no `at`. `cost <= 100` holds: `pulse` costs
-`2 + 12 * count(@e[Boss, distance <= 10])`, twelve per boss because `hit`
+`2 + 11 * count(@e[Boss, distance <= 10])`, eleven per boss because `hit`
 starts `phase2` in the same chain, and the assumption bounds the count by
-8, so 98 at most; every release build checks it. `summon Boss` in `spawn_boss` needs that function's `at`, and
+8, so 90 at most; every release build checks it. `summon Boss` in `spawn_boss` needs that function's `at`, and
 its block runs as the new boss, whose `hp` starts at the field's default.
 `gametime = result of time query gametime` is the seam in the other
 direction: one `execute store result score`.

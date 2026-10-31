@@ -98,17 +98,14 @@ fn the_design_example_in_debug_wraps_the_contracts() {
             "execute unless score @s hp matches 0.. run return run function ns:_dbg/boss.invariant",
             "scoreboard players operation #boss.hit.old.hp seam = @s hp",
             "function ns:boss/hit.body",
-            "scoreboard players operation #boss.hit.t0 seam = #boss.hit.old.hp seam",
-            "scoreboard players operation #boss.hit.t0 seam -= #boss.hit.dmg seam",
-            "execute unless score @s hp = #boss.hit.t0 seam unless score @s hp matches 0 run function ns:_dbg/boss.hit.ensures",
+            r##"execute unless predicate {type:"minecraft:int_value_check",value:{type:"minecraft:score",target:"this",score:"hp",fallback:{type:"minecraft:div",left:1,right:0}},test:{type:"minecraft:sub",left:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#boss.hit.old.hp"},score:"seam",fallback:{type:"minecraft:div",left:1,right:0}},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#boss.hit.dmg"},score:"seam",fallback:{type:"minecraft:div",left:1,right:0}}}} unless score @s hp matches 0 run function ns:_dbg/boss.hit.ensures"##,
             "execute unless score @s hp matches 0.. run function ns:_dbg/boss.invariant",
         ]
     );
     assert_eq!(
         commands(&pack, "boss/hit.body"),
         [
-            "scoreboard players operation @s hp -= #boss.hit.dmg seam",
-            "execute if score @s hp matches ..-1 run scoreboard players set @s hp 0",
+            r##"execute store result score @s hp run compute default integer {type:"minecraft:max",inputs:[{type:"minecraft:sub",left:{type:"minecraft:score",target:"this",score:"hp",fallback:{type:"minecraft:div",left:1,right:0}},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#boss.hit.dmg"},score:"seam",fallback:{type:"minecraft:div",left:1,right:0}}},0]}"##,
             "execute if score @s hp matches ..99 run tag @s add enraged",
         ]
     );

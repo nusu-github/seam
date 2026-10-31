@@ -62,7 +62,8 @@ items are collected in section 7.
   fields `value` and `test`, each an inline value or a provider; `test` is a
   range with `min` and `max`, or a single value. The older `value_check` was
   removed in 26.3 Pre-Release 1. `execute if predicate` takes a predicate ID or
-  an inline definition. Since Snapshot 4 a predicate names its kind with
+  an inline definition. Providers work in `test`, as the single value and
+  as `min` and `max` (verified on a 26.3 server, 2026-10-31). Since Snapshot 4 a predicate names its kind with
   `"type"`, no longer `"condition"`, a bare array is no longer an `all_of`,
   and one malformed predicate or provider file keeps the whole pack from
   loading (MC-310325).
@@ -564,9 +565,15 @@ what the parser cannot read yet.
    its destination (`hp = max(hp - dmg, 0)` is two commands on `@s hp`),
    conditions fold into `execute if` chains, and the constant argument sets
    of a fork body are hoisted so that the body stays one command.
-4. Lowering selection: scoreboard operations versus providers and predicates,
-   dispatch trees versus macros, by the measured weight table. The first
-   version lowers to scoreboard operations only.
+4. Lowering selection, by the weights of 6.1: an integer expression whose
+   scoreboard lowering takes two or more commands becomes one inline
+   `compute`; a comparison with arithmetic on either side becomes one
+   inline `int_value_check` predicate; a single scoreboard command stays
+   one. Providers are written inline as SNBT, never as registry files: the
+   id costs more and a file per expression would clutter the pack. A debug
+   build gives every score leaf a `fallback` that fails the command, so
+   that an unset score is caught (3.7). Dispatch trees versus macros come
+   with `dyn`.
 5. Emit: `data/<ns>/function/*.mcfunction`, `predicate/*.json`,
    `context_int_provider/*.json`, `context_float_provider/*.json`,
    `advancement/*.json` (events), `data/minecraft/tags/function/{tick,load}.json`,
@@ -596,7 +603,10 @@ fn pulse() at {
 }
 ```
 
-Release build. The argument is loop-invariant and hoisted.
+Release build. The argument is loop-invariant and hoisted, and
+`max(hp - dmg, 0)` is one `compute`: its scoreboard lowering, `hp -= dmg`
+then a clamp to 0, is two commands, and the benchmark (6.1) prices an
+inline provider at 1.6 of them.
 
 ```
 # ns:pulse           { at }
@@ -604,33 +614,12 @@ scoreboard players set #boss.hit.dmg seam 5
 execute as @e[type=zombie,tag=Boss,distance=..10] run function ns:boss/hit
 
 # ns:boss/hit        { this: Boss }
-scoreboard players operation @s hp -= #boss.hit.dmg seam
-execute if score @s hp matches ..-1 run scoreboard players set @s hp 0
+execute store result score @s hp run compute default integer {type:"minecraft:max",inputs:[{type:"minecraft:sub",left:{type:"minecraft:score",target:"this",score:"hp"},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#boss.hit.dmg"},score:"seam"}},0]}
 execute if score @s hp matches ..99 run tag @s add enraged
 ```
 
-`cost(pulse) = 2 + 3*n`. The alternative lowering of `max(hp - dmg, 0)` is a
-single `/compute` with the provider `ns:expr/boss_hit_0`:
-
-```json
-{
-  "type": "minecraft:max",
-  "inputs": [
-    {
-      "type": "minecraft:sub",
-      "left":  { "type": "minecraft:score", "target": "this", "score": "hp" },
-      "right": { "type": "minecraft:score",
-                 "target": { "type": "minecraft:fixed", "name": "#boss.hit.dmg" },
-                 "score": "seam" }
-    },
-    0
-  ]
-}
-```
-
-stored with
-`execute store result score @s hp run compute default integer ns:expr/boss_hit_0`.
-Which lowering wins is decided by the weight table.
+`cost(pulse) = 2 + 2*n`. A single operation, `hp = hp - dmg`, would stay
+`scoreboard players operation @s hp -= #boss.hit.dmg seam`.
 
 Debug build (`seam build --debug`). The body moves to `boss/hit.body`,
 unchanged; the public function becomes the wrapper, and each check calls a
@@ -642,10 +631,12 @@ execute unless score #boss.hit.dmg seam matches 1.. run return run function ns:_
 execute unless score @s hp matches 0.. run return run function ns:_dbg/boss.invariant
 scoreboard players operation #boss.hit.old.hp seam = @s hp
 function ns:boss/hit.body
-scoreboard players operation #boss.hit.t0 seam = #boss.hit.old.hp seam
-scoreboard players operation #boss.hit.t0 seam -= #boss.hit.dmg seam
-execute unless score @s hp = #boss.hit.t0 seam unless score @s hp matches 0 run function ns:_dbg/boss.hit.ensures
+execute unless predicate {type:"minecraft:int_value_check",value:{type:"minecraft:score",target:"this",score:"hp",fallback:{type:"minecraft:div",left:1,right:0}},test:{type:"minecraft:sub",left:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#boss.hit.old.hp"},score:"seam",fallback:{type:"minecraft:div",left:1,right:0}},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#boss.hit.dmg"},score:"seam",fallback:{type:"minecraft:div",left:1,right:0}}}} unless score @s hp matches 0 run function ns:_dbg/boss.hit.ensures
 execute unless score @s hp matches 0.. run function ns:_dbg/boss.invariant
+
+# ns:boss/hit.body   { this: Boss }
+execute store result score @s hp run compute default integer {type:"minecraft:max",inputs:[{type:"minecraft:sub",left:{type:"minecraft:score",target:"this",score:"hp",fallback:{type:"minecraft:div",left:1,right:0}},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#boss.hit.dmg"},score:"seam",fallback:{type:"minecraft:div",left:1,right:0}}},0]}
+execute if score @s hp matches ..99 run tag @s add enraged
 
 # ns:_dbg/boss.hit.requires
 tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"boss/hit: requires dmg > 0 failed"},{"text":": dmg = "},{"score":{"name":"#boss.hit.dmg","objective":"seam"}}]

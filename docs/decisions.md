@@ -388,3 +388,39 @@ survives reloads, still one behind for a wait started from the tick
 function. A margin, `wake = #now + N - 1`: wakes a wait started elsewhere a
 tick early. Resetting every global on load: a kill counter would be lost at
 every `/reload`.
+
+## D14. Providers and predicates by the measured weights (2026-10-31)
+
+Context. The benchmark (`bench/results.md`) priced an inline `compute` at
+about 1.6 scoreboard operations whatever the size of its provider, a
+registry id at 2.4, and an inline `int_value_check` at 2.3 against 4.5 for
+the same condition through temporaries.
+
+Decisions.
+
+- An integer expression whose scoreboard lowering would take two or more
+  commands is emitted as one `execute store result score <target> run
+  compute default integer <provider>`; one command stays a scoreboard
+  command. The lowering tries the scoreboard form first and counts.
+- A comparison with arithmetic on either side is one inline
+  `int_value_check`: the left side is the `value`, the right side the bound
+  of the `test` (`min` for `>=`, `max` for `<=`, the value itself for `==`
+  and `!=`, with `+ 1` or `- 1` for the strict forms). A bare comparison of
+  two scores stays `execute if score`.
+- Providers are inline SNBT, never registry files.
+- Only pure integer arithmetic qualifies: constants, scores of registers,
+  globals, fields of the executor (`target: "this"`), `old()` snapshots and
+  `result`; `+ - * / %` as `add`, `sub`, `mul`, `floor_div`, `floor_mod`;
+  unary minus; `min`, `max`, `abs`. Fields of other entities, calls and
+  command results keep the scoreboard lowering.
+- A debug build gives every score leaf `fallback: {div 1 by 0}`, so that an
+  unset score fails the command (3.7).
+- Division by zero and overflow are contract violations; a failed `compute`
+  stores 0 where a scoreboard operation would wrap or leave the target
+  unchanged. Neither result is promised.
+
+Alternatives. A threshold of three commands, to keep the common two-command
+clamp readable: the benchmark says two already pays. Registry files per
+expression: slower and noisier. A separate pass choosing per function: the
+decision is local to each expression, so the count at the expression is
+enough.

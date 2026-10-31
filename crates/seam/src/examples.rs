@@ -14,16 +14,21 @@ pub fn boss() -> Program {
     let mut program = Program::new("ns", classes);
 
     // fn hit(dmg: int) { hp = max(hp - dmg, 0); if hp < 100 { enraged = true } }
+    // `max(hp - dmg, 0)` needs two scoreboard commands, so it is one compute
+    // (design 6.1).
     let hit = program.add_function(Function {
         path: "boss/hit".to_owned(),
         row: Row::EMPTY.requiring_this(boss),
         commands: vec![
-            Command::raw("scoreboard players operation @s hp -= #boss.hit.dmg seam"),
-            Command::raw("scoreboard players set @s hp 0").with(Modifier::If(Cond::ScoreMatches {
+            Command::raw(concat!(
+                "compute default integer {type:\"minecraft:max\",inputs:[{type:\"minecraft:sub\",",
+                "left:{type:\"minecraft:score\",target:\"this\",score:\"hp\"},",
+                "right:{type:\"minecraft:score\",target:{type:\"minecraft:fixed\",name:\"#boss.hit.dmg\"},score:\"seam\"}},0]}"
+            ))
+            .with(Modifier::StoreResultScore {
                 holder: "@s".to_owned(),
                 objective: "hp".to_owned(),
-                range: "..-1".to_owned(),
-            })),
+            }),
             Command::raw("tag @s add enraged").with(Modifier::If(Cond::ScoreMatches {
                 holder: "@s".to_owned(),
                 objective: "hp".to_owned(),

@@ -17,6 +17,7 @@ mod contract;
 mod coroutine;
 mod cost_check;
 mod expr;
+mod provider;
 mod selector;
 mod stmt;
 
