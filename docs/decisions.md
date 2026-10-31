@@ -41,7 +41,7 @@ through an ID score and a selector scan.
 
 Decision. Version 1 has three tiers only: the executor (`T`, exactly one,
 context only), relations (`T?`), and lazy queries (`T[]`). Handles (`ref T`)
-are deferred.
+are deferred ([#8](https://github.com/nusu-github/seam/issues/8)).
 
 Consequences. Binding is entering a context (`for`, `if let`). Capturing the
 outer executor across a fork compiles to a scoped temporary tag. Per-entity
@@ -621,7 +621,7 @@ Decided on 2026-10-31, together with D16 and D17 as revised here.
   write to a record copies that record only and a growing population does
   not slow every temporary.
 - Strings (revising D16): concatenation is dropped from the first
-  version. A macro inserts a value verbatim, so a `"` or `\` in a value
+  version ([#10](https://github.com/nusu-github/seam/issues/10)). A macro inserts a value verbatim, so a `"` or `\` in a value
   breaks the `set value "$(a)$(b)"` line, and a broken macro line aborts
   the whole function call. `dyn ${s}` keeps that contract, stated: the
   value lands verbatim, and the author keeps it valid where it lands.
@@ -656,7 +656,8 @@ every pack: two packs with a global `kills` would share it.
 
 Status: proposed on 2026-10-31. Nothing in the code depends on it yet; it
 is the plan for the work after version 1, to be decided item by item as
-each lands.
+each lands. Each item is tracked as a GitHub issue, which holds its full
+description and its progress; this entry keeps the reasoning.
 
 Context. Version 1 is nearly complete, and the next phase (user
 interfaces, motion with real arithmetic, entities built from several
@@ -676,68 +677,32 @@ made per expression by D14, block cutting in `lower/stmt` by flags and in
 `lower/coroutine` by continuations), the proposals reduce to a smaller
 set, in a different order.
 
-Proposed.
+Proposed, in the order of cost.
 
-1. Measure first. Every optimization below prices itself by the weights
-   of 6.1, and the shapes the next phase produces were not measured: an
-   inline provider was priced at seven nodes, and 6.1 says itself that
-   larger trees were not; a macro was priced with a small body and at most
-   eight argument sets. The benchmark pack gets cases for the provider
-   cost against its node count (1, 7, 15, 31, 63 nodes, int and float),
-   the macro cost against the number of lines in its body and against the
-   number of distinct argument sets beyond the cache (8, 16, 64), and a
-   `data modify` into a record as the record grows. The results replace
-   the constants of 6.1 with functions of the shape, and decide how far
-   items 3 and 4 may go.
-2. Macro fusion. A statement that touches an entity's `nbt` field costs a
-   macro call (3.4); a method that writes six fields of a part costs six.
-   Adjacent statements of one block that need the same argument compound
-   (the executor's id, the captured ids) become one macro function
-   `<function>.m<n>`: the id is assigned once and never changes, and the
-   executor and the captures are fixed within a block, so the compound is
-   block-invariant, and no dependency analysis is needed. The group is a
-   block cut into a function like any other, so a `return`, `break` or
-   `continue` inside it raises the flag of 3.5, and the group boundary is
-   a statement that cannot run inside the macro. `seam cost` charges one
-   call per group. The miss cost of a longer macro body is what item 1
-   measures.
-3. A region IR between the checker and the command graph. The lowering
-   gets a middle form: a tree of regions, each a straight-line list of
-   statements already resolved to places, scores and providers, with its
-   exits named (fall through, `return`, `break`, `continue`, `await`).
-   One pass decides per region whether it is inlined into an `execute`
-   chain (one command), cut into a function with the flags of 3.5, or cut
-   at an `await` into a continuation of 3.8; the flag propagation and the
-   `.k<n>` chaining become one mechanism. The IR stays structured: the
-   target has calls and `return run` only, so a general control-flow
-   graph would have to be re-structured before emission, and the source
-   is structured already. Block arguments and CPS are therefore not
-   adopted; the region tree is their structured equivalent. Items 2, 4
-   and 5 are passes over this form. The rewrite replaces most of
-   `lower/stmt` and `lower/coroutine` and is verified against the golden
-   tests and the server scenarios before any pass is added.
-4. Forward substitution and liveness, in release builds. A `score` local
-   defined once and used once in the same region, with no write to a leaf
-   of its initializer, no call, no vanilla command and no `await` between
-   the two, is substituted into its use, so that
-   `score raw = base + bonus; score dmg = max(raw - armor, 0); hp -= dmg`
-   is one `compute` into `hp`. The same region tree carries a liveness
-   analysis, which replaces the "everything in scope" rule of D15 with the
-   registers live across the recursive call, and replaces the name scan of
-   3.8 with the locals live across an `await`. Neither needs SSA: the
-   substitution is a def-use count inside a region, and the liveness is a
-   backward pass over a structured tree. Debug builds keep every local
-   materialized and every statement separate, so that `_dbg/<fn>.arith`
-   still names a source expression and the scoreboard still shows the
-   user's names; `seam cost` reports each fusion.
-5. Deferred: interval facts for the watched arithmetic. When a debug build
-   of the heavier programs overruns the tick, the lowering may drop the
-   watch on operations that local facts prove safe: constant operands, the
-   variable of a range `for`, the comparison of the enclosing `if`, a
-   `requires` or `invariant` on the operands. Any vanilla command in
-   between forgets every fact, since it can write any score. A full SSI
-   form is not planned; the facts are an environment threaded through the
-   region pass.
+1. Measure first: the provider cost against its node count, the macro
+   cost against its body and its argument sets, a record write against
+   the record's size. The results replace the constants of 6.1 with
+   functions of the shape and decide how far items 2 and 4 may go
+   ([#1](https://github.com/nusu-github/seam/issues/1); the provider
+   part alone, which the rule of D14 depends on, is
+   [#15](https://github.com/nusu-github/seam/issues/15)).
+2. Macro fusion: adjacent `nbt` statements of one block that need the
+   same argument compound become one macro function `<function>.m<n>`;
+   the compound is block-invariant, so no dependency analysis is needed
+   ([#2](https://github.com/nusu-github/seam/issues/2)).
+3. A region IR between the checker and the command graph, structured,
+   with the exits of each region named, so that inlining into an
+   `execute` chain, cutting into a function and cutting at an `await`
+   become one decision; block arguments and CPS are not adopted, since
+   the target has calls and `return run` only
+   ([#3](https://github.com/nusu-github/seam/issues/3)).
+4. Forward substitution and liveness in release builds, as passes over
+   the region tree, without SSA: a def-use count inside a region, and a
+   backward pass that replaces the saving rule of D15 and the name scan
+   of 3.8 ([#4](https://github.com/nusu-github/seam/issues/4)).
+5. Deferred: interval facts to drop the watched arithmetic of debug
+   builds where local facts prove an operation safe; no full SSI
+   ([#5](https://github.com/nusu-github/seam/issues/5)).
 6. Not adopted: an e-graph for the lowering choice. With the weights as
    measured, the choice per expression is binary (one scoreboard command,
    or one `compute`) and the review's example is mistaken: `x * 2` as
@@ -747,6 +712,9 @@ Proposed.
    choice, and then a dynamic program over the expression tree with the
    measured cost function decides it; expressions are too small for
    rewrite interactions to matter.
+
+The programs of the next phase themselves are
+[#6](https://github.com/nusu-github/seam/issues/6).
 
 Consequences. Optimizations are release-only and reported: the thesis
 that the generated commands read like the source (3.4) holds for debug

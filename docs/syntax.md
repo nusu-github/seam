@@ -75,7 +75,8 @@ namespace boss_fight
 A file starts with its data pack namespace. Everything else is an item:
 an entity declaration, a function, a global, a constant, or an entry point.
 Items may appear in any order; names are resolved across the whole file.
-Several files and `import` are reserved for a later version.
+Several files and `import` are reserved for a later version
+([#9](https://github.com/nusu-github/seam/issues/9)).
 
 ## 3. Entities
 

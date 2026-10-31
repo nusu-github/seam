@@ -14,6 +14,9 @@ later.
 - [docs/design.md](docs/design.md): the language as designed so far.
 - [docs/syntax.md](docs/syntax.md): the surface syntax, with a grammar.
 - [docs/decisions.md](docs/decisions.md): the decision log, with alternatives.
+- [Issues](https://github.com/nusu-github/seam/issues): the work after
+  version 1, the features deferred from it, and the facts still to verify
+  on the server; the documents point at them.
 - [bench/](bench/README.md): a data pack that measures the cost of each
   lowering, to fill the compiler's weight table; `bench/results.md` holds
   the measurements of 2026-10-31.

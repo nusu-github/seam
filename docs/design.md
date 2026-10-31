@@ -331,9 +331,9 @@ because the filter can reject the executor.
   visible and force a binding construct.
 - Fields: `score` (per-entity i32, works on players) and `tag` (per-entity
   bool). A `score` field may declare a default (`score hp: int = 500`);
-  without one it starts at 0. `nbt` fields on entities are an open question
-  (6.7): writing entity NBT re-serializes the entity and is impossible on
-  players.
+  without one it starts at 0. `nbt` fields on entities live in storage
+  keyed by the entity's id (3.4, 6.7): writing entity NBT re-serializes the
+  entity and is impossible on players.
 - Lifetime belongs to the game. Entities die, despawn and unload outside the
   program; there are no destructors. A fork body may run for an entity that an
   earlier iteration killed. `requires alive` lowers to one
@@ -533,7 +533,8 @@ One compound per macro keeps the cache keyed on that macro's own
 arguments. The same statement-level machinery carries the ids of the
 entities whose `nbt` fields a statement touches (3.4), without `dyn` at
 the use site; a statement may do both. Dynamic indices wait for lists,
-function values for a later version.
+function values for a later version
+([#11](https://github.com/nusu-github/seam/issues/11)).
 
 ### 3.7 Contracts
 
@@ -1020,13 +1021,19 @@ Calling `pulse()` directly from `tick` produces the error shown in 3.2.
 
 ## 6. Open questions
 
-Ordered by how much each constrains the implementation.
+Ordered by how much each constrains the implementation. The numbers are
+kept, since the other documents and the code cite them. The questions
+still open are tracked as GitHub issues, which hold their full description
+and their progress; the entries here say what was decided or point at the
+issue.
 
 1. **Benchmark data pack.** Measured on 2026-10-31 on a 26.3 dedicated
    server (`bench/results.md`). In scoreboard operations: an inline
    `compute` costs 1.6 for the provider sizes the benchmark used (a few
    nodes; larger trees were not measured, and 3.9 says the work grows
-   with the tree), a provider by
+   with the tree: [#15](https://github.com/nusu-github/seam/issues/15);
+   the shapes of the next phase, macro bodies and record sizes included,
+   are [#1](https://github.com/nusu-github/seam/issues/1)), a provider by
    registry id 2.4, an inline `int_value_check` predicate 2.3 against 4.5
    for the same condition through temporaries, a macro call 6.2 with a
    cached argument set and 17.9 on a miss, a 16-way dispatch tree 8.2, a
@@ -1045,29 +1052,30 @@ Ordered by how much each constrains the implementation.
    `c5`, a local named `t0` or `ret`, a function named `load` or `tick`.
    Decided in D18, after the server measured where `$` is accepted:
    objectives and tags scoped by `<ns>.`, holders by a `$` segment (3.10).
-3. **Events.** Player actions arrive through advancement triggers. A handler
-   such as `on player.use_item(...)` would lower to an advancement JSON with
-   a function reward plus a `revoke`, with row `{ this: Player, at: this }`.
-   Entity events are polled.
+3. **Events.** Player actions arrive through advancement triggers; entity
+   events are polled. Open: [#7](https://github.com/nusu-github/seam/issues/7).
 4. **Strings and the `dyn` surface.** Decided in D16 and D18 and
    implemented (3.4, 3.6): literals, copies, `len`, equality with a literal
    and display are plain; `dyn ${s}` splices the text; concatenation is
-   not in the first version.
+   not in the first version
+   ([#10](https://github.com/nusu-github/seam/issues/10)).
 5. **Syntax.** Decided on 2026-10-31 (D7); see [syntax.md](syntax.md). The
-   name is Seam (D10).
+   name is Seam (D10). Several files and `import` are a later version
+   ([#9](https://github.com/nusu-github/seam/issues/9)).
 6. **Tests.** `/test` and test instances (1.21.5 and later) could host a
-   `test` block. Not in v1.
+   `test` block. Not in v1: [#12](https://github.com/nusu-github/seam/issues/12).
 7. **`nbt` fields on entities.** Decided in D16 and D18 and implemented
    (3.4): allowed, in storage keyed by the entity's id score, one macro per
    statement, one storage id per record (`<ns>:seam/e/<id>`), so that a
-   write copies that record only.
-8. **Handles (`ref T`).** Deferred from v1 (D2). The likely implementation is
-   an ID score plus `$execute as @e[scores={id=$(id)},limit=1]`, resolving to
-   `T?`.
-9. **Command argument parsers.** Which argument kinds of the command tree
-   the first version parses (planned: selectors, coordinates, resource
-   locations, numbers, strings, balanced JSON and NBT, greedy messages) and
-   how `execute` modifiers will be modelled.
+   write copies that record only. Lists with dynamic indices and function
+   values are a later version
+   ([#11](https://github.com/nusu-github/seam/issues/11)).
+8. **Handles (`ref T`).** Deferred from v1 (D2):
+   [#8](https://github.com/nusu-github/seam/issues/8).
+9. **Command argument parsers.** The parser recognises a vanilla command
+   by its root name only (3.11); parsing the arguments against the command
+   tree and modelling `execute` modifiers is
+   [#13](https://github.com/nusu-github/seam/issues/13).
 10. **Resolved by D10.** Constructors with field defaults, `result of` and
     `success of`, `if let ... at`, `result` in `ensures`, and `anchored`
     blocks are in the syntax.
@@ -1075,10 +1083,12 @@ Ordered by how much each constrains the implementation.
 ## 7. Assumptions to verify in-game
 
 - The width of the float providers' arithmetic and of the tag that
-  `data modify ... compute float` writes (32-bit assumed).
-- How `execute store result` combines the results of a forking command (not
-  relied upon, but worth documenting).
-- The relative cost of every lowering (6.1).
+  `data modify ... compute float` writes (32-bit assumed):
+  [#14](https://github.com/nusu-github/seam/issues/14).
+
+Settled: how `execute store result` combines the results of a forking
+command (2.2: the last context's result), and the relative cost of every
+lowering (6.1, `bench/results.md`).
 
 An external review on 2026-10-31 settled the other items that used to be
 listed here from the game's sources: the `schedule` context, the floor
