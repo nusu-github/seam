@@ -743,7 +743,7 @@ fn collect_values<'e>(expr: &'e Expr, out: &mut Vec<&'e Expr>) {
 }
 
 /// `score <s> = <s>`: true exactly when the score is set.
-fn set_cond(score: &Score) -> crate::mir::Cond {
+pub(super) fn set_cond(score: &Score) -> crate::mir::Cond {
     crate::mir::Cond::ScoreCmp {
         holder: score.holder.clone(),
         objective: score.objective.clone(),

@@ -302,20 +302,29 @@ because the filter can reject the executor.
   executor's class has another vanilla type, since it could never apply.
 - A query is lazy. `let q = @e[Boss]` names the selector and each use
   re-evaluates it. A snapshot is made explicitly by tagging.
-- A name bound with `let me = this` and used inside a fork captures the
-  outer executor. Not lowered yet; the scoped tag first planned for it
-  (`tag @s add seam.cap0` before the fork, `@e[tag=seam.cap0,limit=1]`
-  inside, a removal after) breaks under recursion, where the same site
-  tags a second entity before the first is released, and needs a cleanup
-  on every exit path. Decided (D18): the capture is the executor's id
-  score (D16): `scoreboard players operation #<function>.$cap<n> <ns>.seam
-  = @s <ns>.id` at the `let`, and a use inside the fork is a fork over the
-  captured entity's class filtered by the id,
-  `execute as @e[<class filter>] if score @s <ns>.id = #<function>.$cap<n>
-  <ns>.seam run ...`. The register is saved like any other across
-  recursive calls, nothing is left on the entity, and the cost is one
-  scan of the class per use, reported as such. It is not a type, but it
-  is reported as cost.
+- A name bound with `let me = this` (or a fork's own variable) and used
+  inside a body that runs as another entity is a capture (D18). Right
+  before the body, the executor gets an id if it has none,
+  `execute unless score @s <ns>.id = @s <ns>.id run function <ns>:_rt/id`
+  (the next value of the counter `#$id`), and the id is copied into a
+  register, `scoreboard players operation #<function>.$cap<n> <ns>.seam =
+  @s <ns>.id`. Inside the body, every use of the name is a fork over the
+  captured entity's class filtered by the id:
+  `execute as @e[type=zombie,tag=<ns>.Boss] if score @s <ns>.id =
+  #<function>.$cap<n> <ns>.seam run ...` (`@a` for a player, `@e` for an
+  `Entity`). A method call runs under those modifiers; a field is read
+  into a temporary through them (`execute store result score ... run
+  scoreboard players get @s f`) and written through them, with the value
+  computed first as this entity, since `@s` is the captured one inside; a
+  tag field is tested with `store success`. As a command target, `${me}`
+  is a scoped tag around the one command: the fork tags the entity
+  `<ns>.sel<n>`, the command names `@e[tag=<ns>.sel<n>,limit=1]`, and the
+  tag is removed right after. The register is saved like any other across
+  recursive calls, nothing is left on the entity, and the cost is one scan
+  of the class per use, reported as such. A scoped tag was the first plan
+  and was dropped: it breaks under recursion, where the same site tags a
+  second entity before the first is released, and needs a cleanup on
+  every exit path.
 - An empty selector is the null pointer of mcfunction: `execute as @e[...]`
   with no match runs nothing, silently. The `?` and `Query<>` types make the case
   visible and force a binding construct.
@@ -823,14 +832,24 @@ backticks or a block between triple backticks, emitted as written, one
 command of cost per line, no row requirement, no resolution. They exist for
 what the parser cannot read yet.
 
-Decided (D17): `${name}` in a vanilla command splices the *place* of a
-`score` variable, `<holder> <objective>`, or of an `nbt` variable,
-`storage <id> <path>`, so that a computed value reaches the world without a
-macro: `execute store result bossbar b value run scoreboard players get
-${hp * 100 / max_hp}` evaluates the expression into a temporary and splices
-the temporary's place. `${CONST}` splices the constant's text, as before,
-and `dyn ${x}` splices the *value* through a macro. The command tree says
-where a place may land; the first version only substitutes the text.
+Splices (D17, D18). `${...}` in a vanilla command holds an expression,
+parsed with the program and checked with it. What it becomes:
+
+| Splice | Text | Commands around |
+|---|---|---|
+| a constant, `${BASE_DAMAGE}` | its value | none |
+| a `score` variable, `${x}`, `${hp}`, `${g}` | its place, `#f.x <ns>.seam`, `@s hp`, `#g <ns>.seam` | none |
+| an expression, `${hp * 100 / max_hp}` | the place of a temporary | the evaluation, before |
+| `${this}`, a bound name, a query | its selector | none |
+| a captured entity, `${me}` | `@e[tag=<ns>.sel<n>,limit=1]` | the tagging fork before, the removal after (3.3) |
+
+So `execute store result bossbar b value run scoreboard players get
+${hp * 100 / max_hp}` reaches the world without a macro, and
+`tp ${b} ${me}` names two entities. A relation has no selector and cannot
+be spliced: bind it with `if let` first. An `nbt` variable splices
+`storage <id> <path>` once `nbt` values exist (3.4). `dyn ${x}` splices the
+*value* through a macro instead (3.6). The command tree says where a place
+may land; this version only substitutes the text.
 
 ## 4. Compilation pipeline (sketch)
 

@@ -57,6 +57,13 @@ pub(super) enum Place {
         selector: String,
         tag: String,
     },
+    /// A field of a captured entity, written through the fork that
+    /// reaches it (design 3.3).
+    Captured {
+        modifiers: Vec<Modifier>,
+        field: String,
+        tag: bool,
+    },
 }
 
 /// The `execute on` chain or selector an entity expression denotes.
@@ -65,6 +72,9 @@ pub(super) enum World {
     Executor,
     Selector(String),
     Relation(Vec<Hop>),
+    /// A captured outer executor: a fork over its class filtered by its id
+    /// (design 3.3).
+    Capture(Vec<Modifier>),
 }
 
 /// One step of a relation chain: `on <relation>`, or the class filter of
@@ -90,6 +100,7 @@ impl World {
             World::Executor => Vec::new(),
             World::Selector(selector) => vec![Modifier::As(selector.clone())],
             World::Relation(chain) => chain.iter().map(Hop::modifier).collect(),
+            World::Capture(modifiers) => modifiers.clone(),
         }
     }
 
@@ -98,7 +109,7 @@ impl World {
         match self {
             World::Executor => Some("@s".to_owned()),
             World::Selector(selector) => Some(selector.clone()),
-            World::Relation(_) => None,
+            World::Relation(_) | World::Capture(_) => None,
         }
     }
 }
@@ -210,10 +221,51 @@ impl Lowerer<'_> {
                 Err(self.error(*span, "an entity is not a value", "here"))
             }
             Expr::Field { base, name } => {
-                let selector = self.entity_selector(fx, base)?;
                 let Some(field) = self.field_of(fx, base, name)? else {
                     return Err(self.error(name.span, "a relation is not a value", "here"));
                 };
+                let world = self.world(fx, base)?;
+                if let World::Capture(modifiers) = world {
+                    // Read through the fork that reaches the captured entity.
+                    let temp = fx.temp();
+                    let mut modifiers = modifiers;
+                    return Ok(match field.kind {
+                        FieldKind::Tag => {
+                            modifiers.insert(
+                                0,
+                                Modifier::StoreSuccessScore {
+                                    holder: temp.holder.clone(),
+                                    objective: temp.objective.clone(),
+                                },
+                            );
+                            modifiers.push(Modifier::If(Cond::Entity(format!(
+                                "@s[tag={}]",
+                                name.name
+                            ))));
+                            let text = modifiers
+                                .iter()
+                                .map(render_modifier)
+                                .collect::<Vec<_>>()
+                                .join(" ");
+                            fx.emit(Command::raw(format!("execute {text}")));
+                            Value::Test(Test::single(matches(&temp, "1")))
+                        }
+                        _ => {
+                            let mut read = Command::raw(format!(
+                                "scoreboard players get @s {}",
+                                name.name
+                            ));
+                            read.modifiers.push(Modifier::StoreResultScore {
+                                holder: temp.holder.clone(),
+                                objective: temp.objective.clone(),
+                            });
+                            read.modifiers.extend(modifiers);
+                            fx.emit(read);
+                            Value::Score(temp)
+                        }
+                    });
+                }
+                let selector = self.entity_selector(fx, base)?;
                 Ok(match field.kind {
                     FieldKind::Tag => Value::Test(Test::single(Cond::Entity(format!(
                         "{selector}[tag={}]",
@@ -274,7 +326,7 @@ impl Lowerer<'_> {
             return match var {
                 Var::Score(score) => Ok(Value::Score(score)),
                 Var::Const(value) => Ok(Value::Const(value)),
-                Var::Alias | Var::Query(_) | Var::Relation(_) => {
+                Var::Alias | Var::Query(_) | Var::Relation(_) | Var::Capture { .. } => {
                     Err(self.error(ident.span, "an entity is not a value", "here"))
                 }
             };
@@ -312,6 +364,7 @@ impl Lowerer<'_> {
             World::Executor => Ok("@s".to_owned()),
             World::Selector(selector) => Ok(selector),
             World::Relation(_) => Err(self.unsupported(base.span(), "a field of a relation")),
+            World::Capture(_) => Err(self.unsupported(base.span(), "this use of a captured entity")),
         }
     }
 
@@ -349,6 +402,7 @@ impl Lowerer<'_> {
                 Some(Var::Alias) => Ok(World::Executor),
                 Some(Var::Query(selector)) => Ok(World::Selector(selector)),
                 Some(Var::Relation(chain)) => Ok(World::Relation(chain)),
+                Some(Var::Capture { modifiers, .. }) => Ok(World::Capture(modifiers)),
                 _ => Err(self.unsupported(ident.span, "this entity name")),
             },
             Expr::Field { base, name } => {
@@ -368,7 +422,9 @@ impl Lowerer<'_> {
                         chain.push(Hop::On(name.name.clone()));
                         Ok(World::Relation(chain))
                     }
-                    World::Selector(_) => Err(self.unsupported(name.span, "a relation of a query")),
+                    World::Selector(_) | World::Capture(_) => {
+                        Err(self.unsupported(name.span, "a relation of this entity"))
+                    }
                 }
             }
             Expr::Index { base, index, span } => {
@@ -596,10 +652,10 @@ impl Lowerer<'_> {
         fx: &mut FnLower,
         target: &Score,
         success: bool,
-        command: &str,
+        command: &CommandText,
         span: Span,
     ) -> Lowered<()> {
-        let text = self.splice(fx, command, span)?;
+        let (text, after) = self.splice(fx, command, span)?;
         if !success && text.split_whitespace().any(|word| word == "function") {
             fx.emit(set(target, 0));
         }
@@ -615,6 +671,9 @@ impl Lowerer<'_> {
             }
         };
         fx.emit(Command::raw(text).with(modifier));
+        for command in after {
+            fx.emit(command);
+        }
         Ok(())
     }
 
@@ -728,10 +787,17 @@ impl Lowerer<'_> {
                 Err(self.error(ident.span, format!("unknown name `{}`", ident.name), "here"))
             }
             Expr::Field { base, name } => {
-                let selector = self.entity_selector(fx, base)?;
                 let Some(field) = self.field_of(fx, base, name)? else {
                     return Err(self.error(name.span, "a relation cannot be assigned", "here"));
                 };
+                if let World::Capture(modifiers) = self.world(fx, base)? {
+                    return Ok(Place::Captured {
+                        modifiers,
+                        field: name.name.clone(),
+                        tag: field.kind == FieldKind::Tag,
+                    });
+                }
+                let selector = self.entity_selector(fx, base)?;
                 Ok(match field.kind {
                     FieldKind::Tag => Place::Tag {
                         selector,
@@ -851,6 +917,22 @@ impl Lowerer<'_> {
                         Ok(Test::single(matches(&temp, "1")))
                     }
                     World::Executor => Ok(Test::single(Cond::Entity("@s".to_owned()))),
+                    World::Capture(modifiers) => {
+                        let temp = fx.temp();
+                        let mut all = vec![Modifier::StoreSuccessScore {
+                            holder: temp.holder.clone(),
+                            objective: temp.objective.clone(),
+                        }];
+                        all.extend(modifiers);
+                        all.push(Modifier::If(Cond::Entity("@s".to_owned())));
+                        let text = all
+                            .iter()
+                            .map(render_modifier)
+                            .collect::<Vec<_>>()
+                            .join(" ");
+                        fx.emit(Command::raw(format!("execute {text}")));
+                        Ok(Test::single(matches(&temp, "1")))
+                    }
                 }
             }
             _ => match self.value(fx, expr)? {

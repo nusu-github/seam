@@ -172,8 +172,12 @@ impl Lowerer<'_> {
                     self.callees_in_expr(expr, class, out);
                 }
             }
+            Stmt::Command(command, _) => {
+                for splice in &command.splices {
+                    self.callees_in_expr(&splice.expr, class, out);
+                }
+            }
             Stmt::AwaitTime(..)
-            | Stmt::Command(..)
             | Stmt::Unchecked(..)
             | Stmt::Break(_)
             | Stmt::Continue(_)
@@ -234,13 +238,17 @@ impl Lowerer<'_> {
                     }
                 }
             }
+            Expr::CommandResult { command, .. } => {
+                for splice in &command.splices {
+                    self.callees_in_expr(&splice.expr, class, out);
+                }
+            }
             Expr::Int(..)
             | Expr::Float(..)
             | Expr::Bool(..)
             | Expr::Str(..)
             | Expr::Name(_)
-            | Expr::This(_)
-            | Expr::CommandResult { .. } => {}
+            | Expr::This(_) => {}
         }
     }
 

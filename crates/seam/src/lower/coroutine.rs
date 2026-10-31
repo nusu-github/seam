@@ -568,7 +568,7 @@ fn names_after_await(stmts: &[Stmt], mut after: bool, out: &mut HashSet<String>)
     after
 }
 
-fn names_in_block(stmts: &[Stmt], out: &mut HashSet<String>) {
+pub(super) fn names_in_block(stmts: &[Stmt], out: &mut HashSet<String>) {
     for stmt in stmts {
         names_in_stmt(stmt, out);
     }
@@ -653,8 +653,12 @@ fn names_in_stmt(stmt: &Stmt, out: &mut HashSet<String>) {
                 names_in_expr(expr, out);
             }
         }
+        Stmt::Command(command, _) => {
+            for splice in &command.splices {
+                names_in_expr(&splice.expr, out);
+            }
+        }
         Stmt::AwaitTime(..)
-        | Stmt::Command(..)
         | Stmt::Unchecked(..)
         | Stmt::Break(_)
         | Stmt::Continue(_)
@@ -697,11 +701,11 @@ fn names_in_expr(expr: &Expr, out: &mut HashSet<String>) {
                 }
             }
         }
-        Expr::Int(..)
-        | Expr::Float(..)
-        | Expr::Bool(..)
-        | Expr::Str(..)
-        | Expr::This(_)
-        | Expr::CommandResult { .. } => {}
+        Expr::CommandResult { command, .. } => {
+            for splice in &command.splices {
+                names_in_expr(&splice.expr, out);
+            }
+        }
+        Expr::Int(..) | Expr::Float(..) | Expr::Bool(..) | Expr::Str(..) | Expr::This(_) => {}
     }
 }

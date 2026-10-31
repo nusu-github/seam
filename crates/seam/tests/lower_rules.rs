@@ -994,3 +994,103 @@ fn a_return_inside_an_if_let_body_leaves_the_function() {
         ]
     );
 }
+
+#[test]
+fn splices_fill_in_places_selectors_and_values() {
+    // A constant is its text; a score variable, a field of `this` and a
+    // global are their places; an expression is computed into a temporary.
+    let body = "const K = 7\nscore g: int\nfn f(x: int) as Boss { scoreboard players set #a t.seam ${K}\n execute store result bossbar b value run scoreboard players get ${hp}\n scoreboard players operation #a t.seam += ${x}\n scoreboard players operation #a t.seam += ${g}\n execute store result bossbar b value run scoreboard players get ${hp * 100 / 500} }\n";
+    assert_eq!(
+        function(body, "f"),
+        [
+            "scoreboard players set #a t.seam 7",
+            "execute store result bossbar b value run scoreboard players get @s hp",
+            "scoreboard players operation #a t.seam += #f.x t.seam",
+            "scoreboard players operation #a t.seam += #g t.seam",
+            r##"execute store result score #f.$t0 t.seam run compute default integer {type:"minecraft:floor_div",left:{type:"minecraft:mul",inputs:[{type:"minecraft:score",target:"this",score:"hp"},100]},right:500}"##,
+            "execute store result bossbar b value run scoreboard players get #f.$t0 t.seam",
+        ]
+    );
+    // An entity splice is its selector: `this`, a bound name, a query.
+    let entities = "fn f() as Boss at this { let q = @e[Boss, distance <= 4]\n tp ${this} ~ ~1 ~\n for b in q { tp ${b} ${q} } }\n";
+    assert_eq!(
+        function(entities, "f"),
+        [
+            "tp @s ~ ~1 ~",
+            "execute as @e[type=zombie,tag=t.Boss,distance=..4] run tp @s @e[type=zombie,tag=t.Boss,distance=..4]",
+        ]
+    );
+    // `result of` splices too.
+    assert_eq!(
+        function("fn f(x: int) { score y = result of scoreboard players get ${x} }\n", "f"),
+        ["execute store result score #f.y t.seam run scoreboard players get #f.x t.seam"]
+    );
+}
+
+#[test]
+fn an_outer_executor_used_in_a_fork_is_captured_by_its_id() {
+    // Before the fork: the executor gets an id if it has none, and the id
+    // is copied into a register. Inside: every use of `me` is a fork over
+    // the class filtered by the id.
+    let body = "fn f() as Boss { let me = this\n for b in @e[Boss] { me.hp = b.hp\n me.hit(1)\n if me.enraged { me.hp += 2 } } }\n";
+    assert_eq!(
+        function(body, "f"),
+        [
+            "execute unless score @s t.id = @s t.id run function t:_rt/id",
+            "scoreboard players operation #f.$cap0 t.seam = @s t.id",
+            "execute as @e[type=zombie,tag=t.Boss] run function t:f.0",
+        ]
+    );
+    // `b.hp` moves into a register first, since `@s` is `me` inside the
+    // forked write; a compound assignment is one forked `add`.
+    assert_eq!(
+        function(body, "f.0"),
+        [
+            "scoreboard players operation #f.$t0 t.seam = @s hp",
+            "execute as @e[type=zombie,tag=t.Boss] if score @s t.id = #f.$cap0 t.seam run scoreboard players operation @s hp = #f.$t0 t.seam",
+            "scoreboard players set #boss.hit.dmg t.seam 1",
+            "execute as @e[type=zombie,tag=t.Boss] if score @s t.id = #f.$cap0 t.seam run function t:boss/hit",
+            "execute store success score #f.$t1 t.seam as @e[type=zombie,tag=t.Boss] if score @s t.id = #f.$cap0 t.seam if entity @s[tag=enraged]",
+            "execute if score #f.$t1 t.seam matches 1 as @e[type=zombie,tag=t.Boss] if score @s t.id = #f.$cap0 t.seam run scoreboard players add @s hp 2",
+        ]
+    );
+    assert_eq!(
+        function(body, "_rt/id"),
+        [
+            "scoreboard players add #$id t.seam 1",
+            "scoreboard players operation @s t.id = #$id t.seam",
+        ]
+    );
+    assert!(
+        function(body, "load").contains(&"scoreboard objectives add t.id dummy".to_owned())
+    );
+    // A captured entity as a command target: a scoped tag around the command.
+    let target = "fn f() as Boss { let me = this\n for p in @a { tp ${p} ${me} } }\n";
+    assert_eq!(
+        function(target, "f.0"),
+        [
+            "execute as @e[type=zombie,tag=t.Boss] if score @s t.id = #f.$cap0 t.seam run tag @s add t.sel1",
+            "tp @s @e[tag=t.sel1,limit=1]",
+            "tag @e[tag=t.sel1] remove t.sel1",
+        ]
+    );
+    // A player captured from a player fork: the class query is `@a`.
+    let player = "fn f() { for p in @a { let me = this\n for b in @e[Boss] { tp ${b} ${me} } } }\n";
+    // Sub-functions are numbered as they are created: the inner body first.
+    assert_eq!(
+        function(player, "f.1"),
+        [
+            "execute unless score @s t.id = @s t.id run function t:_rt/id",
+            "scoreboard players operation #f.$cap0 t.seam = @s t.id",
+            "execute as @e[type=zombie,tag=t.Boss] run function t:f.0",
+        ]
+    );
+    assert_eq!(
+        function(player, "f.0"),
+        [
+            "execute as @a if score @s t.id = #f.$cap0 t.seam run tag @s add t.sel1",
+            "tp @s @e[tag=t.sel1,limit=1]",
+            "tag @e[tag=t.sel1] remove t.sel1",
+        ]
+    );
+}

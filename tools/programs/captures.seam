@@ -1,0 +1,38 @@
+// Captured executors and command splices, for an in-game check of the
+// third phase of D17 and D18.
+namespace capt
+
+score seen: int
+score out: int
+
+entity Boss : minecraft:zombie {
+    score hp: int = 10
+
+    // Every boss takes this one's hp: a captured read inside a fork.
+    fn spread() {
+        let me = this
+        for b in @e[Boss] { b.hp = me.hp }
+    }
+
+    // Each boss adds one to this one's hp: the captured entity as a
+    // command target.
+    fn poke() {
+        let me = this
+        for b in @e[Boss] { scoreboard players add ${me} hp 1 }
+    }
+
+    // A computed value reaches a command through a temporary.
+    fn double() {
+        execute store result score #out capt.seam run scoreboard players get ${hp * 2}
+    }
+}
+
+fn spawn() at {
+    summon Boss { hp = 1 }
+    summon Boss { hp = 5 }
+}
+
+fn sum() {
+    seen = 0
+    for b in @e[Boss] { seen += b.hp }
+}

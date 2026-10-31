@@ -1,0 +1,35 @@
+# Captured executors and command splices
+forceload add -32 -32 32 32
+!wait 1
+kill @e[type=zombie]
+datapack list
+!expect seam-captures
+# Two bosses, hp 1 and 5
+function capt:spawn
+function capt:sum
+scoreboard players get #seen capt.seam
+!expect has 6
+# The boss with hp 5 spreads its hp: both are 5
+execute as @e[type=zombie,tag=capt.Boss,scores={hp=5},limit=1] run function capt:boss/spread
+function capt:sum
+scoreboard players get #seen capt.seam
+!expect has 10
+# Only the capturing boss needed an id
+execute if entity @e[type=zombie,tag=capt.Boss,scores={capt.id=1..}]
+!expect Test passed. Count: 1
+# poke: each of the two bosses adds one to the poking boss, which ends at 7
+scoreboard players set @e[type=zombie,tag=capt.Boss] hp 5
+execute as @e[type=zombie,tag=capt.Boss,limit=1,sort=nearest] run function capt:boss/poke
+function capt:sum
+scoreboard players get #seen capt.seam
+!expect has 12
+execute if entity @e[type=zombie,tag=capt.Boss,scores={hp=7}]
+!expect Test passed. Count: 1
+# No scoped tag is left behind
+execute if entity @e[tag=capt.sel0]
+!expect Test failed
+# A computed splice: hp 7 doubled
+execute as @e[type=zombie,tag=capt.Boss,scores={hp=7},limit=1] run function capt:boss/double
+scoreboard players get #out capt.seam
+!expect has 14
+kill @e[type=zombie]

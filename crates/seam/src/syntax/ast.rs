@@ -249,8 +249,8 @@ pub enum Stmt {
         span: Span,
     },
     /// A vanilla command: the source text from the command name to the end
-    /// of the line (syntax 6.1).
-    Command(String, Span),
+    /// of the line, with its `${...}` splices parsed (syntax 6.1).
+    Command(CommandText, Span),
     /// Unchecked lines between backticks, handed to the game unread
     /// (syntax 6.2).
     Unchecked(Vec<String>, Span),
@@ -325,9 +325,26 @@ pub enum Expr {
     /// `result of <command>` or `success of <command>` (syntax 6).
     CommandResult {
         success: bool,
-        command: String,
+        command: CommandText,
         span: Span,
     },
+}
+
+/// The text of a vanilla command with its `${...}` splices parsed (syntax
+/// 6.1, design 3.11).
+#[derive(Clone, Debug, PartialEq)]
+pub struct CommandText {
+    pub text: String,
+    pub splices: Vec<Splice>,
+}
+
+/// `${expr}` inside a command: the byte range of the whole `${...}` in the
+/// text, and the expression, whose spans point into the source file.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Splice {
+    pub start: usize,
+    pub end: usize,
+    pub expr: Expr,
 }
 
 impl Expr {
@@ -409,4 +426,10 @@ pub enum BinaryOp {
     Ge,
     And,
     Or,
+}
+
+impl std::fmt::Display for CommandText {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.text)
+    }
 }

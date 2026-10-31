@@ -1133,8 +1133,84 @@ impl<'a> Parser<'a> {
             self.pos += 1;
         }
         self.command_spans.push(Span::new(start, end));
+        let splices = self.splices(&text, start)?;
         self.end_statement()?;
-        Ok(Stmt::Command(text, span))
+        Ok(Stmt::Command(CommandText { text, splices }, span))
+    }
+
+    /// The `${...}` splices of a command, each parsed as an expression
+    /// whose spans point into the file (syntax 6.1).
+    fn splices(&mut self, text: &str, start: usize) -> Parsed<Vec<Splice>> {
+        let mut splices = Vec::new();
+        let mut from = 0;
+        while let Some(open) = text[from..].find("${") {
+            let open = from + open;
+            let Some(close) = text[open..].find('}') else {
+                self.diagnostics.push((
+                    (start + open) as u32,
+                    Diagnostic::error("unclosed `${` in a command")
+                        .with_label(Span::new(start + open, start + open + 2), "opened here"),
+                ));
+                return Err(Failed);
+            };
+            let close = open + close;
+            let inner_start = start + open + 2;
+            let inner = &text[open + 2..close];
+            let lexed = lexer::lex(inner);
+            if let Some(span) = lexed.errors.first() {
+                let at = Span::new(
+                    inner_start + span.start as usize,
+                    inner_start + span.end as usize,
+                );
+                self.diagnostics.push((
+                    at.start,
+                    Diagnostic::error("unexpected character in `${...}`").with_label(at, "here"),
+                ));
+                return Err(Failed);
+            }
+            let tokens: Vec<(Token, Span)> = lexed
+                .tokens
+                .into_iter()
+                .map(|(token, span)| {
+                    (
+                        token,
+                        Span::new(
+                            inner_start + span.start as usize,
+                            inner_start + span.end as usize,
+                        ),
+                    )
+                })
+                .collect();
+            if tokens.is_empty() {
+                let at = Span::new(start + open, start + close + 1);
+                self.diagnostics.push((
+                    at.start,
+                    Diagnostic::error("empty `${}` in a command").with_label(at, "here"),
+                ));
+                return Err(Failed);
+            }
+            let mut sub = Parser::new(self.text, tokens);
+            let expr = sub.expr();
+            let complete = sub.at_end();
+            let rest = sub.span();
+            self.diagnostics.append(&mut sub.diagnostics);
+            let expr = expr?;
+            if !complete {
+                self.diagnostics.push((
+                    rest.start,
+                    Diagnostic::error("`${...}` holds one expression")
+                        .with_label(rest, "unexpected here"),
+                ));
+                return Err(Failed);
+            }
+            splices.push(Splice {
+                start: open,
+                end: close + 1,
+                expr,
+            });
+            from = close + 1;
+        }
+        Ok(splices)
     }
 
     fn local(&mut self, location: Location) -> Parsed<Stmt> {
@@ -1234,9 +1310,13 @@ impl<'a> Parser<'a> {
         }
         self.command_spans.push(Span::new(from, end));
         let span = start.merge(Span::new(from, from + command.len()));
+        let splices = self.splices(&command, from)?;
         Ok(Expr::CommandResult {
             success,
-            command,
+            command: CommandText {
+                text: command,
+                splices,
+            },
             span,
         })
     }
@@ -1800,7 +1880,7 @@ mod tests {
 
     fn command(stmt: &Stmt) -> &str {
         match stmt {
-            Stmt::Command(text, _) => text,
+            Stmt::Command(text, _) => &text.text,
             other => panic!("expected a command, got {other:?}"),
         }
     }
@@ -2113,10 +2193,10 @@ mod tests {
             "score t = result of time query gametime\nok = success of execute if entity @s[tag=x]; y = 1",
         );
         assert!(
-            matches!(&stmts[0], Stmt::Local { init: Expr::CommandResult { success: false, command, .. }, .. } if command == "time query gametime")
+            matches!(&stmts[0], Stmt::Local { init: Expr::CommandResult { success: false, command, .. }, .. } if command.text == "time query gametime")
         );
         assert!(
-            matches!(&stmts[1], Stmt::Assign { value: Expr::CommandResult { success: true, command, .. }, .. } if command == "execute if entity @s[tag=x]")
+            matches!(&stmts[1], Stmt::Assign { value: Expr::CommandResult { success: true, command, .. }, .. } if command.text == "execute if entity @s[tag=x]")
         );
         assert!(matches!(&stmts[2], Stmt::Assign { .. }));
     }

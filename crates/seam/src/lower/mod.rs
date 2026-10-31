@@ -30,7 +30,7 @@ use crate::diag::Diagnostic;
 use crate::mir::{Body, Command, FnId, Function, Modifier, Program};
 use crate::source::Span;
 use crate::syntax::ast::*;
-use crate::types::Location;
+use crate::types::{Location, Ty};
 
 /// The objective of every register the compiler owns.
 /// Which build is produced: a release build emits no contract check, a
@@ -99,6 +99,13 @@ enum Var {
     /// `let a = this.attacker`: a chain of relations from the executor,
     /// with the class filters of `[Class]` (design 3.3).
     Relation(Vec<expr::Hop>),
+    /// An outer executor used inside a fork: captured by its id into
+    /// `register`, and reached through `modifiers`, a fork over its class
+    /// filtered by the id (design 3.3).
+    Capture {
+        register: Score,
+        modifiers: Vec<Modifier>,
+    },
 }
 
 /// The counters of the flags a block may raise, taken before a block is
@@ -156,6 +163,8 @@ struct FnLower {
     /// enclosing blocks check and the loop consumes.
     continues: u32,
     breaks: u32,
+    /// How many captures were made: each takes `#<function>.$cap<n>`.
+    caps: u32,
 }
 
 impl FnLower {
@@ -181,6 +190,7 @@ impl FnLower {
             ariths: 0,
             continues: 0,
             breaks: 0,
+            caps: 0,
         }
     }
 
@@ -222,10 +232,12 @@ impl FnLower {
             let mut names: Vec<&String> = scope.keys().collect();
             names.sort();
             for name in names {
-                if let Var::Score(score) = &scope[name]
-                    && score.holder.starts_with('#')
-                    && !live.contains(score)
-                {
+                let score = match &scope[name] {
+                    Var::Score(score) => score,
+                    Var::Capture { register, .. } => register,
+                    _ => continue,
+                };
+                if score.holder.starts_with('#') && !live.contains(score) {
                     live.push(score.clone());
                 }
             }
@@ -339,6 +351,8 @@ struct Lowerer<'a> {
     unset_reports: HashMap<ClassId, FnId>,
     /// The cycle of the call graph each recursive function belongs to.
     cycles: HashMap<FnRef, usize>,
+    /// `_rt/id`: gives the executor an id score, once something needs one.
+    runtime_id: Option<FnId>,
     /// Per function of a debug build, the `assume count(<query>) <= k`
     /// clauses to recheck where the query forks: the rendered selector, the
     /// clause's index among the function's `assume`s, and its report.
@@ -369,6 +383,7 @@ impl<'a> Lowerer<'a> {
             invariant_reports: HashMap::new(),
             unset_reports: HashMap::new(),
             cycles: HashMap::new(),
+            runtime_id: None,
             assume_checks: HashMap::new(),
             errors: Vec::new(),
         }
@@ -782,39 +797,111 @@ impl<'a> Lowerer<'a> {
     }
 
     /// `${NAME}` in a vanilla command: constants spliced in.
-    fn splice(&mut self, fx: &FnLower, text: &str, span: Span) -> Lowered<String> {
+    /// The text of a vanilla command with its splices filled (design 3.11):
+    /// an entity splice becomes its selector (`@s`, a query, or a scoped tag
+    /// around the command for a captured entity), a constant its text, a
+    /// value the place that holds it, a temporary when it has to be
+    /// computed first. The commands returned run after the command.
+    fn splice(
+        &mut self,
+        fx: &mut FnLower,
+        command: &CommandText,
+        span: Span,
+    ) -> Lowered<(String, Vec<Command>)> {
+        let _ = span;
         let mut out = String::new();
-        let mut rest = text;
-        while let Some(start) = rest.find("${") {
-            out.push_str(&rest[..start]);
-            let after = &rest[start + 2..];
-            let Some(end) = after.find('}') else {
-                return Err(self.error(span, "unclosed `${` in a command", "here"));
+        let mut after = Vec::new();
+        let mut from = 0;
+        for (index, splice) in command.splices.iter().enumerate() {
+            out.push_str(&command.text[from..splice.start]);
+            let entity = matches!(
+                self.checked.types.get(&splice.expr.span()),
+                Some(Ty::Entity(..))
+            );
+            let text = if entity {
+                match self.world(fx, &splice.expr)? {
+                    expr::World::Executor => "@s".to_owned(),
+                    expr::World::Selector(selector) => selector,
+                    expr::World::Relation(_) => {
+                        return Err(self.error(
+                            splice.expr.span(),
+                            "a relation has no selector to splice; bind it with `if let` first",
+                            "here",
+                        ));
+                    }
+                    expr::World::Capture(modifiers) => {
+                        // The captured entity is found by its id and tagged
+                        // for the one command.
+                        let tag = self.scoped(&format!("sel{index}"));
+                        let mut mark = Command::raw(format!("tag @s add {tag}"));
+                        mark.modifiers = modifiers;
+                        fx.emit(mark);
+                        after.push(Command::raw(format!("tag @e[tag={tag}] remove {tag}")));
+                        format!("@e[tag={tag},limit=1]")
+                    }
+                }
+            } else {
+                match self.value(fx, &splice.expr)? {
+                    expr::Value::Const(value) => value.to_string(),
+                    expr::Value::Score(score) => score.render(),
+                    expr::Value::Test(test) => {
+                        let temp = fx.temp();
+                        self.store_test(fx, &temp, &test);
+                        temp.render()
+                    }
+                }
             };
-            let name = after[..end].trim();
-            let value = match fx.lookup(name) {
-                Some(Var::Const(value)) => Some(*value),
-                _ => self.checked.symbols.const_named(name).and_then(|c| {
-                    self.module.items.iter().find_map(|item| match item {
-                        Item::Const(decl) if decl.name.name == c.name => {
-                            self.const_int(None, &decl.init)
-                        }
-                        _ => None,
-                    })
-                }),
-            };
-            let Some(value) = value else {
-                return Err(self.error(
-                    span,
-                    format!("`${{{name}}}` is not a constant; a run-time value needs `dyn`"),
-                    "here",
-                ));
-            };
-            out.push_str(&value.to_string());
-            rest = &after[end + 1..];
+            out.push_str(&text);
+            from = splice.end;
         }
-        out.push_str(rest);
-        Ok(out)
+        out.push_str(&command.text[from..]);
+        Ok((out, after))
+    }
+
+    /// `_rt/id`: the next id from the counter `#$id` into the executor's
+    /// `<ns>.id` score (design 3.3); created the first time it is needed.
+    fn id_function(&mut self) -> FnId {
+        if let Some(id) = self.runtime_id {
+            return id;
+        }
+        let counter = self.register("#$id");
+        let score = Score::new("@s", self.scoped("id"));
+        self.objectives.insert(score.objective.clone());
+        let id = self.add_function("_rt/id", Row::EMPTY);
+        self.set_commands(
+            id,
+            vec![
+                expr::add(&counter, 1),
+                expr::operation(&score, "=", &counter),
+            ],
+        );
+        self.runtime_id = Some(id);
+        id
+    }
+
+    /// `@e[type=<vanilla>,tag=<ns>.<Class>]`: every entity of a class;
+    /// `@a` for `Player`, `@e` for `Entity`.
+    fn class_query(&self, class: ClassId) -> String {
+        let symbols = &self.checked.symbols;
+        if class == symbols.player() {
+            return "@a".to_owned();
+        }
+        let info = symbols.class(class);
+        let mut parts = Vec::new();
+        if let Some(vanilla) = symbols.vanilla_type(class) {
+            parts.push(format!(
+                "type={}",
+                vanilla.strip_prefix("minecraft:").unwrap_or(vanilla)
+            ));
+        }
+        if !info.builtin {
+            parts.push(format!("tag={}", self.scoped(&info.name)));
+        }
+        if parts.is_empty() {
+            "@e".to_owned()
+        } else {
+            format!("@e[{}]", parts.join(","))
+        }
     }
 }
 

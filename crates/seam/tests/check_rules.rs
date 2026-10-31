@@ -392,3 +392,27 @@ fn relations_narrow_to_a_class() {
         "has no method `hit`",
     );
 }
+
+#[test]
+fn command_splices_are_expressions() {
+    accepts("const K = 7\nfn f(x: int) as Boss { scoreboard players set #a t.seam ${K}\n scoreboard players set #a t.seam ${x + hp} }\n");
+    rejects("fn f() { scoreboard players set #a t.seam ${nothing} }\n", "unknown name `nothing`");
+    rejects("fn f() { scoreboard players set #a t.seam ${hp} }\n", "unknown name `hp`");
+    rejects("fn f() as Boss { say ${hit(1)} }\n", "this call returns nothing, so there is no value to splice");
+    parse_fails("fn f() { say ${} }\n", "empty `${}` in a command");
+    parse_fails("fn f() { say ${1 +} }\n", "expected");
+}
+
+/// The parser rejects the program with a message containing `expected`.
+fn parse_fails(body: &str, expected: &str) {
+    let source = format!("{BOSS}{body}");
+    let file = SourceFile::new("t.seam", source);
+    let messages: Vec<String> = match parse(&file) {
+        Ok(_) => panic!("expected a parse error containing {expected:?}"),
+        Err(diagnostics) => diagnostics.into_iter().map(|d| d.message).collect(),
+    };
+    assert!(
+        messages.iter().any(|m| m.contains(expected)),
+        "expected a message containing {expected:?}, got {messages:?}"
+    );
+}

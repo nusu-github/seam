@@ -282,8 +282,13 @@ game's own description of its command syntax:
 - A field name is the name of its objective, shared by every class that
   declares it; two classes that declare the same field name must agree on
   its kind and type (a checker rule still to be written).
-- `${NAME}` splices a constant into the text. Splicing a run-time value
-  needs a macro, so it is written `dyn ${hp}` and makes the command `dyn`.
+- `${expr}` splices an expression: a constant becomes its value, a `score`
+  variable or field its place (`#f.x <ns>.seam`, `@s hp`), an expression
+  the place of a temporary that holds it, `this`, a bound name or a query
+  its selector, and a captured entity a selector that holds for the one
+  command (design 3.11). A relation cannot be spliced. Splicing a run-time
+  *value* into the text itself needs a macro, so it is written `dyn ${hp}`
+  and makes the command `dyn`.
 - The command counts as the game counts it (design 3.9): one per
   `execute` modifier and one for the command itself. A command that calls
   a `function` or forks through `execute as`, `at`, `on` or `facing` has

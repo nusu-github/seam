@@ -488,7 +488,10 @@ Module {
                                     then: Block {
                                         stmts: [
                                             Command(
-                                                "particle minecraft:angry_villager ~ ~2 ~ 0 0 0 0 5",
+                                                CommandText {
+                                                    text: "particle minecraft:angry_villager ~ ~2 ~ 0 0 0 0 5",
+                                                    splices: [],
+                                                },
                                                 Span {
                                                     start: 645,
                                                     end: 695,
@@ -542,7 +545,10 @@ Module {
                                     Block {
                                         stmts: [
                                             Command(
-                                                "particle minecraft:flame ^ ^ ^1 1 1 1 0 50",
+                                                CommandText {
+                                                    text: "particle minecraft:flame ^ ^ ^1 1 1 1 0 50",
+                                                    splices: [],
+                                                },
                                                 Span {
                                                     start: 774,
                                                     end: 816,
@@ -589,7 +595,10 @@ Module {
                         body: Block {
                             stmts: [
                                 Command(
-                                    "tellraw @a \"The boss is enraged\"",
+                                    CommandText {
+                                        text: "tellraw @a \"The boss is enraged\"",
+                                        splices: [],
+                                    },
                                     Span {
                                         start: 866,
                                         end: 898,
@@ -684,7 +693,10 @@ Module {
                                     },
                                 ),
                                 Command(
-                                    "kill @s",
+                                    CommandText {
+                                        text: "kill @s",
+                                        splices: [],
+                                    },
                                     Span {
                                         start: 1029,
                                         end: 1036,
@@ -745,7 +757,10 @@ Module {
                                 Block {
                                     stmts: [
                                         Command(
-                                            "tellraw @a \"A boss has appeared\"",
+                                            CommandText {
+                                                text: "tellraw @a \"A boss has appeared\"",
+                                                splices: [],
+                                            },
                                             Span {
                                                 start: 1093,
                                                 end: 1125,
@@ -993,7 +1008,10 @@ Module {
                         op: Set,
                         value: CommandResult {
                             success: false,
-                            command: "time query gametime",
+                            command: CommandText {
+                                text: "time query gametime",
+                                splices: [],
+                            },
                             span: Span {
                                 start: 1301,
                                 end: 1330,
@@ -1001,7 +1019,10 @@ Module {
                         },
                     },
                     Command(
-                        "bossbar set boss_fight:boss players @a",
+                        CommandText {
+                            text: "bossbar set boss_fight:boss players @a",
+                            splices: [],
+                        },
                         Span {
                             start: 1409,
                             end: 1447,
@@ -1049,14 +1070,20 @@ Module {
                         then: Block {
                             stmts: [
                                 Command(
-                                    "bossbar set boss_fight:boss visible true",
+                                    CommandText {
+                                        text: "bossbar set boss_fight:boss visible true",
+                                        splices: [],
+                                    },
                                     Span {
                                         start: 1493,
                                         end: 1533,
                                     },
                                 ),
                                 Command(
-                                    "execute store result bossbar boss_fight:boss value run scoreboard players get @s hp",
+                                    CommandText {
+                                        text: "execute store result bossbar boss_fight:boss value run scoreboard players get @s hp",
+                                        splices: [],
+                                    },
                                     Span {
                                         start: 1542,
                                         end: 1625,
@@ -1072,7 +1099,10 @@ Module {
                             Block {
                                 stmts: [
                                     Command(
-                                        "bossbar set boss_fight:boss visible false",
+                                        CommandText {
+                                            text: "bossbar set boss_fight:boss visible false",
+                                            splices: [],
+                                        },
                                         Span {
                                             start: 1647,
                                             end: 1688,

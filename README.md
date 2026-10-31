@@ -41,7 +41,7 @@ file (`--debug` adds the contract checks of design 3.7), `seam cost` prints
 the chain cost of every function (`--debug` for the debug build), and
 `seam check` runs the checker and the release lowering, so that it also
 verifies the `cost <= n` clauses. Not lowered yet: `nbt` and `float` values,
-strings, `dyn`, captured executors, `await f()` and global coroutines;
+strings, `dyn`, `await f()` and global coroutines;
 `await` inside forks and context blocks is rejected by design (3.8). The
 chain cost counts what the game counts against
 `max_command_sequence_length`, as measured on the server (design 3.9).

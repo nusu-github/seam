@@ -208,8 +208,8 @@ impl Checker {
                 self.call_stmt(cx, &row, call, CallMode::Cancel);
                 row
             }
-            Stmt::Command(text, span) => {
-                self.command_needs(cx, &row, text, *span);
+            Stmt::Command(command, span) => {
+                self.command(cx, &row, command, *span);
                 row
             }
             Stmt::Unchecked(..) => row,

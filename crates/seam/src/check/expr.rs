@@ -162,7 +162,7 @@ impl Checker {
                 command,
                 span,
             } => {
-                self.command_needs(cx, row, command, *span);
+                self.command(cx, row, command, *span);
                 Some(if *success { Ty::Bool } else { Ty::Int })
             }
         }
@@ -1001,7 +1001,23 @@ impl Checker {
     }
 
     /// Check what a vanilla command line needs against the row.
-    pub(super) fn command_needs(&mut self, cx: &FnCtx, row: &Row, command: &str, span: Span) {
+    /// A vanilla command: its row requirement, then each `${...}` splice,
+    /// which names an entity (its selector) or a value (its place, or a
+    /// temporary that holds it); see design 3.11.
+    pub(super) fn command(&mut self, cx: &mut FnCtx, row: &Row, command: &CommandText, span: Span) {
+        self.command_needs(cx, row, &command.text, span);
+        for splice in &command.splices {
+            if let Some(Ty::Unit) = self.expr(cx, row, &splice.expr) {
+                self.error_at(
+                    splice.expr.span(),
+                    "this call returns nothing, so there is no value to splice",
+                    "no value",
+                );
+            }
+        }
+    }
+
+    fn command_needs(&mut self, cx: &FnCtx, row: &Row, command: &str, span: Span) {
         let needs = command::needs(command);
         let shown: String = if command.chars().count() > 40 {
             format!("{}…", command.chars().take(39).collect::<String>())

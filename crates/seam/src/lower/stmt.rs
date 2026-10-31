@@ -1,6 +1,10 @@
 //! Statements: assignments, forks, loops, context blocks and constructors.
 //! Coroutines are in `coroutine`.
 
+use std::collections::HashSet;
+
+use super::contract::set_cond;
+use super::coroutine::names_in_block;
 use super::expr::{CallMode, Place, Value, World, add, operation, set};
 use super::Marks;
 use super::*;
@@ -61,6 +65,9 @@ impl Lowerer<'_> {
                         World::Executor => Var::Alias,
                         World::Selector(selector) => Var::Query(selector),
                         World::Relation(chain) => Var::Relation(chain),
+                        World::Capture(_) => {
+                            return Err(self.unsupported(other.span(), "this binding"));
+                        }
                     },
                 };
                 fx.declare(&name.name, var);
@@ -374,12 +381,21 @@ impl Lowerer<'_> {
                     .unwrap_or(&vanilla)
                     .to_owned();
                 let mut commands = vec![Command::new(Body::Call(constructor))];
+                let captured = match body {
+                    Some(body) => self.captures_for(fx, &body.stmts),
+                    None => Vec::new(),
+                };
                 let saved_this = fx.this;
                 fx.this = Some(id);
+                fx.push();
+                for (captured_name, var) in captured {
+                    fx.declare(&captured_name, var);
+                }
                 let lowered = match body {
                     Some(body) => self.body(fx, body),
                     None => Ok(Vec::new()),
                 };
+                fx.pop();
                 // A debug build checks the invariants once the entity is
                 // built, so that "invariants hold from birth" is watched.
                 let checks = if self.profile == Profile::Debug {
@@ -542,9 +558,12 @@ impl Lowerer<'_> {
                 };
                 self.call(fx, callee, args, *span, mode, None)
             }
-            Stmt::Command(text, span) => {
-                let text = self.splice(fx, text, *span)?;
+            Stmt::Command(command, span) => {
+                let (text, after) = self.splice(fx, command, *span)?;
                 fx.emit(Command::raw(text));
+                for command in after {
+                    fx.emit(command);
+                }
                 Ok(())
             }
             Stmt::Unchecked(lines, _) => {
@@ -651,14 +670,62 @@ impl Lowerer<'_> {
         class: ClassId,
         body: &Block,
     ) -> Lowered<Vec<Command>> {
+        let captured = self.captures_for(fx, &body.stmts);
         let saved_this = fx.this;
         fx.this = Some(class);
         fx.push();
+        for (captured_name, var) in captured {
+            fx.declare(&captured_name, var);
+        }
         fx.declare(&name.name, Var::Alias);
         let result = self.body(fx, body);
         fx.pop();
         fx.this = saved_this;
         result
+    }
+
+    /// The outer aliases a body that runs as another entity uses: each is
+    /// captured before the body by its id, `#<function>.$cap<n> = @s
+    /// <ns>.id`, and the body reads it through a fork over its class
+    /// filtered by the id (design 3.3). Emits the captures.
+    fn captures_for(&mut self, fx: &mut FnLower, stmts: &[Stmt]) -> Vec<(String, Var)> {
+        let mut used = HashSet::new();
+        names_in_block(stmts, &mut used);
+        let mut names: Vec<String> = used
+            .into_iter()
+            .filter(|name| matches!(fx.lookup(name), Some(Var::Alias)))
+            .collect();
+        names.sort();
+        let Some(class) = fx.this else {
+            return Vec::new();
+        };
+        if names.is_empty() {
+            return Vec::new();
+        }
+        let query = self.class_query(class);
+        let id = Score::new("@s", self.scoped("id"));
+        self.objectives.insert(id.objective.clone());
+        let give_id = self.id_function();
+        fx.emit(Command::new(Body::Call(give_id)).with(Modifier::Unless(set_cond(&id))));
+        names
+            .into_iter()
+            .map(|name| {
+                let register = fx.register(format!("#{}.$cap{}", fx.prefix, fx.caps));
+                fx.caps += 1;
+                fx.emit(operation(&register, "=", &id));
+                let modifiers = vec![
+                    Modifier::As(query.clone()),
+                    Modifier::If(Cond::ScoreCmp {
+                        holder: "@s".to_owned(),
+                        objective: id.objective.clone(),
+                        op: crate::mir::CmpOp::Eq,
+                        other_holder: register.holder.clone(),
+                        other_objective: register.objective.clone(),
+                    }),
+                ];
+                (name, Var::Capture { register, modifiers })
+            })
+            .collect()
     }
 
     /// `execute as ... run <body>`, with loop-invariant register sets hoisted
@@ -734,6 +801,85 @@ impl Lowerer<'_> {
                     self.apply(fx, &target, op, right)
                 }
             },
+            Place::Captured {
+                modifiers,
+                field,
+                tag,
+            } => {
+                // The value is computed here, as this entity; only registers
+                // and constants reach the forked write.
+                let computed = match self.value(fx, value)? {
+                    Value::Test(test) => {
+                        let temp = fx.temp();
+                        self.store_test(fx, &temp, &test);
+                        Value::Score(temp)
+                    }
+                    // A score of this executor: `@s` means another entity
+                    // inside the fork, so it moves into a register first.
+                    Value::Score(score) if !score.holder.starts_with('#') => {
+                        let temp = fx.temp();
+                        fx.emit(operation(&temp, "=", &score));
+                        Value::Score(temp)
+                    }
+                    other => other,
+                };
+                if tag {
+                    if op != AssignOp::Set {
+                        return Err(self.error(value.span(), "a tag takes `=` only", "here"));
+                    }
+                    let (add_tag, remove_tag) = (
+                        Command::raw(format!("tag @s add {field}")),
+                        Command::raw(format!("tag @s remove {field}")),
+                    );
+                    let mut writes = match computed {
+                        Value::Const(0) => vec![remove_tag],
+                        Value::Const(_) => vec![add_tag],
+                        Value::Score(score) => {
+                            let cond = Cond::ScoreMatches {
+                                holder: score.holder.clone(),
+                                objective: score.objective.clone(),
+                                range: "1".to_owned(),
+                            };
+                            vec![
+                                add_tag.with(Modifier::If(cond.clone())),
+                                remove_tag.with(Modifier::Unless(cond)),
+                            ]
+                        }
+                        Value::Test(_) => unreachable!("stored above"),
+                    };
+                    for write in &mut writes {
+                        let mut all = modifiers.clone();
+                        all.append(&mut write.modifiers);
+                        write.modifiers = all;
+                    }
+                    for write in writes {
+                        fx.emit(write);
+                    }
+                    return Ok(());
+                }
+                let target = Score::new("@s", field);
+                let (result, writes) = fx.capture(|fx| match op {
+                    AssignOp::Set => self.assign_value(fx, &target, computed),
+                    _ => {
+                        let op = match op {
+                            AssignOp::Add => BinaryOp::Add,
+                            AssignOp::Sub => BinaryOp::Sub,
+                            AssignOp::Mul => BinaryOp::Mul,
+                            AssignOp::Div => BinaryOp::Div,
+                            _ => BinaryOp::Rem,
+                        };
+                        self.apply(fx, &target, op, computed)
+                    }
+                });
+                result?;
+                for mut write in writes {
+                    let mut all = modifiers.clone();
+                    all.append(&mut write.modifiers);
+                    write.modifiers = all;
+                    fx.emit(write);
+                }
+                Ok(())
+            }
             Place::Tag { selector, tag } => {
                 if op != AssignOp::Set {
                     return Err(self.error(value.span(), "a tag takes `=` only", "here"));
