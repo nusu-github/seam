@@ -450,3 +450,97 @@ fn cost_budgets_are_checked_against_the_chain_cost() {
     let players = "fn h() assume count(@a) <= 4 && 8 >= count(@e[Boss]) cost <= 40 { for p in @a { for b in @e[Boss] { b.hit(1) } } }\n";
     assert_eq!(lowering_errors(players), Vec::<String>::new());
 }
+
+#[test]
+fn returns_inside_blocks_raise_a_flag_the_callers_check() {
+    let early = "fn f(x: int) -> int { if x > 0 { return 1 }\n return 0 }\n";
+    assert_eq!(
+        function(early, "f"),
+        [
+            "scoreboard players set #f.returned seam 0",
+            "execute if score #f.x seam matches 1.. run function t:f.0",
+            "execute if score #f.returned seam matches 1 run return run scoreboard players get #f.ret seam",
+            "return 0",
+        ]
+    );
+    assert_eq!(
+        function(early, "f.0"),
+        [
+            "scoreboard players set #f.ret seam 1",
+            "scoreboard players set #f.returned seam 1",
+            "return 1",
+        ]
+    );
+    let search = "fn g() -> int { for i in 0..10 { if i == 3 { return i } }\n return -1 }\n";
+    assert_eq!(
+        function(search, "g"),
+        [
+            "scoreboard players set #g.returned seam 0",
+            "scoreboard players set #g.i seam 0",
+            "execute if score #g.i seam matches ..9 run function t:g.1",
+            "execute if score #g.returned seam matches 1 run return run scoreboard players get #g.ret seam",
+            "return -1",
+        ]
+    );
+    assert_eq!(
+        function(search, "g.1"),
+        [
+            "execute if score #g.i seam matches 3 run function t:g.0",
+            "execute if score #g.returned seam matches 1 run return run scoreboard players get #g.ret seam",
+            "scoreboard players add #g.i seam 1",
+            "execute if score #g.i seam matches ..9 run function t:g.1",
+        ]
+    );
+    assert_eq!(
+        function(search, "g.0"),
+        [
+            "scoreboard players operation #g.ret seam = #g.i seam",
+            "scoreboard players set #g.returned seam 1",
+            "return 1",
+        ]
+    );
+    let unit = "fn h(x: int) as Boss { at this { if x > 0 { return } }\n say after }\n";
+    assert_eq!(
+        function(unit, "h"),
+        [
+            "scoreboard players set #h.returned seam 0",
+            "execute at @s run function t:h.1",
+            "execute if score #h.returned seam matches 1 run return 1",
+            "say after",
+        ]
+    );
+    assert_eq!(
+        function(unit, "h.1"),
+        [
+            "execute if score #h.x seam matches 1.. run function t:h.0",
+            "execute if score #h.returned seam matches 1 run return 1",
+        ]
+    );
+    assert_eq!(
+        function(unit, "h.0"),
+        ["scoreboard players set #h.returned seam 1", "return 1"]
+    );
+}
+
+#[test]
+fn a_return_in_a_coroutine_ends_the_instance() {
+    let body = "entity Elite : Boss {\n  async fn rage() {\n    hp = 1\n    await 20t\n    if hp == 0 { return }\n    hp = 2\n  }\n}\n";
+    assert_eq!(
+        function(body, "elite/rage.s1"),
+        [
+            "scoreboard players set #elite.rage.returned seam 0",
+            "execute if score @s hp matches 0 run function t:elite/rage.s1.0",
+            "execute if score #elite.rage.returned seam matches 1 run return 1",
+            "scoreboard players set @s hp 2",
+            "tag @s remove co.elite.rage",
+        ]
+    );
+    assert_eq!(
+        function(body, "elite/rage.s1.0"),
+        [
+            "tag @s remove co.elite.rage",
+            "scoreboard players set #elite.rage.returned seam 1",
+            "return 1",
+        ]
+    );
+}

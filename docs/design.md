@@ -505,8 +505,10 @@ chose.
   `#c<value>`, and `#now`; per-entity fields use the field name as the
   objective for now (open question 6.2); coroutine state as
   `co.<function>.pc` and `co.<function>.wake`. Debug builds add
-  `#<function>.old.<name>` for the `old()` snapshots, `#<function>.ret` for
-  the body's result, and the report functions under `_dbg/`. Score holder
+  `#<function>.old.<name>` for the `old()` snapshots and the report
+  functions under `_dbg/`; `#<function>.ret` holds a result stored by a
+  `return` inside a block or by a debug wrapper's body, and
+  `#<function>.returned` is the flag such a `return` raises (3.5). Score holder
   names have no length limit (2.2); the collisions between these schemes
   and the user's names are open question 6.2.
 

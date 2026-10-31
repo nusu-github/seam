@@ -180,6 +180,9 @@ impl Lowerer<'_> {
 
     /// Lower an expression to a value.
     pub(super) fn value(&mut self, fx: &mut FnLower, expr: &Expr) -> Lowered<Value> {
+        if let Some(value) = self.const_int(Some(fx), expr) {
+            return Ok(Value::Const(value));
+        }
         match expr {
             Expr::Int(value, span) => match i32::try_from(*value) {
                 Ok(value) => Ok(Value::Const(value)),

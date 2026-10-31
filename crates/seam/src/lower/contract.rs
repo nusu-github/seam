@@ -86,7 +86,7 @@ impl<'a> Lowerer<'a> {
             // Entry checks only: the body stays in place.
             self.entry_checks(fx, decl, info)?;
             self.block(fx, &decl.body)?;
-            let commands = std::mem::take(&mut fx.out);
+            let commands = fx.finish();
             self.set_commands(id, commands);
             return Ok(());
         }
@@ -97,14 +97,12 @@ impl<'a> Lowerer<'a> {
         let mut bx = FnLower::new(&path, fx.this);
         bx.path = format!("{path}.body");
         bx.scopes = fx.scopes.clone();
+        bx.ret = fx.ret.clone();
         self.block(&mut bx, &decl.body)?;
-        let commands = std::mem::take(&mut bx.out);
+        let commands = bx.finish();
         self.set_commands(body_id, commands);
 
         // The wrapper.
-        if info.ret.is_some() {
-            fx.ret = Some(Score::register(format!("#{}.ret", fx.prefix)));
-        }
         self.entry_checks(fx, decl, info)?;
         self.snapshots(fx, decl)?;
         let mut call = Command::new(Body::Call(body_id));

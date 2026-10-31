@@ -98,11 +98,13 @@ impl Lowerer<'_> {
                 otherwise,
             } => {
                 let test = self.test(fx, cond)?;
+                let before = fx.returns;
                 let then_commands = self.body(fx, then)?;
                 match otherwise {
                     None => {
                         let row = self.row_here(fx);
                         wrap(self, fx, test.modifiers(), then_commands, row);
+                        self.propagate_return(fx, before);
                         Ok(())
                     }
                     Some(otherwise) => {
@@ -137,6 +139,7 @@ impl Lowerer<'_> {
                             else_commands,
                             row,
                         );
+                        self.propagate_return(fx, before);
                         Ok(())
                     }
                 }
@@ -214,6 +217,7 @@ impl Lowerer<'_> {
                 };
                 fx.push();
                 fx.declare(&name.name, Var::Score(counter.clone()));
+                let before = fx.returns;
                 let (result, mut commands) = fx.capture(|fx| self.block(fx, body));
                 fx.pop();
                 result?;
@@ -240,6 +244,7 @@ impl Lowerer<'_> {
                 commands.push(Command::new(Body::Call(id)).with(Modifier::If(condition.clone())));
                 self.set_commands(id, commands);
                 fx.emit(Command::new(Body::Call(id)).with(Modifier::If(condition)));
+                self.propagate_return(fx, before);
                 Ok(())
             }
             Stmt::While { cond, body } => {
@@ -247,6 +252,7 @@ impl Lowerer<'_> {
                 let path = format!("{}.{}", fx.path, fx.subs);
                 fx.subs += 1;
                 let id = self.add_function(path, row);
+                let before = fx.returns;
                 let (result, mut commands) = fx.capture(|fx| self.block(fx, body));
                 result?;
                 // The condition is evaluated in the loop function and at the entry.
@@ -261,18 +267,22 @@ impl Lowerer<'_> {
                 let mut entry = Command::new(Body::Call(id));
                 entry.modifiers = entry_test.modifiers();
                 fx.emit(entry);
+                self.propagate_return(fx, before);
                 Ok(())
             }
             Stmt::AtThis(body) => {
+                let before = fx.returns;
                 let commands = self.body(fx, body)?;
                 let row = Row {
                     at: At::This,
                     ..self.row_here(fx)
                 };
                 wrap(self, fx, vec![Modifier::At("@s".to_owned())], commands, row);
+                self.propagate_return(fx, before);
                 Ok(())
             }
             Stmt::Positioned(coords, body) => {
+                let before = fx.returns;
                 let commands = self.body(fx, body)?;
                 let position = coords
                     .iter()
@@ -290,18 +300,22 @@ impl Lowerer<'_> {
                     commands,
                     row,
                 );
+                self.propagate_return(fx, before);
                 Ok(())
             }
             Stmt::In(dim, body) => {
+                let before = fx.returns;
                 let commands = self.body(fx, body)?;
                 let row = Row {
                     dim: In::Dim(dim.render()),
                     ..self.row_here(fx)
                 };
                 wrap(self, fx, vec![Modifier::In(dim.render())], commands, row);
+                self.propagate_return(fx, before);
                 Ok(())
             }
             Stmt::Anchored(anchor, body) => {
+                let before = fx.returns;
                 let commands = self.body(fx, body)?;
                 let anchor = match anchor {
                     Anchor::Eyes => "eyes",
@@ -315,6 +329,7 @@ impl Lowerer<'_> {
                     commands,
                     row,
                 );
+                self.propagate_return(fx, before);
                 Ok(())
             }
             Stmt::Summon { class, body, span } => {
@@ -351,8 +366,27 @@ impl Lowerer<'_> {
                 Ok(())
             }
             Stmt::Return(value, span) => {
+                if let Some(tag) = fx.finish_tag.clone() {
+                    fx.emit(Command::raw(format!("tag @s remove {tag}")));
+                }
                 if fx.depth > 0 {
-                    return Err(self.unsupported(*span, "`return` inside a block"));
+                    // Inside a block that became a function: store the value,
+                    // raise the flag, leave this function; the enclosing ones
+                    // check the flag right after their call (design 3.5).
+                    if let Some(expr) = value {
+                        let Some(ret) = fx.ret.clone() else {
+                            return Err(self.error(
+                                *span,
+                                "`return` with a value needs a return type",
+                                "here",
+                            ));
+                        };
+                        self.lower_into(fx, &ret, expr)?;
+                    }
+                    fx.emit(set(&fx.returned_flag(), 1));
+                    fx.emit(Command::new(Body::Return(1)));
+                    fx.returns += 1;
+                    return Ok(());
                 }
                 match value {
                     None => fx.emit(Command::new(Body::Return(0))),
@@ -412,6 +446,22 @@ impl Lowerer<'_> {
 
     fn is_builtin_name(&self, fx: &FnLower, callee: &Expr) -> bool {
         matches!(callee, Expr::Name(name) if fx.lookup(&name.name).is_none() && crate::check::BUILTIN_FUNCTIONS.contains(&name.name.as_str()))
+    }
+
+    /// After a block that may have executed a `return` inside: leave this
+    /// function too, with the stored value when there is one.
+    fn propagate_return(&mut self, fx: &mut FnLower, returns_before: u32) {
+        if fx.returns == returns_before {
+            return;
+        }
+        let body = match &fx.ret {
+            Some(ret) => Body::ReturnRun(Box::new(Command::raw(format!(
+                "scoreboard players get {}",
+                ret.render()
+            )))),
+            None => Body::Return(1),
+        };
+        fx.emit(Command::new(body).with(Modifier::If(matches_one(&fx.returned_flag()))));
     }
 
     /// The row of a sub-function created here: the executor's class, and a
@@ -578,8 +628,9 @@ impl Lowerer<'_> {
             if self.profile == Profile::Debug {
                 self.entry_checks(fx, decl, info)?;
             }
+            fx.finish_tag = Some(format!("co.{}", fx.prefix));
             self.block(fx, &decl.body)?;
-            let commands = std::mem::take(&mut fx.out);
+            let commands = fx.finish();
             self.set_commands(start, commands);
             return Ok(());
         }
@@ -667,6 +718,7 @@ impl Lowerer<'_> {
             let path = self.program.function(id).path.clone();
             let mut sx = FnLower::new(&path, Some(owner));
             sx.prefix = prefix.clone();
+            sx.finish_tag = Some(tag.clone());
             sx.temps = fx.temps;
             for (name, _) in &info.params {
                 sx.declare(
@@ -734,7 +786,7 @@ impl Lowerer<'_> {
                 }
             }
             fx.temps = sx.temps;
-            let commands = std::mem::take(&mut sx.out);
+            let commands = sx.finish();
             self.set_commands(id, commands);
         }
         Ok(())

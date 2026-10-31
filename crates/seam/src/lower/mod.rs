@@ -10,8 +10,8 @@
 //! become the state machines of design 3.8.
 //!
 //! Not lowered yet, reported as errors: `nbt` and `float` values, strings,
-//! `dyn`, recursion, captured executors, `return` and `await` inside
-//! blocks, and global coroutines.
+//! `dyn`, recursion, captured executors, `await` inside blocks, and global
+//! coroutines.
 
 mod contract;
 mod cost_check;
@@ -121,8 +121,15 @@ struct FnLower {
     depth: u32,
     /// The `old(e)` snapshots of an `ensures` wrapper, by the rendered `e`.
     olds: HashMap<String, Score>,
-    /// The register that holds the body's result in a wrapper, for `result`.
+    /// The register that holds the function's result: `#<function>.ret`,
+    /// written by a `return` inside a block and by the body of a debug
+    /// wrapper; `result` in `ensures` reads it.
     ret: Option<Score>,
+    /// How many `return`s inside blocks were lowered: each sets
+    /// `#<function>.returned`, which the enclosing functions check.
+    returns: u32,
+    /// The coroutine tag a `return` removes, so that the instance ends.
+    finish_tag: Option<String>,
 }
 
 impl FnLower {
@@ -138,7 +145,24 @@ impl FnLower {
             depth: 0,
             olds: HashMap::new(),
             ret: None,
+            returns: 0,
+            finish_tag: None,
         }
+    }
+
+    /// `#<function>.returned`: set by a `return` inside a block.
+    fn returned_flag(&self) -> Score {
+        Score::register(format!("#{}.returned", self.prefix))
+    }
+
+    /// The commands lowered so far, with the block-return flag cleared on
+    /// entry when a `return` inside a block sets it.
+    fn finish(&mut self) -> Vec<Command> {
+        let mut commands = std::mem::take(&mut self.out);
+        if self.returns > 0 {
+            commands.insert(0, expr::set(&self.returned_flag(), 0));
+        }
+        commands
     }
 
     fn push(&mut self) {
@@ -377,13 +401,16 @@ impl<'a> Lowerer<'a> {
             let register = Score::register(format!("#{}.{}", fx.prefix, name));
             fx.declare(name, Var::Score(register));
         }
+        if info.ret.is_some() {
+            fx.ret = Some(Score::register(format!("#{}.ret", fx.prefix)));
+        }
         let result = if info.is_async {
             self.coroutine(&mut fx, decl, &info, id)
         } else if self.profile == Profile::Debug && self.has_contracts(decl, &info) {
             self.contracted(&mut fx, decl, &info, id)
         } else {
             self.block(&mut fx, &decl.body).map(|()| {
-                let commands = std::mem::take(&mut fx.out);
+                let commands = fx.finish();
                 self.set_commands(id, commands);
             })
         };
@@ -455,20 +482,16 @@ impl<'a> Lowerer<'a> {
             }
         }
         // User blocks first, so that the registers they need are known.
-        let mut tick_commands = Vec::new();
         let mut fx = FnLower::new("tick", None);
         for block in &tick_blocks {
-            if self.block(&mut fx, block).is_ok() {
-                tick_commands.append(&mut fx.out);
-            }
+            let _ = self.block(&mut fx, block);
         }
-        let mut load_user = Vec::new();
+        let tick_commands = fx.finish();
         let mut fx = FnLower::new("load", None);
         for block in &load_blocks {
-            if self.block(&mut fx, block).is_ok() {
-                load_user.append(&mut fx.out);
-            }
+            let _ = self.block(&mut fx, block);
         }
+        let mut load_user = fx.finish();
         let mut load_commands = Vec::new();
         for objective in &self.objectives {
             load_commands.push(Command::raw(format!(

@@ -1,0 +1,233 @@
+# Keep the spawn chunks loaded, a quiet night, no stray mobs
+forceload add -32 -32 32 32
+!wait 2
+gamerule advance_time false
+gamerule spawn_mobs false
+time set midnight
+kill @e[type=!player]
+!wait 1
+function mcppbench:setup
+!wait 1
+execute if entity 6d637070-0000-0000-0000-000000000001
+!expect Test passed
+# Procedure B: idle world first, three sprints, the first is the warm-up
+function mcppbench:sustain/stop
+tick sprint 200
+!wait 4
+tick sprint 200
+!wait 4
+tick sprint 200
+!wait 4
+# N = 1000
+scoreboard players set #n mcppbench 1000
+# case empty at N = 1000
+function mcppbench:sustain/start {case:"empty"}
+tick sprint 200
+!wait 6
+tick sprint 200
+!wait 6
+tick sprint 200
+!wait 6
+function mcppbench:sustain/stop
+!wait 1
+# case int_sb at N = 1000
+function mcppbench:sustain/start {case:"int_sb"}
+tick sprint 200
+!wait 6
+tick sprint 200
+!wait 6
+tick sprint 200
+!wait 6
+function mcppbench:sustain/stop
+!wait 1
+# case int_compute_id at N = 1000
+function mcppbench:sustain/start {case:"int_compute_id"}
+tick sprint 200
+!wait 6
+tick sprint 200
+!wait 6
+tick sprint 200
+!wait 6
+function mcppbench:sustain/stop
+!wait 1
+# case int_compute_inline at N = 1000
+function mcppbench:sustain/start {case:"int_compute_inline"}
+tick sprint 200
+!wait 6
+tick sprint 200
+!wait 6
+tick sprint 200
+!wait 6
+function mcppbench:sustain/stop
+!wait 1
+# case cond_sb at N = 1000
+function mcppbench:sustain/start {case:"cond_sb"}
+tick sprint 200
+!wait 6
+tick sprint 200
+!wait 6
+tick sprint 200
+!wait 6
+function mcppbench:sustain/stop
+!wait 1
+# case cond_pred at N = 1000
+function mcppbench:sustain/start {case:"cond_pred"}
+tick sprint 200
+!wait 6
+tick sprint 200
+!wait 6
+tick sprint 200
+!wait 6
+function mcppbench:sustain/stop
+!wait 1
+# case index_macro_hit at N = 1000
+function mcppbench:sustain/start {case:"index_macro_hit"}
+tick sprint 200
+!wait 6
+tick sprint 200
+!wait 6
+tick sprint 200
+!wait 6
+function mcppbench:sustain/stop
+!wait 1
+# case index_macro_miss at N = 1000
+function mcppbench:sustain/start {case:"index_macro_miss"}
+tick sprint 200
+!wait 6
+tick sprint 200
+!wait 6
+tick sprint 200
+!wait 6
+function mcppbench:sustain/stop
+!wait 1
+# case index_tree at N = 1000
+function mcppbench:sustain/start {case:"index_tree"}
+tick sprint 200
+!wait 6
+tick sprint 200
+!wait 6
+tick sprint 200
+!wait 6
+function mcppbench:sustain/stop
+!wait 1
+# case write_entity at N = 1000
+function mcppbench:sustain/start {case:"write_entity"}
+tick sprint 200
+!wait 6
+tick sprint 200
+!wait 6
+tick sprint 200
+!wait 6
+function mcppbench:sustain/stop
+!wait 1
+# case write_storage at N = 1000
+function mcppbench:sustain/start {case:"write_storage"}
+tick sprint 200
+!wait 6
+tick sprint 200
+!wait 6
+tick sprint 200
+!wait 6
+function mcppbench:sustain/stop
+!wait 1
+# case write_score at N = 1000
+function mcppbench:sustain/start {case:"write_score"}
+tick sprint 200
+!wait 6
+tick sprint 200
+!wait 6
+tick sprint 200
+!wait 6
+function mcppbench:sustain/stop
+!wait 1
+# case float_data at N = 1000
+function mcppbench:sustain/start {case:"float_data"}
+tick sprint 200
+!wait 6
+tick sprint 200
+!wait 6
+tick sprint 200
+!wait 6
+function mcppbench:sustain/stop
+!wait 1
+# case float_int_score at N = 1000
+function mcppbench:sustain/start {case:"float_int_score"}
+tick sprint 200
+!wait 6
+tick sprint 200
+!wait 6
+tick sprint 200
+!wait 6
+function mcppbench:sustain/stop
+!wait 1
+# case float_scaled_score at N = 1000
+function mcppbench:sustain/start {case:"float_scaled_score"}
+tick sprint 200
+!wait 6
+tick sprint 200
+!wait 6
+tick sprint 200
+!wait 6
+function mcppbench:sustain/stop
+!wait 1
+# N = 100
+scoreboard players set #n mcppbench 100
+# case empty at N = 100
+function mcppbench:sustain/start {case:"empty"}
+tick sprint 200
+!wait 6
+tick sprint 200
+!wait 6
+tick sprint 200
+!wait 6
+function mcppbench:sustain/stop
+!wait 1
+function mcppbench:fork/prep_1
+!wait 1
+# case fork_1 at N = 100
+function mcppbench:sustain/start {case:"fork_1"}
+tick sprint 200
+!wait 6
+tick sprint 200
+!wait 6
+tick sprint 200
+!wait 6
+function mcppbench:sustain/stop
+!wait 1
+function mcppbench:fork/prep_10
+!wait 1
+# case fork_10 at N = 100
+function mcppbench:sustain/start {case:"fork_10"}
+tick sprint 200
+!wait 6
+tick sprint 200
+!wait 6
+tick sprint 200
+!wait 6
+function mcppbench:sustain/stop
+!wait 1
+function mcppbench:fork/prep_100
+!wait 1
+# case fork_100 at N = 100
+function mcppbench:sustain/start {case:"fork_100"}
+tick sprint 200
+!wait 6
+tick sprint 200
+!wait 6
+tick sprint 200
+!wait 6
+function mcppbench:sustain/stop
+!wait 1
+function mcppbench:fork/prep_100
+!wait 1
+# case fork_scan_100 at N = 100
+function mcppbench:sustain/start {case:"fork_scan_100"}
+tick sprint 200
+!wait 6
+tick sprint 200
+!wait 6
+tick sprint 200
+!wait 6
+function mcppbench:sustain/stop
+!wait 1
+function mcppbench:teardown
