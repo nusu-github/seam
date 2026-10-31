@@ -153,6 +153,8 @@ pub enum Body {
     Call(FnId),
     /// `return <value>`
     Return(i32),
+    /// `return fail`
+    ReturnFail,
     /// `return run <command>`
     ReturnRun(Box<Command>),
 }

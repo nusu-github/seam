@@ -322,3 +322,36 @@ Decisions.
   because `data modify` re-scans the storage on each write.
 
 Alternatives. None of these were choices; they are the game's behaviour.
+
+## D12. Debug builds: contract wrappers (2026-10-31)
+
+Context. Design 3.7 describes the checks of a debug build; the lowering had
+to fix their order, their naming, what abandons a call and what only
+reports, and what async functions and constructors get.
+
+Decisions.
+
+- A function with contracts becomes a wrapper around `<function>.body`; a
+  function with entry checks only keeps its body in place. The order is
+  `requires`, invariants, `assume`, `old()` snapshots, body, `ensures`,
+  invariants.
+- `requires` and the entry invariants abandon the call with
+  `return run function <report>`; `ensures`, the exit invariants and
+  `assume` only report. Every report function ends with `return fail`.
+- Report functions are `_dbg/<function>.<clause>` and
+  `_dbg/<class>.invariant`, with `.<n>` when a function has several clauses
+  of one kind; the invariant report is shared by the methods of the class.
+  A report prints `[seam] <function>: <clause> failed: <name> = <value>, ...`
+  to every player with `tellraw @a`, recomputing calls such as `count(...)`.
+- A clause is refuted directly, `a || b` as `unless a unless b`, rather
+  than stored and tested, so that the common checks stay one command.
+- Async methods: `requires`, invariants and `assume` at the start, where a
+  violation abandons the start; the invariants at every resume, reported
+  only. No check at the end of a coroutine, none in constructors.
+- Known limitation: a method that removes `this` trips its exit invariant.
+
+Alternatives. Checking invariants before preconditions: a precondition
+names the arguments, which are the caller's mistake, so it comes first.
+Abandoning a resume on a violated invariant: the coroutine would stay
+scheduled for nothing. A failure counter in a score: not yet; the messages
+are the deliverable.

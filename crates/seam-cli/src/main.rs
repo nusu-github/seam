@@ -9,7 +9,7 @@ use seam::cost::chain_cost;
 use seam::diag;
 use seam::emit::emit;
 use seam::examples;
-use seam::lower;
+use seam::lower::{self, Profile};
 use seam::mir::{FnId, Program};
 use seam::source::SourceFile;
 use seam::syntax::parser;
@@ -30,9 +30,17 @@ enum Command {
         file: PathBuf,
         #[arg(short, long)]
         out: PathBuf,
+        /// Check the contracts at run time (design 3.7); a release build emits none.
+        #[arg(long)]
+        debug: bool,
     },
     /// Print the chain cost of every function in a source file.
-    Cost { file: PathBuf },
+    Cost {
+        file: PathBuf,
+        /// Cost the debug build, contract checks included.
+        #[arg(long)]
+        debug: bool,
+    },
     /// Write one of the built-in example programs as a data pack and print its costs.
     Example {
         /// `boss`
@@ -47,11 +55,11 @@ fn main() -> ExitCode {
         Command::Check { file } => {
             check_file(&file).map_or(ExitCode::FAILURE, |_| ExitCode::SUCCESS)
         }
-        Command::Build { file, out } => match compile(&file) {
+        Command::Build { file, out, debug } => match compile(&file, profile(debug)) {
             Some(program) => write_pack(&program, &out),
             None => ExitCode::FAILURE,
         },
-        Command::Cost { file } => match compile(&file) {
+        Command::Cost { file, debug } => match compile(&file, profile(debug)) {
             Some(program) => {
                 print_costs(&program);
                 ExitCode::SUCCESS
@@ -98,10 +106,18 @@ fn check_file(path: &Path) -> Option<(SourceFile, seam::syntax::ast::Module, che
     }
 }
 
+fn profile(debug: bool) -> Profile {
+    if debug {
+        Profile::Debug
+    } else {
+        Profile::Release
+    }
+}
+
 /// Parse, check and lower.
-fn compile(path: &Path) -> Option<Program> {
+fn compile(path: &Path, profile: Profile) -> Option<Program> {
     let (file, module, checked) = check_file(path)?;
-    match lower::lower(&module, &checked) {
+    match lower::lower(&module, &checked, profile) {
         Ok(program) => Some(program),
         Err(diagnostics) => {
             eprint!("{}", diag::render(&file, &diagnostics));

@@ -1,5 +1,6 @@
 //! Lowering: from a checked module to the command graph (`docs/design.md`
-//! section 4, steps 3 and 4), release build.
+//! section 4, steps 3 and 4). A [`Profile::Debug`] build adds the contract
+//! wrappers of section 3.7 (`contract`).
 //!
 //! Every function body becomes a list of commands. Values live in scores:
 //! parameters in `#<function>.<param> seam`, locals and temporaries in
@@ -12,6 +13,7 @@
 //! `dyn`, recursion, captured executors, `return` and `await` inside
 //! blocks, and global coroutines.
 
+mod contract;
 mod expr;
 mod selector;
 mod stmt;
@@ -29,10 +31,23 @@ use crate::types::Location;
 /// The objective of every register the compiler owns.
 pub const OBJECTIVE: &str = "seam";
 
+/// Which build is produced: a release build emits no contract check, a
+/// debug build wraps every function that has contracts (design 3.7).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Profile {
+    #[default]
+    Release,
+    Debug,
+}
+
 /// Lower a checked module. Every unsupported construct is reported; the
 /// program is returned only when there was none.
-pub fn lower(module: &Module, checked: &Checked) -> Result<Program, Vec<Diagnostic>> {
-    let mut lowerer = Lowerer::new(module, checked);
+pub fn lower(
+    module: &Module,
+    checked: &Checked,
+    profile: Profile,
+) -> Result<Program, Vec<Diagnostic>> {
+    let mut lowerer = Lowerer::new(module, checked, profile);
     lowerer.run();
     if lowerer.errors.is_empty() {
         Ok(lowerer.program)
@@ -103,6 +118,10 @@ struct FnLower {
     subs: u32,
     /// Nesting of blocks whose bodies become separate functions.
     depth: u32,
+    /// The `old(e)` snapshots of an `ensures` wrapper, by the rendered `e`.
+    olds: HashMap<String, Score>,
+    /// The register that holds the body's result in a wrapper, for `result`.
+    ret: Option<Score>,
 }
 
 impl FnLower {
@@ -116,6 +135,8 @@ impl FnLower {
             temps: 0,
             subs: 0,
             depth: 0,
+            olds: HashMap::new(),
+            ret: None,
         }
     }
 
@@ -174,6 +195,7 @@ impl FnLower {
 struct Lowerer<'a> {
     module: &'a Module,
     checked: &'a Checked,
+    profile: Profile,
     program: Program,
     fn_ids: HashMap<FnRef, FnId>,
     constructors: HashMap<ClassId, FnId>,
@@ -182,11 +204,13 @@ struct Lowerer<'a> {
     objectives: BTreeSet<String>,
     /// Whether any coroutine exists, so that `#now` must advance.
     uses_now: bool,
+    /// The report function of each class invariant, shared by its methods.
+    invariant_reports: HashMap<(ClassId, usize), FnId>,
     errors: Vec<Diagnostic>,
 }
 
 impl<'a> Lowerer<'a> {
-    fn new(module: &'a Module, checked: &'a Checked) -> Self {
+    fn new(module: &'a Module, checked: &'a Checked, profile: Profile) -> Self {
         let program = Program::new(
             module.namespace.name.clone(),
             checked.symbols.classes.clone(),
@@ -196,12 +220,14 @@ impl<'a> Lowerer<'a> {
         Self {
             module,
             checked,
+            profile,
             program,
             fn_ids: HashMap::new(),
             constructors: HashMap::new(),
             const_registers: BTreeSet::new(),
             objectives,
             uses_now: false,
+            invariant_reports: HashMap::new(),
             errors: Vec::new(),
         }
     }
@@ -352,6 +378,8 @@ impl<'a> Lowerer<'a> {
         }
         let result = if info.is_async {
             self.coroutine(&mut fx, decl, &info, id)
+        } else if self.profile == Profile::Debug && self.has_contracts(decl, &info) {
+            self.contracted(&mut fx, decl, &info, id)
         } else {
             self.block(&mut fx, &decl.body).map(|()| {
                 let commands = std::mem::take(&mut fx.out);

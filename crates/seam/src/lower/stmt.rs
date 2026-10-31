@@ -574,7 +574,10 @@ impl Lowerer<'_> {
             }
         }
         if segments.len() == 1 {
-            // No await: an ordinary function.
+            // No await: an ordinary function, with its entry checks when debugging.
+            if self.profile == Profile::Debug {
+                self.entry_checks(fx, decl, info)?;
+            }
             self.block(fx, &decl.body)?;
             let commands = std::mem::take(&mut fx.out);
             self.set_commands(start, commands);
@@ -673,7 +676,12 @@ impl Lowerer<'_> {
                 );
             }
             if index == 0 {
+                if self.profile == Profile::Debug {
+                    self.entry_checks(&mut sx, decl, info)?;
+                }
                 sx.emit(Command::raw(format!("tag @s add {tag}")));
+            } else if self.profile == Profile::Debug {
+                self.resume_checks(&mut sx, info)?;
             }
             if let Some(cond) = previous_until {
                 // Re-check the condition; if it still fails, wait another tick.
@@ -689,15 +697,7 @@ impl Lowerer<'_> {
                         )),
                     ],
                 );
-                let test = self.test(&mut sx, cond)?;
-                let modifiers = match test.clone().negated() {
-                    Some(negated) => negated.modifiers(),
-                    None => {
-                        let temp = sx.temp();
-                        self.store_test(&mut sx, &temp, &test);
-                        vec![Modifier::Unless(matches_one(&temp))]
-                    }
-                };
+                let modifiers = self.refute(&mut sx, cond)?.modifiers();
                 let mut retry =
                     Command::new(Body::ReturnRun(Box::new(Command::new(Body::Call(wait_id)))));
                 retry.modifiers = modifiers;
@@ -776,7 +776,7 @@ fn writes(command: &Command, register: &str) -> bool {
     match &command.body {
         Body::Raw(text) => text.split_whitespace().any(|word| word == register),
         Body::ReturnRun(inner) => writes(inner, register),
-        Body::Call(_) | Body::Return(_) => false,
+        Body::Call(_) | Body::Return(_) | Body::ReturnFail => false,
     }
 }
 

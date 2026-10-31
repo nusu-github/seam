@@ -5,7 +5,7 @@ use seam::check::check;
 use seam::diag;
 use seam::emit::emit;
 use seam::examples;
-use seam::lower::lower;
+use seam::lower::{Profile, lower};
 use seam::source::SourceFile;
 use seam::syntax::parser::parse;
 
@@ -34,16 +34,16 @@ tick {
 }
 ";
 
-fn compile(name: &str, text: &str) -> seam::mir::Program {
+fn compile(name: &str, text: &str, profile: Profile) -> seam::mir::Program {
     let file = SourceFile::new(name, text);
     let module = parse(&file).unwrap_or_else(|d| panic!("{}", diag::render(&file, &d)));
     let checked = check(&module).unwrap_or_else(|d| panic!("{}", diag::render(&file, &d)));
-    lower(&module, &checked).unwrap_or_else(|d| panic!("{}", diag::render(&file, &d)))
+    lower(&module, &checked, profile).unwrap_or_else(|d| panic!("{}", diag::render(&file, &d)))
 }
 
 #[test]
 fn the_design_example_lowers_to_the_hand_built_program() {
-    let from_source = emit(&compile("design.seam", DESIGN_EXAMPLE));
+    let from_source = emit(&compile("design.seam", DESIGN_EXAMPLE, Profile::Release));
     let hand_built = emit(&examples::boss());
     for path in [
         "data/ns/function/boss/hit.mcfunction",
@@ -72,6 +72,53 @@ fn the_design_example_lowers_to_the_hand_built_program() {
 fn the_syntax_example_lowers() {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/boss.seam");
     let text = std::fs::read_to_string(path).expect("examples/boss.seam exists");
-    let pack = emit(&compile("examples/boss.seam", &text));
+    let pack = emit(&compile("examples/boss.seam", &text, Profile::Release));
+    insta::assert_snapshot!(pack.dump());
+}
+
+/// The commands of one function of a pack, without the header line.
+fn commands(pack: &seam::emit::Datapack, path: &str) -> Vec<String> {
+    let key = format!("data/ns/function/{path}.mcfunction");
+    pack.files
+        .get(&key)
+        .unwrap_or_else(|| panic!("no {key}"))
+        .lines()
+        .skip(1)
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+fn the_design_example_in_debug_wraps_the_contracts() {
+    let pack = emit(&compile("design.seam", DESIGN_EXAMPLE, Profile::Debug));
+    assert_eq!(
+        commands(&pack, "boss/hit"),
+        [
+            "execute unless score #boss.hit.dmg seam matches 1.. run return run function ns:_dbg/boss.hit.requires",
+            "execute unless score @s hp matches 0.. run return run function ns:_dbg/boss.invariant",
+            "scoreboard players operation #boss.hit.old.hp seam = @s hp",
+            "function ns:boss/hit.body",
+            "scoreboard players operation #boss.hit.t0 seam = #boss.hit.old.hp seam",
+            "scoreboard players operation #boss.hit.t0 seam -= #boss.hit.dmg seam",
+            "execute unless score @s hp = #boss.hit.t0 seam unless score @s hp matches 0 run function ns:_dbg/boss.hit.ensures",
+            "execute unless score @s hp matches 0.. run function ns:_dbg/boss.invariant",
+        ]
+    );
+    assert_eq!(
+        commands(&pack, "boss/hit.body"),
+        [
+            "scoreboard players operation @s hp -= #boss.hit.dmg seam",
+            "execute if score @s hp matches ..-1 run scoreboard players set @s hp 0",
+            "execute if score @s hp matches ..99 run tag @s add enraged",
+        ]
+    );
+    insta::assert_snapshot!(pack.dump());
+}
+
+#[test]
+fn the_syntax_example_lowers_in_debug() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/boss.seam");
+    let text = std::fs::read_to_string(path).expect("examples/boss.seam exists");
+    let pack = emit(&compile("examples/boss.seam", &text, Profile::Debug));
     insta::assert_snapshot!(pack.dump());
 }

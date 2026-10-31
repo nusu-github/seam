@@ -3,7 +3,7 @@
 use seam::check::check;
 use seam::diag;
 use seam::emit::emit;
-use seam::lower::lower;
+use seam::lower::{Profile, lower};
 use seam::source::SourceFile;
 use seam::syntax::parser::parse;
 
@@ -11,12 +11,21 @@ const HEADER: &str = "namespace t\nentity Boss : minecraft:zombie {\n  score hp:
 
 /// The commands of function `path` after lowering `HEADER` plus `body`.
 fn function(body: &str, path: &str) -> Vec<String> {
+    compiled(body, path, Profile::Release)
+}
+
+/// The same in a debug build.
+fn debug(body: &str, path: &str) -> Vec<String> {
+    compiled(body, path, Profile::Debug)
+}
+
+fn compiled(body: &str, path: &str, profile: Profile) -> Vec<String> {
     let source = format!("{HEADER}{body}");
     let file = SourceFile::new("t.seam", source);
     let module = parse(&file).unwrap_or_else(|d| panic!("{}", diag::render(&file, &d)));
     let checked = check(&module).unwrap_or_else(|d| panic!("{}", diag::render(&file, &d)));
     let program =
-        lower(&module, &checked).unwrap_or_else(|d| panic!("{}", diag::render(&file, &d)));
+        lower(&module, &checked, profile).unwrap_or_else(|d| panic!("{}", diag::render(&file, &d)));
     let pack = emit(&program);
     let key = format!("data/t/function/{path}.mcfunction");
     let text = pack
@@ -284,6 +293,111 @@ fn command_results_and_splices() {
         [
             "execute store result score #f.t seam run time query gametime",
             "say 3"
+        ]
+    );
+}
+
+#[test]
+fn debug_builds_wrap_contracts() {
+    let elite = "entity Elite : Boss {\n  invariant hp >= 0\n  fn hurt(dmg: int) -> int requires dmg > 0 ensures hp == old(hp) - dmg || hp == 0 {\n    hp = max(hp - dmg, 0)\n    return hp\n  }\n}\n";
+    let body = [
+        "scoreboard players operation @s hp -= #elite.hurt.dmg seam",
+        "execute if score @s hp matches ..-1 run scoreboard players set @s hp 0",
+        "return run scoreboard players get @s hp",
+    ];
+    // A release build has no wrapper.
+    assert_eq!(function(elite, "elite/hurt"), body);
+    assert_eq!(
+        debug(elite, "elite/hurt"),
+        [
+            "execute unless score #elite.hurt.dmg seam matches 1.. run return run function t:_dbg/elite.hurt.requires",
+            "execute unless score @s hp matches 0.. run return run function t:_dbg/elite.invariant",
+            "scoreboard players operation #elite.hurt.old.hp seam = @s hp",
+            "execute store result score #elite.hurt.ret seam run function t:elite/hurt.body",
+            "scoreboard players operation #elite.hurt.t0 seam = #elite.hurt.old.hp seam",
+            "scoreboard players operation #elite.hurt.t0 seam -= #elite.hurt.dmg seam",
+            "execute unless score @s hp = #elite.hurt.t0 seam unless score @s hp matches 0 run function t:_dbg/elite.hurt.ensures",
+            "execute unless score @s hp matches 0.. run function t:_dbg/elite.invariant",
+            "return run scoreboard players get #elite.hurt.ret seam",
+        ]
+    );
+    assert_eq!(debug(elite, "elite/hurt.body"), body);
+    assert_eq!(
+        debug(elite, "_dbg/elite.hurt.requires"),
+        [
+            r##"tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"elite/hurt: requires dmg > 0 failed"},{"text":": dmg = "},{"score":{"name":"#elite.hurt.dmg","objective":"seam"}}]"##,
+            "return fail",
+        ]
+    );
+    assert_eq!(
+        debug(elite, "_dbg/elite.hurt.ensures"),
+        [
+            r##"tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"elite/hurt: ensures hp == old(hp) - dmg || hp == 0 failed"},{"text":": hp = "},{"score":{"name":"@s","objective":"hp"}},{"text":", old(hp) = "},{"score":{"name":"#elite.hurt.old.hp","objective":"seam"}},{"text":", dmg = "},{"score":{"name":"#elite.hurt.dmg","objective":"seam"}}]"##,
+            "return fail",
+        ]
+    );
+    assert_eq!(
+        debug(elite, "_dbg/elite.invariant"),
+        [
+            r##"tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"Elite: invariant hp >= 0 failed"},{"text":": hp = "},{"score":{"name":"@s","objective":"hp"}}]"##,
+            "return fail",
+        ]
+    );
+}
+
+#[test]
+fn entry_checks_keep_the_body_in_place() {
+    let source = "fn f() at assume count(@e[Boss]) <= 8 { say hi }\n";
+    assert_eq!(function(source, "f"), ["say hi"]);
+    assert_eq!(
+        debug(source, "f"),
+        [
+            "execute store result score #f.t0 seam if entity @e[type=zombie,tag=Boss]",
+            "execute unless score #f.t0 seam matches ..8 run function t:_dbg/f.assume",
+            "say hi",
+        ]
+    );
+    assert_eq!(
+        debug(source, "_dbg/f.assume"),
+        [
+            "execute store result score #_dbg.f.assume.t0 seam if entity @e[type=zombie,tag=Boss]",
+            r##"tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"f: assume count(@e[Boss]) <= 8 failed"},{"text":": count(@e[Boss]) = "},{"score":{"name":"#_dbg.f.assume.t0","objective":"seam"}}]"##,
+            "return fail",
+        ]
+    );
+    let alive = "fn g() as Boss requires alive requires hp > 0 { kill @s }\n";
+    assert_eq!(
+        debug(alive, "g"),
+        [
+            "execute unless entity @s run return run function t:_dbg/g.requires.0",
+            "execute unless score @s hp matches 1.. run return run function t:_dbg/g.requires.1",
+            "kill @s",
+        ]
+    );
+}
+
+#[test]
+fn coroutines_check_contracts_at_start_and_resume() {
+    let source = "entity Elite : Boss {\n  invariant hp >= 0\n  async fn rage(n: int) requires n > 0 {\n    hp = n\n    await 20t\n    hp = 2\n  }\n}\n";
+    assert_eq!(
+        debug(source, "elite/rage"),
+        [
+            "execute unless score #elite.rage.n seam matches 1.. run return run function t:_dbg/elite.rage.requires",
+            "execute unless score @s hp matches 0.. run return run function t:_dbg/elite.invariant",
+            "tag @s add co.elite.rage",
+            "scoreboard players operation @s hp = #elite.rage.n seam",
+            "scoreboard players set @s co.elite.rage.pc 1",
+            "scoreboard players operation @s co.elite.rage.wake = #now seam",
+            "scoreboard players add @s co.elite.rage.wake 20",
+            "schedule function t:elite/rage.wake 20t append",
+        ]
+    );
+    assert_eq!(
+        debug(source, "elite/rage.s1"),
+        [
+            "execute unless score @s hp matches 0.. run function t:_dbg/elite.invariant",
+            "scoreboard players set @s hp 2",
+            "tag @s remove co.elite.rage",
         ]
     );
 }

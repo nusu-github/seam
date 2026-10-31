@@ -312,8 +312,9 @@ with the same arguments is cheap after the first.
 
 ### 3.7 Contracts
 
-`requires`, `ensures`, `invariant`, `old()` and `requires alive`. All checks
-exist in debug builds only; release builds emit none of them.
+`requires`, `ensures`, `invariant`, `assume`, `old()`, `result` and
+`requires alive`. All checks exist in debug builds only
+(`seam build --debug`); release builds emit none of them.
 
 - A failed command is observed for free. The checked command is wrapped as
   `execute store success score #ok seam run <command>`, still one command; the
@@ -325,23 +326,42 @@ exist in debug builds only; release builds emit none of them.
   (`{"type": "minecraft:div", "left": 1, "right": 0}`), which fails the
   `/compute`. The compiler sets every field and global it owns, so the
   check concerns entities tagged by hand.
-- `requires` lowers to `execute unless <cond> run return run function <report>`
-  at function entry. The report function ends with `return fail`, so that
-  the failure reaches the caller: a function without a `return` has no
-  result.
-- `ensures` needs the body in a separate function, because a `return` in the
-  body would skip a check placed after it. The public function becomes a
-  wrapper: invariant, preconditions, `old()` snapshots into
-  `#<function>.old.<field> seam`, `function <body>`, postconditions,
-  invariant. A return value survives the checks: the wrapper runs
-  `execute store result score #<function>.ret seam run function <body>`
-  and ends with `return run scoreboard players get #<function>.ret seam`.
-- `invariant` is checked at method entry and exit and at every resume of an
-  async method (3.8).
-- Cost contracts: the clause `cost <= N` is verified statically against the
-  symbolic cost (3.9). Selector cardinalities and unbounded loops appear as
-  variables; the clause `assume count(@e[Boss]) <= 8` binds them and is itself
-  checked in debug builds with `execute if entity @e[tag=Boss,limit=9]`.
+- A function with contracts becomes a wrapper around its body, which moves
+  to `<function>.body`, so that a `return` in the body still reaches the
+  checks placed after it. The wrapper runs, in this order: the `requires`
+  clauses, the invariants of the class and its ancestors, the `assume`
+  clauses, the `old()` snapshots into `#<function>.old.<name> seam`, the
+  body, the `ensures` clauses, the invariants again. A function with entry
+  checks only keeps its body in place.
+- Each check is `execute unless <clause> run function <report>`, with the
+  clause refuted directly: `a || b` becomes `unless a unless b`, a
+  comparison flips, anything else is stored and tested for 0. On entry
+  (`requires`, invariants) the check is `return run function <report>`,
+  so the call is abandoned; after the body (`ensures`, invariants) and for
+  `assume` the report only runs.
+- Report functions live under `_dbg/`: `_dbg/<function>.<clause>` and
+  `_dbg/<class>.invariant`, with `.<n>` when there are several clauses of
+  that kind. A report prints the clause and the values it mentions with
+  `tellraw @a`, recomputing calls such as `count(...)`, and ends with
+  `return fail`, so that an abandoned call fails at its call site too: a
+  function without a `return` has no result.
+- A return value survives the checks: the wrapper runs
+  `execute store result score #<function>.ret seam run function <body>`,
+  `result` in `ensures` reads that register, and the wrapper ends with
+  `return run scoreboard players get #<function>.ret seam`.
+- `invariant` is checked at method entry and exit, and at the start and at
+  every resume of an async method (3.8), where a violation is only
+  reported, because abandoning a resume would leave the coroutine scheduled
+  for nothing. The end of a coroutine and the constructors are not checked.
+  A method that removes `this` trips its exit invariant, because the scores
+  of a removed entity are gone and read as unset.
+- Cost contracts: the clause `cost <= N` is to be verified statically
+  against the symbolic cost (3.9); the checker does not compare them yet.
+  Selector cardinalities and unbounded loops appear as variables; the
+  clause `assume count(@e[Boss]) <= 8` binds them and is itself checked in
+  debug builds by counting,
+  `execute store result score #<function>.t0 seam if entity @e[tag=Boss]`,
+  then a range test.
 - Context contracts that are decidable from rows are type errors; the rest
   become runtime checks.
 
@@ -456,8 +476,11 @@ chose.
   `#<function>.t<n>`, globals `#<name>`, constants for `*=` and `/=` as
   `#c<value>`, and `#now`; per-entity fields use the field name as the
   objective for now (open question 6.2); coroutine state as
-  `co.<function>.pc` and `co.<function>.wake`. Score holder names must stay
-  within 40 characters; the mangling scheme (6.2) has to guarantee it.
+  `co.<function>.pc` and `co.<function>.wake`. Debug builds add
+  `#<function>.old.<name>` for the `old()` snapshots, `#<function>.ret` for
+  the body's result, and the report functions under `_dbg/`. Score holder
+  names have no length limit (2.2); the collisions between these schemes
+  and the user's names are open question 6.2.
 
 ### 3.11 Vanilla commands in source
 
@@ -490,8 +513,8 @@ what the parser cannot read yet.
 3. The lowering (`lower`): from the checked program to the MIR, a command
    graph whose nodes are commands with an explicit `execute` prefix (the
    context) and whose edges are sequencing. Function boundaries are decided
-   here: forks with multi-command bodies, async segments, constructors, and
-   later contract wrappers and recursion stacks. Arithmetic is lowered into
+   here: forks with multi-command bodies, async segments, constructors, the
+   contract wrappers of debug builds (3.7), and later recursion stacks. Arithmetic is lowered into
    its destination (`hp = max(hp - dmg, 0)` is two commands on `@s hp`),
    conditions fold into `execute if` chains, and the constant argument sets
    of a fork body are hoisted so that the body stays one command.
@@ -563,19 +586,29 @@ stored with
 `execute store result score @s hp run compute default integer ns:expr/boss_hit_0`.
 Which lowering wins is decided by the weight table.
 
-Debug build. The wrapper carries the contracts; the body is unchanged.
+Debug build (`seam build --debug`). The body moves to `boss/hit.body`,
+unchanged; the public function becomes the wrapper, and each check calls a
+report function under `_dbg/`.
 
 ```
-# ns:boss/hit        wrapper
-execute unless score #boss.hit.dmg seam matches 1.. run return run function ns:_dbg/hit.requires
+# ns:boss/hit        { this: Boss }
+execute unless score #boss.hit.dmg seam matches 1.. run return run function ns:_dbg/boss.hit.requires
 execute unless score @s hp matches 0.. run return run function ns:_dbg/boss.invariant
 scoreboard players operation #boss.hit.old.hp seam = @s hp
 function ns:boss/hit.body
 scoreboard players operation #boss.hit.t0 seam = #boss.hit.old.hp seam
 scoreboard players operation #boss.hit.t0 seam -= #boss.hit.dmg seam
-execute unless score @s hp = #boss.hit.t0 seam unless score @s hp matches 0 run function ns:_dbg/hit.ensures
+execute unless score @s hp = #boss.hit.t0 seam unless score @s hp matches 0 run function ns:_dbg/boss.hit.ensures
 execute unless score @s hp matches 0.. run function ns:_dbg/boss.invariant
+
+# ns:_dbg/boss.hit.requires
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"boss/hit: requires dmg > 0 failed"},{"text":": dmg = "},{"score":{"name":"#boss.hit.dmg","objective":"seam"}}]
+return fail
 ```
+
+The other two report functions have the same shape: `boss.invariant` prints
+`Boss: invariant hp >= 0 failed: hp = ...` and is shared by every method of
+`Boss`; `boss.hit.ensures` prints its clause with `hp`, `old(hp)` and `dmg`.
 
 Calling `pulse()` directly from `tick` produces the error shown in 3.2.
 
@@ -591,7 +624,11 @@ Ordered by how much each constrains the implementation.
    in-game yet.
 2. **Modules and name mangling.** Several packs share one scoreboard. Rules
    for namespaces, objective names and score holder names; the names have no
-   length limit, but the scoreboard is shared by every pack.
+   length limit, but the scoreboard is shared by every pack. The compiler's
+   own names can also collide with the user's: a global named `now` or
+   `c5`, a local named `t0` or `ret`, a function named `load` or `tick`.
+   The scheme has to separate them, for instance with a character that
+   identifiers cannot contain.
 3. **Events.** Player actions arrive through advancement triggers. A handler
    such as `on player.use_item(...)` would lower to an advancement JSON with
    a function reward plus a `revoke`, with row `{ this: Player, at: this }`.

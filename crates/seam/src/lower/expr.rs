@@ -222,19 +222,7 @@ impl Lowerer<'_> {
                 op: UnaryOp::Not,
                 expr: inner,
                 ..
-            } => {
-                let test = self.test(fx, inner)?;
-                match test.negated() {
-                    Some(test) => Ok(Value::Test(test)),
-                    None => {
-                        let temp = fx.temp();
-                        self.lower_into(fx, &temp, inner)?;
-                        Ok(Value::Test(Test {
-                            conds: vec![(matches(&temp, "1"), true)],
-                        }))
-                    }
-                }
-            }
+            } => Ok(Value::Test(self.refute(fx, inner)?)),
             Expr::Binary { op, lhs, rhs, .. } => match op {
                 BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Rem => {
                     if let Some(value) = self.const_int(Some(fx), expr) {
@@ -248,7 +236,14 @@ impl Lowerer<'_> {
                 }
                 _ => Ok(Value::Test(self.test(fx, expr)?)),
             },
-            Expr::Old(_, span) => Err(self.unsupported(*span, "`old`")),
+            Expr::Old(inner, span) => match fx.olds.get(&super::contract::render_expr(inner)) {
+                Some(score) => Ok(Value::Score(score.clone())),
+                None => Err(self.error(
+                    *span,
+                    "`old` is only lowered inside an `ensures` wrapper",
+                    "here",
+                )),
+            },
             Expr::Dyn(_, span) => Err(self.unsupported(*span, "`dyn`")),
             Expr::CommandResult {
                 success,
@@ -283,6 +278,15 @@ impl Lowerer<'_> {
                     Err(self.error(ident.span, "an entity is not a value", "here"))
                 }
             };
+        }
+        // `result` and `alive` of the contract clauses (checker 3.7).
+        if ident.name == "result"
+            && let Some(ret) = &fx.ret
+        {
+            return Ok(Value::Score(ret.clone()));
+        }
+        if ident.name == "alive" {
+            return Ok(Value::Test(Test::single(Cond::Entity("@s".to_owned()))));
         }
         if let Some(field) = self.this_field(fx, &ident.name) {
             return Ok(match field.kind {
@@ -721,19 +725,7 @@ impl Lowerer<'_> {
                 op: UnaryOp::Not,
                 expr: inner,
                 ..
-            } => {
-                let test = self.test(fx, inner)?;
-                match test.clone().negated() {
-                    Some(test) => Ok(test),
-                    None => {
-                        let temp = fx.temp();
-                        self.store_test(fx, &temp, &test);
-                        Ok(Test {
-                            conds: vec![(matches(&temp, "1"), true)],
-                        })
-                    }
-                }
-            }
+            } => self.refute(fx, inner),
             Expr::Call { callee, args, span } if matches!(&**callee, Expr::Name(name) if name.name == "exists" && fx.lookup(&name.name).is_none()) =>
             {
                 let [query] = args.as_slice() else {
@@ -773,6 +765,43 @@ impl Lowerer<'_> {
                     Test::single(matches(&temp, "1"))
                 }),
             },
+        }
+    }
+
+    /// Conditions that hold exactly when `expr` is false, for the contract
+    /// checks and `await until`: `a || b` refutes as `unless a unless b`, a
+    /// comparison flips, anything else is stored and tested for 0.
+    pub(super) fn refute(&mut self, fx: &mut FnLower, expr: &Expr) -> Lowered<Test> {
+        match expr {
+            Expr::Binary {
+                op: BinaryOp::Or,
+                lhs,
+                rhs,
+                ..
+            } => {
+                let mut left = self.refute(fx, lhs)?;
+                let right = self.refute(fx, rhs)?;
+                left.conds.extend(right.conds);
+                Ok(left)
+            }
+            Expr::Unary {
+                op: UnaryOp::Not,
+                expr: inner,
+                ..
+            } => self.test(fx, inner),
+            _ => {
+                let test = self.test(fx, expr)?;
+                match test.clone().negated() {
+                    Some(negated) => Ok(negated),
+                    None => {
+                        let temp = fx.temp();
+                        self.store_test(fx, &temp, &test);
+                        Ok(Test {
+                            conds: vec![(matches(&temp, "1"), true)],
+                        })
+                    }
+                }
+            }
         }
     }
 

@@ -1,0 +1,169 @@
+---
+source: crates/seam/tests/lower_boss.rs
+expression: pack.dump()
+---
+==> data/boss_fight/function/_dbg/boss.hit.ensures.mcfunction <==
+# boss_fight:_dbg/boss.hit.ensures  { this: Boss }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"boss/hit: ensures hp == old(hp) - dmg || hp == 0 failed"},{"text":": hp = "},{"score":{"name":"@s","objective":"hp"}},{"text":", old(hp) = "},{"score":{"name":"#boss.hit.old.hp","objective":"seam"}},{"text":", dmg = "},{"score":{"name":"#boss.hit.dmg","objective":"seam"}}]
+return fail
+
+==> data/boss_fight/function/_dbg/boss.hit.requires.mcfunction <==
+# boss_fight:_dbg/boss.hit.requires  { this: Boss }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"boss/hit: requires dmg > 0 failed"},{"text":": dmg = "},{"score":{"name":"#boss.hit.dmg","objective":"seam"}}]
+return fail
+
+==> data/boss_fight/function/_dbg/boss.invariant.mcfunction <==
+# boss_fight:_dbg/boss.invariant  { this: Boss }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"Boss: invariant hp >= 0 failed"},{"text":": hp = "},{"score":{"name":"@s","objective":"hp"}}]
+return fail
+
+==> data/boss_fight/function/_dbg/pulse.assume.mcfunction <==
+# boss_fight:_dbg/pulse.assume  { at }
+execute store result score #_dbg.pulse.assume.t0 seam if entity @e[type=zombie,tag=Boss,distance=..10]
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"pulse: assume count(@e[Boss, distance <= 10]) <= 8 failed"},{"text":": count(@e[Boss, distance <= 10]) = "},{"score":{"name":"#_dbg.pulse.assume.t0","objective":"seam"}}]
+return fail
+
+==> data/boss_fight/function/boss/burst.body.mcfunction <==
+# boss_fight:boss/burst.body  { this: Boss, at: this }
+execute anchored eyes run particle minecraft:flame ^ ^ ^1 1 1 1 0 50
+
+==> data/boss_fight/function/boss/burst.mcfunction <==
+# boss_fight:boss/burst  { this: Boss, at: this }
+execute unless score @s hp matches 0.. run return run function boss_fight:_dbg/boss.invariant
+function boss_fight:boss/burst.body
+execute unless score @s hp matches 0.. run function boss_fight:_dbg/boss.invariant
+
+==> data/boss_fight/function/boss/hit.body.0.mcfunction <==
+# boss_fight:boss/hit.body.0  { this: Boss }
+tag @s add enraged
+function boss_fight:boss/phase2
+
+==> data/boss_fight/function/boss/hit.body.mcfunction <==
+# boss_fight:boss/hit.body  { this: Boss }
+scoreboard players operation @s hp -= #boss.hit.dmg seam
+execute if score @s hp matches ..-1 run scoreboard players set @s hp 0
+execute if score @s hp matches ..99 unless entity @s[tag=enraged] run function boss_fight:boss/hit.body.0
+execute on attacker at @s run particle minecraft:angry_villager ~ ~2 ~ 0 0 0 0 5
+
+==> data/boss_fight/function/boss/hit.mcfunction <==
+# boss_fight:boss/hit  { this: Boss }
+execute unless score #boss.hit.dmg seam matches 1.. run return run function boss_fight:_dbg/boss.hit.requires
+execute unless score @s hp matches 0.. run return run function boss_fight:_dbg/boss.invariant
+scoreboard players operation #boss.hit.old.hp seam = @s hp
+function boss_fight:boss/hit.body
+scoreboard players operation #boss.hit.t0 seam = #boss.hit.old.hp seam
+scoreboard players operation #boss.hit.t0 seam -= #boss.hit.dmg seam
+execute unless score @s hp = #boss.hit.t0 seam unless score @s hp matches 0 run function boss_fight:_dbg/boss.hit.ensures
+execute unless score @s hp matches 0.. run function boss_fight:_dbg/boss.invariant
+
+==> data/boss_fight/function/boss/new.mcfunction <==
+# boss_fight:boss/new  { this: Boss, at: this }
+tag @s add Boss
+scoreboard players set @s hp 500
+
+==> data/boss_fight/function/boss/phase2.mcfunction <==
+# boss_fight:boss/phase2  { this: Boss }
+execute unless score @s hp matches 0.. run return run function boss_fight:_dbg/boss.invariant
+tag @s add co.boss.phase2
+tellraw @a "The boss is enraged"
+scoreboard players set @s co.boss.phase2.pc 1
+scoreboard players operation @s co.boss.phase2.wake = #now seam
+scoreboard players add @s co.boss.phase2.wake 40
+schedule function boss_fight:boss/phase2.wake 40t append
+
+==> data/boss_fight/function/boss/phase2.poll.mcfunction <==
+# boss_fight:boss/phase2.poll  {}
+execute as @e[type=zombie,tag=Boss,tag=co.boss.phase2] at @s if score @s co.boss.phase2.wake <= #now seam run function boss_fight:boss/phase2.resume
+
+==> data/boss_fight/function/boss/phase2.resume.mcfunction <==
+# boss_fight:boss/phase2.resume  { this: Boss, at: this }
+execute if score @s co.boss.phase2.pc matches 1 run return run function boss_fight:boss/phase2.s1
+execute if score @s co.boss.phase2.pc matches 2 run return run function boss_fight:boss/phase2.s2
+
+==> data/boss_fight/function/boss/phase2.s1.mcfunction <==
+# boss_fight:boss/phase2.s1  { this: Boss, at: this }
+execute unless score @s hp matches 0.. run function boss_fight:_dbg/boss.invariant
+function boss_fight:boss/burst
+scoreboard players set @s co.boss.phase2.pc 2
+scoreboard players operation @s co.boss.phase2.wake = #now seam
+scoreboard players add @s co.boss.phase2.wake 1
+schedule function boss_fight:boss/phase2.poll 1t replace
+
+==> data/boss_fight/function/boss/phase2.s2.mcfunction <==
+# boss_fight:boss/phase2.s2  { this: Boss, at: this }
+execute unless score @s hp matches 0.. run function boss_fight:_dbg/boss.invariant
+execute unless score @s hp matches 0 run return run function boss_fight:boss/phase2.s2_wait
+kill @s
+tag @s remove co.boss.phase2
+
+==> data/boss_fight/function/boss/phase2.s2_wait.mcfunction <==
+# boss_fight:boss/phase2.s2_wait  { this: Boss, at: this }
+scoreboard players operation @s co.boss.phase2.wake = #now seam
+scoreboard players add @s co.boss.phase2.wake 1
+schedule function boss_fight:boss/phase2.poll 1t replace
+
+==> data/boss_fight/function/boss/phase2.wake.mcfunction <==
+# boss_fight:boss/phase2.wake  {}
+execute as @e[type=zombie,tag=Boss,tag=co.boss.phase2] at @s if score @s co.boss.phase2.wake <= #now seam run function boss_fight:boss/phase2.resume
+
+==> data/boss_fight/function/load.mcfunction <==
+# boss_fight:load  {}
+scoreboard objectives add co.boss.phase2.pc dummy
+scoreboard objectives add co.boss.phase2.wake dummy
+scoreboard objectives add hp dummy
+scoreboard objectives add seam dummy
+scoreboard players set #now seam 0
+scoreboard players set #gametime seam 0
+bossbar add boss_fight:boss "Boss"
+bossbar set boss_fight:boss max 500
+
+==> data/boss_fight/function/pulse.mcfunction <==
+# boss_fight:pulse  { at }
+execute store result score #pulse.t0 seam if entity @e[type=zombie,tag=Boss,distance=..10]
+execute unless score #pulse.t0 seam matches ..8 run function boss_fight:_dbg/pulse.assume
+scoreboard players set #boss.hit.dmg seam 5
+execute as @e[type=zombie,tag=Boss,distance=..10] run function boss_fight:boss/hit
+
+==> data/boss_fight/function/spawn_boss.0.mcfunction <==
+# boss_fight:spawn_boss.0  { this: Boss, at: this }
+function boss_fight:boss/new
+tellraw @a "A boss has appeared"
+
+==> data/boss_fight/function/spawn_boss.mcfunction <==
+# boss_fight:spawn_boss  { at }
+execute summon zombie run function boss_fight:spawn_boss.0
+
+==> data/boss_fight/function/tick.mcfunction <==
+# boss_fight:tick  {}
+scoreboard players add #now seam 1
+execute store result score #gametime seam run time query gametime
+execute as @a at @s run function boss_fight:pulse
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "boss_fight:load"
+  ]
+}
+
+==> data/minecraft/tags/function/tick.json <==
+{
+  "values": [
+    "boss_fight:tick"
+  ]
+}
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "boss_fight (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}

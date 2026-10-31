@@ -26,21 +26,24 @@ server can reuse it; the binary is a thin front end.
 
 | Crate | Contents |
 |---|---|
-| `crates/seam` | `syntax` (tokens, AST, parser, the vanilla command names), `check` (the checker: names, rows, types, multiplicities, contracts), `lower` (the checked program to the command graph), `ctx` (context rows and the call check of design 3.2), `types` (locations, multiplicities), `mir` (the command graph), `cost` (chain cost, symbolic in selector cardinalities), `emit` (the data pack), `examples` (hand-built programs) |
+| `crates/seam` | `syntax` (tokens, AST, parser, the vanilla command names), `check` (the checker: names, rows, types, multiplicities, contracts), `lower` (the checked program to the command graph; `lower/contract` adds the checks of a debug build), `ctx` (context rows and the call check of design 3.2), `types` (locations, multiplicities), `mir` (the command graph), `cost` (chain cost, symbolic in selector cardinalities), `emit` (the data pack), `examples` (hand-built programs) |
 | `crates/seam-cli` | the `seam` binary: `check`, `build`, `cost`, `example` |
 
 The pipeline runs end to end: the parser builds the AST of `docs/syntax.md`,
 the checker verifies names, context rows, types, multiplicities, contracts
 and the async rules, and the lowering turns the checked program into the
 command graph that the emitter writes as a data pack. `seam build` compiles a
-file, `seam cost` prints the chain cost of every function, and `seam check`
-stops after the checker. Not lowered yet: `nbt` and `float` values, strings,
-`dyn`, recursion, captured executors, `return` and `await` inside blocks,
-global coroutines, and the debug build with contracts.
+file (`--debug` adds the contract checks of design 3.7), `seam cost` prints
+the chain cost of every function (`--debug` for the debug build), and
+`seam check` stops after the checker. Not lowered yet: `nbt` and `float`
+values, strings, `dyn`, recursion, captured executors, `return` and `await`
+inside blocks, and global coroutines; the `cost <= n` clause is not yet
+compared with the chain cost.
 
 ```
 cargo test --workspace
 cargo run -p seam-cli -- build examples/boss.seam -o target/boss-pack
+cargo run -p seam-cli -- build examples/boss.seam -o target/boss-debug --debug
 cargo run -p seam-cli -- cost examples/boss.seam
 cargo run -p seam-cli -- check examples/boss.seam
 ```

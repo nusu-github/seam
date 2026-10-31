@@ -124,7 +124,7 @@ fn command_cost(
                 terms: inner.terms,
             }
         }
-        Body::Raw(_) | Body::Return(_) => Cost::default(),
+        Body::Raw(_) | Body::Return(_) | Body::ReturnFail => Cost::default(),
     };
     for modifier in &command.modifiers {
         if let Modifier::As(selector) = modifier {

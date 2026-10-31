@@ -165,6 +165,7 @@ fn render_body(program: &Program, body: &Body) -> String {
         Body::Raw(text) => text.clone(),
         Body::Call(id) => format!("function {}", program.resource(*id)),
         Body::Return(value) => format!("return {value}"),
+        Body::ReturnFail => "return fail".to_owned(),
         Body::ReturnRun(command) => format!("return run {}", render_command(program, command)),
     }
 }

@@ -1,0 +1,83 @@
+---
+source: crates/seam/tests/lower_boss.rs
+expression: pack.dump()
+---
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "ns:load"
+  ]
+}
+
+==> data/minecraft/tags/function/tick.json <==
+{
+  "values": [
+    "ns:tick"
+  ]
+}
+
+==> data/ns/function/_dbg/boss.hit.ensures.mcfunction <==
+# ns:_dbg/boss.hit.ensures  { this: Boss }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"boss/hit: ensures hp == old(hp) - dmg || hp == 0 failed"},{"text":": hp = "},{"score":{"name":"@s","objective":"hp"}},{"text":", old(hp) = "},{"score":{"name":"#boss.hit.old.hp","objective":"seam"}},{"text":", dmg = "},{"score":{"name":"#boss.hit.dmg","objective":"seam"}}]
+return fail
+
+==> data/ns/function/_dbg/boss.hit.requires.mcfunction <==
+# ns:_dbg/boss.hit.requires  { this: Boss }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"boss/hit: requires dmg > 0 failed"},{"text":": dmg = "},{"score":{"name":"#boss.hit.dmg","objective":"seam"}}]
+return fail
+
+==> data/ns/function/_dbg/boss.invariant.mcfunction <==
+# ns:_dbg/boss.invariant  { this: Boss }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"Boss: invariant hp >= 0 failed"},{"text":": hp = "},{"score":{"name":"@s","objective":"hp"}}]
+return fail
+
+==> data/ns/function/boss/hit.body.mcfunction <==
+# ns:boss/hit.body  { this: Boss }
+scoreboard players operation @s hp -= #boss.hit.dmg seam
+execute if score @s hp matches ..-1 run scoreboard players set @s hp 0
+execute if score @s hp matches ..99 run tag @s add enraged
+
+==> data/ns/function/boss/hit.mcfunction <==
+# ns:boss/hit  { this: Boss }
+execute unless score #boss.hit.dmg seam matches 1.. run return run function ns:_dbg/boss.hit.requires
+execute unless score @s hp matches 0.. run return run function ns:_dbg/boss.invariant
+scoreboard players operation #boss.hit.old.hp seam = @s hp
+function ns:boss/hit.body
+scoreboard players operation #boss.hit.t0 seam = #boss.hit.old.hp seam
+scoreboard players operation #boss.hit.t0 seam -= #boss.hit.dmg seam
+execute unless score @s hp = #boss.hit.t0 seam unless score @s hp matches 0 run function ns:_dbg/boss.hit.ensures
+execute unless score @s hp matches 0.. run function ns:_dbg/boss.invariant
+
+==> data/ns/function/boss/new.mcfunction <==
+# ns:boss/new  { this: Boss, at: this }
+tag @s add Boss
+scoreboard players set @s hp 0
+
+==> data/ns/function/load.mcfunction <==
+# ns:load  {}
+scoreboard objectives add hp dummy
+scoreboard objectives add seam dummy
+
+==> data/ns/function/pulse.mcfunction <==
+# ns:pulse  { at }
+scoreboard players set #boss.hit.dmg seam 5
+execute as @e[type=zombie,tag=Boss,distance=..10] run function ns:boss/hit
+
+==> data/ns/function/tick.mcfunction <==
+# ns:tick  {}
+execute as @a at @s run function ns:pulse
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "ns (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}
