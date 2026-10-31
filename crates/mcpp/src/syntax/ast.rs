@@ -1,7 +1,7 @@
-//! Abstract syntax of the sketch syntax (`docs/design.md` section 5).
+//! Abstract syntax of the surface syntax (`docs/syntax.md`).
 
 use crate::source::Span;
-use crate::types::{Location, Multiplicity};
+use crate::types::Location;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Ident {
@@ -9,8 +9,19 @@ pub struct Ident {
     pub span: Span,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+/// `minecraft:zombie`, `boss_fight:phase2`, or a bare `zombie`, whose
+/// namespace is `minecraft`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Resource {
+    pub namespace: Option<String>,
+    pub path: String,
+    pub span: Span,
+}
+
+/// One source file: `namespace ns` followed by items.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Module {
+    pub namespace: Ident,
     pub items: Vec<Item>,
 }
 
@@ -18,19 +29,29 @@ pub struct Module {
 pub enum Item {
     Entity(EntityDecl),
     Fn(FnDecl),
+    Global(GlobalDecl),
+    Const(ConstDecl),
     Tick(Block),
     Load(Block),
 }
 
-/// `entity Boss : Zombie { ... }`
+/// `entity Boss : minecraft:zombie { ... }`
 #[derive(Clone, Debug, PartialEq)]
 pub struct EntityDecl {
     pub name: Ident,
-    pub parent: Option<Ident>,
+    pub parent: Option<Parent>,
     pub fields: Vec<FieldDecl>,
     pub invariants: Vec<Expr>,
     pub methods: Vec<FnDecl>,
     pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Parent {
+    /// Another entity class.
+    Class(Ident),
+    /// A vanilla entity type.
+    Vanilla(Resource),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,6 +61,7 @@ pub enum FieldKind {
     Tag,
 }
 
+/// `score hp: int`, `tag enraged`, `nbt data: float`
 #[derive(Clone, Debug, PartialEq)]
 pub struct FieldDecl {
     pub kind: FieldKind,
@@ -48,15 +70,19 @@ pub struct FieldDecl {
     pub span: Span,
 }
 
-/// `fn hit(dmg: int) at this requires ... ensures ... { ... }`
+/// `[async] fn hit(dmg: int) -> int at this requires ... ensures ... assume ... cost <= 40 { ... }`
 #[derive(Clone, Debug, PartialEq)]
 pub struct FnDecl {
     pub name: Ident,
     pub is_async: bool,
     pub params: Vec<Param>,
+    pub ret: Option<TypeExpr>,
     pub row: RowSyntax,
     pub requires: Vec<Expr>,
     pub ensures: Vec<Expr>,
+    pub assumes: Vec<Expr>,
+    /// `cost <= n`
+    pub cost: Option<(i64, Span)>,
     pub body: Block,
     pub span: Span,
 }
@@ -67,12 +93,14 @@ pub struct Param {
     pub ty: TypeExpr,
 }
 
-/// The context slots a signature writes out. `this` is implicit inside
-/// `entity`; free functions have none.
+/// The context slots a signature writes out: `as Class`, `at` or `at this`,
+/// `in <dimension>`. Inside `entity`, `this` is implicit and `as` is not
+/// written.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RowSyntax {
+    pub this: Option<Ident>,
     pub at: Option<AtSyntax>,
-    pub dim: Option<Ident>,
+    pub dim: Option<Resource>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -83,11 +111,31 @@ pub enum AtSyntax {
     This,
 }
 
-/// `int`, `Boss`, `Boss?`, `Boss[]`
+/// `score kills: int = 0`, `nbt log: string`
 #[derive(Clone, Debug, PartialEq)]
-pub struct TypeExpr {
+pub struct GlobalDecl {
+    pub location: Location,
     pub name: Ident,
-    pub multiplicity: Multiplicity,
+    pub ty: Option<TypeExpr>,
+    pub init: Option<Expr>,
+    pub span: Span,
+}
+
+/// `const BASE_DAMAGE = 5`
+#[derive(Clone, Debug, PartialEq)]
+pub struct ConstDecl {
+    pub name: Ident,
+    pub ty: Option<TypeExpr>,
+    pub init: Expr,
+    pub span: Span,
+}
+
+/// `int`, `Boss`, `Boss?`, `Query<Boss>`
+#[derive(Clone, Debug, PartialEq)]
+pub enum TypeExpr {
+    Named(Ident),
+    Optional(Ident),
+    Query(Ident),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -98,19 +146,25 @@ pub struct Block {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Stmt {
-    /// `score x: int = ...`, `nbt f: float = ...`, `let q = @e[...]`
-    Let {
-        location: Option<Location>,
+    /// `score x: int = e`, `nbt f: float = e`, `const k = e`
+    Local {
+        location: Location,
         name: Ident,
         ty: Option<TypeExpr>,
         init: Expr,
     },
+    /// `let q = @e[...]`, `let a = this.attacker`: a world-side name.
+    Let {
+        name: Ident,
+        init: Expr,
+    },
     Assign {
-        target: Expr,
+        place: Expr,
         op: AssignOp,
         value: Expr,
     },
     Expr(Expr),
+    /// `else if` is parsed as an `else` block holding one `If`.
     If {
         cond: Expr,
         then: Block,
@@ -124,21 +178,49 @@ pub enum Stmt {
         otherwise: Option<Block>,
     },
     /// `for b in @e[...] [at b] { ... }`
-    For {
+    ForQuery {
         name: Ident,
         query: Expr,
         at: bool,
+        body: Block,
+    },
+    /// `for i in a..b { ... }`, half-open.
+    ForRange {
+        name: Ident,
+        from: Expr,
+        to: Expr,
         body: Block,
     },
     While {
         cond: Expr,
         body: Block,
     },
+    /// `at this { ... }`
+    AtThis(Block),
+    /// `positioned ~ ~1 ~ { ... }`
+    Positioned([Coord; 3], Block),
+    /// `in minecraft:the_nether { ... }`
+    In(Resource, Block),
     Return(Option<Expr>),
-    AwaitTicks(Expr),
+    /// `await 40t`: the wait in ticks.
+    AwaitTime(u64, Span),
+    /// `await until expr`
     AwaitUntil(Expr),
-    Spawn(Expr),
+    Start(Expr),
     Cancel(Expr),
+    /// A vanilla command: the source text from the command name to the end
+    /// of the line (syntax 6.1).
+    Command(String, Span),
+    /// Unchecked lines between backticks, handed to the game unread
+    /// (syntax 6.2).
+    Unchecked(Vec<String>, Span),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Coord {
+    Absolute(f64),
+    Relative(f64),
+    Local(f64),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -146,6 +228,9 @@ pub enum AssignOp {
     Set,
     Add,
     Sub,
+    Mul,
+    Div,
+    Rem,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -166,6 +251,11 @@ pub enum Expr {
         base: Box<Expr>,
         name: Ident,
     },
+    Index {
+        base: Box<Expr>,
+        index: Box<Expr>,
+        span: Span,
+    },
     Call {
         callee: Box<Expr>,
         args: Vec<Expr>,
@@ -184,20 +274,44 @@ pub enum Expr {
     },
     /// `old(hp)` in an `ensures` clause.
     Old(Box<Expr>, Span),
+    /// `dyn expr`: lowers to a macro function.
+    Dyn(Box<Expr>, Span),
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum SelectorArg {
-    /// `Boss`: an entity class, sugar for its type filter and tag.
-    Class(Ident),
-    /// `distance <= 10`
+    /// `Boss` or `enraged`: a class or a tag field, resolved by the checker.
+    Name(Ident),
+    /// `!enraged`
+    Not(Ident),
+    /// `hp <= 100`, `distance <= 10`
     Compare {
         key: Ident,
         op: BinaryOp,
         value: Box<Expr>,
     },
-    /// `nearest` and other bare flags.
-    Flag(Ident),
+    /// `5 <= distance <= 10`
+    Between {
+        low: Box<Expr>,
+        low_op: BinaryOp,
+        key: Ident,
+        high_op: BinaryOp,
+        high: Box<Expr>,
+    },
+    /// `limit = 1`, `sort = nearest`, `nbt = {...}`: passed through to the game.
+    Vanilla { key: Ident, value: SelValue },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum SelValue {
+    Name(Ident),
+    Resource(Resource),
+    Int(i64),
+    Float(f64),
+    Str(String),
+    Not(Box<SelValue>),
+    /// `{...}`, kept as text.
+    Nbt(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

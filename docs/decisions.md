@@ -127,7 +127,7 @@ Decision. `async fn` with `await ticks(n)` and `await until(cond)` is in
 version 1, in the flat form: async calls are inlined into the caller's
 automaton, async recursion is forbidden, `await` is allowed only where `this`
 is the coroutine's owner, only `score` locals survive an await, sync code
-starts a coroutine with `spawn`, one instance per entity per coroutine, death
+starts a coroutine with `start`, one instance per entity per coroutine, death
 cancels silently, contracts are `requires` at start and `invariant` at each
 resume with no `ensures` or `old()`.
 
@@ -142,3 +142,75 @@ Alternatives. Defer async and keep the IR's location-aware locals as a hook;
 per-tick polling instead of `schedule`; coroutine frames in storage lists.
 Rejected: deferring risks an IR rewrite, polling costs every tick, storage
 frames need a dynamic index to find the entity's frame.
+
+## D7. Surface syntax (2026-10-31)
+
+Context. The design document used sketch spellings. The user is not a native
+English speaker and asked how the candidate keywords read; the syntax was
+then settled with three criteria, applied in this order: does it look like
+vanilla Minecraft, is it a programming-language convention, is it natural
+English.
+
+Decision. The syntax in [syntax.md](syntax.md). In particular: `requires`,
+`ensures`, `invariant` and `old()` rather than C++26's `pre` and `post`;
+`entity Name : parent` with vanilla types written as resource locations; the
+row written with the `execute` words `as`, `at`, `at this` and `in`;
+`async`, `await <time>`, `await until`, `start` and `cancel`; `const` rather
+than `comptime`; `dyn` as in Rust; `//` comments.
+
+Judgement calls where the criteria disagreed:
+
+- Statements end at line breaks and `;` is optional, as in Go and Swift and
+  as one command per line in mcfunction, rather than a mandatory `;`.
+- Selector arguments use comparisons (`distance <= 10`,
+  `5 <= distance <= 10`) instead of vanilla ranges (`distance=..10`): ranges
+  are closed intervals and `..` would read as half-open next to `for i in
+  0..10`. Vanilla `key = value` is passed through for everything else, and
+  class and field names may be written directly.
+- `cost <= n` and `assume expr` are clauses beside `requires` and `ensures`,
+  not attributes: `@` is the selector sigil, and `[[ ]]` or `#[ ]` are
+  nobody's English.
+- A raw command is a backtick line that the compiler does not read.
+- `Query<T>` instead of `T[]`, which every programmer reads as an array.
+- `start` instead of `spawn`, which means "an entity appears" in Minecraft.
+
+Consequences. The lexer and the AST follow syntax.md; the parser is the next
+piece of work. The words `on`, `event`, `break`, `continue`, `match`,
+`import`, `pub`, `self`, `struct`, `enum`, `type`, `item` and `yield` are
+reserved for later versions.
+
+Alternatives. C++26 spellings throughout (`pre`, `post`, mandatory `;`),
+attributes for cost, vanilla range syntax inside selectors. Rejected for the
+reasons above.
+
+## D8. Vanilla commands are statements; backticks are inline assembly (2026-10-31)
+
+Context. Under D7 as first written, every vanilla command had to be put
+between backticks and was invisible to the compiler. Most lines of a data
+pack are vanilla commands, so the compiler would have checked almost nothing
+of the code that matters, and the most vanilla-looking part of a program
+would have been the one wrapped in foreign punctuation.
+
+Decision. A statement whose first token is a vanilla command name is a
+vanilla command, parsed against the 26.3 command tree: syntax is checked, a
+row requirement is inferred from the arguments, objective, tag and function
+arguments are resolved against the program, `${NAME}` splices a constant
+and `dyn ${x}` a run-time value. The second token decides between a command
+and a language statement (`kill @s` versus `kill(this)`, `time set day`
+versus `time = 5`). Backticks keep their meaning as inline assembly: one
+line between single backticks, several between triple backticks, handed to
+the game unread.
+
+Consequences. The compiler embeds the 26.3 command tree and needs an
+argument parser per argument kind; the first version covers selectors,
+coordinates, resource locations, numbers, strings, balanced JSON and NBT,
+and greedy messages, and tells the user to use an unchecked command for the
+rest. `execute` is accepted but its modifiers are not modelled yet. The
+lexer still tokenizes a command line, but the parser takes the line's
+source text instead, so a command may not contain `/*` or a backtick.
+`return run` and `return fail` are shadowed by the language's `return`.
+
+Alternatives. Backticks only (rejected: the compiler checks nothing on most
+lines). A built-in function per vanilla command, as Sandstone does
+(rejected: it duplicates the command tree by hand and loses the vanilla
+look).

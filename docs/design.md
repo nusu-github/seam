@@ -36,7 +36,7 @@ arithmetic model enough that earlier versions would need a second backend.
 
 | mcfunction | Consequence for the language |
 |---|---|
-| Registers are unbounded (fake player x objective). There is no register allocation; the currency is command count and tick time. | The cost model counts commands and estimates time. `@cost` contracts. |
+| Registers are unbounded (fake player x objective). There is no register allocation; the currency is command count and tick time. | The cost model counts commands and estimates time. `cost` contracts. |
 | There is no indirect addressing. Dynamic indices and function values exist only through macro functions (`$(x)`), which re-parse on a cache miss. | `dyn` marks every macro-backed operation. A dynamic index with a static bound may lower to a dispatch tree instead. |
 | The execution context (`@s`, position, rotation, dimension) is an implicit register set that `execute` writes for one command. A called function cannot change its caller's context. | Every named function declares a context requirement row. |
 | Scoreboard arithmetic is 32-bit two's complement with floor division and wraps on overflow. Number providers (26.3) evaluate int and float expression trees in one command and cancel on int overflow. | `int` is i32 with floor division; overflow is a contract violation. `float` lives in NBT and is computed with providers. |
@@ -69,6 +69,9 @@ items are collected in section 7.
   `max_format` in `pack.mcmeta`. *(verify the array form)*
 - `/reload` may not reload the provider registries; the benchmark procedure
   reopens the world instead. *(verify)*
+- The 26.3 command tree, `commands/data.json` in `misode/mcmeta` (branch
+  `26.3-summary`), describes every vanilla command and the parser of each
+  argument. The compiler embeds it (3.11).
 - Provider registries: `context_int_provider` and `context_float_provider`.
   Operations in both: `add`, `mul`, `sub`, `div`, `mod`, `pow`, `min`, `max`,
   `avg`, `abs`, `negate`. Int only: `floor_div`, `floor_mod`, `from_float`.
@@ -163,7 +166,7 @@ deferred):
 |---|---|---|---|
 | 0 | the executor `@s` | nothing | `Boss`, exactly one; usable only as a context |
 | 1 | a relation: `this.attacker`, `this.owner`, `this.vehicle`, ... | one `execute on <relation>` modifier | `Boss?`, zero or one |
-| 1 | a query: `@e[Boss, distance <= 10]` | the selector, re-evaluated at each use | `Boss[]`, a lazy query, zero or more |
+| 1 | a query: `@e[Boss, distance <= 10]` | the selector, re-evaluated at each use | `Query<Boss>`, a lazy query, zero or more |
 
 - `T` is not a value. Only `this` has this type. It cannot be stored.
 - Binding is entering a context. `if let b = this.attacker { ... }` compiles
@@ -179,7 +182,7 @@ deferred):
   `tag @e[tag=mcpp.cap0] remove mcpp.cap0` after. Two commands plus one scan
   per use. It is not a type, but it is reported as cost.
 - An empty selector is the null pointer of mcfunction: `execute as @e[...]`
-  with no match runs nothing, silently. The `?` and `[]` types make the case
+  with no match runs nothing, silently. The `?` and `Query<>` types make the case
   visible and force a binding construct.
 - Fields: `score` (per-entity i32, works on players) and `tag` (per-entity
   bool). `nbt` fields on entities are an open question (6.7): writing entity
@@ -200,9 +203,10 @@ and strings (limited, see 3.6). Every variable declares where it lives.
 | `nbt` (storage) | `int`, `float`, `bool`, structured data | predicates only | providers via `data modify ... compute` |
 | `const` | anything known at compile time | folded | folded |
 
-- Moves between locations are explicit. The sketch syntax is
-  `score x = nbt y`; the final syntax is open. Implicit moves are rejected, so
-  the generated commands read like the source.
+- Moves between locations are explicit: every variable declares its location
+  (`score x = ...`, `nbt f = ...`), so an assignment between two variables is
+  a visible move. The compiler never chooses a location, so the generated
+  commands read like the source.
 - `float` can only live in `nbt`. Fixed-point is a library type over `int` for
   values that must be compared or looped on. Storing a float expression as
   fixed-point is one command:
@@ -273,16 +277,16 @@ exist in debug builds only; release builds emit none of them.
   `function <body>`, postconditions, invariant.
 - `invariant` is checked at method entry and exit and at every resume of an
   async method (3.8).
-- Cost contracts: `@cost(max = N)` is verified statically against the symbolic
-  cost (3.9). Selector cardinalities and unbounded loops appear as variables;
-  `@assume(|@e[Boss]| <= 8)` binds them and is itself checked in debug builds
-  with `execute if entity @e[tag=Boss,limit=9]`.
+- Cost contracts: the clause `cost <= N` is verified statically against the
+  symbolic cost (3.9). Selector cardinalities and unbounded loops appear as
+  variables; the clause `assume count(@e[Boss]) <= 8` binds them and is itself
+  checked in debug builds with `execute if entity @e[tag=Boss,limit=9]`.
 - Context contracts that are decidable from rows are type errors; the rest
   become runtime checks.
 
 ### 3.8 Multi-tick control flow (flat async)
 
-`async fn` with `await ticks(n)` and `await until(cond)` (D6). An async
+`async fn` with `await <time>` and `await until <cond>` (D6). An async
 function is a state machine whose state lives in per-entity scores. A global
 async function (`this: none`) keeps its state in fake players and is a
 singleton.
@@ -295,8 +299,8 @@ Rules forced by `schedule` dropping the context and by the absence of handles:
   context survives an await.
 - `await` may appear only where `this` is the coroutine's owner: inside `if`,
   `while` and integer-range `for`, but not inside `for b in <query>` bodies.
-  To wait per entity, `spawn b.phase2()`.
-- Sync code starts an async function with `spawn` (fire and forget). Async
+  To wait per entity, `start b.phase2()`.
+- Sync code starts an async function with `start` (fire and forget). Async
   code calls async functions with `await f()`; the callee is inlined into the
   caller's automaton. Async recursion is forbidden.
 - Only `score` locals survive an await; each gets an objective
@@ -308,8 +312,8 @@ Rules forced by `schedule` dropping the context and by the absence of handles:
   violation in debug builds and a restart in release builds.
   `cancel b.phase2()` removes the tag and the program counter.
 - Death cancels silently.
-- Each resume is a new command chain, so `@cost` applies per segment, and
-  `await ticks(1)` is the way to split work across ticks.
+- Each resume is a new command chain, so `cost` applies per segment, and
+  `await 1t` is the way to split work across ticks.
 
 Generated shape. `co.phase2.pc` and `co.phase2.wake` are objectives; `#now` is
 the global tick counter (3.10). Timed wake-ups use `append`; polling uses
@@ -342,7 +346,7 @@ scoreboard players set @s co.phase2.pc 2
 scoreboard players set @s co.phase2.wake 0
 schedule function ns:boss/phase2.poll 1t replace
 
-# ns:boss/phase2.s2      await until(hp < 100)
+# ns:boss/phase2.s2      await until hp < 100
 execute unless score @s hp matches ..99 run return run schedule function ns:boss/phase2.poll 1t replace
 tag @s remove co.phase2
 function ns:boss/die
@@ -366,7 +370,7 @@ Two metrics.
 
 Costs are symbolic: `cost(pulse) = 2 + 3*n` with
 `n = |@e[Boss, distance <= 10]|`. Variables are selector cardinalities and
-loop bounds; `@assume` binds them. Async segments are costed separately. The
+loop bounds; `assume` clauses bind them. Async segments are costed separately. The
 compiler prints the cost of every entry point together with the lowering it
 chose.
 
@@ -380,9 +384,30 @@ chose.
   state as `co.<fn>.pc` and `co.<fn>.wake`. Score holder names must stay
   within 40 characters; the mangling scheme (6.2) has to guarantee it.
 
+### 3.11 Vanilla commands in source
+
+A statement that starts with a vanilla command name is a vanilla command
+(syntax 6.1). The compiler parses it against the embedded 26.3 command tree
+and takes three things from the tree: a syntax check; the kinds of the
+arguments, from which a row requirement is inferred (`@s` means `this`;
+relative or local coordinates, `@p`, `@n` and distance-based selector
+arguments mean `at`); and the positions of objective, tag and function
+arguments, where names declared by the program are resolved to their
+generated names and other names pass through. `${NAME}` splices a
+constant; splicing a run-time value is a macro and therefore `dyn`. A
+vanilla command costs one command. `execute` modifiers are not modelled in
+this version: the requirement is inferred from the whole line and the
+context inside `run` is not checked again.
+
+Unchecked commands (syntax 6.2) are inline assembly: one line between
+backticks or a block between triple backticks, emitted as written, one
+command of cost per line, no row requirement, no resolution. They exist for
+what the parser cannot read yet.
+
 ## 4. Compilation pipeline (sketch)
 
-1. Parse to an AST.
+1. Parse to an AST. Vanilla command statements are parsed against the
+   embedded 26.3 command tree (3.11).
 2. Typed HIR: types, locations, rows, multiplicities, contracts, async
    colouring. Every error in this document is reported here.
 3. MIR: a command graph. Nodes are commands with an explicit `execute` prefix
@@ -398,7 +423,7 @@ chose.
 
 ## 5. Worked example
 
-Source. The syntax is a sketch (6.5).
+Source, in the syntax of [syntax.md](syntax.md).
 
 ```
 entity Boss : Zombie {
@@ -490,8 +515,8 @@ Ordered by how much each constrains the implementation.
    Entity events are polled.
 4. **Strings and the `dyn` surface.** The exact list of operations that
    require `dyn`.
-5. **Syntax.** The name is provisional. A C++-flavoured surface would spell
-   contracts `pre` and `post`; the sketches here use `requires` and `ensures`.
+5. **Syntax.** Decided on 2026-10-31 (D7); see [syntax.md](syntax.md). The
+   name is still provisional.
 6. **Tests.** `/test` and test instances (1.21.5 and later) could host a
    `test` block. Not in v1.
 7. **`nbt` fields on entities.** Allow them, lowered to an ID score plus
@@ -499,6 +524,10 @@ Ordered by how much each constrains the implementation.
 8. **Handles (`ref T`).** Deferred from v1 (D2). The likely implementation is
    an ID score plus `$execute as @e[scores={id=$(id)},limit=1]`, resolving to
    `T?`.
+9. **Command argument parsers.** Which argument kinds of the command tree
+   the first version parses (planned: selectors, coordinates, resource
+   locations, numbers, strings, balanced JSON and NBT, greedy messages) and
+   how `execute` modifiers will be modelled.
 
 ## 7. Assumptions to verify in-game
 

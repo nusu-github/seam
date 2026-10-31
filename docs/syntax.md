@@ -1,0 +1,476 @@
+# Surface syntax
+
+> Status: decided 2026-10-31 (decision D7). Working name MCFunctionPP; the
+> file extension used here is `.mcpp` and will follow the name.
+
+Three criteria, applied in this order whenever a choice was open: does it
+look like vanilla Minecraft, is it a programming-language convention, and is
+it natural English. The places where the criteria disagreed and a judgement
+was made are listed in [decisions.md](decisions.md) under D7. The meaning of
+every construct is in [design.md](design.md); this document only fixes the
+spelling.
+
+## 1. Lexical structure
+
+- Source files are UTF-8. Keywords and identifiers are ASCII.
+- Comments: `//` to the end of the line, and `/* ... */`, which does not
+  nest. `#` is not a comment character: it belongs to score holder names
+  and function tags in mcfunction.
+- Identifiers: `[A-Za-z_][A-Za-z0-9_]*`. By convention entity classes are
+  `UpperCamelCase`, everything else `lower_snake_case`, constants
+  `UPPER_SNAKE_CASE`. Case carries no meaning.
+- Resource locations such as `minecraft:zombie` or `boss_fight:phase2` are
+  not tokens. Where the grammar expects a resource location, the parser
+  reads `ident [ ":" path ]`, written without spaces; `path` is identifiers
+  separated by `/`. Without a namespace the namespace is `minecraft`.
+- Integer literals are decimal, without a sign; `-` is the unary operator.
+  Float literals have a decimal point: `1.5`. String literals use double
+  quotes and the escapes `\"`, `\\`, `\n`.
+- Time literals follow `/schedule`: `40t` (ticks), `2s` (seconds, 20 ticks
+  each), `1d` (days, 24000 ticks).
+- Coordinates follow `execute positioned`: `~`, `~1`, `~-1.5`, `^`, `^2`,
+  and plain numbers. The number is attached to `~` or `^` without a space,
+  so `~ ~1 ~` is three coordinates.
+- Selector variables: `@e`, `@a`, `@s`, `@p`, `@n`, `@r`, optionally followed
+  by `[` arguments `]` (section 8).
+- A statement whose first token is a vanilla command name is a vanilla
+  command and runs to the end of the line (section 6.1). Its text is taken
+  from the source as written; the tokens above are not applied inside it.
+  It may not contain `/*` or a backtick.
+- Unchecked command text is inline assembly (section 6.2): one line between
+  single backticks, `` `kill @s` ``, or any number of lines between a line
+  holding only three backticks and another such line. Nothing inside is
+  interpreted, and a line may not contain a backtick.
+- Statements end at a line break. A `;` ends a statement explicitly, which
+  is the only way to put two on one line. A line break does not end a
+  statement that is incomplete at that point: inside an open `(` or `[`,
+  after a binary operator, `=`, or `,`, or when the statement still lacks
+  its block. Between `fn` and the body's `{`, line breaks are whitespace,
+  so clauses can each take their own line.
+
+Keywords: `as`, `assume`, `async`, `at`, `await`, `cancel`, `const`, `cost`,
+`dyn`, `else`, `ensures`, `entity`, `false`, `fn`, `for`, `if`, `in`,
+`invariant`, `let`, `load`, `namespace`, `nbt`, `old`, `positioned`,
+`requires`, `return`, `score`, `start`, `tag`, `this`, `tick`, `true`,
+`until`, `while`.
+
+Reserved for later: `break`, `continue`, `enum`, `event`, `import`, `item`,
+`match`, `on`, `pub`, `self`, `struct`, `type`, `yield`.
+
+`alive`, `count`, `exists`, `min`, `max`, `abs`, `swap` and `Query` are
+names, not keywords; they are built in.
+
+Operators and punctuation: `( ) { } [ ] , : ; . .. -> ? ! = += -= *= /= %=
+== != < <= > >= + - * / % && || ~ ^` and the backtick.
+
+## 2. Program structure
+
+```
+namespace boss_fight
+```
+
+A file starts with its data pack namespace. Everything else is an item:
+an entity declaration, a function, a global, a constant, or an entry point.
+Items may appear in any order; names are resolved across the whole file.
+Several files and `import` are reserved for a later version.
+
+## 3. Entities
+
+```
+entity Boss : minecraft:zombie {
+    score hp: int
+    score phase: int
+    tag   enraged
+    invariant hp >= 0
+
+    fn hit(dmg: int) { ... }
+}
+```
+
+- `entity Name [ : parent ] { members }`. The parent is a vanilla entity
+  type as a resource location, or another entity class. Without a parent
+  the class matches any entity type and consists of its tag alone.
+- Fields declare their location (design 3.3): `score name` holds an `int`;
+  `score name: bool` a boolean; `tag name` is a boolean that compiles to an
+  entity tag; `nbt name: type` is parsed but rejected by the checker until
+  open question 6.7 is settled.
+- `invariant expr` may appear any number of times. In debug builds it is
+  checked on entry to and exit from every method, and at every resume of an
+  async method.
+- Methods are functions declared inside the block. `this` is the executor
+  and is implicit: a method never writes `as`. Field names and method names
+  resolve to `this` without a prefix; `this.hp` is also allowed.
+- Constructors and `summon` are not in this version.
+
+## 4. Functions
+
+```
+fn pulse() at
+    assume count(@e[Boss, distance <= 10]) <= 8
+    cost <= 40
+{
+    for b in @e[Boss, distance <= 10] { b.hit(5) }
+}
+```
+
+```
+[ async ] fn name ( params ) [ -> type ] [ row ] { clause } block
+```
+
+- Parameters are `name: type`, separated by commas.
+- `-> type` declares a return value; `return expr` supplies it.
+- The row (design 3.2) comes after the parameters, in this order:
+  `as Class` (free functions only), then `at` or `at this`, then
+  `in <dimension>`. A function without a row requires nothing. `tick` and
+  `load` cannot have a row.
+- Clauses follow the row, in any order, each on its own line or the same
+  line: `requires expr`, `ensures expr`, `assume expr`, `cost <= n`. Inside
+  `ensures`, `old(expr)` is the value on entry. `requires alive` is the
+  built-in check that the executor still exists.
+- `assume` states a bound the cost model may use, such as
+  `count(@e[Boss]) <= 8`; debug builds check it. `cost <= n` is verified
+  statically against the symbolic chain cost; a cost that cannot be bounded
+  with the given assumptions is a compile error.
+- `async fn` marks a function that may `await`. It may have `requires`,
+  `invariant` through its class, `assume` and `cost`; it may not have
+  `ensures`. The other restrictions are in design 3.8.
+
+## 5. Globals and constants
+
+```
+score kills: int
+score round_active: bool
+nbt  log: string
+const BASE_DAMAGE = 5
+```
+
+Top-level `score` and `nbt` declarations are globals: a `score` global is a
+score holder in the compiler's objective, an `nbt` global is a storage
+path. An initializer is optional and runs on `load`. `const` is known at
+compile time; its type is inferred from the initializer or written as
+`const NAME: type = expr`.
+
+## 6. Statements
+
+| Statement | Form |
+|---|---|
+| local with a location | `score x: int = expr`, `score x = expr` (an `int`), `nbt f: float = expr`, `const k = expr` |
+| world-side name | `let q = @e[Boss, distance <= 10]`, `let a = this.attacker` |
+| assignment | `place = expr`, and `+=`, `-=`, `*=`, `/=`, `%=` |
+| swap, min, max | `swap(x, y)`, `x = min(x, y)`, `x = max(x, y)` |
+| call | `hit(5)`, `b.hit(5)`, `pulse()` |
+| conditional | `if expr { } else if expr { } else { }` |
+| binding | `if let b = expr { } else { }` |
+| query loop | `for b in expr { }`, `for b in expr at b { }` |
+| integer loop | `for i in a..b { }` (half-open, `b` excluded) |
+| while loop | `while expr { }` |
+| context block | `at this { }`, `positioned ~ ~1 ~ { }`, `in minecraft:the_nether { }` |
+| return | `return`, `return expr` |
+| wait | `await 40t`, `await 2s`, `await until expr` |
+| coroutine | `start b.phase2()`, `cancel b.phase2()` |
+| vanilla command | `kill @s`, `particle minecraft:flame ~ ~1 ~ 1 1 1 0 50` (6.1) |
+| unchecked command | `` `kill @s` ``, or a triple-backtick block (6.2) |
+
+- A `let` only names a world-side value: a query or a relation. Data
+  declares its location with `score`, `nbt` or `const`. Assigning between
+  variables of different locations is allowed and is the explicit move of
+  design 3.4; the declarations make it visible.
+- `place` is a local, a global, a field (`hp`, `this.hp`) or a field of a
+  bound name (`b.hp`).
+- `for b in q at b { }` is the only way to obtain `at this` for another
+  entity; `for b in q { }` keeps the enclosing position (design 3.2).
+- `if let b = this.attacker` binds a `Boss?`; the `else` branch runs when
+  the relation is empty.
+- `await 40t` suspends for 40 ticks. `await until expr` polls `expr` every
+  tick; the word `until` is there so that the polling cost is visible.
+- `start` runs an async function as a coroutine and returns at once;
+  `cancel` stops it. Both take a call expression.
+### 6.1 Vanilla commands
+
+```
+particle minecraft:flame ~ ~1 ~ 1 1 1 0 50
+tellraw @a "The boss is enraged"
+scoreboard players set @s hp 0
+```
+
+A statement whose first token is a vanilla command name, and whose second
+token is not `=`, `+=`, `-=`, `*=`, `/=`, `%=`, `(`, `.` or `[`, is a
+vanilla command. It runs to the end of the line. So `kill @s` is a command
+and `kill(this)` a call; `time = 5` is an assignment and `time set day` a
+command. The compiler reads the command against the 26.3 command tree, the
+game's own description of its command syntax:
+
+- The command is checked: an unknown subcommand, a missing or extra
+  argument, or a malformed argument is an error. Where the compiler cannot
+  parse an argument yet, the error says so and points to an unchecked
+  command (6.2).
+- Its row requirement is inferred. `@s` anywhere requires `this`. Relative
+  or local coordinates, `@p`, `@n`, and the selector arguments `distance`,
+  `dx`, `dy`, `dz` and `sort = nearest` require `at`.
+- An argument that the command tree types as an objective, an entity tag or
+  a function is resolved against the program: `hp` in
+  `scoreboard players set @s hp 0` is the field `hp` of the executor's
+  class, and `enraged` in `tag @s add enraged` is the tag field. A name
+  that is not declared passes through unchanged, so objectives and tags of
+  other packs can be named.
+- `${NAME}` splices a constant into the text. Splicing a run-time value
+  needs a macro, so it is written `dyn ${hp}` and makes the command `dyn`.
+- The command costs one command in the chain.
+- `execute` is allowed. In this version its modifiers are not followed: the
+  requirement is inferred from the whole line as above, and the context
+  inside `run` is not checked again.
+- `return` is the language's keyword, so `return run` and `return fail`
+  are not available. `function ns:other` calls a function of another pack;
+  a function of this program is called as `other()`. `schedule` is
+  allowed, but `await` is the intended way to wait.
+- A vanilla command may not contain `/*` or a backtick, and may not be a
+  macro line (`$...`); `dyn` generates those.
+
+### 6.2 Unchecked commands
+
+Inline assembly: text the compiler hands to the game unread.
+
+````
+`kill @s`
+
+```
+bossbar add boss_fight:boss "Boss"
+bossbar set boss_fight:boss max 500
+```
+````
+
+- One line between single backticks, or any number of lines between a line
+  holding only three backticks and another such line. The lines are
+  emitted as written, after removing the indentation they share and
+  dropping empty lines.
+- Nothing inside is checked, resolved or spliced. Each line costs one
+  command and contributes no row requirement, so the enclosing function
+  must declare whatever the lines need.
+- Use it for a command the compiler cannot parse yet, or for a command of a
+  newer snapshot.
+
+## 7. Expressions
+
+Precedence, lowest first:
+
+| Level | Operators |
+|---|---|
+| 1 | `\|\|` |
+| 2 | `&&` |
+| 3 | `== != < <= > >=` (not chained outside selectors) |
+| 4 | `+ -` |
+| 5 | `* / %` |
+| 6 | unary `-`, `!`, `dyn` |
+| 7 | postfix: call `f(x)`, field `a.b`, method `a.b(x)`, index `a[i]` |
+
+- Integer semantics are those of design 3.4: `/` and `%` are floor-based,
+  overflow and division by zero are contract violations. `wrapping_add`
+  and friends are built-in functions.
+- `this.attacker`, `this.owner`, `this.vehicle`, `this.target` and the
+  other `execute on` relations are fields of type `T?`.
+- Built-ins: `min`, `max`, `abs`, `count(query)`, `exists(query)`,
+  `old(expr)` in `ensures` only, `alive` in `requires` only.
+- `dyn expr` marks an expression that lowers to a macro function:
+  `dyn list[i]` with a non-constant `i`, `dyn a + b` on strings, a call
+  through a function value. Without `dyn` such an expression is a compile
+  error that names the cost.
+- Selectors are expressions (section 8). A query is lazy: every use
+  re-evaluates it.
+
+## 8. Selectors
+
+```
+@e[Boss, enraged, hp <= 100, distance <= 10]
+@e[Boss, !enraged, limit = 1, sort = nearest]
+@a[5 <= distance <= 10]
+```
+
+`@var[ arg, ... ]`. Each argument is one of:
+
+| Argument | Meaning | Vanilla |
+|---|---|---|
+| a class name `Boss` | the class's type filter and tag | `type=zombie,tag=Boss` |
+| a `tag` field `enraged`, negated `!enraged` | the entity tag | `tag=enraged`, `tag=!enraged` |
+| a `score` field with a comparison `hp <= 100` | a score range | `scores={hp=..100}` |
+| a vanilla numeric key with a comparison `distance <= 10`, `level >= 5`, `5 <= distance <= 10` | a range | `distance=..10`, `level=5..`, `distance=5..10` |
+| `key = value` | passed through | `limit=1`, `sort=nearest`, `gamemode=creative`, `nbt={...}`, `predicate=ns:id`, `team=red`, `name="x"` |
+
+- Ranges are closed intervals. `<` and `>` on a floating-point key such as
+  `distance` are errors; use `<=` and `>=`. On integer keys `hp < 100`
+  means `..99`.
+- Field names in a selector are resolved against the class named in the
+  same selector; a selector without a class may only use vanilla keys.
+- The type of a selector: `@s` is `this`; `@p`, `@n` and `@r` are `T?`;
+  any selector with `limit = 1` is `T?`; everything else is `Query<T>`,
+  where `T` is the class named in the selector, `Player` for `@a`, `@p`,
+  `@r`, and `Entity` otherwise.
+
+## 9. Types
+
+| Type | Values | Location (design 3.4) |
+|---|---|---|
+| `int` | 32-bit integer | `score`, `nbt`, `const` |
+| `bool` | `true`, `false` | `score`, `nbt`, `const` |
+| `float` | double-precision in NBT | `nbt`, `const` |
+| `string` | text; operations are `dyn` | `nbt`, `const` |
+| `Boss` | exactly one entity, as the executor | none, context only |
+| `Boss?` | zero or one entity: a relation, `@p`, `limit = 1` | none, bound with `if let` |
+| `Query<Boss>` | zero or more entities, re-evaluated at use | none, bound with `for` |
+
+`Entity` and `Player` are built-in classes; vanilla entity types are
+available as `minecraft:zombie` and the like in parent position.
+
+## 10. Grammar
+
+Informal EBNF. `NL` is a statement-ending line break or `;`. Tokens in
+capitals are lexical.
+
+```
+program     = "namespace" ident NL { item } ;
+item        = entity | function | global | constant | entry ;
+
+entity      = "entity" ident [ ":" parent ] "{" { member } "}" ;
+parent      = ident | resource ;
+member      = field NL | "invariant" expr NL | function ;
+field       = "score" ident [ ":" ( "int" | "bool" ) ]
+            | "tag" ident
+            | "nbt" ident ":" type ;
+
+function    = [ "async" ] "fn" ident "(" [ param { "," param } ] ")"
+              [ "->" type ] [ row ] { clause } block ;
+param       = ident ":" type ;
+row         = [ "as" ident ] [ "at" [ "this" ] ] [ "in" resource ] ;
+clause      = "requires" expr | "ensures" expr | "assume" expr
+            | "cost" "<=" INT ;
+
+global      = ( "score" ident [ ":" type ] | "nbt" ident ":" type ) [ "=" expr ] NL ;
+constant    = "const" ident [ ":" type ] "=" expr NL ;
+entry       = ( "tick" | "load" ) block ;
+
+block       = "{" { stmt } "}" ;
+stmt        = ( "score" | "nbt" | "const" ) ident [ ":" type ] "=" expr NL
+            | "let" ident "=" expr NL
+            | place assign_op expr NL
+            | "if" expr block { "else" "if" expr block } [ "else" block ]
+            | "if" "let" ident "=" expr block [ "else" block ]
+            | "for" ident "in" expr [ "at" ident ] block
+            | "for" ident "in" expr ".." expr block
+            | "while" expr block
+            | "at" "this" block
+            | "positioned" coord coord coord block
+            | "in" resource block
+            | "return" [ expr ] NL
+            | "await" TIME NL
+            | "await" "until" expr NL
+            | ( "start" | "cancel" ) call NL
+            | COMMAND NL                        (* 6.1 *)
+            | RAW NL | RAWBLOCK NL              (* 6.2 *)
+            | expr NL ;
+assign_op   = "=" | "+=" | "-=" | "*=" | "/=" | "%=" ;
+place       = ident | "this" "." ident | ident "." ident ;
+
+expr        = or_expr ;
+or_expr     = and_expr { "||" and_expr } ;
+and_expr    = cmp_expr { "&&" cmp_expr } ;
+cmp_expr    = add_expr [ cmp_op add_expr ] ;
+cmp_op      = "==" | "!=" | "<" | "<=" | ">" | ">=" ;
+add_expr    = mul_expr { ( "+" | "-" ) mul_expr } ;
+mul_expr    = unary { ( "*" | "/" | "%" ) unary } ;
+unary       = ( "-" | "!" | "dyn" ) unary | postfix ;
+postfix     = primary { "." ident [ args ] | "[" expr "]" | args } ;
+args        = "(" [ expr { "," expr } ] ")" ;
+call        = postfix ;                      (* must end in args *)
+primary     = INT | FLOAT | STRING | "true" | "false" | "this" | ident
+            | selector | "(" expr ")" | "old" args ;
+
+selector    = SELECTOR [ "[" [ sel_arg { "," sel_arg } ] "]" ] ;
+sel_arg     = ident                           (* class or tag field *)
+            | "!" ident
+            | ident cmp_op expr
+            | expr cmp_op ident cmp_op expr   (* 5 <= distance <= 10 *)
+            | ident "=" sel_value ;
+sel_value   = ident | resource | INT | FLOAT | STRING | "!" sel_value
+            | NBT ;                           (* `{...}` passed through *)
+
+type        = "int" | "float" | "bool" | "string"
+            | ident [ "?" ] | "Query" "<" ident ">" ;
+resource    = ident [ ":" ident { "/" ident } ] ;
+coord       = REL | LOCAL | INT | FLOAT ;
+```
+
+## 11. Correspondence with the design document
+
+The design document was written before the syntax and uses a few
+placeholder spellings. They map as follows.
+
+| Design document | Syntax |
+|---|---|
+| `spawn f()` | `start f()` |
+| `await ticks(n)` | `await <n>t` |
+| `await until(cond)` | `await until cond` |
+| `Boss[]` | `Query<Boss>` |
+| `@cost(max = N)` | the clause `cost <= N` |
+| `@assume(\|@e[Boss]\| <= 8)` | the clause `assume count(@e[Boss]) <= 8` |
+| `\|@e[...]\|` in cost formulas | `count(@e[...])`; the compiler still prints `\|...\|` |
+
+## 12. Complete example
+
+````
+namespace boss_fight
+
+const BASE_DAMAGE = 5
+
+entity Boss : minecraft:zombie {
+    score hp: int
+    tag   enraged
+    invariant hp >= 0
+
+    fn hit(dmg: int)
+        requires dmg > 0
+        ensures  hp == old(hp) - dmg || hp == 0
+    {
+        hp = max(hp - dmg, 0)
+        if hp < 100 && !enraged {
+            enraged = true
+            start phase2()
+        }
+    }
+
+    fn burst() at this {
+        particle minecraft:flame ~ ~1 ~ 1 1 1 0 50
+    }
+
+    async fn phase2() {
+        tellraw @a "The boss is enraged"
+        await 40t
+        burst()
+        await until hp == 0
+        kill @s
+    }
+}
+
+fn pulse() at
+    assume count(@e[Boss, distance <= 10]) <= 8
+    cost <= 40
+{
+    for b in @e[Boss, distance <= 10] { b.hit(BASE_DAMAGE) }
+}
+
+tick {
+    for p in @a at p { pulse() }
+}
+
+load {
+    // Unchecked: the compiler does not read these two lines.
+    ```
+    bossbar add boss_fight:boss "Boss"
+    bossbar set boss_fight:boss max 500
+    ```
+}
+````
+
+`burst()` inside `phase2` type-checks because the row after an `await` is
+`{ this: Boss, at: this }`; the same call inside `hit` would be rejected,
+because `hit` has no `at`. `cost <= 40` holds: `pulse` costs
+`2 + 3 * count(@e[Boss, distance <= 10])` and the assumption bounds the
+count by 8.

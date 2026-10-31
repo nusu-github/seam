@@ -9,11 +9,12 @@ Status: design stage with a compiler skeleton. The name is provisional.
 Target: Java Edition 26.3 and later.
 
 - [docs/design.md](docs/design.md): the language as designed so far.
+- [docs/syntax.md](docs/syntax.md): the surface syntax, with a grammar.
 - [docs/decisions.md](docs/decisions.md): the decision log, with alternatives.
 - [bench/](bench/README.md): a data pack that measures the cost of each
   lowering, to fill the compiler's weight table. Not yet run in-game.
-- [examples/boss.mcpp](examples/boss.mcpp): the worked example of the design
-  document in the sketch syntax.
+- [examples/boss.mcpp](examples/boss.mcpp): the complete example of the
+  syntax document.
 
 ## Compiler
 
@@ -25,9 +26,9 @@ server can reuse it; the binary is a thin front end.
 | `crates/mcpp` | `syntax` (tokens, AST, a parser stub), `ctx` (context rows and the call check of design 3.2), `types` (locations, multiplicities), `mir` (the command graph), `cost` (chain cost, symbolic in selector cardinalities), `emit` (the data pack), `examples` (hand-built programs) |
 | `crates/mcpp-cli` | the `mcpp` binary: `check`, `build`, `cost`, `example` |
 
-The back end works end to end on hand-built programs; the parser is not
-written yet because the syntax is still open (design 6.5). `mcpp check`
-therefore lexes a file and stops with a diagnostic.
+The back end works end to end on hand-built programs. The lexer and the AST
+follow `docs/syntax.md`; the parser is the next piece of work, so
+`mcpp check` lexes a file and stops with a diagnostic.
 
 ```
 cargo test --workspace

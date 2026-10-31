@@ -1,14 +1,79 @@
-//! Tokens of the sketch syntax.
+//! Tokens of the surface syntax (`docs/syntax.md` section 1).
 
-use logos::Logos;
+use logos::{Lexer, Logos};
 
 use crate::source::Span;
 
+/// Ticks in a time literal: `40t`, `2s`, `1d`.
+fn time_literal(lex: &mut Lexer<Token>) -> Option<u64> {
+    let text = lex.slice();
+    let (digits, unit) = text.split_at(text.len() - 1);
+    let count: u64 = digits.parse().ok()?;
+    let ticks_per_unit = match unit {
+        "t" => 1,
+        "s" => 20,
+        "d" => 24_000,
+        _ => return None,
+    };
+    count.checked_mul(ticks_per_unit)
+}
+
+/// The number attached to `~` or `^`, if any.
+fn coordinate_offset(lex: &mut Lexer<Token>) -> Option<Option<f64>> {
+    let rest = &lex.slice()[1..];
+    if rest.is_empty() {
+        Some(None)
+    } else {
+        rest.parse::<f64>().ok().map(Some)
+    }
+}
+
+/// The text between the backticks.
+fn raw_command(lex: &mut Lexer<Token>) -> String {
+    let text = lex.slice();
+    text[1..text.len() - 1].to_owned()
+}
+
+/// The lines between the triple backticks, without the line break that
+/// follows the opening fence and without the closing fence's own line.
+fn raw_block(lex: &mut Lexer<Token>) -> String {
+    let text = lex.slice();
+    text[3..text.len() - 3]
+        .trim_end_matches([' ', '\t'])
+        .trim_matches(['\n', '\r'])
+        .to_owned()
+}
+
+/// The text between the quotes, with `\"`, `\\` and `\n` unescaped.
+fn string_literal(lex: &mut Lexer<Token>) -> String {
+    let text = lex.slice();
+    let inner = &text[1..text.len() - 1];
+    let mut out = String::with_capacity(inner.len());
+    let mut chars = inner.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('n') => out.push('\n'),
+            Some(other) => out.push(other),
+            None => {}
+        }
+    }
+    out
+}
+
 #[derive(Logos, Clone, Debug, PartialEq)]
+// Both skips need `allow_greedy`; clippy mistakes the repeated flag for a duplicate.
+#[allow(clippy::duplicated_attributes)]
 #[logos(skip r"[ \t\r\n\f]+")]
 #[logos(skip(r"//[^\n]*", allow_greedy = true))]
+#[logos(skip(r"/\*([^*]|\*+[^*/])*\*+/", allow_greedy = true))]
 pub enum Token {
-    // Declarations
+    // Items
+    #[token("namespace")]
+    Namespace,
     #[token("entity")]
     Entity,
     #[token("fn")]
@@ -27,26 +92,38 @@ pub enum Token {
     Tag,
     #[token("const")]
     Const,
+    #[token("let")]
+    Let,
     #[token("dyn")]
     Dyn,
 
     // Context
     #[token("this")]
     This,
+    #[token("as")]
+    As,
     #[token("at")]
     At,
     #[token("in")]
     In,
-    #[token("as")]
-    As,
-    #[token("on")]
-    On,
     #[token("positioned")]
     Positioned,
 
+    // Contracts
+    #[token("requires")]
+    Requires,
+    #[token("ensures")]
+    Ensures,
+    #[token("invariant")]
+    Invariant,
+    #[token("assume")]
+    Assume,
+    #[token("cost")]
+    Cost,
+    #[token("old")]
+    Old,
+
     // Statements
-    #[token("let")]
-    Let,
     #[token("if")]
     If,
     #[token("else")]
@@ -59,20 +136,12 @@ pub enum Token {
     Return,
     #[token("await")]
     Await,
-    #[token("spawn")]
-    Spawn,
+    #[token("until")]
+    Until,
+    #[token("start")]
+    Start,
     #[token("cancel")]
     Cancel,
-
-    // Contracts
-    #[token("requires")]
-    Requires,
-    #[token("ensures")]
-    Ensures,
-    #[token("invariant")]
-    Invariant,
-    #[token("old")]
-    Old,
 
     // Literals and names
     #[token("true")]
@@ -88,8 +157,23 @@ pub enum Token {
     Int(i64),
     #[regex(r"[0-9]+\.[0-9]+", |lex| lex.slice().parse::<f64>().ok())]
     Float(f64),
-    #[regex(r#""([^"\\]|\\.)*""#, |lex| { let s = lex.slice(); s[1..s.len() - 1].to_owned() })]
+    /// A time literal, in ticks.
+    #[regex(r"[0-9]+[tsd]", time_literal)]
+    Time(u64),
+    #[regex(r#""([^"\\\n]|\\.)*""#, string_literal)]
     Str(String),
+    /// `~`, `~1`, `~-1.5`
+    #[regex(r"~(-?[0-9]+(\.[0-9]+)?)?", coordinate_offset)]
+    Relative(Option<f64>),
+    /// `^`, `^2`
+    #[regex(r"\^(-?[0-9]+(\.[0-9]+)?)?", coordinate_offset)]
+    Local(Option<f64>),
+    /// A raw command between backticks, without them.
+    #[regex(r"`[^`\n]*`", raw_command, allow_greedy = true)]
+    Raw(String),
+    /// Several unchecked lines between triple backticks, without them.
+    #[regex(r"```([^`]|`[^`]|``[^`])*```", raw_block, allow_greedy = true)]
+    RawBlock(String),
 
     // Punctuation
     #[token("(")]
@@ -114,14 +198,24 @@ pub enum Token {
     Dot,
     #[token("..")]
     DotDot,
-    #[token("..=")]
-    DotDotEq,
+    #[token("->")]
+    Arrow,
+    #[token("?")]
+    Question,
+    #[token("!")]
+    Bang,
     #[token("=")]
     Assign,
     #[token("+=")]
     PlusAssign,
     #[token("-=")]
     MinusAssign,
+    #[token("*=")]
+    StarAssign,
+    #[token("/=")]
+    SlashAssign,
+    #[token("%=")]
+    PercentAssign,
     #[token("==")]
     EqEq,
     #[token("!=")]
@@ -148,16 +242,6 @@ pub enum Token {
     AndAnd,
     #[token("||")]
     OrOr,
-    #[token("!")]
-    Bang,
-    #[token("?")]
-    Question,
-    #[token("~")]
-    Tilde,
-    #[token("^")]
-    Caret,
-    #[token("->")]
-    Arrow,
 }
 
 /// Lexer output: tokens with their spans, plus the spans of characters that
@@ -192,6 +276,10 @@ mod tests {
             .collect()
     }
 
+    fn ident(name: &str) -> Token {
+        Token::Ident(name.to_owned())
+    }
+
     #[test]
     fn lexes_the_boss_example_without_errors() {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/boss.mcpp");
@@ -203,23 +291,84 @@ mod tests {
             lexed.errors
         );
         let tokens: Vec<Token> = lexed.tokens.into_iter().map(|(token, _)| token).collect();
-        assert!(tokens.contains(&Token::Entity));
-        assert!(tokens.contains(&Token::Selector('e')));
-        assert!(tokens.contains(&Token::Ident("Boss".to_owned())));
-        assert!(tokens.contains(&Token::Old));
+        for expected in [
+            Token::Namespace,
+            Token::Entity,
+            Token::Selector('e'),
+            ident("Boss"),
+            Token::Old,
+            Token::Start,
+            Token::Time(40),
+            Token::Until,
+            Token::Assume,
+            Token::Cost,
+            Token::RawBlock(
+                "    bossbar add boss_fight:boss \"Boss\"\n    bossbar set boss_fight:boss max 500"
+                    .to_owned(),
+            ),
+        ] {
+            assert!(tokens.contains(&expected), "missing {expected:?}");
+        }
     }
 
     #[test]
-    fn ranges_and_floats() {
+    fn numbers_ranges_and_times() {
         assert_eq!(
-            tokens("1..3 0.5 ..=10"),
+            tokens("1..3 0.5 40t 2s 1d"),
             vec![
                 Token::Int(1),
                 Token::DotDot,
                 Token::Int(3),
                 Token::Float(0.5),
-                Token::DotDotEq,
-                Token::Int(10),
+                Token::Time(40),
+                Token::Time(40),
+                Token::Time(24_000),
+            ]
+        );
+    }
+
+    #[test]
+    fn coordinates_keep_their_offsets() {
+        assert_eq!(
+            tokens("~ ~1 ~-1.5 ^ ^2"),
+            vec![
+                Token::Relative(None),
+                Token::Relative(Some(1.0)),
+                Token::Relative(Some(-1.5)),
+                Token::Local(None),
+                Token::Local(Some(2.0)),
+            ]
+        );
+    }
+
+    #[test]
+    fn raw_commands_and_block_comments() {
+        assert_eq!(
+            tokens("/* skipped\n   entirely */ `kill @s` // trailing"),
+            vec![Token::Raw("kill @s".to_owned())]
+        );
+    }
+
+    #[test]
+    fn raw_blocks_keep_their_lines() {
+        assert_eq!(
+            tokens("```\n  a b\n  c d\n```"),
+            vec![Token::RawBlock("  a b\n  c d".to_owned())]
+        );
+    }
+
+    #[test]
+    fn compound_assignments() {
+        assert_eq!(
+            tokens("x *= 2; y %= 3"),
+            vec![
+                ident("x"),
+                Token::StarAssign,
+                Token::Int(2),
+                Token::Semi,
+                ident("y"),
+                Token::PercentAssign,
+                Token::Int(3),
             ]
         );
     }
@@ -227,11 +376,12 @@ mod tests {
     #[test]
     fn keywords_do_not_swallow_identifiers() {
         assert_eq!(
-            tokens("at atlas this_one"),
+            tokens("at atlas this_one costly"),
             vec![
                 Token::At,
-                Token::Ident("atlas".to_owned()),
-                Token::Ident("this_one".to_owned())
+                ident("atlas"),
+                ident("this_one"),
+                ident("costly")
             ]
         );
     }
@@ -244,10 +394,13 @@ mod tests {
     }
 
     #[test]
-    fn strings_drop_their_quotes() {
+    fn strings_drop_their_quotes_and_unescape() {
         assert_eq!(
-            tokens(r#""phase 2""#),
-            vec![Token::Str("phase 2".to_owned())]
+            tokens(r#""phase 2" "a\"b\n""#),
+            vec![
+                Token::Str("phase 2".to_owned()),
+                Token::Str("a\"b\n".to_owned())
+            ]
         );
     }
 }

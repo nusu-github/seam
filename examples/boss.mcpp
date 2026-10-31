@@ -1,8 +1,12 @@
-// The worked example of docs/design.md section 5, in the sketch syntax.
-// The syntax is open question 6.5; this file exists so that the lexer has
-// something real to chew on, and so that `mcpp check` has an input.
+// The complete example of docs/syntax.md section 12: the worked example of
+// docs/design.md section 5 plus a coroutine. `mcpp check` lexes it today
+// and will parse it once the parser exists.
 
-entity Boss : Zombie {
+namespace boss_fight
+
+const BASE_DAMAGE = 5
+
+entity Boss : minecraft:zombie {
     score hp: int
     tag   enraged
     invariant hp >= 0
@@ -12,14 +16,40 @@ entity Boss : Zombie {
         ensures  hp == old(hp) - dmg || hp == 0
     {
         hp = max(hp - dmg, 0)
-        if hp < 100 { enraged = true }
+        if hp < 100 && !enraged {
+            enraged = true
+            start phase2()
+        }
+    }
+
+    fn burst() at this {
+        particle minecraft:flame ~ ~1 ~ 1 1 1 0 50
+    }
+
+    async fn phase2() {
+        tellraw @a "The boss is enraged"
+        await 40t
+        burst()
+        await until hp == 0
+        kill @s
     }
 }
 
-fn pulse() at {
-    for b in @e[Boss, distance <= 10] { b.hit(5) }
+fn pulse() at
+    assume count(@e[Boss, distance <= 10]) <= 8
+    cost <= 40
+{
+    for b in @e[Boss, distance <= 10] { b.hit(BASE_DAMAGE) }
 }
 
 tick {
     for p in @a at p { pulse() }
+}
+
+load {
+    // Unchecked: the compiler does not read these two lines.
+    ```
+    bossbar add boss_fight:boss "Boss"
+    bossbar set boss_fight:boss max 500
+    ```
 }

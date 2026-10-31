@@ -1,5 +1,5 @@
-//! Parser. Not implemented yet: the syntax is open question 6.5 in
-//! `docs/design.md`. [`parse`] already runs the lexer so that characters
+//! Parser. Not implemented yet; the syntax it will implement is
+//! `docs/syntax.md`. [`parse`] already runs the lexer so that characters
 //! outside the token set are reported, then stops with one diagnostic.
 
 use crate::diag::Diagnostic;
@@ -18,7 +18,7 @@ pub fn parse(file: &SourceFile) -> Result<ast::Module, Vec<Diagnostic>> {
     diagnostics.push(
         Diagnostic::error("the parser is not implemented yet")
             .with_note(format!("lexed {} tokens", lexed.tokens.len()))
-            .with_help("the syntax is open question 6.5 in docs/design.md"),
+            .with_help("the syntax is in docs/syntax.md; the parser is the next step"),
     );
     Err(diagnostics)
 }
