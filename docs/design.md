@@ -91,10 +91,15 @@ items are collected in section 7.
   and `floor_mod` toward negative infinity. An int result outside 32 bits
   cancels the calculation. `score` and `binomial` exist only in the int
   registry and `enchantment_level` only in the float one (26.3 registry
-  dump), so a float expression reads a score through `from_int`. Reported
-  by a review and not yet run in-game: a `score` leaf whose score is unset
-  yields its `fallback`, 0 by default, instead of failing, and float `mod`
-  truncates toward zero (Pre-Release 3).
+  dump), so a float expression reads a score through `from_int`. Verified
+  on a 26.3 server: a `score` leaf whose score is unset yields its
+  `fallback`, 0 by default, and `fallback` takes a provider, so a `div` by
+  zero there fails the command (`invalid value (/ by zero)`); an int
+  overflow fails the command the same way; `execute store` writes 0 when
+  the `compute` fails; a provider written inline as SNBT works in
+  `/compute` and `execute if predicate`; `target: "this"` reads the
+  executor's score. That float `mod` truncates toward zero (Pre-Release 3)
+  is still the review's report.
 - Scoreboard `/=` and `%=` are floor-based, `Math.floorDiv` and `floorMod`
   since 18w32a; `*=` wraps.
 - `data get ... <scale>` multiplies, then rounds down.
@@ -657,12 +662,19 @@ Calling `pulse()` directly from `tick` produces the error shown in 3.2.
 
 Ordered by how much each constrains the implementation.
 
-1. **Benchmark data pack.** The weight table must be measured: scoreboard
-   chains versus `/compute`, `if score` versus `if predicate`, macro cache hit
-   versus miss, dispatch tree versus macro, fork scan cost per entity. This is
-   the first artifact to build, before the compiler. A first version with 19
-   cases exists in `bench/` (see `bench/README.md`); it has not been run
-   in-game yet.
+1. **Benchmark data pack.** Measured on 2026-10-31 on a 26.3 dedicated
+   server (`bench/results.md`). In scoreboard operations: an inline
+   `compute` costs 1.6 whatever the size of its provider, a provider by
+   registry id 2.4, an inline `int_value_check` predicate 2.3 against 4.5
+   for the same condition through temporaries, a macro call 6.2 with a
+   cached argument set and 17.9 on a miss, a 16-way dispatch tree 8.2, a
+   storage write 0.9, an entity NBT write 16.3, a fork 0.7 per matched
+   entity and 0.05 per scanned one. Hence: an integer expression that
+   needs two or more scoreboard commands lowers to one inline `compute`,
+   a condition that needs a temporary lowers to an inline predicate,
+   macros win up to eight distinct argument sets, and entity fields live
+   in scores, never in entity NBT. The absolute numbers are one machine's;
+   the ratios are what the compiler uses.
 2. **Modules and name mangling.** Several packs share one scoreboard. Rules
    for namespaces, objective names and score holder names; the names have no
    length limit, but the scoreboard is shared by every pack. The compiler's
@@ -714,7 +726,8 @@ without errors; `load` and `tick` run; forks with hoisted arguments, the
 contract wrapper (abandoning on `requires` and on the entry invariant, the
 `old()` snapshot, `assume` with its report) and the coroutine (the
 `schedule`-driven wake after 40 ticks, polling until the condition, `kill`)
-behave as designed. Not yet run: the provider lowering and the benchmark.
+behave as designed. The benchmark ran the same day (`bench/results.md`).
+Not yet run in-game: the provider lowering.
 
 ## References
 

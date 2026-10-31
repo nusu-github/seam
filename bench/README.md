@@ -5,10 +5,11 @@ in [`docs/design.md`](../docs/design.md) section 6.1. The results fill the weigh
 table that the compiler uses to choose a lowering (section 3.9 and section 4,
 step 4). Record them in [`results.md`](results.md).
 
-**This pack has not been run.** It was written against the Minecraft Wiki and the
-26.3 command tree from `misode/mcmeta`, without a game to test it in. Do the
-smoke test below before trusting any number, and see
-[Unverified details](#unverified-details).
+The pack ran on 2026-10-31 on a 26.3 dedicated server, driven by
+`tools/mcserver.py` with `tools/scenarios/bench-profile.txt` (smoke test and
+procedure A) and `tools/scenarios/bench-sprint.txt` (procedure B). Every case
+passed the smoke test. Procedure A produced no file: `/debug stop` prints a
+summary only. The numbers in [`results.md`](results.md) come from procedure B.
 
 ## Install
 
