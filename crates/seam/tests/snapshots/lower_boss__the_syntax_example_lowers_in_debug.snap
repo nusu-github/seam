@@ -17,6 +17,11 @@ return fail
 tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"Boss: invariant hp >= 0 failed"},{"text":": hp = "},{"score":{"name":"@s","objective":"hp"}}]
 return fail
 
+==> data/boss_fight/function/_dbg/boss.unset.mcfunction <==
+# boss_fight:_dbg/boss.unset  { this: Boss }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"Boss: a score field of this entity is unset; `summon Boss` sets them"},{"text":": hp = "},{"score":{"name":"@s","objective":"hp"}}]
+return fail
+
 ==> data/boss_fight/function/_dbg/pulse.assume.mcfunction <==
 # boss_fight:_dbg/pulse.assume  { at }
 execute store result score #_dbg.pulse.assume.t0 seam if entity @e[type=zombie,tag=Boss,distance=..10]
@@ -29,9 +34,10 @@ execute anchored eyes run particle minecraft:flame ^ ^ ^1 1 1 1 0 50
 
 ==> data/boss_fight/function/boss/burst.mcfunction <==
 # boss_fight:boss/burst  { this: Boss, at: this }
+execute unless score @s hp = @s hp run return run function boss_fight:_dbg/boss.unset
 execute unless score @s hp matches 0.. run return run function boss_fight:_dbg/boss.invariant
 function boss_fight:boss/burst.body
-execute unless score @s hp matches 0.. run function boss_fight:_dbg/boss.invariant
+execute if score @s hp = @s hp unless score @s hp matches 0.. run function boss_fight:_dbg/boss.invariant
 
 ==> data/boss_fight/function/boss/hit.body.0.mcfunction <==
 # boss_fight:boss/hit.body.0  { this: Boss }
@@ -40,18 +46,19 @@ function boss_fight:boss/phase2
 
 ==> data/boss_fight/function/boss/hit.body.mcfunction <==
 # boss_fight:boss/hit.body  { this: Boss }
-execute store result score @s hp run compute default integer {type:"minecraft:max",inputs:[{type:"minecraft:sub",left:{type:"minecraft:score",target:"this",score:"hp",fallback:{type:"minecraft:div",left:1,right:0}},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#boss.hit.dmg"},score:"seam",fallback:{type:"minecraft:div",left:1,right:0}}},0]}
+execute store result score @s hp run compute default integer {type:"minecraft:max",inputs:[{type:"minecraft:sub",left:{type:"minecraft:score",target:"this",score:"hp"},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#boss.hit.dmg"},score:"seam"}},0]}
 execute if score @s hp matches ..99 unless entity @s[tag=enraged] run function boss_fight:boss/hit.body.0
 execute on attacker at @s run particle minecraft:angry_villager ~ ~2 ~ 0 0 0 0 5
 
 ==> data/boss_fight/function/boss/hit.mcfunction <==
 # boss_fight:boss/hit  { this: Boss }
+execute unless score @s hp = @s hp run return run function boss_fight:_dbg/boss.unset
 execute unless score #boss.hit.dmg seam matches 1.. run return run function boss_fight:_dbg/boss.hit.requires
 execute unless score @s hp matches 0.. run return run function boss_fight:_dbg/boss.invariant
 scoreboard players operation #boss.hit.old.hp seam = @s hp
 function boss_fight:boss/hit.body
-execute unless predicate {type:"minecraft:int_value_check",value:{type:"minecraft:score",target:"this",score:"hp",fallback:{type:"minecraft:div",left:1,right:0}},test:{type:"minecraft:sub",left:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#boss.hit.old.hp"},score:"seam",fallback:{type:"minecraft:div",left:1,right:0}},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#boss.hit.dmg"},score:"seam",fallback:{type:"minecraft:div",left:1,right:0}}}} unless score @s hp matches 0 run function boss_fight:_dbg/boss.hit.ensures
-execute unless score @s hp matches 0.. run function boss_fight:_dbg/boss.invariant
+execute unless predicate {type:"minecraft:int_value_check",value:{type:"minecraft:score",target:"this",score:"hp"},test:{type:"minecraft:sub",left:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#boss.hit.old.hp"},score:"seam"},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#boss.hit.dmg"},score:"seam"}}} unless score @s hp matches 0 run function boss_fight:_dbg/boss.hit.ensures
+execute if score @s hp = @s hp unless score @s hp matches 0.. run function boss_fight:_dbg/boss.invariant
 
 ==> data/boss_fight/function/boss/new.mcfunction <==
 # boss_fight:boss/new  { this: Boss, at: this }
@@ -67,6 +74,7 @@ schedule function boss_fight:boss/phase2.poll 1t replace
 
 ==> data/boss_fight/function/boss/phase2.mcfunction <==
 # boss_fight:boss/phase2  { this: Boss }
+execute unless score @s hp = @s hp run return run function boss_fight:_dbg/boss.unset
 execute unless score @s hp matches 0.. run return run function boss_fight:_dbg/boss.invariant
 tag @s add co.boss.phase2
 tellraw @a "The boss is enraged"
@@ -106,13 +114,13 @@ execute unless score @s co.boss.phase2.i matches ..2 run function boss_fight:bos
 
 ==> data/boss_fight/function/boss/phase2.s1.mcfunction <==
 # boss_fight:boss/phase2.s1  { this: Boss, at: this }
-execute unless score @s hp matches 0.. run function boss_fight:_dbg/boss.invariant
+execute if score @s hp = @s hp unless score @s hp matches 0.. run function boss_fight:_dbg/boss.invariant
 scoreboard players set @s co.boss.phase2.i 0
 function boss_fight:boss/phase2.s1.0
 
 ==> data/boss_fight/function/boss/phase2.s2.mcfunction <==
 # boss_fight:boss/phase2.s2  { this: Boss, at: this }
-execute unless score @s hp matches 0.. run function boss_fight:_dbg/boss.invariant
+execute if score @s hp = @s hp unless score @s hp matches 0.. run function boss_fight:_dbg/boss.invariant
 execute unless score @s hp matches 0 run return run function boss_fight:boss/phase2.s2_wait
 kill @s
 tag @s remove co.boss.phase2
@@ -125,7 +133,7 @@ schedule function boss_fight:boss/phase2.poll 1t replace
 
 ==> data/boss_fight/function/boss/phase2.s3.mcfunction <==
 # boss_fight:boss/phase2.s3  { this: Boss, at: this }
-execute unless score @s hp matches 0.. run function boss_fight:_dbg/boss.invariant
+execute if score @s hp = @s hp unless score @s hp matches 0.. run function boss_fight:_dbg/boss.invariant
 function boss_fight:boss/phase2.s1.0.0
 
 ==> data/boss_fight/function/boss/phase2.wake.mcfunction <==

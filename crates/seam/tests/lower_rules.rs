@@ -319,7 +319,7 @@ fn debug_builds_wrap_contracts() {
         "return run scoreboard players get @s hp",
     ];
     let body_debug = [
-        r##"execute store result score @s hp run compute default integer {type:"minecraft:max",inputs:[{type:"minecraft:sub",left:{type:"minecraft:score",target:"this",score:"hp",fallback:{type:"minecraft:div",left:1,right:0}},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#elite.hurt.dmg"},score:"seam",fallback:{type:"minecraft:div",left:1,right:0}}},0]}"##,
+        r##"execute store result score @s hp run compute default integer {type:"minecraft:max",inputs:[{type:"minecraft:sub",left:{type:"minecraft:score",target:"this",score:"hp"},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#elite.hurt.dmg"},score:"seam"}},0]}"##,
         "return run scoreboard players get @s hp",
     ];
     // A release build has no wrapper.
@@ -327,12 +327,13 @@ fn debug_builds_wrap_contracts() {
     assert_eq!(
         debug(elite, "elite/hurt"),
         [
+            "execute unless score @s hp = @s hp run return run function t:_dbg/elite.unset",
             "execute unless score #elite.hurt.dmg seam matches 1.. run return run function t:_dbg/elite.hurt.requires",
             "execute unless score @s hp matches 0.. run return run function t:_dbg/elite.invariant",
             "scoreboard players operation #elite.hurt.old.hp seam = @s hp",
             "execute store result score #elite.hurt.ret seam run function t:elite/hurt.body",
-            r##"execute unless predicate {type:"minecraft:int_value_check",value:{type:"minecraft:score",target:"this",score:"hp",fallback:{type:"minecraft:div",left:1,right:0}},test:{type:"minecraft:sub",left:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#elite.hurt.old.hp"},score:"seam",fallback:{type:"minecraft:div",left:1,right:0}},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#elite.hurt.dmg"},score:"seam",fallback:{type:"minecraft:div",left:1,right:0}}}} unless score @s hp matches 0 run function t:_dbg/elite.hurt.ensures"##,
-            "execute unless score @s hp matches 0.. run function t:_dbg/elite.invariant",
+            r##"execute unless predicate {type:"minecraft:int_value_check",value:{type:"minecraft:score",target:"this",score:"hp"},test:{type:"minecraft:sub",left:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#elite.hurt.old.hp"},score:"seam"},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#elite.hurt.dmg"},score:"seam"}}} unless score @s hp matches 0 run function t:_dbg/elite.hurt.ensures"##,
+            "execute if score @s hp = @s hp unless score @s hp matches 0.. run function t:_dbg/elite.invariant",
             "return run scoreboard players get #elite.hurt.ret seam",
         ]
     );
@@ -397,6 +398,7 @@ fn coroutines_check_contracts_at_start_and_resume() {
     assert_eq!(
         debug(source, "elite/rage"),
         [
+            "execute unless score @s hp = @s hp run return run function t:_dbg/elite.unset",
             "execute unless score #elite.rage.n seam matches 1.. run return run function t:_dbg/elite.rage.requires",
             "execute unless score @s hp matches 0.. run return run function t:_dbg/elite.invariant",
             "tag @s add co.elite.rage",
@@ -410,7 +412,7 @@ fn coroutines_check_contracts_at_start_and_resume() {
     assert_eq!(
         debug(source, "elite/rage.s1"),
         [
-            "execute unless score @s hp matches 0.. run function t:_dbg/elite.invariant",
+            "execute if score @s hp = @s hp unless score @s hp matches 0.. run function t:_dbg/elite.invariant",
             "scoreboard players set @s hp 2",
             "tag @s remove co.elite.rage",
         ]

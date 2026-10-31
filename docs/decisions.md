@@ -414,7 +414,10 @@ Decisions.
   unary minus; `min`, `max`, `abs`. Fields of other entities, calls and
   command results keep the scoreboard lowering.
 - A debug build gives every score leaf `fallback: {div 1 by 0}`, so that an
-  unset score fails the command (3.7).
+  unset score fails the command (3.7). Superseded by D17: inside a
+  predicate a failing leaf turns the predicate false silently, so unset
+  scores are caught at method entry instead and the leaves carry no
+  `fallback`.
 - Division by zero and overflow are contract violations; a failed `compute`
   stores 0 where a scoreboard operation would wrap or leave the target
   unchanged. Neither result is promised.
@@ -464,10 +467,12 @@ Decisions.
 
 1. `nbt` values live in the storage `<namespace>:seam`: globals at
    `g.<name>`, locals at `f.<function>.<name>`, entity fields at
-   `e."<UUID>".<name>`. A statement on an entity field is one macro
-   function called `with entity @s`. The use site needs no `dyn`: the
-   declaration on the entity is the visible choice, and `seam cost` charges
-   the macro.
+   `e.<id>.<name>`, keyed by an id score (`seam.id`) that the entity gets
+   from the counter `#$id` the first time it needs one. A statement on an
+   entity field is one macro function, called `with storage` after the
+   ids it needs are stored into its compound. The use site needs no
+   `dyn`: the declaration on the entity is the visible choice, and
+   `seam cost` charges the macro.
 2. `float` arithmetic is float providers: one `data modify ... set compute
    default float` per assignment, `storage` and `from_int` leaves,
    `float_value_check` comparisons, `from_int` and `from_float`
@@ -485,12 +490,53 @@ Decisions.
 
 Alternatives. `dyn` at every use of an entity `nbt` field: honest about the
 cost but noisy, and the declaration already says `nbt`. Forbidding entity
-`nbt` fields (6.7): leaves floats on entities with no home. An id score
-instead of the UUID as the key: needs a counter and a constructor, where
-`with entity @s` gives the UUID for free. Entity NBT for markers: a write
+`nbt` fields (6.7): leaves floats on entities with no home. The UUID as the
+key through `with entity @s` (the first draft): the game serializes the
+whole entity for `with entity`, a player's inventory included, one
+statement cannot name two entities, and the key reads as an int array;
+the id costs one guard command and a counter, and serves handles (6.8)
+later, so the third review's objection stands. Entity NBT for markers: a write
 costs as much as a macro miss, and only markers have the compound. A
 loaded "current record" slot per method to amortize the macro: a real
 saving when a method touches several fields, but it needs a save around
 nested calls; later, as an optimization. A different objective for
 temporaries instead of the `$` segment: holder-based mangling covers
 registers, storage paths and functions alike.
+
+## D17. Third review: corrections, and two proposals (2026-10-31)
+
+Context. A third external review read the three documents with D16. Its
+findings on the lowering were right on three points and are applied; its
+editorial findings are applied; two of its ergonomic proposals are adopted
+as proposals, pending the decision.
+
+Applied.
+
+- The debug `fallback` of D14 was wrong inside predicates: a failing leaf
+  turns the predicate false without a trace, so an `ensures` with an unset
+  score reported the wrong clause and a branch on one skipped silently.
+  Debug builds now check on entry to every method that each score field
+  of the class chain is set (`_dbg/<class>.unset` reports), and the leaves
+  carry no `fallback`.
+- An invariant check after the body is guarded by `if score @s f = @s f`
+  for the fields it reads. On the server, a mob killed inside a method
+  keeps its scores through its death animation, so `kill` is checked
+  normally; a marker is discarded at once and its scores vanish while
+  `@s` still resolves, which the guard covers.
+- The `old()` snapshot registers of a debug wrapper are saved and restored
+  around recursive calls like every other register (D15).
+- D16 keys entity records by an id score instead of the UUID (see D16).
+- The locals of an `await f()` inlined callee are namespaced under the
+  caller (3.8); `Zombie` in the design examples is `minecraft:zombie`; the
+  grammar's `summon`, `old`, `swap` and keyword selector keys are fixed;
+  the name is recorded as settled.
+
+Proposed.
+
+- `${name}` in a vanilla command splices the place of a `score` or `nbt`
+  variable, and `${expr}` evaluates into a temporary first (3.11), so that
+  a computed value reaches the world without a macro.
+- `continue` in loops and forks (3.5).
+
+Alternatives. A `store` statement for the reverse direction: `${}` already
+marks a splice, and the command tree will say where a place may land.

@@ -186,6 +186,13 @@ impl FnLower {
         for n in 0..self.temps {
             live.push(Score::register(format!("#{}.t{n}", self.prefix)));
         }
+        let mut olds: Vec<&Score> = self.olds.values().collect();
+        olds.sort_by(|a, b| a.holder.cmp(&b.holder));
+        for score in olds {
+            if !live.contains(score) {
+                live.push(score.clone());
+            }
+        }
         live.retain(|score| Some(score) != exclude);
         live
     }
@@ -276,6 +283,8 @@ struct Lowerer<'a> {
     objectives: BTreeSet<String>,
     /// The report function of each class invariant, shared by its methods.
     invariant_reports: HashMap<(ClassId, usize), FnId>,
+    /// The report function of each class for an unset score field.
+    unset_reports: HashMap<ClassId, FnId>,
     /// The cycle of the call graph each recursive function belongs to.
     cycles: HashMap<FnRef, usize>,
     errors: Vec<Diagnostic>,
@@ -299,6 +308,7 @@ impl<'a> Lowerer<'a> {
             const_registers: BTreeSet::new(),
             objectives,
             invariant_reports: HashMap::new(),
+            unset_reports: HashMap::new(),
             cycles: HashMap::new(),
             errors: Vec::new(),
         }

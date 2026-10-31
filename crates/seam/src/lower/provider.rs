@@ -14,9 +14,10 @@
 //! Only pure integer arithmetic qualifies: constants, scores of registers,
 //! globals and fields of the executor (`target: "this"`), `old()` snapshots,
 //! `result`, the operators `+ - * / %` (floor division and modulo, as in
-//! the scoreboard lowering), unary minus, and `min`, `max`, `abs`. A debug
-//! build points every score leaf's `fallback` at a division by zero, so
-//! that an unset score fails the command instead of reading as 0 (3.7).
+//! the scoreboard lowering), unary minus, and `min`, `max`, `abs`. The
+//! leaves carry no `fallback`: a leaf that fails inside a predicate makes
+//! the predicate false, which would misreport a clause or skip a branch;
+//! unset scores are caught at method entry instead (`contract`).
 
 use super::*;
 use crate::syntax::ast::{BinaryOp, UnaryOp};
@@ -165,19 +166,15 @@ impl Lowerer<'_> {
     }
 
     /// A `score` leaf: the executor through the context, anything else by
-    /// its fixed name. Debug builds make an unset score fail the command.
+    /// its fixed name.
     fn score_leaf(&self, score: &Score) -> String {
         let target = if score.holder == "@s" {
             "\"this\"".to_owned()
         } else {
             format!("{{type:\"minecraft:fixed\",name:\"{}\"}}", score.holder)
         };
-        let fallback = match self.profile {
-            Profile::Debug => ",fallback:{type:\"minecraft:div\",left:1,right:0}",
-            Profile::Release => "",
-        };
         format!(
-            "{{type:\"minecraft:score\",target:{target},score:\"{}\"{fallback}}}",
+            "{{type:\"minecraft:score\",target:{target},score:\"{}\"}}",
             score.objective
         )
     }

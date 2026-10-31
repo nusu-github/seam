@@ -95,8 +95,8 @@ entity Boss : minecraft:zombie {
   class matches any entity type and consists of its tag alone.
 - Fields declare their location (design 3.3): `score name` holds an `int`;
   `score name: bool` a boolean; `tag name` is a boolean that compiles to an
-  entity tag; `nbt name: type` is parsed but rejected by the checker until
-  open question 6.7 is settled. `score hp: int = 500` gives a default;
+  entity tag; `nbt name: type` lives in storage keyed by the entity's id
+  (design 3.4, D16; not lowered yet). `score hp: int = 500` gives a default;
   a field without one starts at 0 or `false`. A `tag` has no initializer.
 - `invariant expr` may appear any number of times. In debug builds it is
   checked on entry to and exit from every method, and at every resume of an
@@ -130,7 +130,9 @@ fn pulse() at
   `as Class` (free functions only), then `at` or `at this`, then
   `in <dimension>`. A function without a row requires nothing. `tick` and
   `load` cannot have a row. A method that writes a bare `at` gets a warning,
-  because it usually means `at this`.
+  because it usually means `at this`. A method runs as its entity, which
+  does not move the position: `execute as` keeps the caller's position, so
+  a method that uses `~` or `^` around its own entity must say `at this`.
 - Clauses follow the row, in any order, each on its own line or the same
   line: `requires expr`, `ensures expr`, `assume expr`, `cost <= n`. Inside
   `ensures`, `old(expr)` is the value on entry. `requires alive` is the
@@ -166,7 +168,7 @@ compile time; its type is inferred from the initializer or written as
 | command result | `score y = result of <command>`, `ok = success of <command>` |
 | world-side name | `let q = @e[Boss, distance <= 10]`, `let a = this.attacker` |
 | assignment | `place = expr`, and `+=`, `-=`, `*=`, `/=`, `%=` |
-| swap, min, max | `swap(x, y)`, `x = min(x, y)`, `x = max(x, y)` |
+| swap, min, max | `swap(x, y)` (a statement; both arguments are places), `x = min(x, y)`, `x = max(x, y)` |
 | call | `hit(5)`, `b.hit(5)`, `pulse()` |
 | conditional | `if expr { } else if expr { } else { }` |
 | binding | `if let b = expr { } else { }`, `if let b = expr at b { }` |
@@ -250,6 +252,9 @@ game's own description of its command syntax:
   class, and `enraged` in `tag @s add enraged` is the tag field. A name
   that is not declared passes through unchanged, so objectives and tags of
   other packs can be named.
+- A field name is the name of its objective, shared by every class that
+  declares it; two classes that declare the same field name must agree on
+  its kind and type (a checker rule still to be written).
 - `${NAME}` splices a constant into the text. Splicing a run-time value
   needs a macro, so it is written `dyn ${hp}` and makes the command `dyn`.
 - The command costs one command in the chain.
@@ -266,7 +271,10 @@ game's own description of its command syntax:
   a function of this program is called as `other()`. `schedule` is
   allowed, but `await` is the intended way to wait.
 - A vanilla command may not contain `//`, `/*` or a backtick, and may not
-  be a macro line (`$...`); `dyn` generates those.
+  be a macro line (`$...`); `dyn` generates those. The comment markers are
+  refused rather than stripped because a command may carry them inside JSON
+  or text (`https://...`), and telling those apart would mean following
+  every argument's own quoting; put the comment on the line above.
 
 ### 6.2 Unchecked commands
 
@@ -412,7 +420,8 @@ stmt        = ( "score" | "nbt" | "const" ) ident [ ":" type ] "=" rhs NL
             | "at" "this" block
             | "positioned" coord coord coord block
             | "in" resource block
-            | "summon" ident [ block ]
+            | "summon" ident ( block | NL )
+            | "swap" "(" place "," place ")" NL
             | "anchored" ( "eyes" | "feet" ) block
             | "return" [ expr ] NL
             | "await" TIME NL
@@ -437,14 +446,15 @@ postfix     = primary { "." ident [ args ] | "[" expr "]" | args } ;
 args        = "(" [ expr { "," expr } ] ")" ;
 call        = postfix ;                      (* must end in args *)
 primary     = INT | FLOAT | STRING | "true" | "false" | "this" | ident
-            | selector | "(" expr ")" | "old" args ;
+            | selector | "(" expr ")" | "old" "(" expr ")" ;
 
 selector    = SELECTOR [ "[" [ sel_arg { "," sel_arg } ] "]" ] ;
 sel_arg     = ident                           (* class or tag field *)
             | "!" ident
             | ident cmp_op expr
             | expr cmp_op ident cmp_op expr   (* 5 <= distance <= 10 *)
-            | ident "=" sel_value ;
+            | sel_key "=" sel_value ;
+sel_key     = ident | "tag" | "nbt" ;         (* vanilla keys that are keywords *)
 sel_value   = ident | resource | INT | FLOAT | STRING | "!" sel_value
             | NBT ;                           (* `{...}` passed through *)
 

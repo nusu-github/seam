@@ -150,7 +150,9 @@ and the constructs that enter a context (`for`, `if let`, `at this`,
 `positioned`, `in`, `summon`).
 Every crossing is visible in the source. A world-side value becomes data only
 through an explicit construct, and a datum reaches the world only through a
-store.
+store. Declarations follow the sides: a world-side name is bound with `let`
+(`let b = this.attacker`, `let q = @e[Boss]`), and a datum declares its
+location with `score`, `nbt` or `const`; there is no untyped `let x = 5`.
 
 ### 3.2 Context rows
 
@@ -170,7 +172,7 @@ Rules:
 - `anchored eyes { }` changes the anchor of `^` coordinates and nothing in
   the row.
 - A call type-checks when the caller's current row contains the callee's row:
-  `this` by subtyping (`Boss <: Zombie <: Entity`), `at` by
+  `this` by subtyping (`Elite <: Boss <: Entity`), `at` by
   `this >= some >= none`, `in` by equality, where a known dimension also
   satisfies `any`.
 - `at: this` means the position is the executor's own, as after
@@ -194,7 +196,7 @@ error: `pulse` requires a position, but `tick` has none
 
 ### 3.3 Entities, classes and multiplicity
 
-A class is an entity type filter plus a set of tags. `entity Boss : Zombie`
+A class is an entity type filter plus a set of tags. `entity Boss : minecraft:zombie`
 means `type=zombie` plus the tag `Boss`. The compiler is the only writer of
 class tags, so `@e[Boss]` is sugar for `@e[type=zombie,tag=Boss]` and the type
 is trusted.
@@ -222,6 +224,9 @@ deferred):
   `#m0 seam` to 1, then `execute if score #m0 seam matches 0 run function <else>`.
   The relation or selector is evaluated once, and nothing the `then` branch
   does can trigger the `else` branch. Without `else` the flag is omitted.
+- `if let b = @e[Boss, limit = 1] { ... }` does the same for a selector
+  that matches at most one entity (`limit = 1`, `@p`, `@n`), through
+  `execute as`.
 - `summon Boss { ... }` is the constructor (D10). It lowers to
   `execute summon zombie run function <new>`, where `<new>` adds the class
   tag, sets every `score` field to its default, and runs the block as the
@@ -265,18 +270,26 @@ and strings (limited, see 3.6). Every variable declares where it lives.
   commands read like the source.
 - Where `nbt` lives (proposed, D16): the storage `<namespace>:seam`. A
   global at `g.<name>`, a local at `f.<function>.<name>`, a field of an
-  entity at `e."<UUID>".<name>`, keyed by the entity's UUID. Mobs cannot
-  carry custom NBT (only markers have a `data` compound) and players' NBT
-  is read-only, so storage is the only place for a field; an entity write
-  also costs sixteen scoreboard operations against one for storage (6.1).
-  Globals and locals have static paths: one command per access. A field's
-  path has the UUID in it, so every statement that reads or writes an
-  entity's `nbt` field becomes one macro function called
-  `with entity @s`, which substitutes `$(UUID)`: about six operations with
-  a cached argument set, eighteen without. The cost is per statement, not
-  per field, `seam cost` shows it, and the use site needs no `dyn`: the
-  declaration `nbt name: type` on an entity is the visible choice. Records
-  of entities that no longer exist stay in storage until a sweep exists.
+  entity at `e.<id>.<name>`, keyed by an id score of the entity
+  (objective `seam.id`, drawn from the counter `#$id` the first time an
+  entity needs one). Mobs cannot carry custom NBT (only markers have a
+  `data` compound) and players' NBT is read-only, so storage is the only
+  place for a field; an entity write also costs sixteen scoreboard
+  operations against one for storage (6.1). Globals and locals have static
+  paths: one command per access. A field's path has the id in it, so every
+  statement that reads or writes an entity's `nbt` field becomes one macro
+  function: the statement stores the ids it needs into the macro's
+  compound (`execute store result storage ... int 1 run scoreboard players
+  get @s seam.id`, after `execute unless score @s seam.id = @s seam.id run
+  function <ns>:_rt/id` has given the entity one) and calls it
+  `with storage`: about six operations with a cached argument set,
+  eighteen without. Passing the id rather than the entity keeps the
+  game from serializing the whole entity for `with entity`, lets one
+  statement name two entities (`me.f = this.f`), and is the ground for
+  handles (6.8). The cost is per statement, not per field, `seam cost`
+  shows it, and the use site needs no `dyn`: the declaration
+  `nbt name: type` on an entity is the visible choice. Records of entities
+  that no longer exist stay in storage until a sweep exists.
 - `float` is a 32-bit float and can only live in `nbt`. Its arithmetic is
   a float provider: an assignment is one
   `data modify storage <path> set compute default float <provider>`, with
@@ -338,6 +351,12 @@ and strings (limited, see 3.6). Every variable declares where it lives.
   costs a temporary or a second command; in negative position (contract
   checks) it is one command by De Morgan: `execute unless A unless B run ...`.
 
+- Proposed (D17): `continue` skips the rest of the current iteration of
+  the innermost `for` or `while`, the fork `for b in q` included. It lowers
+  like a `return` inside a block, with its own flag that stops at the loop
+  body's function: one command per block it leaves, none when the body is
+  the function itself.
+
 ### 3.6 Dynamic features (`dyn`)
 
 Everything that lowers to a macro function is marked `dyn` at the use site, so
@@ -370,7 +389,8 @@ One compound per macro keeps the cache keyed on that macro's own arguments.
 The first version supports the splice `dyn ${x}` in a vanilla command and
 string concatenation `dyn a + b`; dynamic indices wait for lists, function
 values for a later version. Statements on entity `nbt` fields use the same
-machinery with `with entity @s` (3.4), without `dyn` at the use site.
+machinery with the entities' ids in the compound (3.4), without `dyn` at
+the use site.
 
 ### 3.7 Contracts
 
@@ -381,13 +401,15 @@ machinery with `with entity @s` (3.4), without `dyn` at the use site.
 - A failed command is observed for free. The checked command is wrapped as
   `execute store success score #ok seam run <command>`, still one command; the
   report is one more.
-- Reading an unset score is a contract violation. The scoreboard lowering
-  fails the command, which `execute store success` observes; the provider
-  lowering does not, because a `score` leaf yields its `fallback`, so a
-  debug build points every `fallback` at a provider that cancels
-  (`{"type": "minecraft:div", "left": 1, "right": 0}`), which fails the
-  `/compute`. The compiler sets every field and global it owns, so the
-  check concerns entities tagged by hand.
+- Reading an unset score is a contract violation. The compiler sets every
+  field and global it owns, so an unset score comes from an entity that
+  `summon <Class>` did not make. A debug build checks on entry to every
+  method that each score field of the class chain is set,
+  `execute unless score @s f = @s f run return run function _dbg/<class>.unset`,
+  and the report names the class and shows the fields. The providers carry
+  no `fallback`: a leaf that fails inside a predicate turns the predicate
+  false, which would report the wrong clause or skip a branch silently
+  (D17).
 - A function with contracts becomes a wrapper around its body, which moves
   to `<function>.body`, so that a `return` in the body still reaches the
   checks placed after it. The wrapper runs, in this order: the `requires`
@@ -415,8 +437,12 @@ machinery with `with entity @s` (3.4), without `dyn` at the use site.
   every resume of an async method (3.8), where a violation is only
   reported, because abandoning a resume would leave the coroutine scheduled
   for nothing. The end of a coroutine and the constructors are not checked.
-  A method that removes `this` trips its exit invariant, because the scores
-  of a removed entity are gone and read as unset.
+  An invariant check after the body is guarded by `if score @s f = @s f`
+  for each field it reads: a living entity keeps its scores through its
+  death animation, so `kill` on a mob is checked normally, while a marker
+  is discarded at once and its scores vanish although `@s` still resolves,
+  so a method that discards `this` skips the check instead of
+  misreporting.
 - Cost contracts: the clause `cost <= N` is verified against the symbolic
   chain cost (3.9) of the release lowering, with every selector cardinality
   bounded by an `assume count(<query>) <= k` of the same function. A
@@ -450,7 +476,9 @@ Rules forced by `schedule` dropping the context and by the absence of handles:
   does not survive the wait.
 - Sync code starts an async function with `start` (fire and forget). Async
   code calls async functions with `await f()`; the callee is inlined into the
-  caller's automaton. Async recursion is forbidden.
+  caller's automaton, with its locals namespaced under the caller
+  (`co.<caller>.<callee>.<name>`), so that a callee also started on its own
+  does not share them. Async recursion is forbidden.
 - Only `score` locals survive an await; each gets an objective
   `co.<fn>.<name>`. A `nbt` local that is live across an await is a compile
   error.
@@ -605,6 +633,15 @@ backticks or a block between triple backticks, emitted as written, one
 command of cost per line, no row requirement, no resolution. They exist for
 what the parser cannot read yet.
 
+Proposed (D17): `${name}` in a vanilla command splices the *place* of a
+`score` variable, `<holder> <objective>`, or of an `nbt` variable,
+`storage <id> <path>`, so that a computed value reaches the world without a
+macro: `execute store result bossbar b value run scoreboard players get
+${hp * 100 / max_hp}` evaluates the expression into a temporary and splices
+the temporary's place. `${CONST}` splices the constant's text, as before,
+and `dyn ${x}` splices the *value* through a macro. The command tree says
+where a place may land; the first version only substitutes the text.
+
 ## 4. Compilation pipeline (sketch)
 
 1. Parse to an AST. Vanilla command statements are parsed against the
@@ -640,7 +677,7 @@ what the parser cannot read yet.
 Source, in the syntax of [syntax.md](syntax.md).
 
 ```
-entity Boss : Zombie {
+entity Boss : minecraft:zombie {
     score hp: int
     tag   enraged
     invariant hp >= 0
@@ -720,7 +757,8 @@ Ordered by how much each constrains the implementation.
    needs two or more scoreboard commands lowers to one inline `compute`,
    a condition that needs a temporary lowers to an inline predicate,
    macros win up to eight distinct argument sets, and entity fields live
-   in scores, never in entity NBT. The absolute numbers are one machine's;
+   in scores or in storage keyed by an id, never in entity NBT. The
+   absolute numbers are one machine's;
    the ratios are what the compiler uses.
 2. **Modules and name mangling.** Several packs share one scoreboard. Rules
    for namespaces, objective names and score holder names; the names have no
@@ -736,7 +774,7 @@ Ordered by how much each constrains the implementation.
    literals, copies, `len`, equality with a literal and display are plain;
    concatenation and splices are `dyn`.
 5. **Syntax.** Decided on 2026-10-31 (D7); see [syntax.md](syntax.md). The
-   name is still provisional.
+   name is Seam (D10).
 6. **Tests.** `/test` and test instances (1.21.5 and later) could host a
    `test` block. Not in v1.
 7. **`nbt` fields on entities.** Proposed in D16 (3.4): allowed, in

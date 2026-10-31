@@ -9,6 +9,12 @@
 //! its body in place. Report functions live under `_dbg/`: they print the
 //! clause and the values it mentions with `tellraw @a` and end with
 //! `return fail`, so that an aborted call fails at its call site too.
+//!
+//! A method also checks on entry that every score field of its class chain
+//! is set, since only an entity that `summon <Class>` did not make can lack
+//! one, and an invariant check after the body is guarded by the same test
+//! for the fields it reads, so that a method which discards `this` skips
+//! it instead of misreporting.
 
 use serde_json::json;
 
@@ -41,6 +47,30 @@ impl<'a> Lowerer<'a> {
             || !decl.ensures.is_empty()
             || !decl.assumes.is_empty()
             || !self.invariants_of(info).is_empty()
+            || !self.score_fields_of(info).is_empty()
+    }
+
+    /// The score fields of a method's class and its ancestors, base first.
+    fn score_fields_of(&self, info: &FnInfo) -> Vec<(ClassId, String)> {
+        let Some(class) = info.class else {
+            return Vec::new();
+        };
+        let symbols = &self.checked.symbols;
+        let mut chain = Vec::new();
+        let mut current = Some(class);
+        while let Some(c) = current {
+            chain.push(c);
+            current = symbols.classes.parent(c);
+        }
+        let mut out = Vec::new();
+        for c in chain.iter().rev() {
+            for field in &symbols.class(*c).fields {
+                if field.kind == FieldKind::Score {
+                    out.push((*c, field.name.clone()));
+                }
+            }
+        }
+        out
     }
 
     /// The invariants a method must keep: its class's and its ancestors',
@@ -94,10 +124,17 @@ impl<'a> Lowerer<'a> {
         // reaches the exit checks.
         let path = fx.path.clone();
         let body_id = self.add_function(format!("{path}.body"), info.row.clone());
+        // The `old()` registers are named first, so that a recursive call in
+        // the body saves them too.
+        let plan = self.snapshot_plan(fx, decl);
+        for (key, register, _) in &plan {
+            fx.olds.insert(key.clone(), register.clone());
+        }
         let mut bx = FnLower::new(&path, fx.this);
         bx.path = format!("{path}.body");
         bx.scopes = fx.scopes.clone();
         bx.ret = fx.ret.clone();
+        bx.olds = fx.olds.clone();
         bx.reference = fx.reference;
         bx.has_block_returns = fx.has_block_returns;
         self.block(&mut bx, &decl.body)?;
@@ -106,7 +143,7 @@ impl<'a> Lowerer<'a> {
 
         // The wrapper.
         self.entry_checks(fx, decl, info)?;
-        self.snapshots(fx, decl)?;
+        self.snapshots(fx, &plan)?;
         let mut call = Command::new(Body::Call(body_id));
         if let Some(ret) = &fx.ret {
             call.modifiers.push(Modifier::StoreResultScore {
@@ -133,6 +170,7 @@ impl<'a> Lowerer<'a> {
         decl: &FnDecl,
         info: &FnInfo,
     ) -> Lowered<()> {
+        self.unset_checks(fx, info)?;
         for (index, expr) in decl.requires.iter().enumerate() {
             let report =
                 self.clause_report(fx, Kind::Requires, index, decl.requires.len(), expr, info)?;
@@ -165,13 +203,102 @@ impl<'a> Lowerer<'a> {
         self.resume_checks(fx, info)
     }
 
-    /// The invariants at a coroutine's resume, reporting only.
+    /// The invariants after the body or at a coroutine's resume, reporting
+    /// only, and only while the fields they read are still set.
     pub(super) fn resume_checks(&mut self, fx: &mut FnLower, info: &FnInfo) -> Lowered<()> {
         for (class, index, total, expr) in self.invariants_of(info) {
             let report = self.invariant_report(class, index, total, expr)?;
-            self.contract_check(fx, expr, report, false)?;
+            let guards = self.set_guards(fx, expr);
+            self.guarded_check(fx, expr, report, guards)?;
         }
         Ok(())
+    }
+
+    /// On entry to a method: every score field of the class chain must be
+    /// set, which only an entity that `summon <Class>` did not make can
+    /// violate; the report names the class and shows the fields.
+    fn unset_checks(&mut self, fx: &mut FnLower, info: &FnInfo) -> Lowered<()> {
+        let fields = self.score_fields_of(info);
+        if fields.is_empty() {
+            return Ok(());
+        }
+        let class = info.class.expect("a method");
+        let report = self.unset_report(class, &fields)?;
+        for (_, field) in &fields {
+            let score = Score::new("@s", field.clone());
+            let command = Command::new(Body::ReturnRun(Box::new(Command::new(Body::Call(report)))))
+                .with(Modifier::Unless(set_cond(&score)));
+            fx.emit(command);
+        }
+        Ok(())
+    }
+
+    /// `if score @s f = @s f` for every score field of the executor that
+    /// the expression reads.
+    fn set_guards(&self, fx: &FnLower, expr: &Expr) -> Vec<Modifier> {
+        let mut guards = Vec::new();
+        let mut names: Vec<String> = Vec::new();
+        field_names(expr, &mut names);
+        for name in names {
+            let Some(class) = fx.this else {
+                continue;
+            };
+            let Some(field) = self.checked.symbols.field(class, &name) else {
+                continue;
+            };
+            if field.kind == FieldKind::Score {
+                guards.push(Modifier::If(set_cond(&Score::new("@s", name))));
+            }
+        }
+        guards
+    }
+
+    /// A reporting check with guards in front of the refutation.
+    fn guarded_check(
+        &mut self,
+        fx: &mut FnLower,
+        expr: &Expr,
+        report: FnId,
+        guards: Vec<Modifier>,
+    ) -> Lowered<()> {
+        let test = self.refute(fx, expr)?;
+        let mut command = Command::new(Body::Call(report));
+        command.modifiers = guards;
+        command.modifiers.extend(test.modifiers());
+        fx.emit(command);
+        Ok(())
+    }
+
+    /// `_dbg/<class>.unset`, shared by the methods of the class.
+    fn unset_report(&mut self, class: ClassId, fields: &[(ClassId, String)]) -> Lowered<FnId> {
+        if let Some(id) = self.unset_reports.get(&class) {
+            return Ok(*id);
+        }
+        let name = self.checked.symbols.class(class).name.clone();
+        let path = format!("_dbg/{}.unset", name.to_lowercase());
+        let row = Row {
+            this: This::Entity(class),
+            at: At::None,
+            dim: In::Any,
+        };
+        let id = self.add_function(path, row);
+        let mut parts = vec![
+            json!(""),
+            json!({"text": "[seam] ", "color": "red"}),
+            json!({"text": format!("{name}: a score field of this entity is unset; `summon {name}` sets them")}),
+        ];
+        for (index, (_, field)) in fields.iter().enumerate() {
+            let separator = if index == 0 { ": " } else { ", " };
+            parts.push(json!({"text": format!("{separator}{field} = ")}));
+            parts.push(json!({"score": {"name": "@s", "objective": field}}));
+        }
+        let commands = vec![
+            Command::raw(format!("tellraw @a {}", serde_json::Value::Array(parts))),
+            Command::new(Body::ReturnFail),
+        ];
+        self.set_commands(id, commands);
+        self.unset_reports.insert(class, id);
+        Ok(id)
     }
 
     /// `execute unless <clause> run [return run] function <report>`
@@ -194,18 +321,19 @@ impl<'a> Lowerer<'a> {
         Ok(())
     }
 
-    /// Snapshots of every `old(e)` of the `ensures` clauses, into
-    /// `#<function>.old.<name>` for a name or a field of `this`, and into
+    /// The registers of every `old(e)` of the `ensures` clauses:
+    /// `#<function>.old.<name>` for a name or a field of `this`,
     /// `#<function>.old<n>` for any other expression.
-    pub(super) fn snapshots(&mut self, fx: &mut FnLower, decl: &FnDecl) -> Lowered<()> {
+    fn snapshot_plan<'e>(&self, fx: &FnLower, decl: &'e FnDecl) -> Vec<(String, Score, &'e Expr)> {
         let mut operands = Vec::new();
         for clause in &decl.ensures {
             olds(clause, &mut operands);
         }
+        let mut plan: Vec<(String, Score, &Expr)> = Vec::new();
         let mut counter = 0;
         for inner in operands {
             let key = render_expr(inner);
-            if fx.olds.contains_key(&key) {
+            if plan.iter().any(|(k, _, _)| *k == key) {
                 continue;
             }
             let name = match inner {
@@ -219,9 +347,19 @@ impl<'a> Lowerer<'a> {
                     format!("old{n}")
                 }
             };
-            let register = Score::register(format!("#{}.{name}", fx.prefix));
-            self.lower_into(fx, &register, inner)?;
-            fx.olds.insert(key, register);
+            plan.push((
+                key,
+                Score::register(format!("#{}.{name}", fx.prefix)),
+                inner,
+            ));
+        }
+        plan
+    }
+
+    /// The snapshots themselves, before the body runs.
+    fn snapshots(&mut self, fx: &mut FnLower, plan: &[(String, Score, &Expr)]) -> Lowered<()> {
+        for (_, register, inner) in plan {
+            self.lower_into(fx, register, inner)?;
         }
         Ok(())
     }
@@ -491,6 +629,51 @@ fn collect_values<'e>(expr: &'e Expr, out: &mut Vec<&'e Expr>) {
         | Expr::Str(..)
         | Expr::This(_)
         | Expr::Selector { .. } => {}
+    }
+}
+
+/// `score <s> = <s>`: true exactly when the score is set.
+fn set_cond(score: &Score) -> crate::mir::Cond {
+    crate::mir::Cond::ScoreCmp {
+        holder: score.holder.clone(),
+        objective: score.objective.clone(),
+        op: crate::mir::CmpOp::Eq,
+        other_holder: score.holder.clone(),
+        other_objective: score.objective.clone(),
+    }
+}
+
+/// The bare names and `this.<name>` fields an expression reads.
+fn field_names(expr: &Expr, out: &mut Vec<String>) {
+    match expr {
+        Expr::Name(ident) => {
+            if !out.contains(&ident.name) {
+                out.push(ident.name.clone());
+            }
+        }
+        Expr::Field { base, name } if matches!(**base, Expr::This(_)) => {
+            if !out.contains(&name.name) {
+                out.push(name.name.clone());
+            }
+        }
+        Expr::Field { base, .. } => field_names(base, out),
+        Expr::Unary { expr: inner, .. } | Expr::Old(inner, _) | Expr::Dyn(inner, _) => {
+            field_names(inner, out)
+        }
+        Expr::Binary { lhs, rhs, .. } => {
+            field_names(lhs, out);
+            field_names(rhs, out);
+        }
+        Expr::Call { args, .. } => {
+            for arg in args {
+                field_names(arg, out);
+            }
+        }
+        Expr::Index { base, index, .. } => {
+            field_names(base, out);
+            field_names(index, out);
+        }
+        _ => {}
     }
 }
 

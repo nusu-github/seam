@@ -1,0 +1,33 @@
+# Does @s still match an entity that the function itself removed?
+scoreboard objectives add hp dummy
+forceload add -32 -32 32 32
+!wait 1
+kill @e[type=marker,tag=facts]
+kill @e[type=zombie,tag=facts]
+summon marker 0 -60 0 {Tags:["facts"]}
+scoreboard players set @e[type=marker,tag=facts,limit=1] hp 5
+execute as @e[type=marker,tag=facts,limit=1] run execute store success score #t seam run kill @s
+execute as @e[type=marker,tag=facts,limit=1] run say still here
+execute if entity @e[type=marker,tag=facts]
+!expect Test failed
+# A living entity: kill starts a death animation, so it stays for a while
+summon zombie 0 -60 0 {Tags:["facts"],NoAI:1b}
+scoreboard players set @e[type=zombie,tag=facts,limit=1] hp 7
+scoreboard players reset #t seam
+execute as @e[type=zombie,tag=facts,limit=1] run function seam_facts:killcheck
+scoreboard players get #t seam
+scoreboard players get #u seam
+scoreboard players get #v seam
+!wait 2
+execute if entity @e[type=zombie,tag=facts]
+kill @e[type=zombie,tag=facts]
+# A marker is discarded at once: does @s still match inside the function?
+summon marker 0 -60 0 {Tags:["facts"]}
+scoreboard players set @e[type=marker,tag=facts,limit=1] hp 9
+scoreboard players reset #t seam
+scoreboard players reset #u seam
+scoreboard players reset #v seam
+execute as @e[type=marker,tag=facts,limit=1] run function seam_facts:killcheck
+scoreboard players get #t seam
+scoreboard players get #u seam
+scoreboard players get #v seam

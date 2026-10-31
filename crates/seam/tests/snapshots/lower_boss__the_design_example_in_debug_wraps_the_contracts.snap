@@ -31,19 +31,25 @@ return fail
 tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"Boss: invariant hp >= 0 failed"},{"text":": hp = "},{"score":{"name":"@s","objective":"hp"}}]
 return fail
 
+==> data/ns/function/_dbg/boss.unset.mcfunction <==
+# ns:_dbg/boss.unset  { this: Boss }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"Boss: a score field of this entity is unset; `summon Boss` sets them"},{"text":": hp = "},{"score":{"name":"@s","objective":"hp"}}]
+return fail
+
 ==> data/ns/function/boss/hit.body.mcfunction <==
 # ns:boss/hit.body  { this: Boss }
-execute store result score @s hp run compute default integer {type:"minecraft:max",inputs:[{type:"minecraft:sub",left:{type:"minecraft:score",target:"this",score:"hp",fallback:{type:"minecraft:div",left:1,right:0}},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#boss.hit.dmg"},score:"seam",fallback:{type:"minecraft:div",left:1,right:0}}},0]}
+execute store result score @s hp run compute default integer {type:"minecraft:max",inputs:[{type:"minecraft:sub",left:{type:"minecraft:score",target:"this",score:"hp"},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#boss.hit.dmg"},score:"seam"}},0]}
 execute if score @s hp matches ..99 run tag @s add enraged
 
 ==> data/ns/function/boss/hit.mcfunction <==
 # ns:boss/hit  { this: Boss }
+execute unless score @s hp = @s hp run return run function ns:_dbg/boss.unset
 execute unless score #boss.hit.dmg seam matches 1.. run return run function ns:_dbg/boss.hit.requires
 execute unless score @s hp matches 0.. run return run function ns:_dbg/boss.invariant
 scoreboard players operation #boss.hit.old.hp seam = @s hp
 function ns:boss/hit.body
-execute unless predicate {type:"minecraft:int_value_check",value:{type:"minecraft:score",target:"this",score:"hp",fallback:{type:"minecraft:div",left:1,right:0}},test:{type:"minecraft:sub",left:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#boss.hit.old.hp"},score:"seam",fallback:{type:"minecraft:div",left:1,right:0}},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#boss.hit.dmg"},score:"seam",fallback:{type:"minecraft:div",left:1,right:0}}}} unless score @s hp matches 0 run function ns:_dbg/boss.hit.ensures
-execute unless score @s hp matches 0.. run function ns:_dbg/boss.invariant
+execute unless predicate {type:"minecraft:int_value_check",value:{type:"minecraft:score",target:"this",score:"hp"},test:{type:"minecraft:sub",left:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#boss.hit.old.hp"},score:"seam"},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#boss.hit.dmg"},score:"seam"}}} unless score @s hp matches 0 run function ns:_dbg/boss.hit.ensures
+execute if score @s hp = @s hp unless score @s hp matches 0.. run function ns:_dbg/boss.invariant
 
 ==> data/ns/function/boss/new.mcfunction <==
 # ns:boss/new  { this: Boss, at: this }
