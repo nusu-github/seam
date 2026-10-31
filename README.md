@@ -48,6 +48,28 @@ cargo run -p seam-cli -- cost examples/boss.seam
 cargo run -p seam-cli -- check examples/boss.seam
 ```
 
+## Running it
+
+`tools/mcserver.py` drives a headless 26.3 dedicated server for the examples
+and, later, the benchmark. `setup` downloads the server jar named by Mojang's
+version manifest (SHA-1 verified) and accepts the Minecraft EULA on your
+behalf, so run it only if you agree to the EULA. Java 25 is required; the
+driver takes it from `JAVA_HOME`, or from the Adoptium path on the
+development machine, or from `PATH`.
+
+```
+python tools/mcserver.py setup server
+cargo run -p seam-cli -- build examples/boss.seam -o target/seam-boss-debug --debug
+python tools/mcserver.py run server tools/scenarios/boss-debug.txt --pack target/seam-boss-debug --report server/reports/boss-debug
+```
+
+A scenario is a list of console commands with `!wait <seconds>` and
+`!expect <text>` lines; the report lists every command with its output and
+marks each expectation PASS or FAIL. `server/` is ignored by git. Both
+scenarios in `tools/scenarios/` passed on 2026-10-31. The driver stops the
+server at the end; the debug reports go to `tellraw @a`, so only a player
+who joins the server at `localhost:25599` during a run sees them.
+
 `build` writes the data pack and prints the chain cost of each function,
 for instance `boss_fight:pulse = 2 + 3*|@e[type=zombie,tag=Boss,distance=..10]|`.
 `example boss` writes the hand-built program of design section 5, which the

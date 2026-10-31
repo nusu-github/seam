@@ -70,7 +70,8 @@ items are collected in section 7.
   (commands per chain) and `max_command_forks` (forks per command), both
   defaulting to 65536.
 - The 26.3 release uses data pack format 121.0, written as `min_format` and
-  `max_format` in `pack.mcmeta`. *(verify the array form)*
+  `max_format` in `pack.mcmeta`; the array form `[121, 0]` loads (verified
+  on a 26.3 server, 2026-10-31).
 - `/reload` reloads the provider registries, which are among the
   reloadable registries (reported by a review); reopening the world is not
   needed.
@@ -107,7 +108,19 @@ items are collected in section 7.
 - Since 1.20.3 a function that executes no `return` has no result, and an
   `execute store result ... run function` around it stores nothing. Every
   path of a function with a return type must therefore end in `return`,
-  and a wrapper that forwards a result ends in `return run`.
+  and a wrapper that forwards a result ends in `return run`. Verified on a
+  26.3 server: `execute store success score` around such a function leaves
+  the score untouched, and a function abandoned with
+  `return run function <report>`, where the report ends in `return fail`,
+  reports `returned 0` and stores success 0.
+- A dedicated server with no player online keeps no chunk loaded, not even
+  the spawn chunks: entities summoned there are stored but invisible to
+  selectors, and nothing ticks, until `forceload add` or a player arrives.
+  The runtime (3.10) assumes loaded chunks, as every data pack does.
+- Game rules have snake_case names in 26.3, with `minecraft:` aliases:
+  `advance_time`, `advance_weather`, `spawn_mobs`, `spawn_monsters`,
+  `send_command_feedback`, `max_command_sequence_length`,
+  `max_command_forks`.
 - Selector ranges are closed intervals: `distance=..10` includes 10. There is
   no strict inequality in selectors.
 - How `execute store result` combines the results of a forking command (sum
@@ -665,8 +678,15 @@ listed here from the game's sources: the `schedule` context, the floor
 semantics of `/=` and `%=`, the end of the 40-character limit, the JSON of
 `int_value_check`, fake player names as `fixed` score targets, how a failed
 `execute if` counts, the SNBT form of an inline provider, and `/reload` of
-the provider registries. Section 2.2 records them as reported; none has been
-run in-game yet.
+the provider registries. Section 2.2 records them as reported.
+
+The same day the compiled example ran on a 26.3 dedicated server
+(`tools/mcserver.py`, scenarios in `tools/scenarios/`). Both builds load
+without errors; `load` and `tick` run; forks with hoisted arguments, the
+contract wrapper (abandoning on `requires` and on the entry invariant, the
+`old()` snapshot, `assume` with its report) and the coroutine (the
+`schedule`-driven wake after 40 ticks, polling until the condition, `kill`)
+behave as designed. Not yet run: the provider lowering and the benchmark.
 
 ## References
 

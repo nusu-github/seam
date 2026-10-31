@@ -1,0 +1,45 @@
+# Keep the spawn chunks loaded (26.3 loads none without a player), make it a quiet night, clear leftovers
+forceload add -32 -32 32 32
+!wait 2
+gamerule advance_time false
+time set midnight
+gamerule advance_weather false
+weather clear
+kill @e[type=zombie]
+!wait 1
+# The release pack is loaded; no _dbg functions exist
+datapack list
+!expect seam-boss-release
+function boss_fight:_dbg/boss.hit.requires
+!expect Unknown function
+# One boss, one pulse
+function boss_fight:spawn_boss
+scoreboard players get @e[type=zombie,tag=Boss,limit=1] hp
+!expect has 500
+tp @e[type=zombie,tag=Boss] ~ ~ ~
+function boss_fight:pulse
+scoreboard players get @e[type=zombie,tag=Boss,limit=1] hp
+!expect has 495
+# No contract check in release: dmg = 0 is just a hit of 0
+scoreboard players set #boss.hit.dmg seam 0
+scoreboard players set #t seam 7
+execute as @e[type=zombie,tag=Boss,limit=1] store success score #t seam run function boss_fight:boss/hit
+scoreboard players get #t seam
+scoreboard players get @e[type=zombie,tag=Boss,limit=1] hp
+!expect has 495
+# The big hit and phase2
+scoreboard players set #boss.hit.dmg seam 400
+execute as @e[type=zombie,tag=Boss,limit=1] run function boss_fight:boss/hit
+scoreboard players get @e[type=zombie,tag=Boss,limit=1] hp
+!expect has 95
+execute if entity @e[type=zombie,tag=Boss,tag=co.boss.phase2]
+!expect Test passed
+!wait 3
+scoreboard players get @e[type=zombie,tag=Boss,limit=1] co.boss.phase2.pc
+!expect has 2
+scoreboard players set @e[type=zombie,tag=Boss,limit=1] hp 0
+!wait 1
+execute if entity @e[type=zombie,tag=Boss]
+!expect Test failed
+# Clean up
+kill @e[type=zombie]
