@@ -23,7 +23,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Parse and check a source file; print diagnostics.
+    /// Parse, check and lower a source file as a release build; print diagnostics.
     Check { file: PathBuf },
     /// Compile a source file to a data pack directory.
     Build {
@@ -53,7 +53,7 @@ enum Command {
 fn main() -> ExitCode {
     match Cli::parse().command {
         Command::Check { file } => {
-            check_file(&file).map_or(ExitCode::FAILURE, |_| ExitCode::SUCCESS)
+            compile(&file, Profile::Release).map_or(ExitCode::FAILURE, |_| ExitCode::SUCCESS)
         }
         Command::Build { file, out, debug } => match compile(&file, profile(debug)) {
             Some(program) => write_pack(&program, &out),

@@ -368,8 +368,11 @@ with the same arguments is cheap after the first.
   for nothing. The end of a coroutine and the constructors are not checked.
   A method that removes `this` trips its exit invariant, because the scores
   of a removed entity are gone and read as unset.
-- Cost contracts: the clause `cost <= N` is to be verified statically
-  against the symbolic cost (3.9); the checker does not compare them yet.
+- Cost contracts: the clause `cost <= N` is verified against the symbolic
+  chain cost (3.9) of the release lowering, with every selector cardinality
+  bounded by an `assume count(<query>) <= k` of the same function. A
+  selector without a bound, a loop, or a total above `N` is an error. Debug
+  builds are not checked: their wrappers are not what the budget is for.
   Selector cardinalities and unbounded loops appear as variables; the
   clause `assume count(@e[Boss]) <= 8` binds them and is itself checked in
   debug builds by counting,

@@ -1,0 +1,107 @@
+# Keep the spawn chunks loaded, a quiet night, no stray mobs
+forceload add -32 -32 32 32
+!wait 2
+gamerule advance_time false
+gamerule spawn_mobs false
+time set midnight
+kill @e[type=!player]
+!wait 1
+# The bench pack's own setup: objective, inputs, fixture marker at the console's position (the spawn), 100 markers
+function mcppbench:setup
+!wait 1
+execute if entity 6d637070-0000-0000-0000-000000000001
+!expect Test passed
+datapack list
+!expect seam-bench
+# Smoke test with N = 100: every case must run 100 iterations and give its expected result
+scoreboard players set #n mcppbench 100
+function mcppbench:run_all
+!wait 5
+scoreboard players get #iter.empty mcppbench
+!expect has 100
+scoreboard players get #res.empty mcppbench
+!expect has -1
+scoreboard players get #iter.int_sb mcppbench
+!expect has 100
+scoreboard players get #res.int_sb mcppbench
+!expect has 47
+scoreboard players get #iter.int_compute_id mcppbench
+!expect has 100
+scoreboard players get #res.int_compute_id mcppbench
+!expect has 47
+scoreboard players get #iter.int_compute_inline mcppbench
+!expect has 100
+scoreboard players get #res.int_compute_inline mcppbench
+!expect has 47
+scoreboard players get #iter.cond_sb mcppbench
+!expect has 100
+scoreboard players get #res.cond_sb mcppbench
+!expect has 100
+scoreboard players get #iter.cond_pred mcppbench
+!expect has 100
+scoreboard players get #res.cond_pred mcppbench
+!expect has 100
+scoreboard players get #iter.index_macro_hit mcppbench
+!expect has 100
+scoreboard players get #res.index_macro_hit mcppbench
+!expect has 103
+scoreboard players get #iter.index_macro_miss mcppbench
+!expect has 100
+scoreboard players get #res.index_macro_miss mcppbench
+!expect has 104
+scoreboard players get #iter.index_tree mcppbench
+!expect has 100
+scoreboard players get #res.index_tree mcppbench
+!expect has 104
+scoreboard players get #iter.fork_1 mcppbench
+!expect has 100
+scoreboard players get #res.fork_1 mcppbench
+!expect has 100
+scoreboard players get #iter.fork_10 mcppbench
+!expect has 100
+scoreboard players get #res.fork_10 mcppbench
+!expect has 1000
+scoreboard players get #iter.fork_100 mcppbench
+!expect has 100
+scoreboard players get #res.fork_100 mcppbench
+!expect has 10000
+scoreboard players get #iter.fork_scan_100 mcppbench
+!expect has 100
+scoreboard players get #res.fork_scan_100 mcppbench
+!expect has 0
+scoreboard players get #iter.write_entity mcppbench
+!expect has 100
+scoreboard players get #res.write_entity mcppbench
+!expect has 1
+scoreboard players get #iter.write_storage mcppbench
+!expect has 100
+scoreboard players get #res.write_storage mcppbench
+!expect has 1
+scoreboard players get #iter.write_score mcppbench
+!expect has 100
+scoreboard players get #res.write_score mcppbench
+!expect has 1
+scoreboard players get #iter.float_data mcppbench
+!expect has 100
+scoreboard players get #res.float_data mcppbench
+!expect has 720
+scoreboard players get #iter.float_int_score mcppbench
+!expect has 100
+scoreboard players get #res.float_int_score mcppbench
+!expect has -5
+scoreboard players get #iter.float_scaled_score mcppbench
+!expect has 100
+scoreboard players get #res.float_scaled_score mcppbench
+!expect has 72
+# Procedure A: warm up at N = 10000, then profile one full run
+scoreboard players set #n mcppbench 10000
+function mcppbench:run_all
+!wait 20
+scoreboard players get #iter.fork_100 mcppbench
+!expect has 10000
+debug start
+function mcppbench:run_all
+!wait 20
+debug stop
+scoreboard players get #iter.float_scaled_score mcppbench
+!expect has 10000

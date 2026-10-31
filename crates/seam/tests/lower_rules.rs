@@ -35,6 +35,19 @@ fn compiled(body: &str, path: &str, profile: Profile) -> Vec<String> {
     text.lines().skip(1).map(str::to_owned).collect()
 }
 
+/// The messages of the lowering's diagnostics for `HEADER` plus `body`, in a
+/// release build; empty when it lowers.
+fn lowering_errors(body: &str) -> Vec<String> {
+    let source = format!("{HEADER}{body}");
+    let file = SourceFile::new("t.seam", source);
+    let module = parse(&file).unwrap_or_else(|d| panic!("{}", diag::render(&file, &d)));
+    let checked = check(&module).unwrap_or_else(|d| panic!("{}", diag::render(&file, &d)));
+    match lower(&module, &checked, Profile::Release) {
+        Ok(_) => Vec::new(),
+        Err(diagnostics) => diagnostics.into_iter().map(|d| d.message).collect(),
+    }
+}
+
 #[test]
 fn arithmetic_is_destination_driven() {
     assert_eq!(
@@ -404,4 +417,36 @@ fn coroutines_check_contracts_at_start_and_resume() {
             "tag @s remove co.elite.rage",
         ]
     );
+}
+
+#[test]
+fn cost_budgets_are_checked_against_the_chain_cost() {
+    let bounded = "fn f() at assume count(@e[Boss, distance <= 4]) <= 8 cost <= 30 { for b in @e[Boss, distance <= 4] { b.hit(2) } }\n";
+    assert_eq!(lowering_errors(bounded), Vec::<String>::new());
+    let tight = "fn f() at assume count(@e[Boss, distance <= 4]) <= 8 cost <= 9 { for b in @e[Boss, distance <= 4] { b.hit(2) } }\n";
+    let errors = lowering_errors(tight);
+    assert!(
+        errors
+            .iter()
+            .any(|m| m.contains("costs up to 10 commands per chain, more than its budget of 9")),
+        "{errors:?}"
+    );
+    let unassumed = "fn f() at cost <= 30 { for b in @e[Boss, distance <= 4] { b.hit(2) } }\n";
+    let errors = lowering_errors(unassumed);
+    assert!(
+        errors
+            .iter()
+            .any(|m| m.contains("nothing bounds |@e[type=zombie,tag=Boss,distance=..4]|")),
+        "{errors:?}"
+    );
+    let looping = "fn g() cost <= 5 { score n = 3\n while n > 0 { n = n - 1 } }\n";
+    let errors = lowering_errors(looping);
+    assert!(
+        errors
+            .iter()
+            .any(|m| m.contains("the cost of `g` is unbounded")),
+        "{errors:?}"
+    );
+    let players = "fn h() assume count(@a) <= 4 && 8 >= count(@e[Boss]) cost <= 40 { for p in @a { for b in @e[Boss] { b.hit(1) } } }\n";
+    assert_eq!(lowering_errors(players), Vec::<String>::new());
 }

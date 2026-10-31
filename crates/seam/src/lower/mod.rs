@@ -14,6 +14,7 @@
 //! blocks, and global coroutines.
 
 mod contract;
+mod cost_check;
 mod expr;
 mod selector;
 mod stmt;
@@ -358,6 +359,9 @@ impl<'a> Lowerer<'a> {
         }
         self.constructor_bodies();
         self.entry_points();
+        if self.profile == Profile::Release {
+            self.check_costs();
+        }
     }
 
     fn function(&mut self, decl: &FnDecl, reference: FnRef) {

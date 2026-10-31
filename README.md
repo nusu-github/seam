@@ -35,10 +35,10 @@ and the async rules, and the lowering turns the checked program into the
 command graph that the emitter writes as a data pack. `seam build` compiles a
 file (`--debug` adds the contract checks of design 3.7), `seam cost` prints
 the chain cost of every function (`--debug` for the debug build), and
-`seam check` stops after the checker. Not lowered yet: `nbt` and `float`
-values, strings, `dyn`, recursion, captured executors, `return` and `await`
-inside blocks, and global coroutines; the `cost <= n` clause is not yet
-compared with the chain cost.
+`seam check` runs the checker and the release lowering, so that it also
+verifies the `cost <= n` clauses. Not lowered yet: `nbt` and `float` values,
+strings, `dyn`, recursion, captured executors, `return` and `await` inside
+blocks, and global coroutines.
 
 ```
 cargo test --workspace
