@@ -446,7 +446,7 @@ impl Lowerer<'_> {
         let locals_prefix = std::mem::replace(&mut fx.locals_prefix, inner);
         let saved_prefix = std::mem::replace(&mut fx.entity_prefix, entity_prefix);
         let saved_names = std::mem::replace(&mut fx.entity_names, names);
-        let finish = std::mem::replace(&mut fx.finish, Some(self.co_continue(co, after)));
+        let finish = fx.finish.replace(self.co_continue(co, after));
         let block_returns = fx.has_block_returns;
         fx.has_block_returns |= recursion::returns_inside_blocks(&decl.body.stmts, false);
         for (name, var) in params {
