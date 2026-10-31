@@ -230,6 +230,8 @@ pub enum Stmt {
     AwaitTime(u64, Span),
     /// `await until expr`
     AwaitUntil(Expr),
+    /// `await f(...)`: the async callee inlined into the coroutine (3.8).
+    AwaitCall(Expr),
     Start(Expr),
     Cancel(Expr),
     /// `break`: leaves the innermost range or `while` loop (D18).

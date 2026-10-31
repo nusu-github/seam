@@ -1,0 +1,50 @@
+// `await f()`: an async callee inlined into the caller's coroutine, with its
+// locals namespaced under the caller (design 3.8), for an in-game check.
+namespace aw
+
+score log: int
+score steps: int
+
+entity Mage : minecraft:zombie {
+    score hp: int = 10
+    score mana: int = 0
+
+    // Awaited by `cast` and also started on its own: the two copies must
+    // not share `n` and `k`.
+    async fn charge(n: int) {
+        score k = 0
+        while k < n {
+            mana += 1
+            k += 1
+            await 1t
+        }
+        if hp < 5 { return }
+        mana += 10
+    }
+
+    async fn cast() {
+        score k = 100
+        await charge(3)
+        log = k
+        await 2t
+        await charge(2)
+        steps = mana
+    }
+}
+
+async fn beat() {
+    steps += 1
+    await 10t
+    steps += 1
+}
+
+async fn drum() {
+    steps = 0
+    await beat()
+    await beat()
+    log = steps
+}
+
+fn spawn() at {
+    summon Mage
+}

@@ -217,9 +217,7 @@ impl Lowerer<'_> {
 fn opaque_in_block(stmts: &[Stmt]) -> Option<(String, Span)> {
     for stmt in stmts {
         let found = match stmt {
-            Stmt::Command(command, span) => {
-                opaque_text(&command.text).map(|what| (what, *span))
-            }
+            Stmt::Command(command, span) => opaque_text(&command.text).map(|what| (what, *span)),
             Stmt::Unchecked(lines, span) => lines
                 .iter()
                 .find_map(|line| opaque_text(line))

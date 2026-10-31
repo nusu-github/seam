@@ -40,10 +40,8 @@ const POSITION_DEFAULTS: &[(&str, &[usize])] = &[
 ];
 
 /// `effect clear` and `team join <team>` act on the executor at three words.
-const EXECUTOR_DEFAULT_PAIRS: &[(&str, &str, usize)] = &[
-    ("effect", "clear", 2),
-    ("team", "join", 3),
-];
+const EXECUTOR_DEFAULT_PAIRS: &[(&str, &str, usize)] =
+    &[("effect", "clear", 2), ("team", "join", 3)];
 
 pub fn needs(command: &str) -> Needs {
     let mut needs = Needs::default();

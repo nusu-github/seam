@@ -1409,7 +1409,11 @@ impl<'a> Parser<'a> {
                 self.end_statement()?;
                 Ok(Stmt::AwaitTime(ticks, span))
             }
-            _ => Err(self.error_here("a time such as `40t`, or `until`")),
+            _ => {
+                let call = self.call_expr("`await`")?;
+                self.end_statement()?;
+                Ok(Stmt::AwaitCall(call))
+            }
         }
     }
 
@@ -2070,7 +2074,7 @@ mod tests {
     #[test]
     fn context_blocks_and_loops() {
         let stmts = body(
-            "at this { }\npositioned ~ ~1.5 -3 { }\nin minecraft:the_nether { }\nfor i in 0..10 { }\nfor p in @a at p { }\nwhile x { }\nawait 2s\nawait until x == 0\nstart f()\ncancel b.f()\nreturn\nreturn 1",
+            "at this { }\npositioned ~ ~1.5 -3 { }\nin minecraft:the_nether { }\nfor i in 0..10 { }\nfor p in @a at p { }\nwhile x { }\nawait 2s\nawait until x == 0\nstart f()\ncancel b.f()\nreturn\nreturn 1\nawait g(1)",
         );
         assert!(matches!(&stmts[0], Stmt::AtThis(_)));
         assert!(matches!(
@@ -2096,6 +2100,7 @@ mod tests {
         assert!(matches!(&stmts[9], Stmt::Cancel(Expr::Call { .. })));
         assert!(matches!(&stmts[10], Stmt::Return(None, _)));
         assert!(matches!(&stmts[11], Stmt::Return(Some(_), _)));
+        assert!(matches!(&stmts[12], Stmt::AwaitCall(Expr::Call { .. })));
     }
 
     #[test]

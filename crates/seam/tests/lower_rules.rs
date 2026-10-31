@@ -596,7 +596,9 @@ fn awaits_inside_blocks_split_the_coroutine_into_continuations() {
     );
     assert_eq!(
         function(body, "elite/rage.resume"),
-        ["execute if score @s t.co.elite.rage.pc matches 1 run return run function t:elite/rage.s1"]
+        [
+            "execute if score @s t.co.elite.rage.pc matches 1 run return run function t:elite/rage.s1"
+        ]
     );
 }
 
@@ -756,7 +758,10 @@ fn debug_builds_watch_every_arithmetic_operation() {
     let body = "fn f(d: int) as Boss { if hp / d > 2 { enraged = true } }\n";
     let release = function(body, "f");
     assert_eq!(release.len(), 1);
-    assert!(release[0].starts_with("execute if predicate "), "{release:?}");
+    assert!(
+        release[0].starts_with("execute if predicate "),
+        "{release:?}"
+    );
     assert_eq!(
         debug(body, "f"),
         [
@@ -769,7 +774,10 @@ fn debug_builds_watch_every_arithmetic_operation() {
     // temporary and the arithmetic around it is still one watched compute.
     let call = "fn g() -> int { return 7 }\nfn f() as Boss { hp = g() * 2 }\n";
     let lowered = debug(call, "f");
-    assert_eq!(lowered[0], "execute store result score #f.$t0 t.seam run function t:g");
+    assert_eq!(
+        lowered[0],
+        "execute store result score #f.$t0 t.seam run function t:g"
+    );
     assert!(lowered[1].contains(r##"{type:"minecraft:mul",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#f.$t0"},score:"t.seam"},2]}"##), "{lowered:?}");
     // Wrapping is the meaning of the wrapping built-ins: no watch.
     let wrapping = "fn f() as Boss { hp = wrapping_add(hp, 1) }\n";
@@ -798,15 +806,22 @@ fn assumed_bounds_are_rechecked_where_the_query_forks() {
     };
     let summon = position("execute summon zombie");
     let fork = position("execute as @e[type=zombie,tag=t.Boss,distance=..4] run");
-    let recheck = position("execute unless score #f.$t1 t.seam matches ..8 run function t:_dbg/f.assume");
+    let recheck =
+        position("execute unless score #f.$t1 t.seam matches ..8 run function t:_dbg/f.assume");
     assert!(summon < recheck && recheck < fork, "{lowered:?}");
 }
 
 #[test]
 fn constructors_check_the_invariants_in_debug_builds() {
     let imp = "entity Imp : minecraft:zombie {\n  score hp: int\n  invariant hp > 0\n}\nfn f() at { summon Imp }\n";
-    assert_eq!(function(imp, "f"), ["execute summon zombie run function t:imp/new"]);
-    assert_eq!(debug(imp, "f"), ["execute summon zombie run function t:f.0"]);
+    assert_eq!(
+        function(imp, "f"),
+        ["execute summon zombie run function t:imp/new"]
+    );
+    assert_eq!(
+        debug(imp, "f"),
+        ["execute summon zombie run function t:f.0"]
+    );
     assert_eq!(
         debug(imp, "f.0"),
         [
@@ -837,17 +852,23 @@ fn a_function_result_is_zero_when_the_function_returns_nothing() {
 fn vanilla_function_calls_and_forks_make_a_budget_unknown() {
     let errors = lowering_errors("fn f() cost <= 5 { function other:task }\n");
     assert!(
-        errors.iter().any(|m| m.contains("the cost of `f` is unknown")),
+        errors
+            .iter()
+            .any(|m| m.contains("the cost of `f` is unknown")),
         "{errors:?}"
     );
     let errors = lowering_errors("fn g() { function other:task }\nfn f() cost <= 5 { g() }\n");
     assert!(
-        errors.iter().any(|m| m.contains("the cost of `f` is unknown")),
+        errors
+            .iter()
+            .any(|m| m.contains("the cost of `f` is unknown")),
         "{errors:?}"
     );
     let errors = lowering_errors("fn f() cost <= 5 { execute as @e[tag=x] run say hi }\n");
     assert!(
-        errors.iter().any(|m| m.contains("forks through `execute as`")),
+        errors
+            .iter()
+            .any(|m| m.contains("forks through `execute as`")),
         "{errors:?}"
     );
     assert_eq!(
@@ -861,7 +882,9 @@ fn a_return_in_the_else_of_an_if_let_leaves_the_function() {
     let body = "fn f() -> int as Boss { if let a = this.attacker { kill @s } else { return 0 }\n return 1 }\n";
     let lowered = function(body, "f");
     assert!(
-        lowered.iter().any(|c| c.contains("#f.$returned t.seam matches 1")),
+        lowered
+            .iter()
+            .any(|c| c.contains("#f.$returned t.seam matches 1")),
         "{lowered:?}"
     );
 }
@@ -945,11 +968,16 @@ fn attach_adds_the_class_to_an_existing_entity() {
     // The guarded call is one command, so the fork inlines it.
     assert_eq!(
         function(program, "f"),
-        ["execute as @a if entity @s[type=player] unless entity @s[tag=t.Adventurer] run function t:f.0"]
+        [
+            "execute as @a if entity @s[type=player] unless entity @s[tag=t.Adventurer] run function t:f.0"
+        ]
     );
     assert_eq!(
         function(program, "f.0"),
-        ["function t:adventurer/attach", "scoreboard players set @s mana 5"]
+        [
+            "function t:adventurer/attach",
+            "scoreboard players set @s mana 5"
+        ]
     );
     assert_eq!(
         function(program, "adventurer/attach"),
@@ -970,11 +998,17 @@ fn attach_adds_the_class_to_an_existing_entity() {
 #[test]
 fn relations_narrow_with_a_class_filter() {
     assert_eq!(
-        function("fn f() as Boss { if let p = this.attacker[Player] { kill @s } }\n", "f"),
+        function(
+            "fn f() as Boss { if let p = this.attacker[Player] { kill @s } }\n",
+            "f"
+        ),
         ["execute on attacker if entity @s[type=player] run kill @s"]
     );
     assert_eq!(
-        function("fn f() as Boss { if let b = this.attacker[Boss] { b.hit(1) } }\n", "f"),
+        function(
+            "fn f() as Boss { if let b = this.attacker[Boss] { b.hit(1) } }\n",
+            "f"
+        ),
         [
             "scoreboard players set #boss.hit.dmg t.seam 1",
             "execute on attacker if entity @s[type=zombie,tag=t.Boss] run function t:boss/hit",
@@ -1031,7 +1065,10 @@ fn splices_fill_in_places_selectors_and_values() {
     );
     // `result of` splices too.
     assert_eq!(
-        function("fn f(x: int) { score y = result of scoreboard players get ${x} }\n", "f"),
+        function(
+            "fn f(x: int) { score y = result of scoreboard players get ${x} }\n",
+            "f"
+        ),
         ["execute store result score #f.y t.seam run scoreboard players get #f.x t.seam"]
     );
 }
@@ -1070,9 +1107,7 @@ fn an_outer_executor_used_in_a_fork_is_captured_by_its_id() {
             "scoreboard players operation @s t.id = #$id t.seam",
         ]
     );
-    assert!(
-        function(body, "load").contains(&"scoreboard objectives add t.id dummy".to_owned())
-    );
+    assert!(function(body, "load").contains(&"scoreboard objectives add t.id dummy".to_owned()));
     // A captured entity as a command target: a scoped tag around the command.
     let target = "fn f() as Boss { let me = this\n for p in @a { tp ${p} ${me} } }\n";
     assert_eq!(
@@ -1130,8 +1165,14 @@ fn nbt_values_live_in_storage_and_floats_are_providers() {
     // Globals on load: a value with an initializer, the type's zero once
     // without one.
     let load = function(body, "load");
-    assert!(load.contains(&"data modify storage t:seam g.f set value 1.5f".to_owned()), "{load:?}");
-    assert!(load.contains(&r##"data modify storage t:seam g.s set value "abc""##.to_owned()), "{load:?}");
+    assert!(
+        load.contains(&"data modify storage t:seam g.f set value 1.5f".to_owned()),
+        "{load:?}"
+    );
+    assert!(
+        load.contains(&r##"data modify storage t:seam g.s set value "abc""##.to_owned()),
+        "{load:?}"
+    );
     assert!(
         load.contains(&"execute unless data storage t:seam g.n run data modify storage t:seam g.n set value 0".to_owned()),
         "{load:?}"
@@ -1253,9 +1294,14 @@ fn entity_nbt_fields_live_in_records_behind_one_macro_per_statement() {
     );
     // No objective for an `nbt` field; the id objective exists.
     let load = function(program, "load");
-    assert!(load.contains(&"scoreboard objectives add t.id dummy".to_owned()), "{load:?}");
     assert!(
-        !load.iter().any(|c| c.contains("add mana ") || c.contains("add title ") || c.contains("add uses ")),
+        load.contains(&"scoreboard objectives add t.id dummy".to_owned()),
+        "{load:?}"
+    );
+    assert!(
+        !load.iter().any(|c| c.contains("add mana ")
+            || c.contains("add title ")
+            || c.contains("add uses ")),
         "{load:?}"
     );
 }
@@ -1337,7 +1383,8 @@ fn float_and_string_parameters_and_results_pass_through_storage() {
         ]
     );
     // A recursive call saves the `float` parameters in the frame too.
-    let rec = "fn pw(x: float, n: int) -> float { if n == 0 { return 1.0 }\n return x * pw(x, n - 1) }\n";
+    let rec =
+        "fn pw(x: float, n: int) -> float { if n == 0 { return 1.0 }\n return x * pw(x, n - 1) }\n";
     let lowered = function(rec, "pw");
     assert!(
         lowered.contains(&r##"data modify storage t:seam/stack frames[-1]."f.pw.x" set from storage t:seam f.pw.x"##.to_owned()),
@@ -1351,11 +1398,15 @@ fn float_and_string_parameters_and_results_pass_through_storage() {
     let contract = "fn bump(x: float) -> float ensures result >= old(x) { return x + 1.0 }\n";
     let wrapper = debug(contract, "bump");
     assert!(
-        wrapper.contains(&"data modify storage t:seam f.bump.$old.x set from storage t:seam f.bump.x".to_owned()),
+        wrapper.contains(
+            &"data modify storage t:seam f.bump.$old.x set from storage t:seam f.bump.x".to_owned()
+        ),
         "{wrapper:?}"
     );
     assert!(
-        wrapper.iter().any(|c| c.contains("float_value_check") && c.contains("f.bump.$old.x") && c.contains("f.bump.$ret")),
+        wrapper.iter().any(|c| c.contains("float_value_check")
+            && c.contains("f.bump.$old.x")
+            && c.contains("f.bump.$ret")),
         "{wrapper:?}"
     );
 }
@@ -1394,17 +1445,24 @@ fn a_global_coroutine_is_a_singleton_in_registers() {
     // `cancel` clears the flag.
     assert_eq!(
         function(program, "go"),
-        ["function t:pulse", "scoreboard players set #pulse.$running t.seam 0"]
+        [
+            "function t:pulse",
+            "scoreboard players set #pulse.$running t.seam 0"
+        ]
     );
     // A changed program cancels every instance on load: the build id is a
     // hash of the program, kept in storage.
     let load = function(program, "load");
     assert!(
-        load.iter().any(|c| c.starts_with("execute unless data storage t:seam {\"$build\":\"") && c.ends_with("\"} run function t:_rt/rebuild")),
+        load.iter().any(
+            |c| c.starts_with("execute unless data storage t:seam {\"$build\":\"")
+                && c.ends_with("\"} run function t:_rt/rebuild")
+        ),
         "{load:?}"
     );
     assert!(
-        load.iter().any(|c| c.starts_with("data modify storage t:seam $build set value \"")),
+        load.iter()
+            .any(|c| c.starts_with("data modify storage t:seam $build set value \"")),
         "{load:?}"
     );
     assert_eq!(
@@ -1412,6 +1470,114 @@ fn a_global_coroutine_is_a_singleton_in_registers() {
         [
             "tag @e[tag=t.co.boss.phase2] remove t.co.boss.phase2",
             "scoreboard players set #pulse.$running t.seam 0",
+        ]
+    );
+}
+
+#[test]
+fn an_awaited_coroutine_is_inlined_with_its_locals_under_the_caller() {
+    let body = "entity Elite : Boss {\n  async fn charge(n: int) requires n > 0 {\n    score k = 0\n    while k < n {\n      hp += 1\n      k += 1\n      await 1t\n    }\n    if hp < 5 { return }\n    hp += 10\n  }\n  async fn cast() {\n    score k = 100\n    await charge(3)\n    hp = k\n  }\n}\n";
+    // The arguments go to the callee's places, namespaced under the caller;
+    // the caller's own `k` is untouched.
+    assert_eq!(
+        function(body, "elite/cast"),
+        [
+            "tag @s add t.co.elite.cast",
+            "scoreboard players set @s t.co.elite.cast.k 100",
+            "scoreboard players set @s t.co.elite.cast.charge.n 3",
+            "scoreboard players set @s t.co.elite.cast.charge.k 0",
+            "function t:elite/cast.0",
+        ]
+    );
+    // The callee's loop is cut into the caller's automaton.
+    assert_eq!(
+        function(body, "elite/cast.0"),
+        [
+            "execute store success score #elite.cast.$t0 t.seam if score @s t.co.elite.cast.charge.k < @s t.co.elite.cast.charge.n",
+            "execute if score #elite.cast.$t0 t.seam matches 1 run function t:elite/cast.0.0",
+            "execute if score #elite.cast.$t0 t.seam matches 0 run function t:elite/cast.k2",
+        ]
+    );
+    assert_eq!(
+        function(body, "elite/cast.0.0"),
+        [
+            "scoreboard players add @s hp 1",
+            "scoreboard players add @s t.co.elite.cast.charge.k 1",
+            "scoreboard players set @s t.co.elite.cast.pc 1",
+            "execute store result score @s t.co.elite.cast.wake run time query gametime",
+            "scoreboard players add @s t.co.elite.cast.wake 1",
+            "schedule function t:elite/cast.wake 1t append",
+        ]
+    );
+    // A `return` in the callee runs the caller's continuation; the end of
+    // the callee falls into it.
+    assert_eq!(
+        function(body, "elite/cast.k2"),
+        [
+            "scoreboard players set #elite.cast.$returned t.seam 0",
+            "execute if score @s hp matches ..4 run function t:elite/cast.k2.0",
+            "execute if score #elite.cast.$returned t.seam matches 1 run return 1",
+            "scoreboard players add @s hp 10",
+            "function t:elite/cast.k1",
+        ]
+    );
+    assert_eq!(
+        function(body, "elite/cast.k2.0"),
+        [
+            "function t:elite/cast.k1",
+            "scoreboard players set #elite.cast.$returned t.seam 1",
+            "return 1",
+        ]
+    );
+    assert_eq!(
+        function(body, "elite/cast.k1"),
+        [
+            "scoreboard players operation @s hp = @s t.co.elite.cast.k",
+            "tag @s remove t.co.elite.cast",
+        ]
+    );
+    // The same callee started on its own keeps its own places.
+    assert_eq!(
+        function(body, "elite/charge"),
+        [
+            "tag @s add t.co.elite.charge",
+            "scoreboard players operation @s t.co.elite.charge.n = #elite.charge.n t.seam",
+            "scoreboard players set @s t.co.elite.charge.k 0",
+            "function t:elite/charge.0",
+        ]
+    );
+    // In a debug build the callee's `requires` is checked at the inline
+    // point, with a report named after the inlined copy.
+    let cast = debug(body, "elite/cast");
+    assert!(
+        cast.contains(&"execute unless score @s t.co.elite.cast.charge.n matches 1.. run return run function t:_dbg/elite.cast.charge.requires".to_owned()),
+        "{cast:?}"
+    );
+    // A global coroutine awaiting a global one: registers only.
+    let global = "score ticks: int\nasync fn beat() {\n  ticks += 1\n  await 1t\n  ticks += 1\n}\nasync fn drum() {\n  await beat()\n  ticks = 0\n}\n";
+    assert_eq!(
+        function(global, "drum"),
+        [
+            "scoreboard players set #drum.$running t.seam 1",
+            "scoreboard players add #ticks t.seam 1",
+            "scoreboard players set #drum.$pc t.seam 1",
+            "execute store result score #drum.$wake t.seam run time query gametime",
+            "scoreboard players add #drum.$wake t.seam 1",
+            "schedule function t:drum.wake 1t append",
+        ]
+    );
+    assert_eq!(
+        function(global, "drum.s1"),
+        [
+            "scoreboard players add #ticks t.seam 1",
+            "function t:drum.k1"
+        ]
+    );
+    assert_eq!(
+        function(global, "drum.k1"),
+        [
+            "scoreboard players set #ticks t.seam 0",
+            "scoreboard players set #drum.$running t.seam 0",
         ]
     );
 }

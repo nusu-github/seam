@@ -130,6 +130,10 @@ struct FnLower {
     path: String,
     /// `boss.hit`: the prefix of its registers.
     prefix: String,
+    /// The prefix of its locals: the same, except inside an awaited
+    /// coroutine inlined by `await f()`, whose locals are namespaced
+    /// under the caller, `<caller>.<callee>` (3.8).
+    locals_prefix: String,
     /// `<ns>.seam`: the objective of the registers and globals (3.10).
     objective: String,
     /// `<ns>:seam`: the storage of the `nbt` globals and locals (3.4).
@@ -207,6 +211,7 @@ impl FnLower {
         Self {
             path: path.to_owned(),
             prefix: path.replace('/', "."),
+            locals_prefix: path.replace('/', "."),
             objective: objective.to_owned(),
             storage: storage.to_owned(),
             nbt_temps: 0,
@@ -270,7 +275,7 @@ impl FnLower {
     fn nbt_local(&self, name: &str) -> nbt::Nbt {
         nbt::Nbt {
             storage: self.storage.clone(),
-            path: format!("f.{}.{name}", self.prefix),
+            path: format!("f.{}.{name}", self.locals_prefix),
         }
     }
 
@@ -406,7 +411,7 @@ impl FnLower {
             Some(prefix) if self.entity_names.contains(name) => {
                 Score::new("@s", format!("{prefix}.{unique}"))
             }
-            _ => self.register(format!("#{}.{unique}", self.prefix)),
+            _ => self.register(format!("#{}.{unique}", self.locals_prefix)),
         }
     }
 
@@ -764,17 +769,22 @@ impl<'a> Lowerer<'a> {
                     if field.kind == FieldKind::Nbt {
                         // Into the entity's record, through the macro below.
                         let text = match default {
-                            Some(expr) => match (self.const_int(None, expr), self.const_value(None, expr)) {
-                                (Some(value), _) => value.to_string(),
-                                (None, Some(expr::Value::Float(value))) => {
-                                    format!("{}f", nbt::render_float(value))
+                            Some(expr) => {
+                                match (self.const_int(None, expr), self.const_value(None, expr)) {
+                                    (Some(value), _) => value.to_string(),
+                                    (None, Some(expr::Value::Float(value))) => {
+                                        format!("{}f", nbt::render_float(value))
+                                    }
+                                    (None, Some(expr::Value::Str(text))) => nbt::snbt_string(&text),
+                                    _ => {
+                                        self.unsupported(
+                                            expr.span(),
+                                            "a non-constant field default",
+                                        );
+                                        nbt::zero_of(&field.ty).to_owned()
+                                    }
                                 }
-                                (None, Some(expr::Value::Str(text))) => nbt::snbt_string(&text),
-                                _ => {
-                                    self.unsupported(expr.span(), "a non-constant field default");
-                                    nbt::zero_of(&field.ty).to_owned()
-                                }
-                            },
+                            }
                             None => nbt::zero_of(&field.ty).to_owned(),
                         };
                         nbt_defaults.push((field.name.clone(), text));
@@ -810,11 +820,16 @@ impl<'a> Lowerer<'a> {
                 let give = self.id_function();
                 commands.push(Command::new(Body::Call(give)));
                 attach_commands.push(
-                    Command::new(Body::Call(give)).with(Modifier::Unless(contract::set_cond(&id_score))),
+                    Command::new(Body::Call(give))
+                        .with(Modifier::Unless(contract::set_cond(&id_score))),
                 );
                 for (path, attach_only_if_unset, target) in [
                     (format!("{class_path}/new.m0"), false, &mut commands),
-                    (format!("{class_path}/attach.m0"), true, &mut attach_commands),
+                    (
+                        format!("{class_path}/attach.m0"),
+                        true,
+                        &mut attach_commands,
+                    ),
                 ] {
                     let prefix = path.replace('/', ".");
                     let row = Row {

@@ -633,8 +633,21 @@ Rules forced by `schedule` dropping the context and by the absence of handles:
 - Sync code starts an async function with `start` (fire and forget). Async
   code calls async functions with `await f()`; the callee is inlined into the
   caller's automaton, with its locals namespaced under the caller
-  (`ns.co.<caller>.<callee>.<name>`), so that a callee also started on its own
-  does not share them. Async recursion is forbidden.
+  (`ns.co.<caller>.<callee>.<name>` per entity, `#<caller>.<callee>.<name>`
+  in registers), so that a callee also started on its own does not share
+  them. The arguments are evaluated in the caller's scope into those
+  places; the callee's body is cut like any block, with the statements
+  after the call as its continuation, which a `return` in the callee runs;
+  the callee sees only its parameters and the globals. The callee must be
+  async and run as the coroutine's owner (`await f()` or `await this.f()`,
+  never `await b.f()`: to wait on another entity, `start b.f()`), and
+  `await f()` obeys the position rules of `await`. In a debug build the
+  callee's `requires` is checked at the inline point, reporting as
+  `_dbg/<caller>.<callee>.requires`; its invariants are the owner's, which
+  every resume checks. A `cost` clause of the callee bounds the callee
+  started on its own, not the inlined copies, which the caller's clause
+  bounds. Async recursion (an `await` chain that comes back to its start)
+  is a compile error, since the callee would be inlined into itself.
 - Only `score` locals survive an await; each gets an objective
   `ns.co.<fn>.<name>`. A `nbt` local that is live across an await is a compile
   error.
@@ -1093,10 +1106,12 @@ relation filters, a `return` in an `if let` body), `captures` (captured
 executors, splices), `floats` (`nbt` globals and locals, float providers,
 strings), `mages` (`nbt` fields of entities and their records), `dyns`
 (`dyn` splices), `abi` (`float` and string parameters and results,
-recursion with a `float` parameter, `old()` of a `float`) and `global` (a
+recursion with a `float` parameter, `old()` of a `float`), `global` (a
 global coroutine, and the build id that cancels the instances of a
-changed program on `/reload`); `facts-float.txt` measured the float
-providers themselves.
+changed program on `/reload`) and `awaits` (`await f()`: an inlined
+callee that loops and returns, its locals apart from those of the same
+callee started on its own, and a global coroutine awaiting a global one);
+`facts-float.txt` measured the float providers themselves.
 
 ## References
 

@@ -6,11 +6,11 @@ use std::collections::HashSet;
 use super::contract::set_cond;
 use super::coroutine::names_in_block;
 use super::expr::{CallMode, Place, Value, World, add, operation, set};
-use super::{MacroArg, Marks};
-use crate::types::Ty;
 use super::*;
+use super::{MacroArg, Marks};
 use crate::mir::Cond;
 use crate::syntax::ast::{AssignOp, BinaryOp};
+use crate::types::Ty;
 
 impl Lowerer<'_> {
     pub(super) fn block(&mut self, fx: &mut FnLower, block: &Block) -> Lowered<()> {
@@ -138,7 +138,9 @@ impl Lowerer<'_> {
             })
         };
         match expr {
-            Expr::Name(ident) => fx.lookup(&ident.name).is_none() && nbt_field(fx.this, &ident.name),
+            Expr::Name(ident) => {
+                fx.lookup(&ident.name).is_none() && nbt_field(fx.this, &ident.name)
+            }
             Expr::Field { base, name } => {
                 let class = match self.checked.types.get(&base.span()) {
                     Some(Ty::Entity(class, _)) => Some(*class),
@@ -170,7 +172,9 @@ impl Lowerer<'_> {
                 }
                 _ => false,
             }),
-            Expr::Int(..) | Expr::Float(..) | Expr::Bool(..) | Expr::Str(..) | Expr::This(_) => false,
+            Expr::Int(..) | Expr::Float(..) | Expr::Bool(..) | Expr::Str(..) | Expr::This(_) => {
+                false
+            }
         }
     }
 
@@ -703,10 +707,9 @@ impl Lowerer<'_> {
                             )))));
                         }
                         Value::Nbt(..) | Value::Float(_) | Value::Str(_) => {
-                            return Err(self.unsupported(
-                                expr.span(),
-                                "returning a `float` or a string",
-                            ));
+                            return Err(
+                                self.unsupported(expr.span(), "returning a `float` or a string")
+                            );
                         }
                         Value::Test(test) => {
                             let temp = fx.temp();
@@ -730,6 +733,7 @@ impl Lowerer<'_> {
             }
             Stmt::AwaitTime(_, span) => Err(self.unsupported(*span, "`await` inside a block")),
             Stmt::AwaitUntil(cond) => Err(self.unsupported(cond.span(), "`await` inside a block")),
+            Stmt::AwaitCall(call) => Err(self.unsupported(call.span(), "`await` inside a block")),
             Stmt::Start(call) | Stmt::Cancel(call) => {
                 let mode = if matches!(stmt, Stmt::Start(_)) {
                     CallMode::Start
@@ -773,8 +777,7 @@ impl Lowerer<'_> {
         }
         if fx.continues > marks.continues {
             fx.emit(
-                Command::new(Body::Return(1))
-                    .with(Modifier::If(matches_one(&fx.continued_flag()))),
+                Command::new(Body::Return(1)).with(Modifier::If(matches_one(&fx.continued_flag()))),
             );
         }
         if fx.breaks > marks.breaks {
@@ -906,7 +909,13 @@ impl Lowerer<'_> {
                         other_objective: register.objective.clone(),
                     }),
                 ];
-                (name, Var::Capture { register, modifiers })
+                (
+                    name,
+                    Var::Capture {
+                        register,
+                        modifiers,
+                    },
+                )
             })
             .collect()
     }

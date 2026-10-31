@@ -20,6 +20,14 @@
 //! awaits, are per-entity scores in objectives `co.<function>.<name>`, and
 //! the parameters among them are copied there when the coroutine starts;
 //! everything else stays in the function's registers.
+//!
+//! `await f(args)` inlines the async callee: its arguments are written to
+//! the callee's parameter places, its body is cut into the caller's
+//! automaton like any block, with the statements after the call as its
+//! continuation, and its locals are namespaced under the caller
+//! (`co.<caller>.<callee>.<name>`, `#<caller>.<callee>.<name>`), so that
+//! the same callee started on its own shares nothing with the inlined
+//! copy. A `return` in the callee runs the continuation.
 
 use std::collections::HashSet;
 
@@ -264,6 +272,10 @@ impl Lowerer<'_> {
                 self.co_poll_next_tick(co, fx);
                 Ok(())
             }
+            Stmt::AwaitCall(call) => {
+                let after = self.co_rest(co, fx, post, cont)?;
+                self.co_inline(co, fx, call, after)
+            }
             Stmt::If {
                 cond,
                 then,
@@ -320,12 +332,13 @@ impl Lowerer<'_> {
                     },
                     None => {
                         // The bound outlives awaits too.
-                        let bound = match co.owner {
-                            Some(_) => Score::new(
-                                "@s",
-                                self.scoped(&format!("co.{}.{}.bound", co.prefix, name.name)),
-                            ),
-                            None => fx.register(format!("#{}.$bound.{}", co.prefix, name.name)),
+                        let bound = match &fx.entity_prefix {
+                            Some(prefix) => {
+                                Score::new("@s", format!("{prefix}.{}.bound", name.name))
+                            }
+                            None => {
+                                fx.register(format!("#{}.$bound.{}", fx.locals_prefix, name.name))
+                            }
                         };
                         self.note_objective(&bound);
                         self.lower_into(fx, &bound, to)?;
@@ -363,6 +376,113 @@ impl Lowerer<'_> {
             }
             other => Err(self.unsupported(block_span(other), "`await` inside this kind of block")),
         }
+    }
+
+    /// `await f(args)`: the callee inlined into the coroutine, ending in
+    /// `after` (3.8). The arguments are evaluated in the caller's scope
+    /// into the callee's parameter places; the body then sees only its
+    /// parameters, under the locals prefix `<caller>.<callee>`.
+    fn co_inline(
+        &mut self,
+        co: &mut Co,
+        fx: &mut FnLower,
+        call: &Expr,
+        after: Option<FnId>,
+    ) -> Lowered<()> {
+        let symbols = self.checked.symbols.clone();
+        let Expr::Call { callee, args, .. } = call else {
+            return Err(Failed);
+        };
+        let reference = match &**callee {
+            Expr::Name(ident) => {
+                let method = fx.this.and_then(|class| symbols.method(class, &ident.name));
+                method.or_else(|| symbols.free_fn_named(&ident.name).map(FnRef::Free))
+            }
+            Expr::Field { base, name } => match self.checked.types.get(&base.span()) {
+                Some(Ty::Entity(class, _)) => symbols.method(*class, &name.name),
+                _ => None,
+            },
+            _ => None,
+        };
+        let Some(reference) = reference else {
+            return Err(self.error(callee.span(), "unknown function", "here"));
+        };
+        let info: FnInfo = symbols.function(reference).clone();
+        let Some(decl) = self.decl_of(reference) else {
+            return Err(Failed);
+        };
+        let inner = format!("{}.{}", fx.locals_prefix, info.name);
+        let mut names = HashSet::new();
+        if co.owner.is_some() {
+            names_after_await(&decl.body.stmts, false, &mut names);
+        }
+        let entity_prefix = co.owner.map(|_| self.scoped(&format!("co.{inner}")));
+        // The arguments, into the callee's places: `int` and `bool` in
+        // registers or per-entity scores, `float` and strings in storage.
+        let mut params: Vec<(String, Var)> = Vec::new();
+        for ((name, ty), arg) in info.params.iter().zip(args) {
+            if matches!(ty, Ty::Float | Ty::Str) {
+                let place = nbt::Nbt {
+                    storage: fx.storage.clone(),
+                    path: format!("f.{inner}.{name}"),
+                };
+                self.lower_into_nbt(fx, &place, ty, arg)?;
+                params.push((name.clone(), Var::Nbt(place, ty.clone())));
+            } else {
+                let score = match &entity_prefix {
+                    Some(prefix) if names.contains(name) => {
+                        Score::new("@s", format!("{prefix}.{name}"))
+                    }
+                    _ => fx.register(format!("#{inner}.{name}")),
+                };
+                self.note_objective(&score);
+                self.lower_into(fx, &score, arg)?;
+                params.push((name.clone(), Var::Score(score)));
+            }
+        }
+        // The callee's view: its parameters alone, its own per-entity
+        // names, the continuation as what `return` runs.
+        let scopes = std::mem::replace(&mut fx.scopes, vec![HashMap::new()]);
+        let locals_prefix = std::mem::replace(&mut fx.locals_prefix, inner);
+        let saved_prefix = std::mem::replace(&mut fx.entity_prefix, entity_prefix);
+        let saved_names = std::mem::replace(&mut fx.entity_names, names);
+        let finish = std::mem::replace(&mut fx.finish, Some(self.co_continue(co, after)));
+        let block_returns = fx.has_block_returns;
+        fx.has_block_returns |= recursion::returns_inside_blocks(&decl.body.stmts, false);
+        for (name, var) in params {
+            fx.declare(&name, var);
+        }
+        let result = self.co_inline_body(co, fx, decl, &info, after);
+        fx.scopes = scopes;
+        fx.locals_prefix = locals_prefix;
+        fx.entity_prefix = saved_prefix;
+        fx.entity_names = saved_names;
+        fx.finish = finish;
+        fx.has_block_returns = block_returns;
+        result
+    }
+
+    /// The inlined body: in a debug build its entry checks first, with
+    /// their reports named after the inlined copy.
+    fn co_inline_body(
+        &mut self,
+        co: &mut Co,
+        fx: &mut FnLower,
+        decl: &FnDecl,
+        info: &FnInfo,
+        after: Option<FnId>,
+    ) -> Lowered<()> {
+        if self.profile == Profile::Debug {
+            let inlined = format!("{}.{}", fx.path, info.name);
+            let path = std::mem::replace(&mut fx.path, inlined);
+            let locals = fx.locals_prefix.clone();
+            let prefix = std::mem::replace(&mut fx.prefix, locals);
+            let checks = self.entry_checks(fx, decl, info);
+            fx.path = path;
+            fx.prefix = prefix;
+            checks?;
+        }
+        self.co_list(co, fx, &decl.body.stmts, after)
     }
 
     /// The continuation of `post` with `cont` after it: `cont` itself when
@@ -454,9 +574,10 @@ impl Lowerer<'_> {
         let id = self.add_function(path.clone(), row);
         let mut kx = FnLower::new(&path, co.owner, &self.objective, &self.storage);
         kx.prefix = co.prefix.clone();
+        kx.locals_prefix = parent.locals_prefix.clone();
         kx.scopes = parent.scopes.clone();
         kx.temps = co.temps.max(parent.temps);
-        kx.finish = Some(co.finish.clone());
+        kx.finish = parent.finish.clone();
         kx.entity_prefix = parent.entity_prefix.clone();
         kx.entity_names = parent.entity_names.clone();
         kx.reference = parent.reference;
@@ -495,7 +616,7 @@ impl Lowerer<'_> {
 /// Whether a statement contains an `await`, at any depth.
 pub(super) fn stmt_awaits(stmt: &Stmt) -> bool {
     match stmt {
-        Stmt::AwaitTime(..) | Stmt::AwaitUntil(_) => true,
+        Stmt::AwaitTime(..) | Stmt::AwaitUntil(_) | Stmt::AwaitCall(_) => true,
         Stmt::If {
             then, otherwise, ..
         } => {
@@ -545,9 +666,11 @@ fn block_span(stmt: &Stmt) -> Span {
         Stmt::ForRange { name, .. } => name.span,
         Stmt::Local { name, .. } | Stmt::Let { name, .. } => name.span,
         Stmt::Assign { value, .. } => value.span(),
-        Stmt::Expr(expr) | Stmt::AwaitUntil(expr) | Stmt::Start(expr) | Stmt::Cancel(expr) => {
-            expr.span()
-        }
+        Stmt::Expr(expr)
+        | Stmt::AwaitUntil(expr)
+        | Stmt::AwaitCall(expr)
+        | Stmt::Start(expr)
+        | Stmt::Cancel(expr) => expr.span(),
     }
 }
 
@@ -633,9 +756,11 @@ fn names_in_stmt(stmt: &Stmt, out: &mut HashSet<String>) {
             names_in_expr(place, out);
             names_in_expr(value, out);
         }
-        Stmt::Expr(expr) | Stmt::AwaitUntil(expr) | Stmt::Start(expr) | Stmt::Cancel(expr) => {
-            names_in_expr(expr, out)
-        }
+        Stmt::Expr(expr)
+        | Stmt::AwaitUntil(expr)
+        | Stmt::AwaitCall(expr)
+        | Stmt::Start(expr)
+        | Stmt::Cancel(expr) => names_in_expr(expr, out),
         Stmt::If {
             cond,
             then,

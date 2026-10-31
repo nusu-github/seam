@@ -95,9 +95,15 @@ impl Lowerer<'_> {
                 Ok(match op {
                     BinaryOp::Add => format!("{{type:\"minecraft:add\",inputs:[{left},{right}]}}"),
                     BinaryOp::Mul => format!("{{type:\"minecraft:mul\",inputs:[{left},{right}]}}"),
-                    BinaryOp::Sub => format!("{{type:\"minecraft:sub\",left:{left},right:{right}}}"),
-                    BinaryOp::Div => format!("{{type:\"minecraft:div\",left:{left},right:{right}}}"),
-                    BinaryOp::Rem => format!("{{type:\"minecraft:mod\",left:{left},right:{right}}}"),
+                    BinaryOp::Sub => {
+                        format!("{{type:\"minecraft:sub\",left:{left},right:{right}}}")
+                    }
+                    BinaryOp::Div => {
+                        format!("{{type:\"minecraft:div\",left:{left},right:{right}}}")
+                    }
+                    BinaryOp::Rem => {
+                        format!("{{type:\"minecraft:mod\",left:{left},right:{right}}}")
+                    }
                     _ => {
                         return Err(self.error(expr.span(), "not a float expression", "here"));
                     }
@@ -110,7 +116,10 @@ impl Lowerer<'_> {
                 match (name.name.as_str(), args.as_slice()) {
                     ("float", [inner]) => {
                         let inner = self.debug_provider(fx, inner)?;
-                        Ok(format!("{{type:\"minecraft:from_int\",input:{}}}", inner.snbt))
+                        Ok(format!(
+                            "{{type:\"minecraft:from_int\",input:{}}}",
+                            inner.snbt
+                        ))
                     }
                     (
                         kind @ ("sqrt" | "sin" | "cos" | "floor" | "ceil" | "round" | "truncate"
@@ -210,7 +219,12 @@ impl Lowerer<'_> {
     /// A string expression into a string place: a literal as a value, a
     /// string variable as a copy; anything else is not in this version
     /// (D18: no concatenation).
-    pub(super) fn string_into(&mut self, fx: &mut FnLower, place: &Nbt, expr: &Expr) -> Lowered<()> {
+    pub(super) fn string_into(
+        &mut self,
+        fx: &mut FnLower,
+        place: &Nbt,
+        expr: &Expr,
+    ) -> Lowered<()> {
         match self.value(fx, expr)? {
             expr::Value::Str(text) => {
                 fx.emit(Command::raw(format!(
@@ -241,7 +255,12 @@ impl Lowerer<'_> {
     /// An `int` or `bool` expression into an `nbt` place: a constant as a
     /// value, anything else through a score, `execute store result storage
     /// ... int 1`.
-    pub(super) fn int_into_nbt(&mut self, fx: &mut FnLower, place: &Nbt, expr: &Expr) -> Lowered<()> {
+    pub(super) fn int_into_nbt(
+        &mut self,
+        fx: &mut FnLower,
+        place: &Nbt,
+        expr: &Expr,
+    ) -> Lowered<()> {
         if let Some(value) = self.const_int(Some(fx), expr) {
             fx.emit(Command::raw(format!(
                 "data modify {} set value {value}",
@@ -315,7 +334,8 @@ impl Lowerer<'_> {
             BinaryOp::Gt => (format!("{{max:{right}}}"), true),
             _ => return Err(self.error(lhs.span(), "not a comparison", "here")),
         };
-        let predicate = format!("{{type:\"minecraft:float_value_check\",value:{left},test:{test}}}");
+        let predicate =
+            format!("{{type:\"minecraft:float_value_check\",value:{left},test:{test}}}");
         Ok(expr::Test {
             conds: vec![(Cond::Predicate(predicate), negated)],
         })

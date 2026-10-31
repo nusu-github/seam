@@ -473,11 +473,7 @@ impl<'a> Lowerer<'a> {
                     format!("$old{n}")
                 }
             };
-            plan.push((
-                key,
-                fx.register(format!("#{}.{name}", fx.prefix)),
-                inner,
-            ));
+            plan.push((key, fx.register(format!("#{}.{name}", fx.prefix)), inner));
         }
         plan
     }

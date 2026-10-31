@@ -180,7 +180,7 @@ compile time; its type is inferred from the initializer or written as
 | return | `return`, `return expr` |
 | loop exit | `break` (range and `while` loops), `continue` (loops and `for b in q`) |
 | wait | `await 40t`, `await 2s`, `await until expr` |
-| coroutine | `start b.phase2()`, `cancel b.phase2()` |
+| coroutine | `start b.phase2()`, `cancel b.phase2()`, `await phase3()` |
 | constructor | `summon Boss`, `summon Boss { }` |
 | class change | `attach Boss`, `attach Boss { }`, `detach Boss` |
 | vanilla command | `kill @s`, `particle minecraft:flame ~ ~1 ~ 1 1 1 0 50` (6.1) |
@@ -238,6 +238,11 @@ compile time; its type is inferred from the initializer or written as
   `execute store success score`.
 - `await 40t` suspends for 40 ticks. `await until expr` polls `expr` every
   tick; the word `until` is there so that the polling cost is visible.
+- `await f(args)` runs another async function inside this coroutine, as
+  its owner, and continues after it ends; the callee is inlined (design
+  3.8), so it may await, loop and `return`. Only `f()` or `this.f()`: to
+  wait on another entity, `start b.f()`. A chain of `await f()` that
+  comes back to its start is an error.
 - `start` runs an async function as a coroutine and returns at once;
   `cancel` stops it. Both take a call expression.
 ### 6.1 Vanilla commands
@@ -475,7 +480,7 @@ stmt        = ( "score" | "nbt" | "const" ) ident [ ":" type ] "=" rhs NL
             | "return" [ expr ] NL
             | "await" TIME NL
             | "await" "until" expr NL
-              (* "await" call NL is designed (design 3.8), not parsed yet *)
+            | "await" call NL
             | ( "start" | "cancel" ) call NL
             | COMMAND NL                        (* 6.1 *)
             | RAW NL | RAWBLOCK NL              (* 6.2 *)

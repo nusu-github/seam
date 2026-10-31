@@ -200,6 +200,13 @@ impl Checker {
                 let span = cond.span();
                 self.await_stmt(cx, row, span, Some(cond))
             }
+            Stmt::AwaitCall(call) => {
+                // The position rules of `await`, then the call as an
+                // inlined coroutine.
+                let after = self.await_stmt(cx, row.clone(), call.span(), None);
+                self.call_stmt(cx, &row, call, CallMode::Await);
+                after
+            }
             Stmt::Start(call) => {
                 self.call_stmt(cx, &row, call, CallMode::Start);
                 row
@@ -568,11 +575,9 @@ impl Checker {
         }
         if entry.awaits {
             self.error(
-                Diagnostic::error(format!(
-                    "`{word}` is not supported in a loop that awaits"
-                ))
-                .with_label(span, "here")
-                .with_note("the loop is split into continuations at each `await`"),
+                Diagnostic::error(format!("`{word}` is not supported in a loop that awaits"))
+                    .with_label(span, "here")
+                    .with_note("the loop is split into continuations at each `await`"),
             );
         }
     }
@@ -807,7 +812,7 @@ impl Checker {
 /// Whether a block, or a block inside it, awaits.
 fn awaits(stmts: &[Stmt]) -> bool {
     stmts.iter().any(|stmt| match stmt {
-        Stmt::AwaitTime(..) | Stmt::AwaitUntil(_) => true,
+        Stmt::AwaitTime(..) | Stmt::AwaitUntil(_) | Stmt::AwaitCall(_) => true,
         Stmt::If {
             then, otherwise, ..
         }

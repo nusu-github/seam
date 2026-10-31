@@ -11,7 +11,7 @@ mod expr;
 mod stmt;
 mod symbols;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::ctx::{At, ClassId, In, Mismatch, Row, This};
 use crate::diag::Diagnostic;
@@ -40,8 +40,10 @@ pub fn check(module: &Module) -> Result<Checked, Vec<Diagnostic>> {
         types: HashMap::new(),
         errors,
         warnings: Vec::new(),
+        await_edges: Vec::new(),
     };
     checker.module(module);
+    checker.async_cycles();
     let mut errors = checker.errors;
     if errors.is_empty() {
         Ok(Checked {
@@ -60,6 +62,9 @@ struct Checker {
     types: HashMap<Span, Ty>,
     errors: Vec<Diagnostic>,
     warnings: Vec<Diagnostic>,
+    /// Every `await f()`: the caller, the callee and the call's span, for
+    /// the async recursion check (3.8).
+    await_edges: Vec<(FnRef, FnRef, Span)>,
 }
 
 /// What a name in scope refers to.
@@ -98,6 +103,8 @@ enum CallMode {
     Plain,
     Start,
     Cancel,
+    /// `await f()`: inlined into the caller's coroutine (3.8).
+    Await,
 }
 
 /// The state of one function body while it is checked.
@@ -109,6 +116,8 @@ struct FnCtx {
     owner: This,
     ret: Option<Ty>,
     is_async: bool,
+    /// The function being checked; `None` for `tick`, `load` and clauses.
+    reference: Option<FnRef>,
     scopes: Vec<Scope>,
     /// Identity of the current executor; a bound name that aliases it is
     /// `this`.
@@ -145,6 +154,7 @@ impl FnCtx {
             owner,
             ret,
             is_async,
+            reference: None,
             scopes: vec![Scope::default()],
             executor: 0,
             next_executor: 1,
@@ -337,6 +347,7 @@ impl Checker {
             info.ret.clone(),
             info.is_async,
         );
+        cx.reference = Some(reference);
         for (name, ty) in &info.params {
             cx.declare(
                 name,
@@ -385,6 +396,63 @@ impl Checker {
                 Diagnostic::error(format!("`{}` returns `{wanted}`, but not every path ends in `return`", info.name))
                     .with_label(decl.name.span, "declared here")
                     .with_note("a function that executes no `return` has no result, so a caller would read a stale value"),
+            );
+        }
+    }
+}
+
+impl Checker {
+    /// Async recursion (3.8): an awaited coroutine is inlined into its
+    /// caller, so a chain of `await f()` that comes back to its start
+    /// would inline a function into itself. Reported once per function,
+    /// at the `await` that closes the cycle.
+    fn async_cycles(&mut self) {
+        let edges = std::mem::take(&mut self.await_edges);
+        let mut reported: HashSet<FnRef> = HashSet::new();
+        for (from, to, span) in &edges {
+            if reported.contains(from) {
+                continue;
+            }
+            // The chain of callees from `to` back to `from`, if any.
+            let mut parent: HashMap<FnRef, FnRef> = HashMap::new();
+            let mut stack = vec![*to];
+            let mut seen: HashSet<FnRef> = HashSet::from([*to]);
+            while let Some(node) = stack.pop() {
+                if node == *from {
+                    break;
+                }
+                for (a, b, _) in &edges {
+                    if *a == node && seen.insert(*b) {
+                        parent.insert(*b, node);
+                        stack.push(*b);
+                    }
+                }
+            }
+            if !seen.contains(from) {
+                continue;
+            }
+            reported.insert(*from);
+            let mut chain = vec![*from];
+            let mut node = *from;
+            while node != *to {
+                node = parent[&node];
+                chain.push(node);
+            }
+            chain.reverse();
+            let names: Vec<String> = chain
+                .iter()
+                .map(|r| format!("`{}`", self.symbols.function(*r).name))
+                .collect();
+            let name = &names[0];
+            let message = if chain.len() == 1 {
+                format!("{name} awaits itself")
+            } else {
+                format!("{name} awaits itself through {}", names[1..].join(", "))
+            };
+            self.error(
+                Diagnostic::error(message)
+                    .with_label(*span, "this `await` closes the cycle")
+                    .with_note("an awaited coroutine is inlined into its caller (design 3.8), so a coroutine cannot await itself"),
             );
         }
     }

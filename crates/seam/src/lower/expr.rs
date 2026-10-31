@@ -2,9 +2,9 @@
 
 use super::nbt::Nbt;
 use super::*;
-use crate::types::Ty;
 use crate::mir::{CmpOp, Cond};
 use crate::syntax::ast::{BinaryOp, UnaryOp};
+use crate::types::Ty;
 
 /// A lowered value.
 #[derive(Clone, Debug)]
@@ -259,10 +259,8 @@ impl Lowerer<'_> {
                                     objective: temp.objective.clone(),
                                 },
                             );
-                            modifiers.push(Modifier::If(Cond::Entity(format!(
-                                "@s[tag={}]",
-                                name.name
-                            ))));
+                            modifiers
+                                .push(Modifier::If(Cond::Entity(format!("@s[tag={}]", name.name))));
                             let text = modifiers
                                 .iter()
                                 .map(render_modifier)
@@ -272,10 +270,8 @@ impl Lowerer<'_> {
                             Value::Test(Test::single(matches(&temp, "1")))
                         }
                         _ => {
-                            let mut read = Command::raw(format!(
-                                "scoreboard players get @s {}",
-                                name.name
-                            ));
+                            let mut read =
+                                Command::raw(format!("scoreboard players get @s {}", name.name));
                             read.modifiers.push(Modifier::StoreResultScore {
                                 holder: temp.holder.clone(),
                                 objective: temp.objective.clone(),
@@ -432,7 +428,9 @@ impl Lowerer<'_> {
             World::Executor => Ok("@s".to_owned()),
             World::Selector(selector) => Ok(selector),
             World::Relation(_) => Err(self.unsupported(base.span(), "a field of a relation")),
-            World::Capture { .. } => Err(self.unsupported(base.span(), "this use of a captured entity")),
+            World::Capture { .. } => {
+                Err(self.unsupported(base.span(), "this use of a captured entity"))
+            }
         }
     }
 
@@ -470,7 +468,13 @@ impl Lowerer<'_> {
                 Some(Var::Alias) => Ok(World::Executor),
                 Some(Var::Query(selector)) => Ok(World::Selector(selector)),
                 Some(Var::Relation(chain)) => Ok(World::Relation(chain)),
-                Some(Var::Capture { modifiers, register }) => Ok(World::Capture { modifiers, register }),
+                Some(Var::Capture {
+                    modifiers,
+                    register,
+                }) => Ok(World::Capture {
+                    modifiers,
+                    register,
+                }),
                 _ => Err(self.unsupported(ident.span, "this entity name")),
             },
             Expr::Field { base, name } => {
@@ -548,9 +552,16 @@ impl Lowerer<'_> {
 
     /// A value as a register or a constant: an `int` in NBT is read into a
     /// register first; a `float` or a string has no register.
-    pub(super) fn int_value(&mut self, fx: &mut FnLower, value: Value, span: Span) -> Lowered<Value> {
+    pub(super) fn int_value(
+        &mut self,
+        fx: &mut FnLower,
+        value: Value,
+        span: Span,
+    ) -> Lowered<Value> {
         match value {
-            Value::Nbt(place, Ty::Int | Ty::Bool) => Ok(Value::Score(self.nbt_into_score(fx, &place))),
+            Value::Nbt(place, Ty::Int | Ty::Bool) => {
+                Ok(Value::Score(self.nbt_into_score(fx, &place)))
+            }
             Value::Nbt(..) | Value::Float(_) | Value::Str(_) => {
                 Err(self.error(span, "not an `int` or `bool` value", "here"))
             }
@@ -719,10 +730,9 @@ impl Lowerer<'_> {
                 fx.emit(command);
                 Ok(())
             }
-            Expr::Call { callee, args, span } if !self.is_builtin(fx, callee) => {
-                self.call(fx, callee, args, *span, CallMode::Plain, Some(target))
-                    .map(|_| ())
-            }
+            Expr::Call { callee, args, span } if !self.is_builtin(fx, callee) => self
+                .call(fx, callee, args, *span, CallMode::Plain, Some(target))
+                .map(|_| ()),
             Expr::CommandResult {
                 success,
                 command,
@@ -1402,12 +1412,15 @@ impl Lowerer<'_> {
                 let [inner] = args else { return Err(Failed) };
                 let provider = self.float_provider(fx, inner)?;
                 let temp = fx.temp();
-                fx.emit(Command::raw(format!(
-                    "compute default integer {{type:\"minecraft:from_float\",input:{provider}}}"
-                )).with(Modifier::StoreResultScore {
-                    holder: temp.holder.clone(),
-                    objective: temp.objective.clone(),
-                }));
+                fx.emit(
+                    Command::raw(format!(
+                        "compute default integer {{type:\"minecraft:from_float\",input:{provider}}}"
+                    ))
+                    .with(Modifier::StoreResultScore {
+                        holder: temp.holder.clone(),
+                        objective: temp.objective.clone(),
+                    }),
+                );
                 Ok(Value::Score(temp))
             }
             "len" => {

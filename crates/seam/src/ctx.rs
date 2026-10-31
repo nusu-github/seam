@@ -389,7 +389,10 @@ mod tests {
         let in_nether = Row::EMPTY.enter_in("minecraft:the_nether");
         // `execute as` keeps the dimension; `execute at` moves it to the
         // entity's, wherever that is.
-        assert_eq!(in_nether.enter_as(w.boss).dim, In::Dim("minecraft:the_nether".to_owned()));
+        assert_eq!(
+            in_nether.enter_as(w.boss).dim,
+            In::Dim("minecraft:the_nether".to_owned())
+        );
         assert_eq!(in_nether.enter_as_at(w.boss).dim, In::Any);
         let as_boss = in_nether.enter_as(w.boss);
         assert_eq!(as_boss.enter_at_this().map(|r| r.dim), Some(In::Any));
@@ -397,7 +400,10 @@ mod tests {
         let here = in_nether.enter_as_at(w.boss).enter_in("minecraft:the_end");
         assert_eq!(here.enter_at_this(), Some(here.clone()));
         // Absolute coordinates keep the dimension.
-        assert_eq!(in_nether.enter_at().dim, In::Dim("minecraft:the_nether".to_owned()));
+        assert_eq!(
+            in_nether.enter_at().dim,
+            In::Dim("minecraft:the_nether".to_owned())
+        );
     }
 
     #[test]

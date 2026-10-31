@@ -327,8 +327,12 @@ fn moving_to_an_entity_forgets_the_dimension() {
         "fn n() in minecraft:the_nether {}\nfn f() at in minecraft:the_nether { for b in @e[Boss] at b { n() } }\n",
         "requires dimension `minecraft:the_nether`, but the dimension is not known",
     );
-    accepts("fn n() in minecraft:the_nether {}\nfn f() at in minecraft:the_nether { for b in @e[Boss] { n() } }\n");
-    accepts("fn n() in minecraft:the_nether {}\nfn f() at in minecraft:the_nether { positioned 0 64 0 { n() } }\n");
+    accepts(
+        "fn n() in minecraft:the_nether {}\nfn f() at in minecraft:the_nether { for b in @e[Boss] { n() } }\n",
+    );
+    accepts(
+        "fn n() in minecraft:the_nether {}\nfn f() at in minecraft:the_nether { positioned 0 64 0 { n() } }\n",
+    );
 }
 
 #[test]
@@ -344,9 +348,18 @@ fn loop_exits_follow_the_rules() {
     accepts("score n: int\nfn f() { for i in 0..3 { if i == 1 { continue }\n n += i } }\n");
     accepts("score n: int\nfn f() { while n > 0 { n -= 1\n if n == 2 { break } } }\n");
     accepts("fn f() { for b in @e[Boss] { if b.hp == 0 { continue }\n b.hit(1) } }\n");
-    rejects("fn f() { break }\n", "`break` is only allowed inside a loop");
-    rejects("fn f() { continue }\n", "`continue` is only allowed inside a loop");
-    rejects("fn f() { for b in @e[Boss] { break } }\n", "`break` cannot stop a fork");
+    rejects(
+        "fn f() { break }\n",
+        "`break` is only allowed inside a loop",
+    );
+    rejects(
+        "fn f() { continue }\n",
+        "`continue` is only allowed inside a loop",
+    );
+    rejects(
+        "fn f() { for b in @e[Boss] { break } }\n",
+        "`break` cannot stop a fork",
+    );
     rejects(
         "entity Imp : minecraft:zombie {\n  async fn run() { for i in 0..3 { await 1t\n if i == 1 { continue } } }\n}\n",
         "`continue` is not supported in a loop that awaits",
@@ -356,7 +369,10 @@ fn loop_exits_follow_the_rules() {
 #[test]
 fn an_if_let_body_may_return_but_not_await() {
     accepts("fn f() as Boss { if let a = this.attacker { return } }\n");
-    rejects("fn f() { for b in @e[Boss] { return } }\n", "`return` cannot leave a fork");
+    rejects(
+        "fn f() { for b in @e[Boss] { return } }\n",
+        "`return` cannot leave a fork",
+    );
     rejects(
         "entity Imp : minecraft:zombie {\n  async fn run() { if let a = this.attacker { await 1t } }\n}\n",
         "`await` is only allowed where `this` is the coroutine's owner",
@@ -366,8 +382,12 @@ fn an_if_let_body_may_return_but_not_await() {
 #[test]
 fn attach_needs_an_executor_of_the_vanilla_type() {
     let adventurer = "entity Adventurer : Player {\n  score mana: int = 100\n}\n";
-    accepts(&format!("{adventurer}fn f() {{ for p in @a {{ attach Adventurer {{ mana = 5 }} }} }}\n"));
-    accepts(&format!("{adventurer}fn f() {{ for p in @a {{ attach Adventurer\n detach Adventurer }} }}\n"));
+    accepts(&format!(
+        "{adventurer}fn f() {{ for p in @a {{ attach Adventurer {{ mana = 5 }} }} }}\n"
+    ));
+    accepts(&format!(
+        "{adventurer}fn f() {{ for p in @a {{ attach Adventurer\n detach Adventurer }} }}\n"
+    ));
     accepts("entity Elite : Boss {}\nfn f() as Boss { attach Elite }\n");
     rejects(
         &format!("{adventurer}fn f() {{ attach Adventurer }}\n"),
@@ -377,7 +397,10 @@ fn attach_needs_an_executor_of_the_vanilla_type() {
         &format!("{adventurer}fn f() as Boss {{ attach Adventurer }}\n"),
         "`attach Adventurer` can never apply",
     );
-    rejects("fn f() as Boss { attach Nothing }\n", "unknown entity class `Nothing`");
+    rejects(
+        "fn f() as Boss { attach Nothing }\n",
+        "unknown entity class `Nothing`",
+    );
     rejects(
         "entity Abstract {}\nfn f() as Boss { attach Abstract }\n",
         "has no vanilla entity type to match",
@@ -400,10 +423,21 @@ fn relations_narrow_to_a_class() {
 
 #[test]
 fn command_splices_are_expressions() {
-    accepts("const K = 7\nfn f(x: int) as Boss { scoreboard players set #a t.seam ${K}\n scoreboard players set #a t.seam ${x + hp} }\n");
-    rejects("fn f() { scoreboard players set #a t.seam ${nothing} }\n", "unknown name `nothing`");
-    rejects("fn f() { scoreboard players set #a t.seam ${hp} }\n", "unknown name `hp`");
-    rejects("fn f() as Boss { say ${hit(1)} }\n", "this call returns nothing, so there is no value to splice");
+    accepts(
+        "const K = 7\nfn f(x: int) as Boss { scoreboard players set #a t.seam ${K}\n scoreboard players set #a t.seam ${x + hp} }\n",
+    );
+    rejects(
+        "fn f() { scoreboard players set #a t.seam ${nothing} }\n",
+        "unknown name `nothing`",
+    );
+    rejects(
+        "fn f() { scoreboard players set #a t.seam ${hp} }\n",
+        "unknown name `hp`",
+    );
+    rejects(
+        "fn f() as Boss { say ${hit(1)} }\n",
+        "this call returns nothing, so there is no value to splice",
+    );
     parse_fails("fn f() { say ${} }\n", "empty `${}` in a command");
     parse_fails("fn f() { say ${1 +} }\n", "expected");
 }
@@ -419,5 +453,36 @@ fn parse_fails(body: &str, expected: &str) {
     assert!(
         messages.iter().any(|m| m.contains(expected)),
         "expected a message containing {expected:?}, got {messages:?}"
+    );
+}
+
+#[test]
+fn await_inlines_an_async_callee_of_the_owner() {
+    accepts("async fn f() as Boss { await phase2(); burst() }\n");
+    accepts("async fn g() { await 1t }\nasync fn f() as Boss { await g() }\n");
+    rejects(
+        "fn f() as Boss { await phase2() }\n",
+        "`await` is only allowed in an `async fn`",
+    );
+    rejects(
+        "async fn f() as Boss { await hit(1) }\n",
+        "`await` needs an async function, but `hit` is not async",
+    );
+    rejects(
+        "async fn f() as Boss { let b = @e[Boss]\n await b.phase2() }\n",
+        "`await` runs `phase2` as the coroutine's owner, not as another entity",
+    );
+    rejects(
+        "async fn f() { await phase2() }\n",
+        "unknown function `phase2`",
+    );
+    rejects("async fn s() { await s() }\n", "`s` awaits itself");
+    rejects(
+        "async fn g() { await h() }\nasync fn h() { await g() }\n",
+        "`g` awaits itself through `h`",
+    );
+    rejects(
+        "async fn f() as Boss { for i in 0..3 { await phase2(); break } }\n",
+        "`break` is not supported in a loop that awaits",
     );
 }

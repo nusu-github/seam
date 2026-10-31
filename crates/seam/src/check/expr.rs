@@ -88,9 +88,10 @@ impl Checker {
                     && let Some(class) = self.symbols.class_named(&ident.name)
                 {
                     return match self.expr(cx, row, base)? {
-                        Ty::Entity(_, multiplicity @ (Multiplicity::Optional | Multiplicity::Many)) => {
-                            Some(Ty::Entity(class, multiplicity))
-                        }
+                        Ty::Entity(
+                            _,
+                            multiplicity @ (Multiplicity::Optional | Multiplicity::Many),
+                        ) => Some(Ty::Entity(class, multiplicity)),
                         other => {
                             let given = self.render(&other);
                             self.error(
@@ -99,7 +100,9 @@ impl Checker {
                                     ident.name
                                 ))
                                 .with_label(*span, "here")
-                                .with_help("narrow `this.attacker`, `this.vehicle` or another relation"),
+                                .with_help(
+                                    "narrow `this.attacker`, `this.vehicle` or another relation",
+                                ),
                             );
                             None
                         }
@@ -401,12 +404,15 @@ impl Checker {
             if mode != CallMode::Plain {
                 self.error_at(
                     span,
-                    "`start` and `cancel` need an async function",
+                    "`start`, `cancel` and `await` need an async function",
                     "built-in",
                 );
             }
             return self.builtin(cx, row, &ident.name, args, span);
         }
+        // Whether the callee runs as the executor itself: a plain name, or
+        // a method of the bound name that is the executor.
+        let mut on_executor = true;
         let (reference, effective_row, receiver_name) = match callee {
             Expr::Name(ident) => {
                 let method = match row.this {
@@ -454,7 +460,8 @@ impl Checker {
                     }
                     return None;
                 };
-                let effective = if multiplicity == Multiplicity::One && self.is_executor(cx, base) {
+                on_executor = multiplicity == Multiplicity::One && self.is_executor(cx, base);
+                let effective = if on_executor {
                     row.clone()
                 } else {
                     row.enter_as(class)
@@ -476,16 +483,16 @@ impl Checker {
                     ))
                     .with_label(span, "call")
                     .with_help(format!(
-                        "start it as a coroutine: `start {}(...)`",
+                        "start it as a coroutine, `start {0}(...)`, or inline it into an async function, `await {0}(...)`",
                         info.name
                     )),
                 );
             }
-            CallMode::Start | CallMode::Cancel if !info.is_async => {
-                let verb = if mode == CallMode::Start {
-                    "start"
-                } else {
-                    "cancel"
+            CallMode::Start | CallMode::Cancel | CallMode::Await if !info.is_async => {
+                let verb = match mode {
+                    CallMode::Start => "start",
+                    CallMode::Cancel => "cancel",
+                    _ => "await",
                 };
                 self.error_at(
                     span,
@@ -495,6 +502,24 @@ impl Checker {
                     ),
                     "call",
                 );
+            }
+            CallMode::Await if !on_executor => {
+                self.error(
+                    Diagnostic::error(format!(
+                        "`await` runs `{}` as the coroutine's owner, not as another entity",
+                        info.name
+                    ))
+                    .with_label(span, "awaited on another entity")
+                    .with_help(format!(
+                        "to run it on that entity, start it there: `start b.{}(...)`",
+                        info.name
+                    )),
+                );
+            }
+            CallMode::Await => {
+                if let Some(from) = cx.reference {
+                    self.await_edges.push((from, reference, span));
+                }
             }
             _ => {}
         }

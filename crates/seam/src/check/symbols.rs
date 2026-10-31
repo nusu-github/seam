@@ -507,7 +507,11 @@ pub fn collect(module: &Module) -> (Symbols, Vec<Diagnostic>) {
                 },
                 FieldKind::Nbt => match &field.ty {
                     None => {
-                        errors.push(error(field.name.span, "an `nbt` field needs a type", "field"));
+                        errors.push(error(
+                            field.name.span,
+                            "an `nbt` field needs a type",
+                            "field",
+                        ));
                         Ty::Int
                     }
                     Some(ty) => match resolve_type(&symbols, ty) {

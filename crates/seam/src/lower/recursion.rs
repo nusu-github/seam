@@ -110,9 +110,10 @@ impl Lowerer<'_> {
                 self.callees_in_expr(place, class, out);
                 self.callees_in_expr(value, class, out);
             }
-            Stmt::Expr(expr) | Stmt::Start(expr) | Stmt::AwaitUntil(expr) => {
-                self.callees_in_expr(expr, class, out)
-            }
+            Stmt::Expr(expr)
+            | Stmt::Start(expr)
+            | Stmt::AwaitUntil(expr)
+            | Stmt::AwaitCall(expr) => self.callees_in_expr(expr, class, out),
             Stmt::Cancel(_) => {}
             Stmt::If {
                 cond,

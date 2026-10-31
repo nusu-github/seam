@@ -1,0 +1,52 @@
+# `await f()`: an async callee inlined into the caller's coroutine
+forceload add -32 -32 32 32
+!wait 1
+kill @e[type=zombie]
+datapack list
+!expect seam-awaits
+execute positioned 0 -60 0 run function aw:spawn
+execute if entity @e[type=zombie,tag=aw.Mage]
+!expect Test passed. Count: 1
+# cast: charge(3) adds 3 then 10, the caller's own k survives, charge(2) adds 2 then 10
+execute as @e[type=zombie,tag=aw.Mage] run function aw:mage/cast
+!wait 1.5
+scoreboard players get @e[type=zombie,tag=aw.Mage,limit=1] mana
+!expect has 25
+scoreboard players get #log aw.seam
+!expect has 100
+scoreboard players get #steps aw.seam
+!expect has 25
+execute if entity @e[type=zombie,tag=aw.co.mage.cast]
+!expect Test failed
+# a return inside the callee continues the caller: no bonus, but cast goes on
+scoreboard players set @e[type=zombie,tag=aw.Mage,limit=1] hp 1
+scoreboard players set #steps aw.seam 0
+execute as @e[type=zombie,tag=aw.Mage] run function aw:mage/cast
+!wait 1.5
+scoreboard players get @e[type=zombie,tag=aw.Mage,limit=1] mana
+!expect has 30
+scoreboard players get #steps aw.seam
+!expect has 30
+# the inlined copy and a standalone instance of the same callee share no locals:
+# charge(5) started on its own adds 5 then 10 while cast adds 3, 10, 2 and 10
+scoreboard players set @e[type=zombie,tag=aw.Mage,limit=1] hp 10
+scoreboard players set @e[type=zombie,tag=aw.Mage,limit=1] mana 0
+scoreboard players set #mage.charge.n aw.seam 5
+execute as @e[type=zombie,tag=aw.Mage] run function aw:mage/charge
+execute as @e[type=zombie,tag=aw.Mage] run function aw:mage/cast
+!wait 1.5
+scoreboard players get @e[type=zombie,tag=aw.Mage,limit=1] mana
+!expect has 40
+scoreboard players get #steps aw.seam
+!expect has 40
+# a global coroutine awaiting a global one
+function aw:drum
+scoreboard players get #steps aw.seam
+!expect has 1
+!wait 1.5
+scoreboard players get #steps aw.seam
+!expect has 4
+scoreboard players get #log aw.seam
+!expect has 4
+scoreboard players get #drum.$running aw.seam
+!expect has 0

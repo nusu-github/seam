@@ -58,7 +58,9 @@ impl Lowerer<'_> {
                     if !matches!(field.ty, Ty::Int | Ty::Bool) {
                         return None;
                     }
-                    let storage = self.record_of(fx, &super::expr::World::Executor, ident.span).ok()?;
+                    let storage = self
+                        .record_of(fx, &super::expr::World::Executor, ident.span)
+                        .ok()?;
                     return Some(Provider {
                         snbt: super::nbt::storage_leaf(&super::nbt::Nbt {
                             storage,
@@ -90,7 +92,9 @@ impl Lowerer<'_> {
                     if !matches!(field.ty, Ty::Int | Ty::Bool) {
                         return None;
                     }
-                    let storage = self.record_of(fx, &super::expr::World::Executor, name.span).ok()?;
+                    let storage = self
+                        .record_of(fx, &super::expr::World::Executor, name.span)
+                        .ok()?;
                     return Some(Provider {
                         snbt: super::nbt::storage_leaf(&super::nbt::Nbt {
                             storage,
@@ -250,7 +254,9 @@ impl Lowerer<'_> {
             },
         );
         fx.emit(command);
-        fx.emit(Command::new(Body::Call(report)).with(Modifier::If(super::expr::matches(&ok, "0"))));
+        fx.emit(
+            Command::new(Body::Call(report)).with(Modifier::If(super::expr::matches(&ok, "0"))),
+        );
         Ok(())
     }
 
