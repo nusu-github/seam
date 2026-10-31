@@ -469,7 +469,9 @@ pub(super) fn stmt_awaits(stmt: &Stmt) -> bool {
         | Stmt::Positioned(_, body)
         | Stmt::In(_, body)
         | Stmt::Anchored(_, body) => block_awaits(&body.stmts),
-        Stmt::Summon { body, .. } => body.as_ref().is_some_and(|b| block_awaits(&b.stmts)),
+        Stmt::Summon { body, .. } | Stmt::Attach { body, .. } => {
+            body.as_ref().is_some_and(|b| block_awaits(&b.stmts))
+        }
         _ => false,
     }
 }
@@ -490,7 +492,11 @@ fn block_span(stmt: &Stmt) -> Span {
         Stmt::Return(_, span)
         | Stmt::AwaitTime(_, span)
         | Stmt::Command(_, span)
-        | Stmt::Unchecked(_, span) => *span,
+        | Stmt::Unchecked(_, span)
+        | Stmt::Break(span)
+        | Stmt::Continue(span)
+        | Stmt::Attach { span, .. }
+        | Stmt::Detach { span, .. } => *span,
         Stmt::If { cond, .. } | Stmt::While { cond, .. } => cond.span(),
         Stmt::ForRange { name, .. } => name.span,
         Stmt::Local { name, .. } | Stmt::Let { name, .. } => name.span,
@@ -637,7 +643,7 @@ fn names_in_stmt(stmt: &Stmt, out: &mut HashSet<String>) {
         | Stmt::Positioned(_, body)
         | Stmt::In(_, body)
         | Stmt::Anchored(_, body) => names_in_block(&body.stmts, out),
-        Stmt::Summon { body, .. } => {
+        Stmt::Summon { body, .. } | Stmt::Attach { body, .. } => {
             if let Some(block) = body {
                 names_in_block(&block.stmts, out);
             }
@@ -647,7 +653,12 @@ fn names_in_stmt(stmt: &Stmt, out: &mut HashSet<String>) {
                 names_in_expr(expr, out);
             }
         }
-        Stmt::AwaitTime(..) | Stmt::Command(..) | Stmt::Unchecked(..) => {}
+        Stmt::AwaitTime(..)
+        | Stmt::Command(..)
+        | Stmt::Unchecked(..)
+        | Stmt::Break(_)
+        | Stmt::Continue(_)
+        | Stmt::Detach { .. } => {}
     }
 }
 

@@ -114,13 +114,28 @@ struct FnCtx {
     /// `this`.
     executor: u32,
     next_executor: u32,
-    /// Nesting inside bodies that run as another entity (`for b in q`,
-    /// `if let`, `summon`).
+    /// Nesting inside bodies that run as another entity and may run for
+    /// several of them, or for a new one (`for b in q`, `summon`): no
+    /// `return` can leave them.
     fork_depth: u32,
+    /// Nesting inside the bound body of an `if let`: one other executor,
+    /// which a `return` may leave (D18), but not the coroutine's owner.
+    binding_depth: u32,
     /// Nesting inside context blocks (`at this`, `positioned`, `in`,
-    /// `anchored`).
+    /// `anchored`, `attach`).
     block_depth: u32,
+    /// The loops the current statement is in, innermost last.
+    loops: Vec<LoopEntry>,
     clause: Clause,
+}
+
+/// A loop around the current statement, for `break` and `continue`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct LoopEntry {
+    /// Whether the loop is a fork over a query, which `break` cannot stop.
+    fork: bool,
+    /// Whether the body awaits, which splits it into continuations.
+    awaits: bool,
 }
 
 impl FnCtx {
@@ -134,7 +149,9 @@ impl FnCtx {
             executor: 0,
             next_executor: 1,
             fork_depth: 0,
+            binding_depth: 0,
             block_depth: 0,
+            loops: Vec::new(),
             clause: Clause::None,
         }
     }

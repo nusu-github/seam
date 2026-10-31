@@ -239,7 +239,7 @@ fn opaque_in_block(stmts: &[Stmt]) -> Option<(String, Span)> {
             | Stmt::Positioned(_, body)
             | Stmt::In(_, body)
             | Stmt::Anchored(_, body) => opaque_in_block(&body.stmts),
-            Stmt::Summon { body, .. } => body
+            Stmt::Summon { body, .. } | Stmt::Attach { body, .. } => body
                 .as_ref()
                 .and_then(|block| opaque_in_block(&block.stmts)),
             _ => None,

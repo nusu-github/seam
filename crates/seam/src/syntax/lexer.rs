@@ -147,6 +147,14 @@ pub enum Token {
     Start,
     #[token("cancel")]
     Cancel,
+    #[token("break")]
+    Break,
+    #[token("continue")]
+    Continue,
+    #[token("attach")]
+    Attach,
+    #[token("detach")]
+    Detach,
 
     // Literals and names
     #[token("true")]

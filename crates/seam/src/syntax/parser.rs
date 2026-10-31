@@ -233,6 +233,10 @@ fn spelling(token: &Token) -> &'static str {
         Token::Until => "until",
         Token::Start => "start",
         Token::Cancel => "cancel",
+        Token::Break => "break",
+        Token::Continue => "continue",
+        Token::Attach => "attach",
+        Token::Detach => "detach",
         Token::True => "true",
         Token::False => "false",
         Token::LParen => "(",
@@ -1031,6 +1035,41 @@ impl<'a> Parser<'a> {
                 let call = self.call_expr("`cancel`")?;
                 self.end_statement()?;
                 Ok(Stmt::Cancel(call))
+            }
+            Token::Break => {
+                let span = self.span();
+                self.pos += 1;
+                self.end_statement()?;
+                Ok(Stmt::Break(span))
+            }
+            Token::Continue => {
+                let span = self.span();
+                self.pos += 1;
+                self.end_statement()?;
+                Ok(Stmt::Continue(span))
+            }
+            Token::Attach => {
+                let start = self.span();
+                self.pos += 1;
+                let class = self.expect_ident("an entity class")?;
+                let body = if self.at(&Token::LBrace) {
+                    Some(self.block()?)
+                } else {
+                    None
+                };
+                let span = start.merge(self.prev_span());
+                if body.is_none() {
+                    self.end_statement()?;
+                }
+                Ok(Stmt::Attach { class, body, span })
+            }
+            Token::Detach => {
+                let start = self.span();
+                self.pos += 1;
+                let class = self.expect_ident("an entity class")?;
+                let span = start.merge(self.prev_span());
+                self.end_statement()?;
+                Ok(Stmt::Detach { class, span })
             }
             Token::Raw(line) => {
                 let span = self.span();

@@ -2,6 +2,11 @@
 source: crates/seam/tests/lower_boss.rs
 expression: pack.dump()
 ---
+==> data/boss_fight/function/boss/attach.mcfunction <==
+# boss_fight:boss/attach  { this: Boss }
+tag @s add boss_fight.Boss
+execute unless score @s hp = @s hp run scoreboard players set @s hp 500
+
 ==> data/boss_fight/function/boss/burst.mcfunction <==
 # boss_fight:boss/burst  { this: Boss, at: this }
 execute anchored eyes run particle minecraft:flame ^ ^ ^1 1 1 1 0 50

@@ -158,6 +158,9 @@ impl Lowerer<'_> {
             | Stmt::Anchored(_, body) => self.callees_in_block(&body.stmts, class, out),
             Stmt::Summon {
                 class: name, body, ..
+            }
+            | Stmt::Attach {
+                class: name, body, ..
             } => {
                 if let Some(block) = body {
                     let summoned = self.checked.symbols.class_named(&name.name);
@@ -169,7 +172,12 @@ impl Lowerer<'_> {
                     self.callees_in_expr(expr, class, out);
                 }
             }
-            Stmt::AwaitTime(..) | Stmt::Command(..) | Stmt::Unchecked(..) => {}
+            Stmt::AwaitTime(..)
+            | Stmt::Command(..)
+            | Stmt::Unchecked(..)
+            | Stmt::Break(_)
+            | Stmt::Continue(_)
+            | Stmt::Detach { .. } => {}
         }
     }
 
@@ -268,7 +276,7 @@ pub(super) fn returns_inside_blocks(stmts: &[Stmt], nested: bool) -> bool {
         | Stmt::Positioned(_, body)
         | Stmt::In(_, body)
         | Stmt::Anchored(_, body) => returns_inside_blocks(&body.stmts, true),
-        Stmt::Summon { body, .. } => body
+        Stmt::Summon { body, .. } | Stmt::Attach { body, .. } => body
             .as_ref()
             .is_some_and(|b| returns_inside_blocks(&b.stmts, true)),
         _ => false,

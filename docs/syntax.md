@@ -49,14 +49,14 @@ spelling.
   its block. Between `fn` and the body's `{`, line breaks are whitespace,
   so clauses can each take their own line.
 
-Keywords: `anchored`, `as`, `assume`, `async`, `at`, `await`, `cancel`,
-`const`, `cost`, `dyn`, `else`, `ensures`, `entity`, `false`, `fn`, `for`,
-`if`, `in`, `invariant`, `let`, `load`, `namespace`, `nbt`, `old`,
-`positioned`, `requires`, `return`, `score`, `start`, `summon`, `tag`,
-`this`, `tick`, `true`, `until`, `while`.
+Keywords: `anchored`, `as`, `assume`, `async`, `at`, `attach`, `await`,
+`break`, `cancel`, `const`, `continue`, `cost`, `detach`, `dyn`, `else`,
+`ensures`, `entity`, `false`, `fn`, `for`, `if`, `in`, `invariant`, `let`,
+`load`, `namespace`, `nbt`, `old`, `positioned`, `requires`, `return`,
+`score`, `start`, `summon`, `tag`, `this`, `tick`, `true`, `until`, `while`.
 
-Reserved for later: `break`, `continue`, `enum`, `event`, `import`, `item`,
-`match`, `on`, `pub`, `self`, `struct`, `type`, `yield`.
+Reserved for later: `enum`, `event`, `import`, `item`, `match`, `on`,
+`pub`, `self`, `struct`, `type`, `yield`.
 
 `alive`, `count`, `exists`, `min`, `max`, `abs`, `swap`, `float`, `int`,
 `sqrt`, `sin`, `cos`, `pow`, `floor`, `ceil`, `round`, `truncate`, `avg`,
@@ -178,9 +178,11 @@ compile time; its type is inferred from the initializer or written as
 | while loop | `while expr { }` |
 | context block | `at this { }`, `positioned ~ ~1 ~ { }`, `in minecraft:the_nether { }`, `anchored eyes { }` |
 | return | `return`, `return expr` |
+| loop exit | `break` (range and `while` loops), `continue` (loops and `for b in q`) |
 | wait | `await 40t`, `await 2s`, `await until expr` |
 | coroutine | `start b.phase2()`, `cancel b.phase2()` |
 | constructor | `summon Boss`, `summon Boss { }` |
+| class change | `attach Boss`, `attach Boss { }`, `detach Boss` |
 | vanilla command | `kill @s`, `particle minecraft:flame ~ ~1 ~ 1 1 1 0 50` (6.1) |
 | unchecked command | `` `kill @s` ``, or a triple-backtick block (6.2) |
 
@@ -192,11 +194,11 @@ compile time; its type is inferred from the initializer or written as
   design 3.3.
 - Inside `for b in q { }` and `if let b = r { }` the executor is `b`, and
   `this` names it too. `return` is not allowed inside `for b in q { }`
-  bodies, the bound body of `if let`, or `summon` bodies; the `else` of an
-  `if let` runs as the enclosing executor and may `return`. `await` is
-  allowed neither in those bodies nor
-  inside `at this`, `positioned`, `in` or `anchored` blocks (design 3.5
-  and 3.8). Assigning between
+  bodies or `summon` bodies, which run for several entities or for a new
+  one; the body of an `if let` runs for one entity, so a `return` may
+  leave it, as it may leave the `else`. `await` is allowed in none of
+  those bodies, nor inside `at this`, `positioned`, `in`, `anchored` or
+  `attach` blocks (design 3.5 and 3.8). Assigning between
   variables of different locations is allowed and is the explicit move of
   design 3.4; the declarations make it visible.
 - `place` is a local, a global, a field (`hp`, `this.hp`) or a field of a
@@ -209,6 +211,18 @@ compile time; its type is inferred from the initializer or written as
   when the relation is empty. `if let b = expr at b { }` also takes the
   bound entity's position, as `for b in q at b` does. A class is regained
   inside the binding with a filtered `@s`: `if let p = @s[Player] { }`.
+- `break` leaves the innermost range or `while` loop; `continue` skips the
+  rest of the innermost loop body, in a range loop, a `while` loop or a
+  `for b in q` fork. `break` cannot stop a fork, whose other iterations run
+  regardless, and neither is allowed in a loop that awaits (design 3.5).
+- `attach Boss { ... }` makes the executor a `Boss` when its vanilla type
+  matches and it is not one yet: the class tags, the defaults of the fields
+  that are unset, then the block as the new `Boss` at the same position.
+  It does nothing to an entity that already is one, so a `tick` may attach
+  every player: `for p in @a { attach Adventurer }`. `detach Boss` removes
+  the class and its subclasses. Both need an executor (design 3.3).
+- `this.attacker[Player]` narrows a relation to a class, `Player?` here,
+  so that `if let p = this.attacker[Player] { }` binds a player.
 - `summon Boss { ... }` creates an entity of a class declared in this file
   at the current position, so the statement requires `at`. The block runs
   as the new entity, with row `{ this: Boss, at: this }`; without a block the
@@ -338,8 +352,9 @@ Precedence, lowest first:
   and friends are built-in functions.
 - `this.attacker`, `this.owner`, `this.vehicle`, `this.target` and the
   other `execute on` relations are fields of type `Entity?`;
-  `this.passengers` is a `Query<Entity>`. A filtered `@s` inside the
-  binding narrows the class (section 8).
+  `this.passengers` is a `Query<Entity>`. `rel[Class]` narrows a relation
+  to a class with the same multiplicity, `this.attacker[Player]` is a
+  `Player?`; a filtered `@s` inside the binding does the same (section 8).
 - Built-ins on numbers: `min`, `max`, `abs`. On `float`: `sqrt`, `sin`,
   `cos`, `pow`, `floor`, `ceil`, `round`, `truncate`, `avg`. Conversions:
   `float(i)` and `int(f)`, the latter toward zero; fixed-point goes through
@@ -349,8 +364,9 @@ Precedence, lowest first:
 - `dyn expr` marks an expression that lowers to a macro function: `dyn a + b`
   on strings, a call through a function value. `dyn` covers the whole
   expression after it, so `dyn a + b` is `dyn (a + b)`. Without `dyn` such an
-  expression is a compile error that names the cost. Indexing with `[ ]` is
-  parsed but reserved for a version with list types.
+  expression is a compile error that names the cost. Indexing with `[ ]`
+  narrows a relation when the index is a class name; any other index is
+  reserved for a version with list types.
 - Selectors are expressions (section 8). A query is lazy: every use
   re-evaluates it.
 
@@ -445,6 +461,9 @@ stmt        = ( "score" | "nbt" | "const" ) ident [ ":" type ] "=" rhs NL
             | "positioned" coord coord coord block
             | "in" resource block
             | "summon" ident ( block | NL )
+            | "attach" ident ( block | NL )
+            | "detach" ident NL
+            | "break" NL | "continue" NL
             | "swap" "(" place "," place ")" NL
             | "anchored" ( "eyes" | "feet" ) block
             | "return" [ expr ] NL

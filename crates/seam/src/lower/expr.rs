@@ -64,7 +64,24 @@ pub(super) enum Place {
 pub(super) enum World {
     Executor,
     Selector(String),
-    Relation(Vec<String>),
+    Relation(Vec<Hop>),
+}
+
+/// One step of a relation chain: `on <relation>`, or the class filter of
+/// `rel[Class]`, `if entity @s[...]` (design 3.3).
+#[derive(Clone, Debug)]
+pub(super) enum Hop {
+    On(String),
+    If(String),
+}
+
+impl Hop {
+    pub(super) fn modifier(&self) -> Modifier {
+        match self {
+            Hop::On(relation) => Modifier::On(relation.clone()),
+            Hop::If(selector) => Modifier::If(Cond::Entity(selector.clone())),
+        }
+    }
 }
 
 impl World {
@@ -72,10 +89,7 @@ impl World {
         match self {
             World::Executor => Vec::new(),
             World::Selector(selector) => vec![Modifier::As(selector.clone())],
-            World::Relation(chain) => chain
-                .iter()
-                .map(|relation| Modifier::On(relation.clone()))
-                .collect(),
+            World::Relation(chain) => chain.iter().map(Hop::modifier).collect(),
         }
     }
 
@@ -349,12 +363,33 @@ impl Lowerer<'_> {
                     ));
                 }
                 match self.world(fx, base)? {
-                    World::Executor => Ok(World::Relation(vec![name.name.clone()])),
+                    World::Executor => Ok(World::Relation(vec![Hop::On(name.name.clone())])),
                     World::Relation(mut chain) => {
-                        chain.push(name.name.clone());
+                        chain.push(Hop::On(name.name.clone()));
                         Ok(World::Relation(chain))
                     }
                     World::Selector(_) => Err(self.unsupported(name.span, "a relation of a query")),
+                }
+            }
+            Expr::Index { base, index, span } => {
+                // `rel[Class]`: the relation, then `if entity @s[<class>]`.
+                let class = match &**index {
+                    Expr::Name(ident) => self.checked.symbols.class_named(&ident.name),
+                    _ => None,
+                };
+                let Some(class) = class else {
+                    return Err(self.unsupported(*span, "indexing"));
+                };
+                match self.world(fx, base)? {
+                    World::Relation(mut chain) => {
+                        chain.push(Hop::If(self.class_filter(class)));
+                        Ok(World::Relation(chain))
+                    }
+                    _ => Err(self.error(
+                        *span,
+                        "`[Class]` narrows a relation; a query names its class inside the selector",
+                        "here",
+                    )),
                 }
             }
             other => Err(self.error(other.span(), "not an entity", "here")),
@@ -434,6 +469,28 @@ impl Lowerer<'_> {
             return Ok(());
         }
         self.lower_into_scores(fx, target, expr)
+    }
+
+    /// `@s[type=<vanilla>,tag=<ns>.<Class>]`: the executor when it is a
+    /// `<Class>`; `@s[type=player]` for `Player`, `@s` for `Entity`.
+    pub(super) fn class_filter(&self, class: ClassId) -> String {
+        let symbols = &self.checked.symbols;
+        let info = symbols.class(class);
+        let mut parts = Vec::new();
+        if let Some(vanilla) = symbols.vanilla_type(class) {
+            parts.push(format!(
+                "type={}",
+                vanilla.strip_prefix("minecraft:").unwrap_or(vanilla)
+            ));
+        }
+        if !info.builtin {
+            parts.push(format!("tag={}", self.scoped(&info.name)));
+        }
+        if parts.is_empty() {
+            "@s".to_owned()
+        } else {
+            format!("@s[{}]", parts.join(","))
+        }
     }
 
     /// The scoreboard lowering of an expression into `target`.
@@ -783,8 +840,7 @@ impl Lowerer<'_> {
                             holder: temp.holder.clone(),
                             objective: temp.objective.clone(),
                         }];
-                        modifiers
-                            .extend(chain.iter().map(|relation| Modifier::On(relation.clone())));
+                        modifiers.extend(chain.iter().map(Hop::modifier));
                         modifiers.push(Modifier::If(Cond::Entity("@s".to_owned())));
                         let text = modifiers
                             .iter()

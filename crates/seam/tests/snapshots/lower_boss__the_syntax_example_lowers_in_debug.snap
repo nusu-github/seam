@@ -36,6 +36,11 @@ execute store result score #_dbg.pulse.assume.$t0 boss_fight.seam if entity @e[t
 tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"pulse: assume count(@e[Boss, distance <= 10]) <= 8 failed"},{"text":": count(@e[Boss, distance <= 10]) = "},{"score":{"name":"#_dbg.pulse.assume.$t0","objective":"boss_fight.seam"}}]
 return fail
 
+==> data/boss_fight/function/boss/attach.mcfunction <==
+# boss_fight:boss/attach  { this: Boss }
+tag @s add boss_fight.Boss
+execute unless score @s hp = @s hp run scoreboard players set @s hp 500
+
 ==> data/boss_fight/function/boss/burst.body.mcfunction <==
 # boss_fight:boss/burst.body  { this: Boss, at: this }
 execute anchored eyes run particle minecraft:flame ^ ^ ^1 1 1 1 0 50

@@ -96,8 +96,20 @@ enum Var {
     Alias,
     /// `let q = @e[...]`: a rendered selector.
     Query(String),
-    /// `let a = this.attacker`: a chain of relations from the executor.
-    Relation(Vec<String>),
+    /// `let a = this.attacker`: a chain of relations from the executor,
+    /// with the class filters of `[Class]` (design 3.3).
+    Relation(Vec<expr::Hop>),
+}
+
+/// The counters of the flags a block may raise, taken before a block is
+/// lowered: a `return`, `continue` or `break` inside it raises the
+/// matching flag, and the enclosing function checks the flag right after
+/// the block's call (design 3.5).
+#[derive(Clone, Copy, Debug)]
+struct Marks {
+    returns: u32,
+    continues: u32,
+    breaks: u32,
 }
 
 /// The state of one output function while its body is lowered.
@@ -139,6 +151,11 @@ struct FnLower {
     has_block_returns: bool,
     /// How many arithmetic reports a debug build made for this function.
     ariths: u32,
+    /// How many `continue`s and `break`s were lowered: each sets
+    /// `#<function>.$continued` or `#<function>.$broke`, which the
+    /// enclosing blocks check and the loop consumes.
+    continues: u32,
+    breaks: u32,
 }
 
 impl FnLower {
@@ -162,7 +179,27 @@ impl FnLower {
             reference: None,
             has_block_returns: false,
             ariths: 0,
+            continues: 0,
+            breaks: 0,
         }
+    }
+
+    fn marks(&self) -> Marks {
+        Marks {
+            returns: self.returns,
+            continues: self.continues,
+            breaks: self.breaks,
+        }
+    }
+
+    /// `#<function>.$continued`: set by a `continue` inside a loop body.
+    fn continued_flag(&self) -> Score {
+        self.register(format!("#{}.$continued", self.prefix))
+    }
+
+    /// `#<function>.$broke`: set by a `break` inside a loop body.
+    fn broke_flag(&self) -> Score {
+        self.register(format!("#{}.$broke", self.prefix))
     }
 
     /// A register: a fake player in the pack's objective.
@@ -290,6 +327,9 @@ struct Lowerer<'a> {
     objective: String,
     fn_ids: HashMap<FnRef, FnId>,
     constructors: HashMap<ClassId, FnId>,
+    /// `<class>/attach`: the class tags and the defaults of the unset
+    /// fields, for `attach` (design 3.3).
+    attachers: HashMap<ClassId, FnId>,
     /// Constants that need a register, for `*=`, `/=` and `%=`.
     const_registers: BTreeSet<i32>,
     objectives: BTreeSet<String>,
@@ -323,6 +363,7 @@ impl<'a> Lowerer<'a> {
             objective,
             fn_ids: HashMap::new(),
             constructors: HashMap::new(),
+            attachers: HashMap::new(),
             const_registers: BTreeSet::new(),
             objectives,
             invariant_reports: HashMap::new(),
@@ -476,6 +517,17 @@ impl<'a> Lowerer<'a> {
                 commands: Vec::new(),
             });
             self.constructors.insert(class, id);
+            let row = Row {
+                this: This::Entity(class),
+                at: At::None,
+                dim: In::Any,
+            };
+            let id = self.program.add_function(Function {
+                path: format!("{}/attach", info.name.to_lowercase()),
+                row,
+                commands: Vec::new(),
+            });
+            self.attachers.insert(class, id);
         }
 
         self.cycles = self.call_cycles();
@@ -540,12 +592,15 @@ impl<'a> Lowerer<'a> {
         let _ = result;
     }
 
-    /// `<class>/new`: the class tags, then every score field at its default.
+    /// `<class>/new`: the class tags, then every score field at its
+    /// default; `<class>/attach`: the same tags, then the default of every
+    /// score field that is unset.
     fn constructor_bodies(&mut self) {
         let module = self.module;
         let symbols = self.checked.symbols.clone();
         for (class, id) in self.constructors.clone() {
             let mut commands = Vec::new();
+            let mut attach_commands = Vec::new();
             let mut current = Some(class);
             let mut chain = Vec::new();
             while let Some(c) = current {
@@ -554,10 +609,12 @@ impl<'a> Lowerer<'a> {
             }
             for c in chain.iter().rev() {
                 if !symbols.class(*c).builtin {
-                    commands.push(Command::raw(format!(
+                    let tag = Command::raw(format!(
                         "tag @s add {}",
                         self.scoped(&symbols.class(*c).name)
-                    )));
+                    ));
+                    commands.push(tag.clone());
+                    attach_commands.push(tag);
                 }
             }
             for c in chain.iter().rev() {
@@ -586,9 +643,16 @@ impl<'a> Lowerer<'a> {
                         "scoreboard players set @s {} {value}",
                         field.name
                     )));
+                    attach_commands.push(Command::raw(format!(
+                        "execute unless score @s {0} = @s {0} run scoreboard players set @s {0} {value}",
+                        field.name
+                    )));
                 }
             }
             self.set_commands(id, commands);
+            if let Some(attach) = self.attachers.get(&class).copied() {
+                self.set_commands(attach, attach_commands);
+            }
         }
     }
 

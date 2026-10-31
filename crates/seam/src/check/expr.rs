@@ -81,7 +81,30 @@ impl Checker {
             Expr::Name(ident) => self.name(cx, row, ident),
             Expr::Selector { var, args, span } => self.selector(cx, row, *var, args, *span),
             Expr::Field { base, name } => self.field(cx, row, base, name),
-            Expr::Index { span, .. } => {
+            Expr::Index { base, index, span } => {
+                // `rel[Class]`: a relation narrowed to a class (design 3.3,
+                // D18); the multiplicity is the relation's.
+                if let Expr::Name(ident) = &**index
+                    && let Some(class) = self.symbols.class_named(&ident.name)
+                {
+                    return match self.expr(cx, row, base)? {
+                        Ty::Entity(_, multiplicity @ (Multiplicity::Optional | Multiplicity::Many)) => {
+                            Some(Ty::Entity(class, multiplicity))
+                        }
+                        other => {
+                            let given = self.render(&other);
+                            self.error(
+                                Diagnostic::error(format!(
+                                    "`[{}]` narrows a relation, but this is `{given}`",
+                                    ident.name
+                                ))
+                                .with_label(*span, "here")
+                                .with_help("narrow `this.attacker`, `this.vehicle` or another relation"),
+                            );
+                            None
+                        }
+                    };
+                }
                 self.error_at(
                     *span,
                     "indexing is reserved for a version with list types",

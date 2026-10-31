@@ -1,0 +1,42 @@
+# Loop exits, attach, relation filters and a return inside an if-let body
+forceload add -32 -32 32 32
+!wait 1
+kill @e[type=zombie]
+datapack list
+!expect seam-loops
+# continue skips 2, break stops at 5: 0 + 1 + 3 + 4; the while loop breaks at 4
+function probe:loops
+scoreboard players get #sum probe.seam
+!expect has 8
+scoreboard players get #steps probe.seam
+!expect has 4
+# attach: a plain zombie becomes a Grunt, with the block's value over the default
+summon zombie 0 -60 0 {NoAI:1b}
+function probe:adopt
+execute if entity @e[type=zombie,tag=probe.Grunt]
+!expect Test passed. Count: 1
+scoreboard players get @e[type=zombie,tag=probe.Grunt,limit=1] hp
+!expect has 3
+# attaching again changes nothing
+scoreboard players set @e[type=zombie,tag=probe.Grunt,limit=1] hp 5
+function probe:adopt
+scoreboard players get @e[type=zombie,tag=probe.Grunt,limit=1] hp
+!expect has 5
+# continue in a fork: hp 3 is skipped, anything else becomes 1
+function probe:skip
+scoreboard players get @e[type=zombie,tag=probe.Grunt,limit=1] hp
+!expect has 1
+scoreboard players set @e[type=zombie,tag=probe.Grunt,limit=1] hp 3
+function probe:skip
+scoreboard players get @e[type=zombie,tag=probe.Grunt,limit=1] hp
+!expect has 3
+# a relation filtered by a class: no attacker, so the else branch runs
+scoreboard players set #seen probe.seam 9
+execute as @e[type=zombie,tag=probe.Grunt,limit=1] run function probe:grunt/who
+scoreboard players get #seen probe.seam
+!expect has 0
+# a return inside an if-let body: no attacker, so the function returns 1
+execute as @e[type=zombie,tag=probe.Grunt,limit=1] store result score #r probe.seam run function probe:grunt/ret
+scoreboard players get #r probe.seam
+!expect has 1
+kill @e[type=zombie]

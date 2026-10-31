@@ -256,12 +256,12 @@ binding narrows it:
 | `attacker`, `controller`, `leasher`, `origin`, `owner`, `target`, `vehicle` | `Entity?` |
 | `passengers` | `Query<Entity>` |
 
-A relation's entity is narrowed by a filtered `@s` inside the binding:
-`if let a = this.attacker { if let p = @s[Player] { ... } }`, where
-`@s[Player]` is `Player?` because the filter can reject the executor.
-Decided (D18): the filter on the relation itself,
-`if let p = this.attacker[Player] { ... }`, one `if entity @s[...]`
-modifier after the `on`.
+A relation's entity is narrowed by a class filter on the relation,
+`if let p = this.attacker[Player] { ... }`, which keeps the relation's
+multiplicity and lowers to one `if entity @s[type=player]` (or
+`@s[type=zombie,tag=<ns>.Boss]`) modifier after the `on` (D18); a filtered
+`@s` inside the binding does the same, `@s[Player]` being `Player?`
+because the filter can reject the executor.
 
 - `T` is not a value. Only `this` has this type. It cannot be stored.
 - Binding is entering a context. `if let b = this.attacker { ... }` compiles
@@ -289,8 +289,17 @@ modifier after the `on`.
   right after the constructor, reporting only: a default that violates an
   invariant is the program's mistake, and this check is what "invariants
   hold from birth" rests on. An entity tagged by hand is outside the
-  language's guarantees; attaching a class to an existing entity is
-  decided in D18 (`attach`).
+  language's guarantees.
+- `attach T { ... }` (D18) brings an existing entity in:
+  `execute if entity @s[type=<vanilla>] unless entity @s[tag=<ns>.T] run
+  <body>`, where the body calls `<class>/attach` (the tags of the class
+  chain, then `execute unless score @s f = @s f run scoreboard players set
+  @s f <default>` for each score field) and runs the block as the new `T`
+  at the unchanged position; a debug build checks the invariants after it,
+  as after a constructor. It does nothing to an entity that is one
+  already, so a `tick` can attach every player. `detach T` removes the
+  tags of `T` and of its subclasses. The checker rejects an `attach` whose
+  executor's class has another vanilla type, since it could never apply.
 - A query is lazy. `let q = @e[Boss]` names the selector and each use
   re-evaluates it. A snapshot is made explicitly by tagging.
 - A name bound with `let me = this` and used inside a fork captures the
@@ -439,11 +448,24 @@ and strings (limited, see 3.6). Every variable declares where it lives.
   costs a temporary or a second command; in negative position (contract
   checks) it is one command by De Morgan: `execute unless A unless B run ...`.
 
-- Decided (D17): `continue` skips the rest of the current iteration of
-  the innermost `for` or `while`, the fork `for b in q` included. It lowers
-  like a `return` inside a block, with its own flag that stops at the loop
-  body's function: one command per block it leaves, none when the body is
-  the function itself.
+- `continue` (D17) skips the rest of the current iteration of the
+  innermost loop, the fork `for b in q` included; `break` (D18) leaves the
+  innermost range or `while` loop, and cannot stop a fork, whose other
+  iterations run regardless. Both lower like a `return` inside a block:
+  the statement sets its flag, `#<function>.$continued` or
+  `#<function>.$broke`, and returns from its function; every block
+  between it and the loop body checks the flag after the call and returns
+  too; the loop body of a range or `while` loop moves into its own
+  function when it contains either, so that the loop function goes on
+  after it, clears the continue flag, and consumes the break flag with
+  `execute if score ... matches 1 run return run scoreboard players set
+  ... 0`. A fork body starts by clearing the continue flag, and the fork
+  clears it once more when it is done, so that nothing stale leaks into an
+  enclosing loop. A `return` propagates through a loop function as
+  through any block. Neither is allowed in a loop that awaits: such a loop
+  is split into continuations. A `return` inside the bound body of an
+  `if let` is allowed since D18 (one entity runs it) and propagates the
+  same way; a flag set inside such a body is never hoisted out of it.
 
 ### 3.6 Dynamic features (`dyn`)
 

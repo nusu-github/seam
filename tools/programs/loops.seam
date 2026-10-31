@@ -1,0 +1,51 @@
+// Loop exits, attach, relation filters and a return inside an if-let body,
+// for an in-game check of the second phase of D17 and D18.
+namespace probe
+
+score sum: int
+score steps: int
+score seen: int
+
+entity Grunt : minecraft:zombie {
+    score hp: int = 7
+
+    fn who() {
+        if let p = this.attacker[Player] {
+            seen = 1
+        } else {
+            seen = 0
+        }
+    }
+
+    fn ret() -> int {
+        if let a = this.attacker { return 2 }
+        return 1
+    }
+}
+
+fn loops() {
+    sum = 0
+    for i in 0..6 {
+        if i == 2 { continue }
+        if i == 5 { break }
+        sum += i
+    }
+    steps = 0
+    while steps < 10 {
+        steps += 1
+        if steps == 4 { break }
+    }
+}
+
+fn adopt() {
+    for z in @e[type = minecraft:zombie] {
+        attach Grunt { hp = 3 }
+    }
+}
+
+fn skip() {
+    for g in @e[Grunt] {
+        if g.hp == 3 { continue }
+        g.hp = 1
+    }
+}

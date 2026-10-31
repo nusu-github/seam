@@ -2,6 +2,7 @@
 //! Coroutines are in `coroutine`.
 
 use super::expr::{CallMode, Place, Value, World, add, operation, set};
+use super::Marks;
 use super::*;
 use crate::mir::Cond;
 use crate::syntax::ast::{AssignOp, BinaryOp};
@@ -97,13 +98,13 @@ impl Lowerer<'_> {
                 otherwise,
             } => {
                 let test = self.test(fx, cond)?;
-                let before = fx.returns;
+                let marks = fx.marks();
                 let then_commands = self.body(fx, then)?;
                 match otherwise {
                     None => {
                         let row = self.row_here(fx);
                         wrap(self, fx, test.modifiers(), then_commands, row);
-                        self.propagate_return(fx, before);
+                        self.propagate(fx, marks);
                         Ok(())
                     }
                     Some(otherwise) => {
@@ -138,7 +139,7 @@ impl Lowerer<'_> {
                             else_commands,
                             row,
                         );
-                        self.propagate_return(fx, before);
+                        self.propagate(fx, marks);
                         Ok(())
                     }
                 }
@@ -156,10 +157,14 @@ impl Lowerer<'_> {
                     modifiers.push(Modifier::At("@s".to_owned()));
                 }
                 let class = self.class_of(value);
+                // The bound body runs for one entity, so a `return` may
+                // leave it (D18): the flag is checked after the call.
+                let marks = fx.marks();
                 let then_commands = self.fork_body(fx, name, class, then)?;
                 match otherwise {
                     None => {
-                        self.fork(fx, modifiers, then_commands, class, *at);
+                        self.fork(fx, modifiers, then_commands, class, *at, false);
+                        self.propagate(fx, marks);
                         Ok(())
                     }
                     Some(otherwise) => {
@@ -175,7 +180,6 @@ impl Lowerer<'_> {
                         wrap(self, fx, modifiers, then_commands, row);
                         // The `else` runs as the enclosing executor, so a
                         // `return` in it is allowed and raises the flag.
-                        let before = fx.returns;
                         let else_commands = self.body(fx, otherwise)?;
                         let row = self.row_here(fx);
                         wrap(
@@ -185,7 +189,7 @@ impl Lowerer<'_> {
                             else_commands,
                             row,
                         );
-                        self.propagate_return(fx, before);
+                        self.propagate(fx, marks);
                         Ok(())
                     }
                 }
@@ -207,8 +211,17 @@ impl Lowerer<'_> {
                     modifiers.push(Modifier::At("@s".to_owned()));
                 }
                 let class = self.class_of(query);
+                let marks = fx.marks();
                 let commands = self.fork_body(fx, name, class, body)?;
-                self.fork(fx, modifiers, commands, class, *at);
+                // A `continue` in the body raises the flag and leaves the
+                // body function; each iteration starts with the flag
+                // cleared, and the fork clears it when it is done.
+                let continues = fx.continues > marks.continues;
+                self.fork(fx, modifiers, commands, class, *at, continues);
+                if continues {
+                    fx.emit(set(&fx.continued_flag(), 0));
+                    fx.continues = marks.continues;
+                }
                 Ok(())
             }
             Stmt::ForRange {
@@ -226,10 +239,11 @@ impl Lowerer<'_> {
                 };
                 fx.push();
                 fx.declare(&name.name, Var::Score(counter.clone()));
-                let before = fx.returns;
-                let (result, mut commands) = fx.capture(|fx| self.block(fx, body));
+                let marks = fx.marks();
+                let (result, commands) = fx.capture(|fx| self.block(fx, body));
                 fx.pop();
                 result?;
+                let mut commands = self.loop_body(fx, &marks, commands);
                 let condition = match &bound {
                     Value::Const(value) => Cond::ScoreMatches {
                         holder: counter.holder.clone(),
@@ -253,7 +267,7 @@ impl Lowerer<'_> {
                 commands.push(Command::new(Body::Call(id)).with(Modifier::If(condition.clone())));
                 self.set_commands(id, commands);
                 fx.emit(Command::new(Body::Call(id)).with(Modifier::If(condition)));
-                self.propagate_return(fx, before);
+                self.propagate(fx, marks);
                 Ok(())
             }
             Stmt::While { cond, body } => {
@@ -261,9 +275,10 @@ impl Lowerer<'_> {
                 let path = format!("{}.{}", fx.path, fx.subs);
                 fx.subs += 1;
                 let id = self.add_function(path, row);
-                let before = fx.returns;
-                let (result, mut commands) = fx.capture(|fx| self.block(fx, body));
+                let marks = fx.marks();
+                let (result, commands) = fx.capture(|fx| self.block(fx, body));
                 result?;
+                let mut commands = self.loop_body(fx, &marks, commands);
                 // The condition is evaluated in the loop function and at the entry.
                 let (test_result, mut tail) = fx.capture(|fx| self.test(fx, cond));
                 let tail_test = test_result?;
@@ -276,22 +291,22 @@ impl Lowerer<'_> {
                 let mut entry = Command::new(Body::Call(id));
                 entry.modifiers = entry_test.modifiers();
                 fx.emit(entry);
-                self.propagate_return(fx, before);
+                self.propagate(fx, marks);
                 Ok(())
             }
             Stmt::AtThis(body) => {
-                let before = fx.returns;
+                let marks = fx.marks();
                 let commands = self.body(fx, body)?;
                 let row = Row {
                     at: At::This,
                     ..self.row_here(fx)
                 };
                 wrap(self, fx, vec![Modifier::At("@s".to_owned())], commands, row);
-                self.propagate_return(fx, before);
+                self.propagate(fx, marks);
                 Ok(())
             }
             Stmt::Positioned(coords, body) => {
-                let before = fx.returns;
+                let marks = fx.marks();
                 let commands = self.body(fx, body)?;
                 let position = coords
                     .iter()
@@ -309,22 +324,22 @@ impl Lowerer<'_> {
                     commands,
                     row,
                 );
-                self.propagate_return(fx, before);
+                self.propagate(fx, marks);
                 Ok(())
             }
             Stmt::In(dim, body) => {
-                let before = fx.returns;
+                let marks = fx.marks();
                 let commands = self.body(fx, body)?;
                 let row = Row {
                     dim: In::Dim(dim.render()),
                     ..self.row_here(fx)
                 };
                 wrap(self, fx, vec![Modifier::In(dim.render())], commands, row);
-                self.propagate_return(fx, before);
+                self.propagate(fx, marks);
                 Ok(())
             }
             Stmt::Anchored(anchor, body) => {
-                let before = fx.returns;
+                let marks = fx.marks();
                 let commands = self.body(fx, body)?;
                 let anchor = match anchor {
                     Anchor::Eyes => "eyes",
@@ -338,7 +353,7 @@ impl Lowerer<'_> {
                     commands,
                     row,
                 );
-                self.propagate_return(fx, before);
+                self.propagate(fx, marks);
                 Ok(())
             }
             Stmt::Summon { class, body, span } => {
@@ -382,6 +397,86 @@ impl Lowerer<'_> {
                     dim: In::Any,
                 };
                 wrap(self, fx, vec![Modifier::Summon(vanilla)], commands, row);
+                Ok(())
+            }
+            Stmt::Break(_) => {
+                fx.emit(set(&fx.broke_flag(), 1));
+                fx.emit(Command::new(Body::Return(1)));
+                fx.breaks += 1;
+                Ok(())
+            }
+            Stmt::Continue(_) => {
+                fx.emit(set(&fx.continued_flag(), 1));
+                fx.emit(Command::new(Body::Return(1)));
+                fx.continues += 1;
+                Ok(())
+            }
+            Stmt::Attach { class, body, span } => {
+                let Some(id) = self.checked.symbols.class_named(&class.name) else {
+                    return Err(Failed);
+                };
+                let Some(attacher) = self.attachers.get(&id).copied() else {
+                    return Err(self.error(*span, "no vanilla type to attach to", "here"));
+                };
+                let vanilla = self
+                    .checked
+                    .symbols
+                    .vanilla_type(id)
+                    .unwrap_or("minecraft:marker")
+                    .to_owned();
+                let vanilla = vanilla
+                    .strip_prefix("minecraft:")
+                    .unwrap_or(&vanilla)
+                    .to_owned();
+                let marks = fx.marks();
+                let mut commands = vec![Command::new(Body::Call(attacher))];
+                let saved_this = fx.this;
+                fx.this = Some(id);
+                let lowered = match body {
+                    Some(body) => self.body(fx, body),
+                    None => Ok(Vec::new()),
+                };
+                let checks = if self.profile == Profile::Debug {
+                    let (result, checks) = fx.capture(|fx| self.birth_checks(fx, id));
+                    result.map(|()| checks)
+                } else {
+                    Ok(Vec::new())
+                };
+                fx.this = saved_this;
+                commands.extend(lowered?);
+                commands.extend(checks?);
+                let row = Row {
+                    this: This::Entity(id),
+                    ..self.row_here(fx)
+                };
+                // Only an entity of the vanilla type that is not one yet.
+                let modifiers = vec![
+                    Modifier::If(Cond::Entity(format!("@s[type={vanilla}]"))),
+                    Modifier::Unless(Cond::Entity(format!(
+                        "@s[tag={}]",
+                        self.scoped(&class.name)
+                    ))),
+                ];
+                wrap(self, fx, modifiers, commands, row);
+                self.propagate(fx, marks);
+                Ok(())
+            }
+            Stmt::Detach { class, .. } => {
+                let symbols = self.checked.symbols.clone();
+                let Some(id) = symbols.class_named(&class.name) else {
+                    return Err(Failed);
+                };
+                // The class and every class below it: an entity cannot keep
+                // a subclass without the class.
+                for (index, info) in symbols.info.iter().enumerate() {
+                    let c = ClassId(index);
+                    if !info.builtin && symbols.classes.is_subclass(c, id) {
+                        fx.emit(Command::raw(format!(
+                            "tag @s remove {}",
+                            self.scoped(&info.name)
+                        )));
+                    }
+                }
                 Ok(())
             }
             Stmt::Return(value, span) => {
@@ -467,10 +562,29 @@ impl Lowerer<'_> {
 
     /// After a block that may have executed a `return` inside: leave this
     /// function too, with the stored value when there is one.
-    fn propagate_return(&mut self, fx: &mut FnLower, returns_before: u32) {
-        if fx.returns == returns_before {
-            return;
+    /// After a block's call: leave this function too when the block
+    /// raised a flag that the function cannot consume here (design 3.5).
+    fn propagate(&mut self, fx: &mut FnLower, marks: Marks) {
+        if fx.returns > marks.returns {
+            let command = self.return_propagation(fx);
+            fx.emit(command);
         }
+        if fx.continues > marks.continues {
+            fx.emit(
+                Command::new(Body::Return(1))
+                    .with(Modifier::If(matches_one(&fx.continued_flag()))),
+            );
+        }
+        if fx.breaks > marks.breaks {
+            fx.emit(
+                Command::new(Body::Return(1)).with(Modifier::If(matches_one(&fx.broke_flag()))),
+            );
+        }
+    }
+
+    /// `execute if score #<function>.$returned ... matches 1 run return ...`:
+    /// the function's result when it has one.
+    fn return_propagation(&self, fx: &FnLower) -> Command {
         let body = match &fx.ret {
             Some(ret) => Body::ReturnRun(Box::new(Command::raw(format!(
                 "scoreboard players get {}",
@@ -478,7 +592,37 @@ impl Lowerer<'_> {
             )))),
             None => Body::Return(1),
         };
-        fx.emit(Command::new(body).with(Modifier::If(matches_one(&fx.returned_flag()))));
+        Command::new(body).with(Modifier::If(matches_one(&fx.returned_flag())))
+    }
+
+    /// The commands of a loop function around a body that `continue`s or
+    /// `break`s: the body in its own function, so that the `return 1` of
+    /// the exit leaves the body and not the loop, then the flag checks. The
+    /// loop consumes both flags; a `return` still propagates.
+    fn loop_body(&mut self, fx: &mut FnLower, marks: &Marks, body: Vec<Command>) -> Vec<Command> {
+        let continues = fx.continues > marks.continues;
+        let breaks = fx.breaks > marks.breaks;
+        if !continues && !breaks {
+            return body;
+        }
+        let row = self.row_here(fx);
+        let id = self.sub(fx, row, body);
+        let mut commands = vec![Command::new(Body::Call(id))];
+        if fx.returns > marks.returns {
+            commands.push(self.return_propagation(fx));
+        }
+        if continues {
+            commands.push(set(&fx.continued_flag(), 0));
+        }
+        if breaks {
+            commands.push(
+                Command::new(Body::ReturnRun(Box::new(set(&fx.broke_flag(), 0))))
+                    .with(Modifier::If(matches_one(&fx.broke_flag()))),
+            );
+        }
+        fx.continues = marks.continues;
+        fx.breaks = marks.breaks;
+        commands
     }
 
     /// The row of a sub-function created here: the executor's class, and a
@@ -518,7 +662,9 @@ impl Lowerer<'_> {
     }
 
     /// `execute as ... run <body>`, with loop-invariant register sets hoisted
-    /// in front of the fork so that a one-command body can be inlined.
+    /// in front of the fork so that a one-command body can be inlined. With
+    /// `clear_continue`, the body starts by clearing the continue flag,
+    /// after the hoisting, so that each iteration starts afresh.
     fn fork(
         &mut self,
         fx: &mut FnLower,
@@ -526,6 +672,7 @@ impl Lowerer<'_> {
         mut commands: Vec<Command>,
         class: ClassId,
         at: bool,
+        clear_continue: bool,
     ) {
         let mut hoisted = Vec::new();
         while let Some(first) = commands.first() {
@@ -542,6 +689,9 @@ impl Lowerer<'_> {
         }
         for command in hoisted {
             fx.emit(command);
+        }
+        if clear_continue {
+            commands.insert(0, set(&fx.continued_flag(), 0));
         }
         let row = Row {
             this: This::Entity(class),
@@ -646,7 +796,13 @@ fn const_register_set(command: &Command) -> Option<String> {
     let holder = words.next()?;
     let objective = words.next()?;
     let value = words.next()?;
+    // A flag is set only when the body runs: a `return`, `continue` or
+    // `break` inside the body must not fire when the fork matches nothing.
+    let flag = [".$ret", ".$returned", ".$continued", ".$broke"]
+        .iter()
+        .any(|suffix| holder.ends_with(suffix));
     if holder.starts_with('#')
+        && !flag
         && !objective.is_empty()
         && value.parse::<i64>().is_ok()
         && words.next().is_none()

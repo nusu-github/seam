@@ -232,6 +232,22 @@ pub enum Stmt {
     AwaitUntil(Expr),
     Start(Expr),
     Cancel(Expr),
+    /// `break`: leaves the innermost range or `while` loop (D18).
+    Break(Span),
+    /// `continue`: skips the rest of the innermost loop or fork body (D17).
+    Continue(Span),
+    /// `attach Boss { ... }`: the executor becomes a `Boss` if its vanilla
+    /// type matches and it is not one yet (D18).
+    Attach {
+        class: Ident,
+        body: Option<Block>,
+        span: Span,
+    },
+    /// `detach Boss`: the executor stops being a `Boss` (D18).
+    Detach {
+        class: Ident,
+        span: Span,
+    },
     /// A vanilla command: the source text from the command name to the end
     /// of the line (syntax 6.1).
     Command(String, Span),

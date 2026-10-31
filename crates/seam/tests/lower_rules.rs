@@ -856,3 +856,141 @@ fn a_return_in_the_else_of_an_if_let_leaves_the_function() {
         "{lowered:?}"
     );
 }
+
+#[test]
+fn continue_and_break_leave_the_body_function() {
+    // The loop body moves into its own function, so that the `return 1` of
+    // the exit leaves the body and the loop function goes on: it clears
+    // the continue flag, consumes the break flag, then increments.
+    let range = "score n: int\nfn f() { for i in 0..3 { if i == 1 { continue }\n n += i } }\n";
+    assert_eq!(
+        function(range, "f"),
+        [
+            "scoreboard players set #f.i t.seam 0",
+            "execute if score #f.i t.seam matches ..2 run function t:f.2",
+        ]
+    );
+    assert_eq!(
+        function(range, "f.2"),
+        [
+            "function t:f.1",
+            "scoreboard players set #f.$continued t.seam 0",
+            "scoreboard players add #f.i t.seam 1",
+            "execute if score #f.i t.seam matches ..2 run function t:f.2",
+        ]
+    );
+    assert_eq!(
+        function(range, "f.1"),
+        [
+            "execute if score #f.i t.seam matches 1 run function t:f.0",
+            "execute if score #f.$continued t.seam matches 1 run return 1",
+            "scoreboard players operation #n t.seam += #f.i t.seam",
+        ]
+    );
+    assert_eq!(
+        function(range, "f.0"),
+        ["scoreboard players set #f.$continued t.seam 1", "return 1"]
+    );
+    let while_loop = "score n: int\nfn g() { while n > 0 { n -= 1\n if n == 2 { break } } }\n";
+    assert_eq!(
+        function(while_loop, "g.0"),
+        [
+            "function t:g.2",
+            "execute if score #g.$broke t.seam matches 1 run return run scoreboard players set #g.$broke t.seam 0",
+            "execute if score #n t.seam matches 1.. run function t:g.0",
+        ]
+    );
+    assert_eq!(
+        function(while_loop, "g.2"),
+        [
+            "scoreboard players remove #n t.seam 1",
+            "execute if score #n t.seam matches 2 run function t:g.1",
+            "execute if score #g.$broke t.seam matches 1 run return 1",
+        ]
+    );
+    // In a fork, each iteration starts with the flag cleared, and the fork
+    // clears it when it is done, so that nothing stale leaks out.
+    let fork = "fn h() { for b in @e[Boss] { if b.hp == 0 { continue }\n b.hit(1) } }\n";
+    assert_eq!(
+        function(fork, "h"),
+        [
+            "execute as @e[type=zombie,tag=t.Boss] run function t:h.1",
+            "scoreboard players set #h.$continued t.seam 0",
+        ]
+    );
+    assert_eq!(
+        function(fork, "h.1"),
+        [
+            "scoreboard players set #h.$continued t.seam 0",
+            "execute if score @s hp matches 0 run function t:h.0",
+            "execute if score #h.$continued t.seam matches 1 run return 1",
+            "scoreboard players set #boss.hit.dmg t.seam 1",
+            "function t:boss/hit",
+        ]
+    );
+}
+
+#[test]
+fn attach_adds_the_class_to_an_existing_entity() {
+    let program = "entity Adventurer : Player {\n  score mana: int = 100\n}\nfn f() { for p in @a { attach Adventurer { mana = 5 } } }\nfn g() { for p in @a { attach Adventurer\n detach Adventurer } }\n";
+    // The guarded call is one command, so the fork inlines it.
+    assert_eq!(
+        function(program, "f"),
+        ["execute as @a if entity @s[type=player] unless entity @s[tag=t.Adventurer] run function t:f.0"]
+    );
+    assert_eq!(
+        function(program, "f.0"),
+        ["function t:adventurer/attach", "scoreboard players set @s mana 5"]
+    );
+    assert_eq!(
+        function(program, "adventurer/attach"),
+        [
+            "tag @s add t.Adventurer",
+            "execute unless score @s mana = @s mana run scoreboard players set @s mana 100",
+        ]
+    );
+    assert_eq!(
+        function(program, "g.0"),
+        [
+            "execute if entity @s[type=player] unless entity @s[tag=t.Adventurer] run function t:adventurer/attach",
+            "tag @s remove t.Adventurer",
+        ]
+    );
+}
+
+#[test]
+fn relations_narrow_with_a_class_filter() {
+    assert_eq!(
+        function("fn f() as Boss { if let p = this.attacker[Player] { kill @s } }\n", "f"),
+        ["execute on attacker if entity @s[type=player] run kill @s"]
+    );
+    assert_eq!(
+        function("fn f() as Boss { if let b = this.attacker[Boss] { b.hit(1) } }\n", "f"),
+        [
+            "scoreboard players set #boss.hit.dmg t.seam 1",
+            "execute on attacker if entity @s[type=zombie,tag=t.Boss] run function t:boss/hit",
+        ]
+    );
+}
+
+#[test]
+fn a_return_inside_an_if_let_body_leaves_the_function() {
+    let body = "fn f() -> int as Boss { if let a = this.attacker { return 2 }\n return 1 }\n";
+    assert_eq!(
+        function(body, "f"),
+        [
+            "scoreboard players set #f.$returned t.seam 0",
+            "execute on attacker run function t:f.0",
+            "execute if score #f.$returned t.seam matches 1 run return run scoreboard players get #f.$ret t.seam",
+            "return 1",
+        ]
+    );
+    assert_eq!(
+        function(body, "f.0"),
+        [
+            "scoreboard players set #f.$ret t.seam 2",
+            "scoreboard players set #f.$returned t.seam 1",
+            "return 1",
+        ]
+    );
+}

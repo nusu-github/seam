@@ -16,6 +16,11 @@ expression: from_source.dump()
   ]
 }
 
+==> data/ns/function/boss/attach.mcfunction <==
+# ns:boss/attach  { this: Boss }
+tag @s add ns.Boss
+execute unless score @s hp = @s hp run scoreboard players set @s hp 0
+
 ==> data/ns/function/boss/hit.mcfunction <==
 # ns:boss/hit  { this: Boss }
 execute store result score @s hp run compute default integer {type:"minecraft:max",inputs:[{type:"minecraft:sub",left:{type:"minecraft:score",target:"this",score:"hp"},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#boss.hit.dmg"},score:"ns.seam"}},0]}

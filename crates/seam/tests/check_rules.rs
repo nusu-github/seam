@@ -333,3 +333,62 @@ fn commands_that_default_to_the_executor_need_one() {
     accepts("fn f() as Boss { kill }\n");
     accepts("fn f() at { summon zombie }\n");
 }
+
+#[test]
+fn loop_exits_follow_the_rules() {
+    accepts("score n: int\nfn f() { for i in 0..3 { if i == 1 { continue }\n n += i } }\n");
+    accepts("score n: int\nfn f() { while n > 0 { n -= 1\n if n == 2 { break } } }\n");
+    accepts("fn f() { for b in @e[Boss] { if b.hp == 0 { continue }\n b.hit(1) } }\n");
+    rejects("fn f() { break }\n", "`break` is only allowed inside a loop");
+    rejects("fn f() { continue }\n", "`continue` is only allowed inside a loop");
+    rejects("fn f() { for b in @e[Boss] { break } }\n", "`break` cannot stop a fork");
+    rejects(
+        "entity Imp : minecraft:zombie {\n  async fn run() { for i in 0..3 { await 1t\n if i == 1 { continue } } }\n}\n",
+        "`continue` is not supported in a loop that awaits",
+    );
+}
+
+#[test]
+fn an_if_let_body_may_return_but_not_await() {
+    accepts("fn f() as Boss { if let a = this.attacker { return } }\n");
+    rejects("fn f() { for b in @e[Boss] { return } }\n", "`return` cannot leave a fork");
+    rejects(
+        "entity Imp : minecraft:zombie {\n  async fn run() { if let a = this.attacker { await 1t } }\n}\n",
+        "`await` is only allowed where `this` is the coroutine's owner",
+    );
+}
+
+#[test]
+fn attach_needs_an_executor_of_the_vanilla_type() {
+    let adventurer = "entity Adventurer : Player {\n  score mana: int = 100\n}\n";
+    accepts(&format!("{adventurer}fn f() {{ for p in @a {{ attach Adventurer {{ mana = 5 }} }} }}\n"));
+    accepts(&format!("{adventurer}fn f() {{ for p in @a {{ attach Adventurer\n detach Adventurer }} }}\n"));
+    accepts("entity Elite : Boss {}\nfn f() as Boss { attach Elite }\n");
+    rejects(
+        &format!("{adventurer}fn f() {{ attach Adventurer }}\n"),
+        "`attach` needs an executor, but `f` has none",
+    );
+    rejects(
+        &format!("{adventurer}fn f() as Boss {{ attach Adventurer }}\n"),
+        "`attach Adventurer` can never apply",
+    );
+    rejects("fn f() as Boss { attach Nothing }\n", "unknown entity class `Nothing`");
+    rejects(
+        "entity Abstract {}\nfn f() as Boss { attach Abstract }\n",
+        "has no vanilla entity type to match",
+    );
+}
+
+#[test]
+fn relations_narrow_to_a_class() {
+    accepts("fn f() as Boss { if let p = this.attacker[Player] { kill @s } }\n");
+    accepts("fn f() as Boss { if let b = this.attacker[Boss] { b.hit(1) } }\n");
+    rejects(
+        "fn f() as Boss { if let b = this[Boss] { kill @s } }\n",
+        "narrows a relation, but this is `Boss`",
+    );
+    rejects(
+        "fn f() as Boss { if let p = this.attacker[Player] { p.hit(1) } }\n",
+        "has no method `hit`",
+    );
+}

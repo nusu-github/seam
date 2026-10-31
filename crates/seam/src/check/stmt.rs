@@ -99,14 +99,40 @@ impl Checker {
                         assignable: false,
                     },
                 );
+                cx.loops.push(LoopEntry {
+                    fork: false,
+                    awaits: awaits(&body.stmts),
+                });
                 let after = self.block(cx, row.clone(), body);
+                cx.loops.pop();
                 cx.pop();
                 meet(&row, &after)
             }
             Stmt::While { cond, body } => {
                 self.expect_type(cx, &row, cond, &Ty::Bool, "`while`");
+                cx.loops.push(LoopEntry {
+                    fork: false,
+                    awaits: awaits(&body.stmts),
+                });
                 let after = self.block(cx, row.clone(), body);
+                cx.loops.pop();
                 meet(&row, &after)
+            }
+            Stmt::Break(span) => {
+                self.loop_exit(cx, *span, "break");
+                row
+            }
+            Stmt::Continue(span) => {
+                self.loop_exit(cx, *span, "continue");
+                row
+            }
+            Stmt::Attach { class, body, span } => {
+                self.attach(cx, &row, class, body.as_ref(), *span);
+                row
+            }
+            Stmt::Detach { class, span } => {
+                self.detach(cx, &row, class, *span);
+                row
             }
             Stmt::AtThis(body) => {
                 match row.enter_at_this() {
@@ -501,11 +527,150 @@ impl Checker {
                 executor: Some(id),
             },
         );
-        cx.fork_depth += 1;
-        self.block(cx, inner, body);
-        cx.fork_depth -= 1;
+        // A fork may run for several entities, so nothing leaves it; the
+        // body of an `if let` runs for one, so a `return` may (D18).
+        if expected == Multiplicity::Many {
+            cx.fork_depth += 1;
+            cx.loops.push(LoopEntry {
+                fork: true,
+                awaits: awaits(&body.stmts),
+            });
+            self.block(cx, inner, body);
+            cx.loops.pop();
+            cx.fork_depth -= 1;
+        } else {
+            cx.binding_depth += 1;
+            self.block(cx, inner, body);
+            cx.binding_depth -= 1;
+        }
         cx.executor = saved;
         cx.pop();
+    }
+
+    /// `break` and `continue`: inside a loop; `break` not in a fork, whose
+    /// other iterations run regardless; neither in a loop that awaits.
+    fn loop_exit(&mut self, cx: &mut FnCtx, span: Span, word: &str) {
+        let Some(entry) = cx.loops.last().copied() else {
+            self.error(
+                Diagnostic::error(format!("`{word}` is only allowed inside a loop"))
+                    .with_label(span, "here"),
+            );
+            return;
+        };
+        if word == "break" && entry.fork {
+            self.error(
+                Diagnostic::error("`break` cannot stop a fork")
+                    .with_label(span, "inside `for b in q { }`")
+                    .with_note("the other entities' iterations run regardless of this one")
+                    .with_help("`continue` skips the rest of this iteration; a flag score can skip the others"),
+            );
+            return;
+        }
+        if entry.awaits {
+            self.error(
+                Diagnostic::error(format!(
+                    "`{word}` is not supported in a loop that awaits"
+                ))
+                .with_label(span, "here")
+                .with_note("the loop is split into continuations at each `await`"),
+            );
+        }
+    }
+
+    /// `attach T { ... }`: the executor becomes a `T` when its vanilla type
+    /// matches and it is not one yet (design 3.3, D18). The body runs as
+    /// the same entity, so the position is unchanged.
+    fn attach(
+        &mut self,
+        cx: &mut FnCtx,
+        row: &Row,
+        class: &Ident,
+        body: Option<&Block>,
+        span: Span,
+    ) {
+        let Some(id) = self.symbols.class_named(&class.name) else {
+            self.error_at(
+                class.span,
+                format!("unknown entity class `{}`", class.name),
+                "unknown",
+            );
+            return;
+        };
+        let Some(vanilla) = self.symbols.vanilla_type(id).map(str::to_owned) else {
+            self.error(
+                Diagnostic::error(format!(
+                    "`{}` has no vanilla entity type to match",
+                    class.name
+                ))
+                .with_label(class.span, "class")
+                .with_help(format!(
+                    "give it or a parent a vanilla type: `entity {} : minecraft:marker`",
+                    class.name
+                )),
+            );
+            return;
+        };
+        match row.this {
+            This::None => {
+                self.error(
+                    Diagnostic::error(format!(
+                        "`attach` needs an executor, but `{}` has none",
+                        cx.name
+                    ))
+                    .with_label(span, "here")
+                    .with_help(format!(
+                        "attach inside a binding: `for p in @a {{ attach {} }}`",
+                        class.name
+                    )),
+                );
+            }
+            This::Entity(current) => {
+                if let Some(have) = self.symbols.vanilla_type(current)
+                    && have != vanilla
+                {
+                    let current_name = self.class_name(current);
+                    self.error(
+                        Diagnostic::error(format!(
+                            "`attach {}` can never apply: the executor is a `{current_name}`, a `{have}`, and `{}` is a `{vanilla}`",
+                            class.name, class.name
+                        ))
+                        .with_label(span, "here"),
+                    );
+                }
+            }
+        }
+        let Some(body) = body else { return };
+        let inner = Row {
+            this: This::Entity(id),
+            at: row.at,
+            dim: row.dim.clone(),
+        };
+        cx.push();
+        cx.block_depth += 1;
+        self.block(cx, inner, body);
+        cx.block_depth -= 1;
+        cx.pop();
+    }
+
+    /// `detach T`: the executor stops being a `T`.
+    fn detach(&mut self, cx: &mut FnCtx, row: &Row, class: &Ident, span: Span) {
+        if self.symbols.class_named(&class.name).is_none() {
+            self.error_at(
+                class.span,
+                format!("unknown entity class `{}`", class.name),
+                "unknown",
+            );
+            return;
+        }
+        if row.this == This::None {
+            self.error(
+                Diagnostic::error(format!(
+                    "`detach` needs an executor, but `{}` has none",
+                    cx.name
+                ))
+                .with_label(span, "here"),
+            );
+        }
     }
 
     fn summon(
@@ -607,7 +772,7 @@ impl Checker {
             }
             return row;
         }
-        if cx.fork_depth > 0 {
+        if cx.fork_depth > 0 || cx.binding_depth > 0 {
             self.error(
                 Diagnostic::error("`await` is only allowed where `this` is the coroutine's owner")
                     .with_label(span, "inside a body that runs as another entity")
@@ -637,6 +802,30 @@ impl Checker {
             }
         }
     }
+}
+
+/// Whether a block, or a block inside it, awaits.
+fn awaits(stmts: &[Stmt]) -> bool {
+    stmts.iter().any(|stmt| match stmt {
+        Stmt::AwaitTime(..) | Stmt::AwaitUntil(_) => true,
+        Stmt::If {
+            then, otherwise, ..
+        }
+        | Stmt::IfLet {
+            then, otherwise, ..
+        } => awaits(&then.stmts) || otherwise.as_ref().is_some_and(|b| awaits(&b.stmts)),
+        Stmt::ForQuery { body, .. }
+        | Stmt::ForRange { body, .. }
+        | Stmt::While { body, .. }
+        | Stmt::AtThis(body)
+        | Stmt::Positioned(_, body)
+        | Stmt::In(_, body)
+        | Stmt::Anchored(_, body) => awaits(&body.stmts),
+        Stmt::Summon { body, .. } | Stmt::Attach { body, .. } => {
+            body.as_ref().is_some_and(|b| awaits(&b.stmts))
+        }
+        _ => false,
+    })
 }
 
 fn field_location(kind: FieldKind) -> Location {
