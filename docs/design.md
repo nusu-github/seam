@@ -5,7 +5,8 @@
 > alternatives that were rejected are in [decisions.md](decisions.md).
 > D16, D17 and D18 were decided on 2026-10-31; the README lists what the
 > compiler does not lower yet. D19 proposes the optimization work that
-> follows version 1: measurements, macro fusion, a region IR.
+> follows version 1: measurements, macro fusion, a region IR; D20 records
+> the proposals of a fifth review as issues [#16](https://github.com/nusu-github/seam/issues/16) to [#30](https://github.com/nusu-github/seam/issues/30).
 
 ## 1. Purpose
 
@@ -192,7 +193,8 @@ Rules:
 - `at: this` means the position is the executor's own, as after
   `execute at @s`, taken when the block was entered: a command that moves
   the executor afterwards (`tp @s`) does not move the execution position,
-  and the row does not pretend it does. `execute as` does not move the
+  and the row does not pretend it does (a warning for a `~` that follows
+  such a move is [#20](https://github.com/nusu-github/seam/issues/20)). `execute as` does not move the
   position, so inside `for b in @e[Boss] { ... }` the row is
   `{ this: Boss, at: some }` when the outer row had any position: still a
   position, but no longer the executor's. A method that uses `~` relative
@@ -219,7 +221,7 @@ Rules:
   separately: `^` after `positioned` uses whatever rotation the context
   had, as in mcfunction. A query bounded by `distance` cannot leave the
   dimension; the checker does not use that yet and forgets the dimension
-  on every `at b`.
+  on every `at b` ([#21](https://github.com/nusu-github/seam/issues/21)).
 - Rows are explicit on every named function (D5). Inside an
   `entity T { ... }` block `this: T` is implicit. Free functions default to
   `{ this: none, at: none, in: any }`. `tick` and `load` are fixed at that
@@ -337,7 +339,8 @@ because the filter can reject the executor.
 - Lifetime belongs to the game. Entities die, despawn and unload outside the
   program; there are no destructors. A fork body may run for an entity that an
   earlier iteration killed. `requires alive` lowers to one
-  `execute if entity @s` modifier.
+  `execute if entity @s` modifier. Parts whose lifetime follows an
+  owner's are [#26](https://github.com/nusu-github/seam/issues/26).
 
 ### 3.4 Values and locations
 
@@ -384,7 +387,7 @@ and strings (limited, see 3.6). Every variable declares where it lives.
   no `dyn`: the declaration `nbt name: type` on an entity is the visible
   choice. A debug build does not check that an `nbt` field is set.
   Records of entities that no longer exist stay in storage until a sweep
-  exists.
+  exists ([#22](https://github.com/nusu-github/seam/issues/22)).
 - `float` is a 32-bit float and can only live in `nbt`. Its arithmetic is
   a float provider (verified on 26.3, `tools/scenarios/facts-float.txt`):
   an assignment is one `data modify storage <id> <path> set compute
@@ -400,8 +403,8 @@ and strings (limited, see 3.6). Every variable declares where it lives.
   `sin`, `cos`, `pow` (`base`, `exponent`), `floor`, `ceil`, `round`
   (half up), `truncate`, `avg`, `min`, `max`, `abs`. A debug build does not
   watch float arithmetic, which does not fail. Fixed-point is a library
-  type over `int` for values that must be compared cheaply or looped on;
-  storing a float expression as fixed-point is one command:
+  type over `int` ([#27](https://github.com/nusu-github/seam/issues/27)) for values that must be compared cheaply
+  or looped on; storing a float expression as fixed-point is one command:
   `execute store result score ... run compute default float <p> 100`.
 - `string` values live in `nbt` or `const`. Without `dyn`: assignment of a
   literal (`set value "..."`, escaped as SNBT), a copy (`set from`),
@@ -409,7 +412,9 @@ and strings (limited, see 3.6). Every variable declares where it lives.
   with a literal (`execute if data storage <id> {<path>:"..."}`), and
   display through a `tellraw` whose `storage` component the program writes,
   or through the place splice `${s}`, `storage <id> <path>`. Splicing the
-  text itself into a command is `dyn ${s}` (3.6). Two strings cannot be
+  text itself into a command is `dyn ${s}` (3.6); a splice inside the
+  quoted text of a `tellraw` puts the place's text in the string today,
+  and lowering it to a text component is [#16](https://github.com/nusu-github/seam/issues/16). Two strings cannot be
   compared, and there is no concatenation in this version (D18): a macro
   inserts a value verbatim, so a quote in it would break the line.
 - `int` semantics (D3): division and modulo are floor-based, matching
@@ -515,7 +520,8 @@ instead; 3.4):
 String length (the result of `data get` on a string) is not `dyn`, and
 string concatenation is not in this version (3.4). A dynamic index into a
 list with a static bound may lower to a dispatch tree of `execute if score`
-instead of a macro; the cost model chooses.
+instead of a macro; the cost model chooses ([#23](https://github.com/nusu-github/seam/issues/23) for arrays of
+scores, [#17](https://github.com/nusu-github/seam/issues/17) for `match`).
 
 Macro cost is a cache-miss cost: 8 argument sets are cached per function. A
 loop over distinct indices misses on every iteration; a `dyn` call repeated
@@ -890,7 +896,9 @@ ${hp * 100 / max_hp}` reaches the world without a macro, and
 be spliced: bind it with `if let` first. An `nbt` variable splices
 `storage <id> <path>` once `nbt` values exist (3.4). `dyn ${x}` splices the
 *value* through a macro instead (3.6). The command tree says where a place
-may land; this version only substitutes the text.
+may land; this version only substitutes the text, so a splice inside a
+quoted text argument (`tellraw @a "HP: ${hp}"`) lands as text; the text
+component lowering is [#16](https://github.com/nusu-github/seam/issues/16).
 
 ## 4. Compilation pipeline (sketch)
 
@@ -1021,11 +1029,12 @@ Calling `pulse()` directly from `tick` produces the error shown in 3.2.
 
 ## 6. Open questions
 
-Ordered by how much each constrains the implementation. The numbers are
-kept, since the other documents and the code cite them. The questions
-still open are tracked as GitHub issues, which hold their full description
-and their progress; the entries here say what was decided or point at the
-issue.
+Entries 1 to 10 are ordered by how much each constrains the
+implementation; the numbers are kept, since the other documents and the
+code cite them. Entries from 11 on are the proposals of D20, grouped by
+theme. The questions still open are tracked as GitHub issues, which hold
+their full description and their progress; the entries here say what was
+decided or point at the issue.
 
 1. **Benchmark data pack.** Measured on 2026-10-31 on a 26.3 dedicated
    server (`bench/results.md`). In scoreboard operations: an inline
@@ -1079,12 +1088,47 @@ issue.
 10. **Resolved by D10.** Constructors with field defaults, `result of` and
     `success of`, `if let ... at`, `result` in `ensures`, and `anchored`
     blocks are in the syntax.
+11. **Text in commands.** A splice inside a quoted text argument lands as
+    text today (3.11); lowering it to a text component, without a macro,
+    is [#16](https://github.com/nusu-github/seam/issues/16).
+12. **Enumerations, `match` and arrays of scores.** `enum` and `match`
+    over a score, lowered to a `matches` chain or a dispatch tree, are
+    [#17](https://github.com/nusu-github/seam/issues/17); fixed-length `score` arrays indexed by a dispatch tree
+    are [#23](https://github.com/nusu-github/seam/issues/23).
+13. **Compile-time evaluation.** `const for`, `const if` and the folding
+    of float arithmetic and the float built-ins on `const` values are
+    [#18](https://github.com/nusu-github/seam/issues/18).
+14. **Space.** A `raycast` statement with a static cost bound is
+    [#19](https://github.com/nusu-github/seam/issues/19); `vec3` and `rot` over `nbt`, with the `length` provider,
+    are [#24](https://github.com/nusu-github/seam/issues/24).
+15. **Items.** `item` declarations over data components, holding tests
+    and item events are [#25](https://github.com/nusu-github/seam/issues/25).
+16. **Parts and records.** Child entities whose lifetime follows an owner
+    are [#26](https://github.com/nusu-github/seam/issues/26); the sweep of the records of entities that no longer
+    exist is [#22](https://github.com/nusu-github/seam/issues/22).
+17. **Library.** Fixed-point, random providers and interpolation as a
+    standard library are [#27](https://github.com/nusu-github/seam/issues/27).
+18. **Checker refinements.** A warning for a `~` after `tp` has moved the
+    executor under `at: this` is [#20](https://github.com/nusu-github/seam/issues/20); keeping the dimension across
+    `at b` when the query is bounded by `distance` is [#21](https://github.com/nusu-github/seam/issues/21).
+19. **Tools.** An in-game inspector for debug builds is [#28](https://github.com/nusu-github/seam/issues/28), a
+    language server [#29](https://github.com/nusu-github/seam/issues/29), and the migration path from an existing
+    data pack [#30](https://github.com/nusu-github/seam/issues/30).
 
 ## 7. Assumptions to verify in-game
 
 - The width of the float providers' arithmetic and of the tag that
   `data modify ... compute float` writes (32-bit assumed):
   [#14](https://github.com/nusu-github/seam/issues/14).
+- Which selector arguments restrict a query to the execution dimension:
+  `distance` and `dx`/`dy`/`dz` are documented to; `@p`, `@n`,
+  `sort = nearest` and `x`/`y`/`z` alone are to check ([#21](https://github.com/nusu-github/seam/issues/21)).
+- The arity of the `length` float provider, and whether a list of
+  `TAG_Float` written into `Pos` or `Motion` is read as the doubles the
+  game stores there ([#24](https://github.com/nusu-github/seam/issues/24)).
+- Whether `execute store success ... on vehicle` writes 0 when the
+  executor has no vehicle, which the orphan check of parts would rely on
+  ([#26](https://github.com/nusu-github/seam/issues/26)).
 
 Settled: how `execute store result` combines the results of a forking
 command (2.2: the last context's result), and the relative cost of every
