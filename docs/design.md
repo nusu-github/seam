@@ -4,7 +4,8 @@
 > This document describes the language as designed so far. The reasons and the
 > alternatives that were rejected are in [decisions.md](decisions.md).
 > D16, D17 and D18 were decided on 2026-10-31; the README lists what the
-> compiler does not lower yet.
+> compiler does not lower yet. D19 proposes the optimization work that
+> follows version 1: measurements, macro fusion, a region IR.
 
 ## 1. Purpose
 

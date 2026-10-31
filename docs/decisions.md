@@ -651,3 +651,122 @@ otherwise. Keeping overflow unwatched in debug builds for speed: a debug
 build exists to find exactly this. A per-depth capture tag instead of the
 id: still a cleanup on every exit path. One `seam` objective shared by
 every pack: two packs with a global `kills` would share it.
+
+## D19. Optimization before the heavier phase: measure, fuse macros, a region IR (2026-10-31)
+
+Status: proposed on 2026-10-31. Nothing in the code depends on it yet; it
+is the plan for the work after version 1, to be decided item by item as
+each lands.
+
+Context. Version 1 is nearly complete, and the next phase (user
+interfaces, motion with real arithmetic, entities built from several
+parts) raises the load per tick by an order of magnitude. The aim is that
+the fastest pack never needs hand-written mcfunction, so the compiler
+needs room to optimize before that phase, not after. An external review
+proposed five mechanisms from the compiler literature: SSA with def-use
+chains for expression fusion across statements, an e-graph driven by the
+measured weights for the choice between scoreboard operations, providers
+and predicates, interval analysis (SSI) to drop the watched arithmetic of
+debug builds where a contract proves it safe, a block-argument or CPS
+intermediate form that unifies block splitting with the async
+continuations, and MemorySSA-style dependency tracking to fuse adjacent
+entity `nbt` statements into one macro. Measured against the lowering as
+it stands (one pass from the checked AST to the command graph, choices
+made per expression by D14, block cutting in `lower/stmt` by flags and in
+`lower/coroutine` by continuations), the proposals reduce to a smaller
+set, in a different order.
+
+Proposed.
+
+1. Measure first. Every optimization below prices itself by the weights
+   of 6.1, and the shapes the next phase produces were not measured: an
+   inline provider was priced at seven nodes, and 6.1 says itself that
+   larger trees were not; a macro was priced with a small body and at most
+   eight argument sets. The benchmark pack gets cases for the provider
+   cost against its node count (1, 7, 15, 31, 63 nodes, int and float),
+   the macro cost against the number of lines in its body and against the
+   number of distinct argument sets beyond the cache (8, 16, 64), and a
+   `data modify` into a record as the record grows. The results replace
+   the constants of 6.1 with functions of the shape, and decide how far
+   items 3 and 4 may go.
+2. Macro fusion. A statement that touches an entity's `nbt` field costs a
+   macro call (3.4); a method that writes six fields of a part costs six.
+   Adjacent statements of one block that need the same argument compound
+   (the executor's id, the captured ids) become one macro function
+   `<function>.m<n>`: the id is assigned once and never changes, and the
+   executor and the captures are fixed within a block, so the compound is
+   block-invariant, and no dependency analysis is needed. The group is a
+   block cut into a function like any other, so a `return`, `break` or
+   `continue` inside it raises the flag of 3.5, and the group boundary is
+   a statement that cannot run inside the macro. `seam cost` charges one
+   call per group. The miss cost of a longer macro body is what item 1
+   measures.
+3. A region IR between the checker and the command graph. The lowering
+   gets a middle form: a tree of regions, each a straight-line list of
+   statements already resolved to places, scores and providers, with its
+   exits named (fall through, `return`, `break`, `continue`, `await`).
+   One pass decides per region whether it is inlined into an `execute`
+   chain (one command), cut into a function with the flags of 3.5, or cut
+   at an `await` into a continuation of 3.8; the flag propagation and the
+   `.k<n>` chaining become one mechanism. The IR stays structured: the
+   target has calls and `return run` only, so a general control-flow
+   graph would have to be re-structured before emission, and the source
+   is structured already. Block arguments and CPS are therefore not
+   adopted; the region tree is their structured equivalent. Items 2, 4
+   and 5 are passes over this form. The rewrite replaces most of
+   `lower/stmt` and `lower/coroutine` and is verified against the golden
+   tests and the server scenarios before any pass is added.
+4. Forward substitution and liveness, in release builds. A `score` local
+   defined once and used once in the same region, with no write to a leaf
+   of its initializer, no call, no vanilla command and no `await` between
+   the two, is substituted into its use, so that
+   `score raw = base + bonus; score dmg = max(raw - armor, 0); hp -= dmg`
+   is one `compute` into `hp`. The same region tree carries a liveness
+   analysis, which replaces the "everything in scope" rule of D15 with the
+   registers live across the recursive call, and replaces the name scan of
+   3.8 with the locals live across an `await`. Neither needs SSA: the
+   substitution is a def-use count inside a region, and the liveness is a
+   backward pass over a structured tree. Debug builds keep every local
+   materialized and every statement separate, so that `_dbg/<fn>.arith`
+   still names a source expression and the scoreboard still shows the
+   user's names; `seam cost` reports each fusion.
+5. Deferred: interval facts for the watched arithmetic. When a debug build
+   of the heavier programs overruns the tick, the lowering may drop the
+   watch on operations that local facts prove safe: constant operands, the
+   variable of a range `for`, the comparison of the enclosing `if`, a
+   `requires` or `invariant` on the operands. Any vanilla command in
+   between forgets every fact, since it can write any score. A full SSI
+   form is not planned; the facts are an environment threaded through the
+   region pass.
+6. Not adopted: an e-graph for the lowering choice. With the weights as
+   measured, the choice per expression is binary (one scoreboard command,
+   or one `compute`) and the review's example is mistaken: `x * 2` as
+   `*= #$c2` and as `+= x` both cost one operation, since the constant is
+   set at load. Only if item 1 shows the provider cost growing with the
+   tree does "materialize a shared subexpression or not" become a real
+   choice, and then a dynamic program over the expression tree with the
+   measured cost function decides it; expressions are too small for
+   rewrite interactions to matter.
+
+Consequences. Optimizations are release-only and reported: the thesis
+that the generated commands read like the source (3.4) holds for debug
+builds unchanged, and in release builds `seam cost` prints what was fused
+and what it saved, so that a reader can still account for every command.
+Section 4 of the design gains the region IR as a step between the
+lowering and the selection when item 3 lands; D15's saving rule and the
+name scan of 3.8 are revised when item 4 does. The order is the order of
+cost: a day for the measurements, days for the macro grouping inside the
+current lowering if the IR is not ready, weeks for the IR.
+
+Alternatives. SSA throughout, as proposed: phi nodes on a target without
+jumps lower to the same copies the flags make today, and the two uses
+that need it (substitution, liveness) need less. An e-graph (`egg`) now:
+cheap to add, but it would decide what D14 already decides, and its
+choices are hard to explain in `seam cost`. SSI with full interval
+propagation: the loops need widening and every vanilla command breaks the
+facts; the local version catches the common cases. Fusing macros across
+blocks by loading a "current record" per method (the D16 alternative):
+needs a save around nested calls; the block-level grouping needs none.
+Doing none of this until the heavier programs exist: the lowering would
+then be rewritten under features that depend on its current shape, and
+the golden tests are complete now.
