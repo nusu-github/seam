@@ -216,6 +216,8 @@ fn spelling(token: &Token) -> &'static str {
         Token::At => "at",
         Token::In => "in",
         Token::Positioned => "positioned",
+        Token::Summon => "summon",
+        Token::Anchored => "anchored",
         Token::Requires => "requires",
         Token::Ensures => "ensures",
         Token::Invariant => "invariant",
@@ -305,6 +307,9 @@ struct Parser<'a> {
     /// Source ranges of vanilla commands; lexer errors inside them are not
     /// errors.
     command_spans: Vec<Span>,
+    /// Names of the entity classes declared in the file, which tell the
+    /// `summon` constructor from the vanilla command.
+    classes: Vec<String>,
 }
 
 impl<'a> Parser<'a> {
@@ -315,6 +320,13 @@ impl<'a> Parser<'a> {
                 line_starts.push(index + 1);
             }
         }
+        let classes = tokens
+            .windows(2)
+            .filter_map(|pair| match pair {
+                [(Token::Entity, _), (Token::Ident(name), _)] => Some(name.clone()),
+                _ => None,
+            })
+            .collect();
         Self {
             text,
             tokens,
@@ -323,6 +335,7 @@ impl<'a> Parser<'a> {
             line_starts,
             diagnostics: Vec::new(),
             command_spans: Vec::new(),
+            classes,
         }
     }
 
@@ -673,12 +686,14 @@ impl<'a> Parser<'a> {
                 } else {
                     None
                 };
+                let default = self.field_default()?;
                 let span = start.merge(self.prev_span());
                 self.end_statement()?;
                 fields.push(FieldDecl {
                     kind: FieldKind::Score,
                     name,
                     ty,
+                    default,
                     span,
                 });
             }
@@ -691,6 +706,7 @@ impl<'a> Parser<'a> {
                     kind: FieldKind::Tag,
                     name,
                     ty: None,
+                    default: None,
                     span,
                 });
             }
@@ -699,12 +715,14 @@ impl<'a> Parser<'a> {
                 let name = self.expect_ident("the field name")?;
                 self.expect(&Token::Colon, "`:` and the field's type")?;
                 let ty = Some(self.type_expr()?);
+                let default = self.field_default()?;
                 let span = start.merge(self.prev_span());
                 self.end_statement()?;
                 fields.push(FieldDecl {
                     kind: FieldKind::Nbt,
                     name,
                     ty,
+                    default,
                     span,
                 });
             }
@@ -722,6 +740,14 @@ impl<'a> Parser<'a> {
             }
         }
         Ok(())
+    }
+
+    /// `= expr` after a field's type.
+    fn field_default(&mut self) -> Parsed<Option<Expr>> {
+        if self.eat(&Token::Assign).is_none() {
+            return Ok(None);
+        }
+        Ok(Some(self.expr()?))
     }
 
     fn fn_decl(&mut self) -> Parsed<FnDecl> {
@@ -815,7 +841,7 @@ impl<'a> Parser<'a> {
             None
         };
         let init = if self.eat(&Token::Assign).is_some() {
-            Some(self.expr()?)
+            Some(self.rhs()?)
         } else {
             None
         };
@@ -1017,6 +1043,18 @@ impl<'a> Parser<'a> {
                 self.end_statement()?;
                 Ok(Stmt::Unchecked(unchecked_lines(&text), span))
             }
+            Token::Summon => {
+                let constructor = matches!(
+                    self.peek_at(1),
+                    Some(Token::Ident(name)) if self.classes.contains(name)
+                );
+                if constructor {
+                    self.summon_statement()
+                } else {
+                    self.command_statement()
+                }
+            }
+            Token::Anchored => self.anchored_statement(),
             Token::Tag | Token::Tick => self.command_statement(),
             Token::Ident(name) if is_vanilla_command(&name) && !self.operator_follows() => {
                 self.command_statement()
@@ -1068,7 +1106,7 @@ impl<'a> Parser<'a> {
             None
         };
         self.expect(&Token::Assign, "`=`")?;
-        let init = self.expr()?;
+        let init = self.rhs()?;
         self.end_statement()?;
         Ok(Stmt::Local {
             location,
@@ -1078,17 +1116,104 @@ impl<'a> Parser<'a> {
         })
     }
 
+    /// `summon Boss { ... }`: the constructor of a class declared in this file.
+    fn summon_statement(&mut self) -> Parsed<Stmt> {
+        let start = self.span();
+        self.pos += 1;
+        let class = self.expect_ident("an entity class")?;
+        let body = if self.at(&Token::LBrace) {
+            Some(self.block()?)
+        } else {
+            None
+        };
+        let span = start.merge(self.prev_span());
+        if body.is_none() {
+            self.end_statement()?;
+        }
+        Ok(Stmt::Summon { class, body, span })
+    }
+
+    /// `anchored eyes { ... }`
+    fn anchored_statement(&mut self) -> Parsed<Stmt> {
+        self.pos += 1;
+        let anchor = match self.peek() {
+            Some(Token::Ident(name)) if name == "eyes" => Anchor::Eyes,
+            Some(Token::Ident(name)) if name == "feet" => Anchor::Feet,
+            _ => return Err(self.error_here("`eyes` or `feet`")),
+        };
+        self.pos += 1;
+        let body = self.block()?;
+        Ok(Stmt::Anchored(anchor, body))
+    }
+
+    /// The optional `at b` after a binding of `b`.
+    fn at_suffix(&mut self, name: &Ident) -> Parsed<bool> {
+        if self.eat(&Token::At).is_none() {
+            return Ok(false);
+        }
+        let again = self.expect_ident("the bound name after `at`")?;
+        if again.name != name.name {
+            return Err(self.error(
+                again.span,
+                format!(
+                    "expected `at {}`: only the bound entity's position can be taken",
+                    name.name
+                ),
+                "not the bound name",
+            ));
+        }
+        Ok(true)
+    }
+
+    /// The right side of `=`: an expression, or `result of <command>` and
+    /// `success of <command>`, which run to the end of the line.
+    fn rhs(&mut self) -> Parsed<Expr> {
+        let kind = match (self.peek(), self.peek_at(1)) {
+            (Some(Token::Ident(first)), Some(Token::Ident(second)))
+                if second == "of"
+                    && (first == "result" || first == "success")
+                    && !self.starts_line(self.pos + 1) =>
+            {
+                Some(first == "success")
+            }
+            _ => None,
+        };
+        let Some(success) = kind else {
+            return self.expr();
+        };
+        let start = self.span();
+        self.pos += 2;
+        if self.at_end() || self.starts_line(self.pos) {
+            return Err(self.error_here("a vanilla command after `of`"));
+        }
+        let from = self.span().start as usize;
+        let end = command_end(self.text, from);
+        let command = self.text[from..end].trim_end().to_owned();
+        while !self.at_end() && (self.tokens[self.pos].1.start as usize) < end {
+            self.pos += 1;
+        }
+        self.command_spans.push(Span::new(from, end));
+        let span = start.merge(Span::new(from, from + command.len()));
+        Ok(Expr::CommandResult {
+            success,
+            command,
+            span,
+        })
+    }
+
     fn if_statement(&mut self) -> Parsed<Stmt> {
         self.pos += 1;
         if self.eat(&Token::Let).is_some() {
             let name = self.expect_ident("a name to bind")?;
             self.expect(&Token::Assign, "`=`")?;
             let value = self.expr()?;
+            let at = self.at_suffix(&name)?;
             let then = self.block()?;
             let otherwise = self.else_branch()?;
             return Ok(Stmt::IfLet {
                 name,
                 value,
+                at,
                 then,
                 otherwise,
             });
@@ -1134,22 +1259,7 @@ impl<'a> Parser<'a> {
                 body,
             });
         }
-        let at = if self.eat(&Token::At).is_some() {
-            let again = self.expect_ident("the loop variable after `at`")?;
-            if again.name != name.name {
-                return Err(self.error(
-                    again.span,
-                    format!(
-                        "expected `at {}`: a loop can only take its own variable's position",
-                        name.name
-                    ),
-                    "not the loop variable",
-                ));
-            }
-            true
-        } else {
-            false
-        };
+        let at = self.at_suffix(&name)?;
         let body = self.block()?;
         Ok(Stmt::ForQuery {
             name,
@@ -1204,7 +1314,7 @@ impl<'a> Parser<'a> {
                     "only a variable, a field, or `name.field` can be assigned",
                 ));
             }
-            let value = self.expr()?;
+            let value = self.rhs()?;
             self.end_statement()?;
             return Ok(Stmt::Assign {
                 place: expr,
@@ -1620,13 +1730,13 @@ mod tests {
     use crate::diag;
 
     fn parse_text(text: &str) -> Result<Module, Vec<Diagnostic>> {
-        parse(&SourceFile::new("t.mcpp", text))
+        parse(&SourceFile::new("t.seam", text))
     }
 
     /// The statements of `fn f() { <text> }`.
     fn body(text: &str) -> Vec<Stmt> {
         let source = format!("namespace t\nfn f() {{\n{text}\n}}\n");
-        let file = SourceFile::new("t.mcpp", source);
+        let file = SourceFile::new("t.seam", source);
         let module = match parse(&file) {
             Ok(module) => module,
             Err(diagnostics) => panic!("{}", diag::render(&file, &diagnostics)),
@@ -1910,6 +2020,62 @@ mod tests {
             free.row.dim.as_ref().map(|d| d.path.as_str()),
             Some("the_end")
         );
+    }
+
+    #[test]
+    fn summon_is_a_constructor_only_for_declared_classes() {
+        let source = "namespace t\nentity Boss : minecraft:zombie { }\nfn f() at {\nsummon Boss { kill @s }\nsummon Boss\nsummon zombie ~ ~ ~\n}\n";
+        let module = parse_text(source).unwrap_or_else(|d| panic!("{d:?}"));
+        let Item::Fn(function) = &module.items[1] else {
+            panic!()
+        };
+        let stmts = &function.body.stmts;
+        assert!(
+            matches!(&stmts[0], Stmt::Summon { class, body: Some(_), .. } if class.name == "Boss")
+        );
+        assert!(matches!(&stmts[1], Stmt::Summon { body: None, .. }));
+        assert_eq!(command(&stmts[2]), "summon zombie ~ ~ ~");
+    }
+
+    #[test]
+    fn field_defaults_bindings_with_at_and_anchors() {
+        let source = "namespace t\nentity Boss : minecraft:zombie {\n  score hp: int = 500\n  nbt data: float = 1.5\n  tag enraged\n}\nfn f() at {\nif let a = this.attacker at a { } else { }\nanchored eyes { }\n}\n";
+        let module = parse_text(source).unwrap_or_else(|d| panic!("{d:?}"));
+        let Item::Entity(entity) = &module.items[0] else {
+            panic!()
+        };
+        assert!(matches!(&entity.fields[0].default, Some(Expr::Int(500, _))));
+        assert!(matches!(&entity.fields[1].default, Some(Expr::Float(_, _))));
+        assert!(entity.fields[2].default.is_none());
+        let Item::Fn(function) = &module.items[1] else {
+            panic!()
+        };
+        assert!(matches!(
+            &function.body.stmts[0],
+            Stmt::IfLet {
+                at: true,
+                otherwise: Some(_),
+                ..
+            }
+        ));
+        assert!(matches!(
+            &function.body.stmts[1],
+            Stmt::Anchored(Anchor::Eyes, _)
+        ));
+    }
+
+    #[test]
+    fn command_results_are_the_right_side_of_an_assignment() {
+        let stmts = body(
+            "score t = result of time query gametime\nok = success of execute if entity @s[tag=x]; y = 1",
+        );
+        assert!(
+            matches!(&stmts[0], Stmt::Local { init: Expr::CommandResult { success: false, command, .. }, .. } if command == "time query gametime")
+        );
+        assert!(
+            matches!(&stmts[1], Stmt::Assign { value: Expr::CommandResult { success: true, command, .. }, .. } if command == "execute if entity @s[tag=x]")
+        );
+        assert!(matches!(&stmts[2], Stmt::Assign { .. }));
     }
 
     #[test]

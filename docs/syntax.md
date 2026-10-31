@@ -1,7 +1,7 @@
 # Surface syntax
 
-> Status: decided 2026-10-31 (decision D7). Working name MCFunctionPP; the
-> file extension used here is `.mcpp` and will follow the name.
+> Status: decided 2026-10-31 (D7, extended by D10). The language is Seam;
+> source files use the extension `.seam`.
 
 Three criteria, applied in this order whenever a choice was open: does it
 look like vanilla Minecraft, is it a programming-language convention, and is
@@ -48,18 +48,19 @@ spelling.
   its block. Between `fn` and the body's `{`, line breaks are whitespace,
   so clauses can each take their own line.
 
-Keywords: `as`, `assume`, `async`, `at`, `await`, `cancel`, `const`, `cost`,
-`dyn`, `else`, `ensures`, `entity`, `false`, `fn`, `for`, `if`, `in`,
-`invariant`, `let`, `load`, `namespace`, `nbt`, `old`, `positioned`,
-`requires`, `return`, `score`, `start`, `tag`, `this`, `tick`, `true`,
-`until`, `while`.
+Keywords: `anchored`, `as`, `assume`, `async`, `at`, `await`, `cancel`,
+`const`, `cost`, `dyn`, `else`, `ensures`, `entity`, `false`, `fn`, `for`,
+`if`, `in`, `invariant`, `let`, `load`, `namespace`, `nbt`, `old`,
+`positioned`, `requires`, `return`, `score`, `start`, `summon`, `tag`,
+`this`, `tick`, `true`, `until`, `while`.
 
 Reserved for later: `break`, `continue`, `enum`, `event`, `import`, `item`,
 `match`, `on`, `pub`, `self`, `struct`, `type`, `yield`.
 
 `alive`, `count`, `exists`, `min`, `max`, `abs`, `swap`, `float`, `int`,
-`sqrt`, `sin`, `cos`, `pow`, `floor`, `ceil`, `round`, `truncate`, `avg` and
-`Query` are names, not keywords; they are built in.
+`sqrt`, `sin`, `cos`, `pow`, `floor`, `ceil`, `round`, `truncate`, `avg`,
+`result`, `success`, `of`, `eyes`, `feet` and `Query` are names, not
+keywords; they are built in or contextual.
 
 Operators and punctuation: `( ) { } [ ] , : ; . .. -> ? ! = += -= *= /= %=
 == != < <= > >= + - * / % && || ~ ^` and the backtick.
@@ -95,14 +96,18 @@ entity Boss : minecraft:zombie {
 - Fields declare their location (design 3.3): `score name` holds an `int`;
   `score name: bool` a boolean; `tag name` is a boolean that compiles to an
   entity tag; `nbt name: type` is parsed but rejected by the checker until
-  open question 6.7 is settled.
+  open question 6.7 is settled. `score hp: int = 500` gives a default;
+  a field without one starts at 0 or `false`. A `tag` has no initializer.
 - `invariant expr` may appear any number of times. In debug builds it is
   checked on entry to and exit from every method, and at every resume of an
   async method.
 - Methods are functions declared inside the block. `this` is the executor
   and is implicit: a method never writes `as`. Field names and method names
   resolve to `this` without a prefix; `this.hp` is also allowed.
-- Constructors and `summon` are not in this version.
+- `summon Boss { ... }` is the constructor (syntax 6). It creates an
+  entity of the class's vanilla type at the current position, adds the
+  class tag, sets every field to its default, and runs the block as the new
+  entity. A class without a vanilla parent cannot be summoned.
 
 ## 4. Functions
 
@@ -158,19 +163,21 @@ compile time; its type is inferred from the initializer or written as
 | Statement | Form |
 |---|---|
 | local with a location | `score x: int = expr`, `score x = expr` (an `int`), `nbt f: float = expr`, `const k = expr` |
+| command result | `score y = result of <command>`, `ok = success of <command>` |
 | world-side name | `let q = @e[Boss, distance <= 10]`, `let a = this.attacker` |
 | assignment | `place = expr`, and `+=`, `-=`, `*=`, `/=`, `%=` |
 | swap, min, max | `swap(x, y)`, `x = min(x, y)`, `x = max(x, y)` |
 | call | `hit(5)`, `b.hit(5)`, `pulse()` |
 | conditional | `if expr { } else if expr { } else { }` |
-| binding | `if let b = expr { } else { }` |
+| binding | `if let b = expr { } else { }`, `if let b = expr at b { }` |
 | query loop | `for b in expr { }`, `for b in expr at b { }` |
 | integer loop | `for i in a..b { }` (half-open, `b` excluded) |
 | while loop | `while expr { }` |
-| context block | `at this { }`, `positioned ~ ~1 ~ { }`, `in minecraft:the_nether { }` |
+| context block | `at this { }`, `positioned ~ ~1 ~ { }`, `in minecraft:the_nether { }`, `anchored eyes { }` |
 | return | `return`, `return expr` |
 | wait | `await 40t`, `await 2s`, `await until expr` |
 | coroutine | `start b.phase2()`, `cancel b.phase2()` |
+| constructor | `summon Boss`, `summon Boss { }` |
 | vanilla command | `kill @s`, `particle minecraft:flame ~ ~1 ~ 1 1 1 0 50` (6.1) |
 | unchecked command | `` `kill @s` ``, or a triple-backtick block (6.2) |
 
@@ -190,7 +197,21 @@ compile time; its type is inferred from the initializer or written as
 - `for b in q at b { }` is the only way to obtain `at this` for another
   entity; `for b in q { }` keeps the enclosing position (design 3.2).
 - `if let b = this.attacker` binds a `Boss?`; the `else` branch runs when
-  the relation is empty.
+  the relation is empty. `if let b = expr at b { }` also takes the bound
+  entity's position, as `for b in q at b` does.
+- `summon Boss { ... }` creates an entity of a class declared in this file
+  at the current position, so the statement requires `at`. The block runs
+  as the new entity, with row `{ this: Boss, at: this }`; without a block the
+  entity is created with its defaults. `summon` followed by anything other
+  than a class of this file is the vanilla command.
+- `anchored eyes { }` and `anchored feet { }` move the anchor that `^`
+  coordinates measure from; the row is unchanged.
+- `score y = result of <command>` and `ok = success of <command>` run a
+  vanilla command and take its result, or its success as 1 or 0, into a
+  score. The command runs to the end of the line as in 6.1. The form is
+  allowed only as the right side of an assignment or of a `score`
+  declaration, and lowers to `execute store result score` or
+  `execute store success score`.
 - `await 40t` suspends for 40 ticks. `await until expr` polls `expr` every
   tick; the word `until` is there so that the polling cost is visible.
 - `start` runs an async function as a coroutine and returns at once;
@@ -237,7 +258,9 @@ game's own description of its command syntax:
   even when the word is also a command: `return` is the language's keyword,
   so `return run` and `return fail` are not available. `tag` and `tick` at
   the start of a statement are commands, because their language uses never
-  appear inside a body. `function ns:other` calls a function of another pack;
+  appear inside a body. `summon` followed by the name of an entity class
+  declared in the file is the constructor; any other `summon` is the vanilla
+  command. `function ns:other` calls a function of another pack;
   a function of this program is called as `other()`. `schedule` is
   allowed, but `await` is the intended way to wait.
 - A vanilla command may not contain `//`, `/*` or a backtick, and may not
@@ -289,8 +312,8 @@ Precedence, lowest first:
   `cos`, `pow`, `floor`, `ceil`, `round`, `truncate`, `avg`. Conversions:
   `float(i)` and `int(f)`, the latter toward zero; fixed-point goes through
   them, as in `score cents = int(price * 100.0)`. On the world:
-  `count(query)`, `exists(query)`. In contracts: `old(expr)` in `ensures`
-  only, `alive` in `requires` only.
+  `count(query)`, `exists(query)`. In contracts: `old(expr)` and `result`,
+  the return value, in `ensures` only; `alive` in `requires` only.
 - `dyn expr` marks an expression that lowers to a macro function: `dyn a + b`
   on strings, a call through a function value. Without `dyn` such an
   expression is a compile error that names the cost. Indexing with `[ ]` is
@@ -360,9 +383,9 @@ item        = entity | function | global | constant | entry ;
 entity      = "entity" ident [ ":" parent ] "{" { member } "}" ;
 parent      = ident | resource ;
 member      = field NL | "invariant" expr NL | function ;
-field       = "score" ident [ ":" ( "int" | "bool" ) ]
+field       = "score" ident [ ":" ( "int" | "bool" ) ] [ "=" expr ]
             | "tag" ident
-            | "nbt" ident ":" type ;
+            | "nbt" ident ":" type [ "=" expr ] ;
 
 function    = [ "async" ] "fn" ident "(" [ param { "," param } ] ")"
               [ "->" type ] [ row ] { clause } block ;
@@ -371,22 +394,24 @@ row         = [ "as" ident ] [ "at" [ "this" ] ] [ "in" resource ] ;
 clause      = "requires" expr | "ensures" expr | "assume" expr
             | "cost" "<=" INT ;
 
-global      = ( "score" ident [ ":" type ] | "nbt" ident ":" type ) [ "=" expr ] NL ;
+global      = ( "score" ident [ ":" type ] | "nbt" ident ":" type ) [ "=" rhs ] NL ;
 constant    = "const" ident [ ":" type ] "=" expr NL ;
 entry       = ( "tick" | "load" ) block ;
 
 block       = "{" { stmt } "}" ;
-stmt        = ( "score" | "nbt" | "const" ) ident [ ":" type ] "=" expr NL
+stmt        = ( "score" | "nbt" | "const" ) ident [ ":" type ] "=" rhs NL
             | "let" ident "=" expr NL
-            | place assign_op expr NL
+            | place assign_op rhs NL
             | "if" expr block { "else" "if" expr block } [ "else" block ]
-            | "if" "let" ident "=" expr block [ "else" block ]
+            | "if" "let" ident "=" expr [ "at" ident ] block [ "else" block ]
             | "for" ident "in" expr [ "at" ident ] block
             | "for" ident "in" expr ".." expr block
             | "while" expr block
             | "at" "this" block
             | "positioned" coord coord coord block
             | "in" resource block
+            | "summon" ident [ block ]
+            | "anchored" ( "eyes" | "feet" ) block
             | "return" [ expr ] NL
             | "await" TIME NL
             | "await" "until" expr NL
@@ -395,6 +420,7 @@ stmt        = ( "score" | "nbt" | "const" ) ident [ ":" type ] "=" expr NL
             | RAW NL | RAWBLOCK NL              (* 6.2 *)
             | expr NL ;
 assign_op   = "=" | "+=" | "-=" | "*=" | "/=" | "%=" ;
+rhs         = expr | ( "result" | "success" ) "of" COMMAND ;
 place       = ident | "this" "." ident | ident "." ident ;
 
 expr        = or_expr ;
@@ -447,9 +473,10 @@ placeholder spellings. They map as follows.
 namespace boss_fight
 
 const BASE_DAMAGE = 5
+score gametime: int
 
 entity Boss : minecraft:zombie {
-    score hp: int
+    score hp: int = 500
     tag   enraged
     invariant hp >= 0
 
@@ -462,10 +489,15 @@ entity Boss : minecraft:zombie {
             enraged = true
             start phase2()
         }
+        if let a = this.attacker at a {
+            particle minecraft:angry_villager ~ ~2 ~ 0 0 0 0 5
+        }
     }
 
     fn burst() at this {
-        particle minecraft:flame ~ ~1 ~ 1 1 1 0 50
+        anchored eyes {
+            particle minecraft:flame ^ ^ ^1 1 1 1 0 50
+        }
     }
 
     async fn phase2() {
@@ -477,6 +509,12 @@ entity Boss : minecraft:zombie {
     }
 }
 
+fn spawn_boss() at {
+    summon Boss {
+        tellraw @a "A boss has appeared"
+    }
+}
+
 fn pulse() at
     assume count(@e[Boss, distance <= 10]) <= 8
     cost <= 40
@@ -485,6 +523,7 @@ fn pulse() at
 }
 
 tick {
+    gametime = result of time query gametime
     for p in @a at p { pulse() }
 }
 
@@ -501,4 +540,7 @@ load {
 `{ this: Boss, at: this }`; the same call inside `hit` would be rejected,
 because `hit` has no `at`. `cost <= 40` holds: `pulse` costs
 `2 + 3 * count(@e[Boss, distance <= 10])` and the assumption bounds the
-count by 8.
+count by 8. `summon Boss` in `spawn_boss` needs that function's `at`, and
+its block runs as the new boss, whose `hp` starts at the field's default.
+`gametime = result of time query gametime` is the seam in the other
+direction: one `execute store result score`.

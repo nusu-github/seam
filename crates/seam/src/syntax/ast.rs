@@ -67,6 +67,8 @@ pub struct FieldDecl {
     pub kind: FieldKind,
     pub name: Ident,
     pub ty: Option<TypeExpr>,
+    /// `= expr` after the type; `None` means 0 or `false`.
+    pub default: Option<Expr>,
     pub span: Span,
 }
 
@@ -174,6 +176,8 @@ pub enum Stmt {
     IfLet {
         name: Ident,
         value: Expr,
+        /// `at b` after the value: the bound entity's position.
+        at: bool,
         then: Block,
         otherwise: Option<Block>,
     },
@@ -201,6 +205,14 @@ pub enum Stmt {
     Positioned([Coord; 3], Block),
     /// `in minecraft:the_nether { ... }`
     In(Resource, Block),
+    /// `summon Boss { ... }`: the constructor of a class declared in the file.
+    Summon {
+        class: Ident,
+        body: Option<Block>,
+        span: Span,
+    },
+    /// `anchored eyes { ... }`
+    Anchored(Anchor, Block),
     Return(Option<Expr>),
     /// `await 40t`: the wait in ticks.
     AwaitTime(u64, Span),
@@ -221,6 +233,12 @@ pub enum Coord {
     Absolute(f64),
     Relative(f64),
     Local(f64),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Anchor {
+    Eyes,
+    Feet,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -276,6 +294,12 @@ pub enum Expr {
     Old(Box<Expr>, Span),
     /// `dyn expr`: lowers to a macro function.
     Dyn(Box<Expr>, Span),
+    /// `result of <command>` or `success of <command>` (syntax 6).
+    CommandResult {
+        success: bool,
+        command: String,
+        span: Span,
+    },
 }
 
 impl Expr {
@@ -292,7 +316,8 @@ impl Expr {
             | Expr::Unary { span, .. }
             | Expr::Binary { span, .. }
             | Expr::Old(_, span)
-            | Expr::Dyn(_, span) => *span,
+            | Expr::Dyn(_, span)
+            | Expr::CommandResult { span, .. } => *span,
             Expr::Name(ident) => ident.span,
             Expr::Field { base, name } => base.span().merge(name.span),
         }

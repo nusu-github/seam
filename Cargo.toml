@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/mcpp", "crates/mcpp-cli"]
+members = ["crates/seam", "crates/seam-cli"]
 
 [workspace.package]
 version = "0.0.1"

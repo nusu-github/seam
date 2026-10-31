@@ -1,9 +1,9 @@
 [package]
-name = "mcpp"
+name = "seam"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Core of the MCFunctionPP compiler (working name): syntax, context rows, command graph, cost model, data pack emitter"
+description = "Core of the Seam compiler: syntax, context rows, command graph, cost model, data pack emitter"
 publish = false
 
 [dependencies]

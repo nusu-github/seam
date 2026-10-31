@@ -1,6 +1,6 @@
-# Language design (working name: MCFunctionPP)
+# Seam: language design
 
-> Status: draft 0.1, 2026-10-31. The name is provisional and will change.
+> Status: draft 0.2, 2026-10-31. The language is named Seam (decision D10).
 > This document describes the language as designed so far. The reasons and the
 > alternatives that were rejected are in [decisions.md](decisions.md).
 
@@ -110,8 +110,10 @@ Computation side: `int`, `float`, `bool`, compile-time constants, expression
 trees. Values here have a location (3.4).
 
 The seam: `execute store result score ... run compute ...`,
-`data modify ... compute ...`, `execute if predicate ...`, and the constructs
-that enter a context (`for`, `if let`, `at this`, `positioned`, `in`).
+`data modify ... compute ...`, `execute if predicate ...`, the `result of`
+and `success of` forms that carry a vanilla command's result into a score,
+and the constructs that enter a context (`for`, `if let`, `at this`,
+`positioned`, `in`, `summon`).
 Every crossing is visible in the source. A world-side value becomes data only
 through an explicit construct, and a datum reaches the world only through a
 store.
@@ -122,8 +124,8 @@ Every named function declares a requirement row with three slots.
 
 | Slot | Values | A requirement arises from | Provided by |
 |---|---|---|---|
-| `this` | `none`, or an entity class `T` | `this`, field access, method calls | `for b in <query>`, `if let b = <relation>`, `entity` blocks (implicit) |
-| `at` | `none`, `some`, `this` | `~` and `^` coordinates, `@p`, `@n`, selectors with `distance`, `dx`/`dy`/`dz` or `sort=nearest` | `at this`, `positioned`, `for b in q at b` |
+| `this` | `none`, or an entity class `T` | `this`, field access, method calls | `for b in <query>`, `if let b = <relation>`, `summon` blocks, `entity` blocks (implicit) |
+| `at` | `none`, `some`, `this` | `~` and `^` coordinates, `@p`, `@n`, selectors with `distance`, `dx`/`dy`/`dz` or `sort=nearest` | `at this`, `positioned`, `for b in q at b`, `if let b = r at b`, `summon` blocks |
 | `in` | a dimension, or `any` | calling a function that requires a dimension | `in` blocks |
 
 Rules:
@@ -131,6 +133,8 @@ Rules:
 - Rows are requirements only. A function never changes its caller's context,
   because `execute` modifiers scope to one command. Blocks are the only
   providers.
+- `anchored eyes { }` changes the anchor of `^` coordinates and nothing in
+  the row.
 - A call type-checks when the caller's current row contains the callee's row:
   `this` by subtyping (`Boss <: Zombie <: Entity`), `at` by
   `this >= some >= none`, `in` by equality, where a known dimension also
@@ -179,24 +183,32 @@ deferred):
   was bound before the fork with `let me = this`; such a name used inside a
   fork is the capture below, and the `let` is where its cost is paid.
 - `if let b = rel { then } else { otherwise }` lowers through a flag:
-  `scoreboard players set #m0 mcpp 0`, then
+  `scoreboard players set #m0 seam 0`, then
   `execute on attacker run function <then>` whose first command sets
-  `#m0 mcpp` to 1, then `execute if score #m0 mcpp matches 0 run function <else>`.
+  `#m0 seam` to 1, then `execute if score #m0 seam matches 0 run function <else>`.
   The relation or selector is evaluated once, and nothing the `then` branch
   does can trigger the `else` branch. Without `else` the flag is omitted.
+- `summon Boss { ... }` is the constructor (D10). It lowers to
+  `execute summon zombie run function <new>`, where `<new>` adds the class
+  tag, sets every `score` field to its default, and runs the block as the
+  new entity with row `{ this: Boss, at: this }`. The statement requires
+  `at`. Invariants therefore hold from birth; an entity tagged by hand is
+  outside the language's guarantees.
 - A query is lazy. `let q = @e[Boss]` names the selector and each use
   re-evaluates it. A snapshot is made explicitly by tagging.
 - A name bound with `let me = this` and used inside a fork captures the
-  outer executor with a scoped tag: `tag @s add mcpp.cap0` before the fork,
-  `@e[tag=mcpp.cap0,limit=1]` inside, `tag @e[tag=mcpp.cap0] remove mcpp.cap0`
+  outer executor with a scoped tag: `tag @s add seam.cap0` before the fork,
+  `@e[tag=seam.cap0,limit=1]` inside, `tag @e[tag=seam.cap0] remove seam.cap0`
   after. Two commands plus one scan per use. It is not a type, but it is
   reported as cost.
 - An empty selector is the null pointer of mcfunction: `execute as @e[...]`
   with no match runs nothing, silently. The `?` and `Query<>` types make the case
   visible and force a binding construct.
 - Fields: `score` (per-entity i32, works on players) and `tag` (per-entity
-  bool). `nbt` fields on entities are an open question (6.7): writing entity
-  NBT re-serializes the entity and is impossible on players.
+  bool). A `score` field may declare a default (`score hp: int = 500`);
+  without one it starts at 0. `nbt` fields on entities are an open question
+  (6.7): writing entity NBT re-serializes the entity and is impossible on
+  players.
 - Lifetime belongs to the game. Entities die, despawn and unload outside the
   program; there are no destructors. A fork body may run for an entity that an
   earlier iteration killed. `requires alive` lowers to one
@@ -233,7 +245,7 @@ and strings (limited, see 3.6). Every variable declares where it lives.
 ### 3.5 Functions, calls and forks
 
 - Arguments pass through a convention chosen per function from the call graph
-  (D4): fixed registers (`#arg0 mcpp`) for functions outside any recursive
+  (D4): fixed registers (`#arg0 seam`) for functions outside any recursive
   cycle; an NBT-list stack (`data modify storage ... append`, index `[-1]`)
   for functions inside a strongly connected component; macro parameters only
   where `dyn` needs literals. Recursion through `dyn` calls is forbidden
@@ -247,7 +259,7 @@ and strings (limited, see 3.6). Every variable declares where it lives.
   checks after the loop: one command per loop that contains a `return`.
 - A fork body of one command is inlined into the `execute` chain; longer
   bodies become a function. Aggregation over a query is therefore one command:
-  `execute as @e[Boss] run scoreboard players operation #sum mcpp += @s hp`.
+  `execute as @e[Boss] run scoreboard players operation #sum seam += @s hp`.
   The compiler never relies on how `execute store result` combines a forking
   command's results; aggregation is always an explicit `+=` in the body.
 - Conditions: `&&` chains `if` modifiers for free. `||` in positive position
@@ -280,7 +292,7 @@ with the same arguments is cheap after the first.
 exist in debug builds only; release builds emit none of them.
 
 - A failed command is observed for free. The checked command is wrapped as
-  `execute store success score #ok mcpp run <command>`, still one command; the
+  `execute store success score #ok seam run <command>`, still one command; the
   report is one more.
 - Reading an unset score fails the command. Definite-assignment analysis
   rejects it statically; what it cannot prove is checked at run time.
@@ -288,10 +300,10 @@ exist in debug builds only; release builds emit none of them.
   at function entry.
 - `ensures` needs the body in a separate function, because a `return` in the
   body would skip a check placed after it. The public function becomes a
-  wrapper: invariant, preconditions, `old()` snapshots into `#old.<field> mcpp`,
+  wrapper: invariant, preconditions, `old()` snapshots into `#old.<field> seam`,
   `function <body>`, postconditions, invariant. A return value survives the
-  checks: the wrapper runs `execute store result score #ret mcpp run function <body>`
-  and ends with `return run scoreboard players get #ret mcpp`.
+  checks: the wrapper runs `execute store result score #ret seam run function <body>`
+  and ends with `return run scoreboard players get #ret seam`.
 - `invariant` is checked at method entry and exit and at every resume of an
   async method (3.8).
 - Cost contracts: the clause `cost <= N` is verified statically against the
@@ -343,16 +355,16 @@ twice.
 # ns:boss/phase2         { this: Boss }   start
 tag @s add enraged
 scoreboard players set @s co.phase2.pc 1
-scoreboard players operation @s co.phase2.wake = #now mcpp
+scoreboard players operation @s co.phase2.wake = #now seam
 scoreboard players add @s co.phase2.wake 40
 tag @s add co.phase2
 schedule function ns:boss/phase2.wake 40t append
 
 # ns:boss/phase2.wake    scheduled, empty row
-execute as @e[type=zombie,tag=Boss,tag=co.phase2] at @s if score @s co.phase2.wake <= #now mcpp run function ns:boss/phase2.resume
+execute as @e[type=zombie,tag=Boss,tag=co.phase2] at @s if score @s co.phase2.wake <= #now seam run function ns:boss/phase2.resume
 
 # ns:boss/phase2.poll    scheduled, empty row, same body as wake
-execute as @e[type=zombie,tag=Boss,tag=co.phase2] at @s if score @s co.phase2.wake <= #now mcpp run function ns:boss/phase2.resume
+execute as @e[type=zombie,tag=Boss,tag=co.phase2] at @s if score @s co.phase2.wake <= #now seam run function ns:boss/phase2.resume
 
 # ns:boss/phase2.resume  { this: Boss, at: this }
 execute if score @s co.phase2.pc matches 1 run return run function ns:boss/phase2.s1
@@ -361,7 +373,7 @@ execute if score @s co.phase2.pc matches 2 run return run function ns:boss/phase
 # ns:boss/phase2.s1
 function ns:boss/summon_minions
 scoreboard players set @s co.phase2.pc 2
-scoreboard players operation @s co.phase2.wake = #now mcpp
+scoreboard players operation @s co.phase2.wake = #now seam
 scoreboard players add @s co.phase2.wake 1
 schedule function ns:boss/phase2.poll 1t replace
 
@@ -371,7 +383,7 @@ tag @s remove co.phase2
 function ns:boss/die
 
 # ns:boss/phase2.s2_wait
-scoreboard players operation @s co.phase2.wake = #now mcpp
+scoreboard players operation @s co.phase2.wake = #now seam
 scoreboard players add @s co.phase2.wake 1
 schedule function ns:boss/phase2.poll 1t replace
 ```
@@ -401,9 +413,9 @@ chose.
 ### 3.10 Compiler-owned runtime
 
 - `load`: creates every objective the pack uses and initializes constants
-  (`#c5 mcpp = 5` for multiplication and division by constants).
-- `tick`: `scoreboard players add #now mcpp 1`.
-- Naming: one objective `mcpp` for temporaries and globals (`#t0`, `#arg0`,
+  (`#c5 seam = 5` for multiplication and division by constants).
+- `tick`: `scoreboard players add #now seam 1`.
+- Naming: one objective `seam` for temporaries and globals (`#t0`, `#arg0`,
   `#old.<field>`, `#now`); per-entity fields as `<ns>.<field>`; coroutine
   state as `co.<fn>.pc` and `co.<fn>.wake`. Score holder names must stay
   within 40 characters; the mangling scheme (6.2) has to guarantee it.
@@ -473,11 +485,11 @@ Release build. The argument is loop-invariant and hoisted.
 
 ```
 # ns:pulse           { at }
-scoreboard players set #arg0 mcpp 5
+scoreboard players set #arg0 seam 5
 execute as @e[type=zombie,tag=Boss,distance=..10] run function ns:boss/hit
 
 # ns:boss/hit        { this: Boss }
-scoreboard players operation @s hp -= #arg0 mcpp
+scoreboard players operation @s hp -= #arg0 seam
 execute if score @s hp matches ..-1 run scoreboard players set @s hp 0
 execute if score @s hp matches ..99 run tag @s add enraged
 ```
@@ -494,7 +506,7 @@ single `/compute` with the provider `ns:expr/boss_hit_0`:
       "left":  { "type": "minecraft:score", "target": "this", "score": "hp" },
       "right": { "type": "minecraft:score",
                  "target": { "type": "minecraft:fixed", "name": "#arg0" },
-                 "score": "mcpp" }
+                 "score": "seam" }
     },
     0
   ]
@@ -509,13 +521,13 @@ Debug build. The wrapper carries the contracts; the body is unchanged.
 
 ```
 # ns:boss/hit        wrapper
-execute unless score #arg0 mcpp matches 1.. run return run function ns:_dbg/hit.requires
+execute unless score #arg0 seam matches 1.. run return run function ns:_dbg/hit.requires
 execute unless score @s hp matches 0.. run return run function ns:_dbg/boss.invariant
-scoreboard players operation #old.hp mcpp = @s hp
+scoreboard players operation #old.hp seam = @s hp
 function ns:boss/hit.body
-scoreboard players operation #t0 mcpp = #old.hp mcpp
-scoreboard players operation #t0 mcpp -= #arg0 mcpp
-execute unless score @s hp = #t0 mcpp unless score @s hp matches 0 run function ns:_dbg/hit.ensures
+scoreboard players operation #t0 seam = #old.hp seam
+scoreboard players operation #t0 seam -= #arg0 seam
+execute unless score @s hp = #t0 seam unless score @s hp matches 0 run function ns:_dbg/hit.ensures
 execute unless score @s hp matches 0.. run function ns:_dbg/boss.invariant
 ```
 
@@ -552,16 +564,9 @@ Ordered by how much each constrains the implementation.
    the first version parses (planned: selectors, coordinates, resource
    locations, numbers, strings, balanced JSON and NBT, greedy messages) and
    how `execute` modifiers will be modelled.
-10. **Constructors.** Without them the class tag and the scores of a new
-    entity are set by hand, and an `invariant` may fail on the first call.
-    Proposed: field defaults (`score hp: int = 500`) and
-    `summon Boss { ... }`, lowered to `execute summon zombie run function`
-    that adds the tag, sets every score field, and runs the block as the new
-    entity.
-11. **Ergonomics proposed by review.** `score y = result of <command>` and
-    `success of <command>` for the seam in the other direction; `if let b = r at b`;
-    `result` as the name of the return value inside `ensures`;
-    `anchored eyes { ... }` blocks. Not decided.
+10. **Resolved by D10.** Constructors with field defaults, `result of` and
+    `success of`, `if let ... at`, `result` in `ensures`, and `anchored`
+    blocks are in the syntax.
 
 ## 7. Assumptions to verify in-game
 
@@ -601,6 +606,6 @@ Ordered by how much each constrains the implementation.
   providers), CommandCrafter (`Papierkorb2292/CommandCrafter`, said to lower
   a `command_crafter:term` to providers), MCPPC (`jbarber-phys/MCPPC`, whose
   name `MCPP` collides with this project's working name, as does the C
-  preprocessor `mcpp`), CBScript (`SethBling/cbscript`), ObjD
+  preprocessor `seam`), CBScript (`SethBling/cbscript`), ObjD
   (`Stevertus/objD`), mc-build (`mc-build/mcb`), Shulkerscript, and the
   Spyglass `vanilla-mcdoc` schemas.

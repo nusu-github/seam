@@ -1,13 +1,14 @@
 // The complete example of docs/syntax.md section 12: the worked example of
-// docs/design.md section 5 plus a coroutine. `mcpp check` lexes it today
-// and will parse it once the parser exists.
+// docs/design.md section 5 plus a coroutine, a constructor, and the seam in
+// the other direction. `seam check` parses it.
 
 namespace boss_fight
 
 const BASE_DAMAGE = 5
+score gametime: int
 
 entity Boss : minecraft:zombie {
-    score hp: int
+    score hp: int = 500
     tag   enraged
     invariant hp >= 0
 
@@ -20,10 +21,15 @@ entity Boss : minecraft:zombie {
             enraged = true
             start phase2()
         }
+        if let a = this.attacker at a {
+            particle minecraft:angry_villager ~ ~2 ~ 0 0 0 0 5
+        }
     }
 
     fn burst() at this {
-        particle minecraft:flame ~ ~1 ~ 1 1 1 0 50
+        anchored eyes {
+            particle minecraft:flame ^ ^ ^1 1 1 1 0 50
+        }
     }
 
     async fn phase2() {
@@ -35,6 +41,12 @@ entity Boss : minecraft:zombie {
     }
 }
 
+fn spawn_boss() at {
+    summon Boss {
+        tellraw @a "A boss has appeared"
+    }
+}
+
 fn pulse() at
     assume count(@e[Boss, distance <= 10]) <= 8
     cost <= 40
@@ -43,6 +55,7 @@ fn pulse() at
 }
 
 tick {
+    gametime = result of time query gametime
     for p in @a at p { pulse() }
 }
 

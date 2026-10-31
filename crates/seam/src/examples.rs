@@ -18,7 +18,7 @@ pub fn boss() -> Program {
         path: "boss/hit".to_owned(),
         row: Row::EMPTY.requiring_this(boss),
         commands: vec![
-            Command::raw("scoreboard players operation @s hp -= #arg0 mcpp"),
+            Command::raw("scoreboard players operation @s hp -= #arg0 seam"),
             Command::raw("scoreboard players set @s hp 0").with(Modifier::If(Cond::ScoreMatches {
                 holder: "@s".to_owned(),
                 objective: "hp".to_owned(),
@@ -37,7 +37,7 @@ pub fn boss() -> Program {
         path: "pulse".to_owned(),
         row: Row::EMPTY.requiring_at(At::Some),
         commands: vec![
-            Command::raw("scoreboard players set #arg0 mcpp 5"),
+            Command::raw("scoreboard players set #arg0 seam 5"),
             Command::new(Body::Call(hit)).with(Modifier::As(
                 "@e[type=zombie,tag=Boss,distance=..10]".to_owned(),
             )),

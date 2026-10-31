@@ -1,15 +1,15 @@
 [package]
-name = "mcpp-cli"
+name = "seam-cli"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Command-line front end of the MCFunctionPP compiler (working name)"
+description = "Command-line front end of the Seam compiler"
 publish = false
 
 [[bin]]
-name = "mcpp"
+name = "seam"
 path = "src/main.rs"
 
 [dependencies]
-mcpp = { path = "../mcpp" }
+seam = { path = "../seam" }
 clap.workspace = true

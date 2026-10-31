@@ -71,7 +71,7 @@ impl Diagnostic {
 ///
 /// ```text
 /// error: `pulse` requires a position, but `tick` has none
-///   --> main.mcpp:2:5
+///   --> main.seam:2:5
 ///   |
 /// 2 |     pulse()
 ///   |     ^^^^^^^ called here
@@ -120,14 +120,14 @@ mod tests {
 
     #[test]
     fn renders_a_labelled_error() {
-        let file = SourceFile::new("main.mcpp", "tick {\n    pulse()\n}\n");
+        let file = SourceFile::new("main.seam", "tick {\n    pulse()\n}\n");
         let diagnostic = Diagnostic::error("`pulse` requires a position, but `tick` has none")
             .with_label(Span::new(11, 18), "called here")
             .with_note("`@e[Boss, distance <= 10]` measures from the executor position")
             .with_help("`for p in @a at p { pulse() }`");
         let expected = "\
 error: `pulse` requires a position, but `tick` has none
-  --> main.mcpp:2:5
+  --> main.seam:2:5
   |
 2 |     pulse()
   |     ^^^^^^^ called here
@@ -139,7 +139,7 @@ error: `pulse` requires a position, but `tick` has none
 
     #[test]
     fn renders_without_a_label() {
-        let file = SourceFile::new("main.mcpp", "");
+        let file = SourceFile::new("main.seam", "");
         let diagnostic = Diagnostic::warning("nothing to do");
         assert_eq!(render(&file, &[diagnostic]), "warning: nothing to do\n");
     }

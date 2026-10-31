@@ -72,7 +72,7 @@ fn pack_mcmeta(program: &Program) -> String {
     let (major, minor) = PACK_FORMAT;
     let value = serde_json::json!({
         "pack": {
-            "description": format!("{} (compiled by mcpp)", program.namespace),
+            "description": format!("{} (compiled by seam)", program.namespace),
             "min_format": [major, minor],
             "max_format": [major, minor],
         }
@@ -184,19 +184,19 @@ mod tests {
                 objective: "hp".to_owned(),
                 op: CmpOp::Ge,
                 other_holder: "#t0".to_owned(),
-                other_objective: "mcpp".to_owned(),
+                other_objective: "seam".to_owned(),
             }))
             .with(Modifier::If(Cond::Entity("@s[tag=alive]".to_owned())));
         assert_eq!(
             render_command(&program, &command),
-            "execute as @e[tag=Boss] unless score @s hp >= #t0 mcpp if entity @s[tag=alive] run tag @s add enraged"
+            "execute as @e[tag=Boss] unless score @s hp >= #t0 seam if entity @s[tag=alive] run tag @s add enraged"
         );
         let plain = Command::new(Body::ReturnRun(Box::new(Command::raw(
-            "scoreboard players get #x mcpp",
+            "scoreboard players get #x seam",
         ))));
         assert_eq!(
             render_command(&program, &plain),
-            "return run scoreboard players get #x mcpp"
+            "return run scoreboard players get #x seam"
         );
     }
 }

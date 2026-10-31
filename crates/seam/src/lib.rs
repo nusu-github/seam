@@ -1,4 +1,4 @@
-//! Core of the MCFunctionPP compiler (working name; see `docs/design.md`).
+//! Core of the Seam compiler (see `docs/design.md`).
 //!
 //! The pipeline follows section 4 of the design document:
 //!

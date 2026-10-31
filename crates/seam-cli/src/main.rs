@@ -1,23 +1,19 @@
-//! `mcpp`: command-line front end of the MCFunctionPP compiler (working name).
+//! `seam`: command-line front end of the Seam compiler.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use mcpp::cost::chain_cost;
-use mcpp::diag;
-use mcpp::emit::emit;
-use mcpp::examples;
-use mcpp::mir::{FnId, Program};
-use mcpp::source::SourceFile;
-use mcpp::syntax::parser;
+use seam::cost::chain_cost;
+use seam::diag;
+use seam::emit::emit;
+use seam::examples;
+use seam::mir::{FnId, Program};
+use seam::source::SourceFile;
+use seam::syntax::parser;
 
 #[derive(Parser)]
-#[command(
-    name = "mcpp",
-    version,
-    about = "Compiler for the MCFunctionPP language (working name)"
-)]
+#[command(name = "seam", version, about = "Compiler for the Seam language")]
 struct Cli {
     #[command(subcommand)]
     command: Command,

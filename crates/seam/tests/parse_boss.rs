@@ -1,13 +1,13 @@
 //! Golden test of the parser on the complete example of `docs/syntax.md`.
 
-use mcpp::diag;
-use mcpp::source::SourceFile;
-use mcpp::syntax::parser::parse;
+use seam::diag;
+use seam::source::SourceFile;
+use seam::syntax::parser::parse;
 
 fn example() -> SourceFile {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/boss.mcpp");
-    let text = std::fs::read_to_string(path).expect("examples/boss.mcpp exists");
-    SourceFile::new("examples/boss.mcpp", text)
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/boss.seam");
+    let text = std::fs::read_to_string(path).expect("examples/boss.seam exists");
+    SourceFile::new("examples/boss.seam", text)
 }
 
 #[test]

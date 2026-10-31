@@ -39,6 +39,7 @@ fn raw_command(lex: &mut Lexer<Token>) -> String {
 fn raw_block(lex: &mut Lexer<Token>) -> String {
     let text = lex.slice();
     text[3..text.len() - 3]
+        .replace("\r\n", "\n")
         .trim_end_matches([' ', '\t'])
         .trim_matches(['\n', '\r'])
         .to_owned()
@@ -108,6 +109,10 @@ pub enum Token {
     In,
     #[token("positioned")]
     Positioned,
+    #[token("summon")]
+    Summon,
+    #[token("anchored")]
+    Anchored,
 
     // Contracts
     #[token("requires")]
@@ -282,8 +287,8 @@ mod tests {
 
     #[test]
     fn lexes_the_boss_example_without_errors() {
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/boss.mcpp");
-        let text = std::fs::read_to_string(path).expect("examples/boss.mcpp exists");
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/boss.seam");
+        let text = std::fs::read_to_string(path).expect("examples/boss.seam exists");
         let lexed = lex(&text);
         assert!(
             lexed.errors.is_empty(),

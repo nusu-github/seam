@@ -5,7 +5,8 @@ considered. Dates are when the decision was taken. "Accepted by default" marks
 a proposal that was presented with its alternative and not objected to; it can
 be reopened at no cost until code depends on it.
 
-The name "MCFunctionPP" is a placeholder and will change.
+The language is named Seam (D10). The repository folder still carries the
+old working name until it is renamed.
 
 ## D1. Target Java Edition 26.3 and later only (2026-10-31)
 
@@ -221,8 +222,8 @@ Context. A review of the three documents, made from the documents alone,
 found inconsistencies and two lowering bugs. The findings that were correct
 are recorded here with their resolution. The review's proposals for new
 features (`summon` with field defaults, `result of` and `success of`,
-`if let ... at`, `result` in `ensures`, `anchored` blocks) are listed in
-design.md section 6 as open questions 10 and 11, not decided.
+`if let ... at`, `result` in `ensures`, `anchored` blocks) were open
+questions 10 and 11 of design.md until D10 adopted them.
 
 Decisions.
 
@@ -255,3 +256,37 @@ Decisions.
 - The design document's list of context-providing constructs follows the
   syntax: `for`, `if let`, `at this`, `positioned`, `in`. There are no `as`
   or `on` blocks.
+
+## D10. The name is Seam; constructors, command results, `if let ... at`, `result`, `anchored` (2026-10-31)
+
+Context. The working name MCFunctionPP was a placeholder, and the feature
+proposals of the external review (D9) were waiting for a decision.
+
+Decision. The language is Seam, after its thesis: the seam between the
+world side and the computation side is explicit in the source. Source files
+use `.seam`; the crates are `seam` and `seam-cli`, the binary is `seam`, and
+the compiler's objective and tag prefix are `seam`. The repository folder
+keeps its old name until the user renames it. The proposals are adopted:
+
+- `score hp: int = 500` gives a field a default; a field without one is 0
+  or `false`. `summon Boss { ... }` is the constructor, lowered to
+  `execute summon <type> run function <new>`, which adds the class tag,
+  sets every field to its default, and runs the block as the new entity
+  with row `{ this: Boss, at: this }`; the statement requires `at`.
+  `summon` followed by the name of a class declared in the file is the
+  constructor; any other `summon` is the vanilla command, so a class named
+  after a vanilla entity type shadows that type's summon. `new Boss` was
+  considered and rejected: `summon` is the vanilla word.
+- `score y = result of <command>` and `success of <command>` take a
+  command's result or success into a score. They are allowed only as the
+  right side of an assignment or of a `score` declaration, the command runs
+  to the end of the line as in syntax 6.1, and they lower to
+  `execute store result score` and `execute store success score`.
+- `if let b = r at b { }` takes the bound entity's position, as `for` does.
+- `result` names the return value inside `ensures`.
+- `anchored eyes { }` and `anchored feet { }` are context blocks that change
+  only the anchor of `^` coordinates; the row is unchanged.
+
+Consequences. The parser pre-scans the file for entity declarations to tell
+the constructor from the vanilla command. Invariants hold from birth for
+summoned entities; entities tagged by hand stay outside the guarantees.

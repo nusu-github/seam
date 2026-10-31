@@ -1,9 +1,9 @@
 //! Golden tests of the back end on the hand-built Boss example.
 
-use mcpp::cost::chain_cost;
-use mcpp::emit::emit;
-use mcpp::examples;
-use mcpp::mir::FnId;
+use seam::cost::chain_cost;
+use seam::emit::emit;
+use seam::examples;
+use seam::mir::FnId;
 
 #[test]
 fn boss_example_data_pack() {
