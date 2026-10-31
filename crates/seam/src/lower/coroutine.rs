@@ -30,11 +30,14 @@ use crate::mir::Cond;
 
 /// What every function of one coroutine shares.
 struct Co<'d> {
-    owner: ClassId,
+    /// The class of the instances; `None` for a global coroutine, a
+    /// singleton whose state lives in registers (3.8).
+    owner: Option<ClassId>,
     info: &'d FnInfo,
     base: String,
     prefix: String,
-    tag: String,
+    /// What ends the instance: the tag's removal, or the flag's clearing.
+    finish: Command,
     pc: Score,
     wake: Score,
     wake_id: FnId,
@@ -58,29 +61,50 @@ impl Lowerer<'_> {
         start: FnId,
     ) -> Lowered<()> {
         let owner = match info.row.this {
-            This::Entity(class) => class,
-            This::None => return Err(self.unsupported(decl.name.span, "a global coroutine")),
+            This::Entity(class) => Some(class),
+            This::None => None,
         };
         let prefix = fx.prefix.clone();
-        let tag = self.scoped(&format!("co.{prefix}"));
+        // An entity's instance is its tag; a global coroutine is a singleton
+        // whose state lives in registers, with a running flag (3.8).
+        let tag = owner.map(|_| self.scoped(&format!("co.{prefix}")));
+        let running = fx.register(format!("#{prefix}.$running"));
+        let finish = match &tag {
+            Some(tag) => Command::raw(format!("tag @s remove {tag}")),
+            None => set(&running, 0),
+        };
+        let cancel_all = match &tag {
+            Some(tag) => Command::raw(format!("tag @e[tag={tag}] remove {tag}")),
+            None => set(&running, 0),
+        };
+        self.coroutine_resets.push(cancel_all);
         if !block_awaits(&decl.body.stmts) {
             // No await: an ordinary function, with its entry checks when debugging.
             if self.profile == Profile::Debug {
                 self.entry_checks(fx, decl, info)?;
             }
-            fx.finish_tag = Some(tag);
+            fx.finish = Some(finish);
             self.block(fx, &decl.body)?;
             let commands = fx.finish();
             self.set_commands(start, commands);
             return Ok(());
         }
         let symbols = self.checked.symbols.clone();
-        let pc = Score::new("@s", self.scoped(&format!("co.{prefix}.pc")));
-        let wake = Score::new("@s", self.scoped(&format!("co.{prefix}.wake")));
+        let (pc, wake) = match owner {
+            Some(_) => {
+                let pc = Score::new("@s", self.scoped(&format!("co.{prefix}.pc")));
+                let wake = Score::new("@s", self.scoped(&format!("co.{prefix}.wake")));
+                self.objectives.insert(pc.objective.clone());
+                self.objectives.insert(wake.objective.clone());
+                (pc, wake)
+            }
+            None => (
+                fx.register(format!("#{prefix}.$pc")),
+                fx.register(format!("#{prefix}.$wake")),
+            ),
+        };
         let now = fx.register("#$now");
-        self.objectives.insert(pc.objective.clone());
-        self.objectives.insert(wake.objective.clone());
-        let scan = {
+        let scan = owner.map(|owner| {
             let class_info = symbols.class(owner);
             let mut parts = Vec::new();
             let var = if symbols.classes.is_subclass(owner, symbols.player()) {
@@ -99,12 +123,12 @@ impl Lowerer<'_> {
             if !class_info.builtin {
                 parts.push(format!("tag={}", self.scoped(&class_info.name)));
             }
-            parts.push(format!("tag={tag}"));
+            parts.push(format!("tag={}", tag.as_deref().unwrap_or_default()));
             format!("@{var}[{}]", parts.join(","))
-        };
+        });
         let resumed_row = Row {
-            this: This::Entity(owner),
-            at: At::This,
+            this: owner.map_or(This::None, This::Entity),
+            at: if owner.is_some() { At::This } else { At::None },
             dim: In::Any,
         };
         let base = fx.path.clone();
@@ -119,21 +143,28 @@ impl Lowerer<'_> {
                 other_holder: now.holder.clone(),
                 other_objective: now.objective.clone(),
             };
-            let command = Command::new(Body::Call(resume_id))
-                .with(Modifier::As(scan.clone()))
-                .with(Modifier::At("@s".to_owned()))
-                .with(Modifier::If(guard));
+            let command = match &scan {
+                Some(scan) => Command::new(Body::Call(resume_id))
+                    .with(Modifier::As(scan.clone()))
+                    .with(Modifier::At("@s".to_owned()))
+                    .with(Modifier::If(guard)),
+                None => Command::new(Body::Call(resume_id))
+                    .with(Modifier::If(matches_one(&running)))
+                    .with(Modifier::If(guard)),
+            };
             self.set_commands(id, vec![Command::raw(game_time_into(&now)), command]);
         }
 
         let mut entity_names = HashSet::new();
-        names_after_await(&decl.body.stmts, false, &mut entity_names);
+        if owner.is_some() {
+            names_after_await(&decl.body.stmts, false, &mut entity_names);
+        }
         let mut co = Co {
             owner,
             info,
             base,
             prefix: prefix.clone(),
-            tag: tag.clone(),
+            finish: finish.clone(),
             pc,
             wake,
             wake_id,
@@ -144,15 +175,23 @@ impl Lowerer<'_> {
             temps: fx.temps,
         };
 
-        // The start function: entry checks, the tag, the parameters that
-        // live per entity, then the body up to its first await.
-        fx.finish_tag = Some(tag.clone());
-        fx.entity_prefix = Some(self.scoped(&format!("co.{prefix}")));
-        fx.entity_names = entity_names;
-        if self.profile == Profile::Debug {
-            self.entry_checks(fx, decl, info)?;
+        // The start function: entry checks, the tag or the flag, the
+        // parameters that live per entity, then the body up to its first
+        // await.
+        fx.finish = Some(finish);
+        if let Some(tag) = &tag {
+            fx.entity_prefix = Some(self.scoped(&format!("co.{prefix}")));
+            fx.entity_names = entity_names;
+            if self.profile == Profile::Debug {
+                self.entry_checks(fx, decl, info)?;
+            }
+            fx.emit(Command::raw(format!("tag @s add {tag}")));
+        } else {
+            if self.profile == Profile::Debug {
+                self.entry_checks(fx, decl, info)?;
+            }
+            fx.emit(set(&running, 1));
         }
-        fx.emit(Command::raw(format!("tag @s add {tag}")));
         for (name, _) in &info.params {
             if fx.entity_names.contains(name) {
                 let register = fx.register(format!("#{prefix}.{name}"));
@@ -281,8 +320,13 @@ impl Lowerer<'_> {
                     },
                     None => {
                         // The bound outlives awaits too.
-                        let bound =
-                            Score::new("@s", self.scoped(&format!("co.{}.{}.bound", co.prefix, name.name)));
+                        let bound = match co.owner {
+                            Some(_) => Score::new(
+                                "@s",
+                                self.scoped(&format!("co.{}.{}.bound", co.prefix, name.name)),
+                            ),
+                            None => fx.register(format!("#{}.$bound.{}", co.prefix, name.name)),
+                        };
                         self.note_objective(&bound);
                         self.lower_into(fx, &bound, to)?;
                         Cond::ScoreCmp {
@@ -372,7 +416,7 @@ impl Lowerer<'_> {
         if let Some(cond) = until {
             // Still false: wait another tick.
             let wait = self.add_function(format!("{path}_wait"), co.resumed_row.clone());
-            let mut wx = FnLower::new(&path, Some(co.owner), &self.objective, &self.storage);
+            let mut wx = FnLower::new(&path, co.owner, &self.objective, &self.storage);
             self.co_poll_next_tick(co, &mut wx);
             self.set_commands(wait, wx.out);
             let modifiers = self.refute(&mut kx, cond)?.modifiers();
@@ -408,11 +452,11 @@ impl Lowerer<'_> {
     /// A new function of the coroutine, seeing the parent's scopes.
     fn co_fn(&mut self, co: &Co, parent: &FnLower, path: String, row: Row) -> (FnId, FnLower) {
         let id = self.add_function(path.clone(), row);
-        let mut kx = FnLower::new(&path, Some(co.owner), &self.objective, &self.storage);
+        let mut kx = FnLower::new(&path, co.owner, &self.objective, &self.storage);
         kx.prefix = co.prefix.clone();
         kx.scopes = parent.scopes.clone();
         kx.temps = co.temps.max(parent.temps);
-        kx.finish_tag = Some(co.tag.clone());
+        kx.finish = Some(co.finish.clone());
         kx.entity_prefix = parent.entity_prefix.clone();
         kx.entity_names = parent.entity_names.clone();
         kx.reference = parent.reference;
@@ -433,7 +477,7 @@ impl Lowerer<'_> {
     fn co_continue(&self, co: &Co, cont: Option<FnId>) -> Command {
         match cont {
             Some(next) => Command::new(Body::Call(next)),
-            None => Command::raw(format!("tag @s remove {}", co.tag)),
+            None => co.finish.clone(),
         }
     }
 

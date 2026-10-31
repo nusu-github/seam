@@ -256,6 +256,7 @@ impl Lowerer<'_> {
                     return Ok(());
                 }
                 self.call(fx, callee, args, *span, CallMode::Plain, None)
+                    .map(|_| ())
             }
             Stmt::If {
                 cond,
@@ -656,26 +657,37 @@ impl Lowerer<'_> {
                 Ok(())
             }
             Stmt::Return(value, span) => {
-                if let Some(tag) = fx.finish_tag.clone() {
-                    fx.emit(Command::raw(format!("tag @s remove {tag}")));
+                if let Some(end) = fx.finish.clone() {
+                    fx.emit(end);
                 }
                 if fx.depth > 0 {
                     // Inside a block that became a function: store the value,
                     // raise the flag, leave this function; the enclosing ones
                     // check the flag right after their call (design 3.5).
                     if let Some(expr) = value {
-                        let Some(ret) = fx.ret.clone() else {
-                            return Err(self.error(
-                                *span,
-                                "`return` with a value needs a return type",
-                                "here",
-                            ));
-                        };
-                        self.lower_into(fx, &ret, expr)?;
+                        if let Some((place, ty)) = fx.ret_nbt.clone() {
+                            self.lower_into_nbt(fx, &place, &ty, expr)?;
+                        } else {
+                            let Some(ret) = fx.ret.clone() else {
+                                return Err(self.error(
+                                    *span,
+                                    "`return` with a value needs a return type",
+                                    "here",
+                                ));
+                            };
+                            self.lower_into(fx, &ret, expr)?;
+                        }
                     }
                     fx.emit(set(&fx.returned_flag(), 1));
                     fx.emit(Command::new(Body::Return(1)));
                     fx.returns += 1;
+                    return Ok(());
+                }
+                if let (Some(expr), Some((place, ty))) = (value, fx.ret_nbt.clone()) {
+                    // A `float` or string result: into storage, then a plain
+                    // `return 1` (3.5).
+                    self.lower_into_nbt(fx, &place, &ty, expr)?;
+                    fx.emit(Command::new(Body::Return(1)));
                     return Ok(());
                 }
                 match value {
@@ -727,7 +739,7 @@ impl Lowerer<'_> {
                 let Expr::Call { callee, args, span } = call else {
                     return Err(Failed);
                 };
-                self.call(fx, callee, args, *span, mode, None)
+                self.call(fx, callee, args, *span, mode, None).map(|_| ())
             }
             Stmt::Command(command, span) => {
                 let (text, after) = self.splice(fx, command, *span)?;

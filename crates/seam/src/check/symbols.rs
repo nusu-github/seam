@@ -291,15 +291,15 @@ fn fn_info(
     let ret = match &decl.ret {
         None => None,
         Some(ty) => match resolve_type(symbols, ty) {
-            Ok(ty @ (Ty::Int | Ty::Bool)) => Some(ty),
+            Ok(ty @ (Ty::Int | Ty::Bool | Ty::Float | Ty::Str)) => Some(ty),
             Ok(_) => {
                 errors.push(
                     error(
                         decl.name.span,
-                        "a function can only return `int` or `bool`",
+                        "a function returns a value, not an entity",
                         "return type",
                     )
-                    .with_note("`return` is a scoreboard value"),
+                    .with_note("entities are contexts: bind one with `if let` or `for` instead"),
                 );
                 Some(Ty::Int)
             }

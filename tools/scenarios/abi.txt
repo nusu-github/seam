@@ -1,0 +1,17 @@
+# float and string parameters and results
+forceload add -32 -32 32 32
+!wait 1
+datapack list
+!expect seam-abi
+function abi:run
+# scale(scale(1.5, 2), 3) = 9
+data get storage abi:seam g.out
+!expect 9.0f
+data get storage abi:seam g.label
+!expect boss
+# bump(pw(2, 3)) = 8 + 1
+data get storage abi:seam g.grown
+!expect 9.0f
+# The recursion left no frame behind
+data get storage abi:seam/stack frames
+!expect []

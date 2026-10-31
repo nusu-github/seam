@@ -1,0 +1,40 @@
+# A global coroutine, and the build id that cancels instances of a changed program
+forceload add -32 -32 32 32
+!wait 1
+datapack list
+!expect seam-global
+# Start: ticks 1, then 2 after 20 ticks, then it polls until ticks is 5
+function gl:start_it
+scoreboard players get #ticks gl.seam
+!expect has 1
+scoreboard players get #pulse.$running gl.seam
+!expect has 1
+!wait 1.5
+scoreboard players get #ticks gl.seam
+!expect has 2
+scoreboard players set #ticks gl.seam 5
+!wait 0.3
+scoreboard players get #ticks gl.seam
+!expect has 3
+scoreboard players get #pulse.$running gl.seam
+!expect has 0
+# cancel while waiting
+function gl:start_it
+function gl:stop_it
+scoreboard players get #pulse.$running gl.seam
+!expect has 0
+!wait 1.5
+scoreboard players get #ticks gl.seam
+!expect has 1
+# The build id: a reload with the same program keeps a running instance...
+function gl:start_it
+reload
+!wait 2
+scoreboard players get #pulse.$running gl.seam
+!expect has 1
+# ...and a reload after a program change (a different stored id) cancels it
+data modify storage gl:seam $build set value "older"
+reload
+!wait 2
+scoreboard players get #pulse.$running gl.seam
+!expect has 0

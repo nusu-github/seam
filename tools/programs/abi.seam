@@ -1,0 +1,33 @@
+// float and string parameters and results, recursion with a float
+// parameter, and old() of a float, for an in-game check.
+namespace abi
+
+nbt out: float
+nbt label: string
+nbt grown: float
+
+fn scale(x: float, k: float) -> float {
+    return x * k
+}
+
+fn pw(x: float, n: int) -> float {
+    if n == 0 { return 1.0 }
+    return x * pw(x, n - 1)
+}
+
+fn label_of(s: string) -> string {
+    return s
+}
+
+fn bump(x: float) -> float
+    ensures result >= old(x)
+{
+    return x + 1.0
+}
+
+fn run() {
+    nbt a: float = 1.5
+    out = scale(scale(a, 2.0), 3.0)
+    label = label_of("boss")
+    grown = bump(pw(2.0, 3))
+}

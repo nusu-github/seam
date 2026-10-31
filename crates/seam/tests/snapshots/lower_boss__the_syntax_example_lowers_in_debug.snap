@@ -36,6 +36,10 @@ execute store result score #_dbg.pulse.assume.$t0 boss_fight.seam if entity @e[t
 tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"pulse: assume count(@e[Boss, distance <= 10]) <= 8 failed"},{"text":": count(@e[Boss, distance <= 10]) = "},{"score":{"name":"#_dbg.pulse.assume.$t0","objective":"boss_fight.seam"}}]
 return fail
 
+==> data/boss_fight/function/_rt/rebuild.mcfunction <==
+# boss_fight:_rt/rebuild  {}
+tag @e[tag=boss_fight.co.boss.phase2] remove boss_fight.co.boss.phase2
+
 ==> data/boss_fight/function/boss/attach.mcfunction <==
 # boss_fight:boss/attach  { this: Boss }
 tag @s add boss_fight.Boss
@@ -164,6 +168,8 @@ scoreboard objectives add boss_fight.co.boss.phase2.pc dummy
 scoreboard objectives add boss_fight.co.boss.phase2.wake dummy
 scoreboard objectives add boss_fight.seam dummy
 scoreboard objectives add hp dummy
+execute unless data storage boss_fight:seam {"$build":"e1cbf51a99038410"} run function boss_fight:_rt/rebuild
+data modify storage boss_fight:seam $build set value "e1cbf51a99038410"
 execute unless score #gametime boss_fight.seam = #gametime boss_fight.seam run scoreboard players set #gametime boss_fight.seam 0
 bossbar add boss_fight:boss "Boss"
 bossbar set boss_fight:boss max 500

@@ -1,0 +1,20 @@
+// A global coroutine and the build id on load, for an in-game check.
+namespace gl
+
+score ticks: int
+
+async fn pulse() {
+    ticks = 1
+    await 20t
+    ticks = 2
+    await until ticks == 5
+    ticks = 3
+}
+
+fn start_it() {
+    start pulse()
+}
+
+fn stop_it() {
+    cancel pulse()
+}

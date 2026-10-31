@@ -450,14 +450,17 @@ and strings (limited, see 3.6). Every variable declares where it lives.
 - Loop-invariant arguments are hoisted out of forks.
 - Return values use `return <int>`; callers read them with
   `execute store result score ... run function ...`.
-- What crosses a function boundary: `int` and `bool` parameters and
-  results, through the registers above. `float` and `string` parameters
-  pass the checker but are not lowered yet, and a `float` or `string`
-  result is rejected; entities never cross (D2). Decided (D18): `float`
-  and `string` parameters and results pass through storage at static
-  paths, `<ns>:seam f.<callee>.<param>` and `<ns>:seam f.<callee>.$ret`,
-  one `data modify ... set from` per argument; recursion frames save
-  them with the registers, and `old()` snapshots them to storage.
+- What crosses a function boundary (D18): `int` and `bool` parameters
+  and results through the registers above; `float` and `string`
+  parameters and results through storage at static paths,
+  `<ns>:seam f.<callee>.<param>` and `<ns>:seam f.<callee>.$ret`. An
+  argument is one `data modify ... set value`, `set from` or `set
+  compute`; a `float` or string result is written to the result place
+  and the function ends with `return 1`, and the caller copies or reads
+  the place after the call instead of storing a result. Recursion frames
+  save these places with the registers (`frames[-1]."f.<fn>.<name>"`,
+  `set from` both ways), and `old()` of a `float` or string is a snapshot
+  at `f.<function>.$old.<name>`. Entities never cross (D2).
 - `return` inside `for b in q { ... }`, `if let` and `summon` bodies is an
   error: they run as another entity, and a fork cannot stop its other
   iterations. Inside `while`, an integer `for` and context blocks, whose
@@ -657,18 +660,23 @@ Rules forced by `schedule` dropping the context and by the absence of handles:
   the next `start` causes, and never if none comes. A player who logs out
   is unloaded the same way; a player's death keeps scores and tags, so a
   player's coroutine survives a respawn. `load` writes a build id into
-  `<ns>:seam $build`; when it differs from the stored one the program has
-  changed, and every instance is cancelled, because the saved program
-  counters would point into the new automaton at random. The `wake`
+  `<ns>:seam $build`, a hash of the program; when it differs from the
+  stored one the program has changed, and `<ns>:_rt/rebuild` cancels every
+  instance (`tag @e[tag=<ns>.co.<function>] remove ...`, or the flag of a
+  global coroutine), because the saved program counters would point into
+  the new automaton at random. The `wake`
   stamps are the game time, an int that wraps after about 3.4 years of
   play; nothing guards it.
 
-A global coroutine (`this: none`, D16) is a singleton: its `pc`,
-`wake` and a `running` flag are registers (`#<function>.$pc` and so on), its
-wake and poll functions test the flag and the time without forking,
-`cancel` clears the flag, and `start` while it runs restarts it in release
-builds and is a contract violation in debug builds, as for entities. Its
-locals stay in registers.
+A global coroutine (`this: none`, D16) is a singleton: its state is the
+registers `#<function>.$pc`, `#<function>.$wake` and the flag
+`#<function>.$running`, which `start` sets and the end of the body or
+`cancel` clears; its wake and poll functions test the flag and the time
+without forking (`execute if score #<function>.$running <ns>.seam matches
+1 if score #<function>.$wake <ns>.seam <= #$now <ns>.seam run function
+<ns>:<function>.resume`); `start` while it runs restarts it. Its locals
+stay in registers, and a loop bound that outlives an await is
+`#<function>.$bound.<name>`.
 
 Generated shape. `ns.co.boss.phase2.pc` and `ns.co.boss.phase2.wake` are objectives. The
 clock is the game time: an instance that starts to wait stamps its `wake`
@@ -1083,9 +1091,12 @@ programs of `tools/programs/` verified the rest in-game, each with a
 scenario of the same name: `loops` (`continue`, `break`, `attach`,
 relation filters, a `return` in an `if let` body), `captures` (captured
 executors, splices), `floats` (`nbt` globals and locals, float providers,
-strings), `mages` (`nbt` fields of entities and their records) and `dyns`
-(`dyn` splices); `facts-float.txt` measured the float providers
-themselves.
+strings), `mages` (`nbt` fields of entities and their records), `dyns`
+(`dyn` splices), `abi` (`float` and string parameters and results,
+recursion with a `float` parameter, `old()` of a `float`) and `global` (a
+global coroutine, and the build id that cancels the instances of a
+changed program on `/reload`); `facts-float.txt` measured the float
+providers themselves.
 
 ## References
 

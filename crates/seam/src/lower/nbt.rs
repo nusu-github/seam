@@ -161,7 +161,7 @@ impl Lowerer<'_> {
                 )));
                 Ok(())
             }
-            Expr::Name(_) | Expr::Field { .. } => match self.value(fx, expr)? {
+            Expr::Name(_) | Expr::Field { .. } | Expr::Old(..) => match self.value(fx, expr)? {
                 expr::Value::Nbt(source, Ty::Float) => {
                     if source != *place {
                         fx.emit(Command::raw(format!(
@@ -182,6 +182,20 @@ impl Lowerer<'_> {
                 }
                 _ => Err(self.error(expr.span(), "not a float expression", "here")),
             },
+            Expr::Call { callee, .. } if !self.is_builtin(fx, callee) => {
+                // A function's result: a copy of its result place.
+                match self.value(fx, expr)? {
+                    expr::Value::Nbt(source, Ty::Float) => {
+                        fx.emit(Command::raw(format!(
+                            "data modify {} set from {}",
+                            place.render(),
+                            source.render()
+                        )));
+                        Ok(())
+                    }
+                    _ => Err(self.error(expr.span(), "not a float expression", "here")),
+                }
+            }
             _ => {
                 let provider = self.float_provider(fx, expr)?;
                 fx.emit(Command::raw(format!(

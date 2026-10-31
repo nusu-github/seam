@@ -338,14 +338,20 @@ impl Lowerer<'_> {
                 }
                 _ => Ok(Value::Test(self.test(fx, expr)?)),
             },
-            Expr::Old(inner, span) => match fx.olds.get(&super::contract::render_expr(inner)) {
-                Some(score) => Ok(Value::Score(score.clone())),
-                None => Err(self.error(
-                    *span,
-                    "`old` is only lowered inside an `ensures` wrapper",
-                    "here",
-                )),
-            },
+            Expr::Old(inner, span) => {
+                let key = super::contract::render_expr(inner);
+                if let Some((place, ty)) = fx.nbt_olds.get(&key) {
+                    return Ok(Value::Nbt(place.clone(), ty.clone()));
+                }
+                match fx.olds.get(&key) {
+                    Some(score) => Ok(Value::Score(score.clone())),
+                    None => Err(self.error(
+                        *span,
+                        "`old` is only lowered inside an `ensures` wrapper",
+                        "here",
+                    )),
+                }
+            }
             Expr::Dyn(_, span) => Err(self.unsupported(*span, "`dyn`")),
             Expr::CommandResult {
                 success,
@@ -377,6 +383,11 @@ impl Lowerer<'_> {
             && let Some(ret) = &fx.ret
         {
             return Ok(Value::Score(ret.clone()));
+        }
+        if ident.name == "result"
+            && let Some((place, ty)) = &fx.ret_nbt
+        {
+            return Ok(Value::Nbt(place.clone(), ty.clone()));
         }
         if ident.name == "alive" {
             return Ok(Value::Test(Test::single(Cond::Entity("@s".to_owned()))));
@@ -710,6 +721,7 @@ impl Lowerer<'_> {
             }
             Expr::Call { callee, args, span } if !self.is_builtin(fx, callee) => {
                 self.call(fx, callee, args, *span, CallMode::Plain, Some(target))
+                    .map(|_| ())
             }
             Expr::CommandResult {
                 success,
@@ -1186,7 +1198,7 @@ impl Lowerer<'_> {
         span: Span,
         mode: CallMode,
         store: Option<&Score>,
-    ) -> Lowered<()> {
+    ) -> Lowered<Option<(Nbt, Ty)>> {
         let symbols = self.checked.symbols.clone();
         let (reference, world) = match callee {
             Expr::Name(ident) => {
@@ -1222,10 +1234,19 @@ impl Lowerer<'_> {
         let id = self.fn_ids[&reference];
         let callee_prefix = self.program.function(id).path.replace('/', ".");
         if mode == CallMode::Cancel {
-            let mut command = Command::raw(format!("tag @s remove {}", self.scoped(&format!("co.{callee_prefix}"))));
+            // An entity's instance is its tag; a global coroutine is a
+            // singleton with a running flag (3.8).
+            let mut command = if info.row.this == This::None {
+                set(&fx.register(format!("#{callee_prefix}.$running")), 0)
+            } else {
+                Command::raw(format!(
+                    "tag @s remove {}",
+                    self.scoped(&format!("co.{callee_prefix}"))
+                ))
+            };
             command.modifiers = world.modifiers();
             fx.emit(command);
-            return Ok(());
+            return Ok(None);
         }
         let framed = fx
             .reference
@@ -1236,6 +1257,7 @@ impl Lowerer<'_> {
         } else {
             Vec::new()
         };
+        let saved_nbt = if framed { fx.live_nbt() } else { Vec::new() };
         if framed {
             fx.emit(Command::raw(format!(
                 "data modify storage {storage} frames append value {{}}"
@@ -1247,33 +1269,72 @@ impl Lowerer<'_> {
                     register.render()
                 )));
             }
+            for place in &saved_nbt {
+                fx.emit(Command::raw(format!(
+                    "data modify storage {storage} frames[-1].\"{}\" set from {}",
+                    place.path,
+                    place.render()
+                )));
+            }
         }
-        // Arguments: straight into the callee's registers, unless an
-        // argument itself calls something, which would clobber them.
-        let registers: Vec<Score> = info
-            .params
-            .iter()
-            .map(|(name, _)| fx.register(format!("#{callee_prefix}.{name}")))
-            .collect();
-        if args.iter().any(contains_call) {
-            let mut temps = Vec::new();
-            for arg in args {
-                let temp = fx.temp();
-                self.lower_into(fx, &temp, arg)?;
-                temps.push(temp);
+        // Arguments: straight into the callee's registers (or storage places
+        // for `float` and string parameters, 3.5), unless an argument itself
+        // calls something, which would clobber them: then into temporaries
+        // first.
+        let any_call = args.iter().any(contains_call);
+        let mut pending: Vec<(Score, Score)> = Vec::new();
+        let mut pending_nbt: Vec<(Nbt, Nbt)> = Vec::new();
+        for ((name, ty), arg) in info.params.iter().zip(args) {
+            if matches!(ty, Ty::Float | Ty::Str) {
+                let place = Nbt {
+                    storage: fx.storage.clone(),
+                    path: format!("f.{callee_prefix}.{name}"),
+                };
+                if any_call {
+                    let temp = fx.nbt_temp();
+                    self.lower_into_nbt(fx, &temp, ty, arg)?;
+                    pending_nbt.push((place, temp));
+                } else {
+                    self.lower_into_nbt(fx, &place, ty, arg)?;
+                }
+            } else {
+                let register = fx.register(format!("#{callee_prefix}.{name}"));
+                if any_call {
+                    let temp = fx.temp();
+                    self.lower_into(fx, &temp, arg)?;
+                    pending.push((register, temp));
+                } else {
+                    self.lower_into(fx, &register, arg)?;
+                }
             }
-            for (register, temp) in registers.iter().zip(&temps) {
-                fx.emit(operation(register, "=", temp));
-            }
-        } else {
-            for (register, arg) in registers.iter().zip(args) {
-                self.lower_into(fx, register, arg)?;
-            }
+        }
+        for (register, temp) in &pending {
+            fx.emit(operation(register, "=", temp));
+        }
+        for (place, temp) in &pending_nbt {
+            fx.emit(Command::raw(format!(
+                "data modify {} set from {}",
+                place.render(),
+                temp.render()
+            )));
         }
         let _ = span;
+        let result = info.ret.as_ref().and_then(|ty| {
+            matches!(ty, Ty::Float | Ty::Str).then(|| {
+                (
+                    Nbt {
+                        storage: fx.storage.clone(),
+                        path: format!("f.{callee_prefix}.$ret"),
+                    },
+                    ty.clone(),
+                )
+            })
+        });
         let mut command = Command::new(Body::Call(id));
         command.modifiers = world.modifiers();
-        if let Some(target) = store {
+        if let Some(target) = store
+            && result.is_none()
+        {
             command.modifiers.insert(
                 0,
                 Modifier::StoreResultScore {
@@ -1291,6 +1352,13 @@ impl Lowerer<'_> {
                     register.holder
                 )));
             }
+            for place in &saved_nbt {
+                fx.emit(Command::raw(format!(
+                    "data modify {} set from storage {storage} frames[-1].\"{}\"",
+                    place.render(),
+                    place.path
+                )));
+            }
             fx.emit(Command::raw(format!(
                 "data remove storage {storage} frames[-1]"
             )));
@@ -1298,7 +1366,7 @@ impl Lowerer<'_> {
                 fx.emit(set(&fx.returned_flag(), 0));
             }
         }
-        Ok(())
+        Ok(result)
     }
 
     /// A call used as a value: its result stored in a temporary.
@@ -1316,8 +1384,10 @@ impl Lowerer<'_> {
             return self.builtin_value(fx, &name.name, args, span);
         }
         let temp = fx.temp();
-        self.call(fx, callee, args, span, CallMode::Plain, Some(&temp))?;
-        Ok(Value::Score(temp))
+        match self.call(fx, callee, args, span, CallMode::Plain, Some(&temp))? {
+            Some((place, ty)) => Ok(Value::Nbt(place, ty)),
+            None => Ok(Value::Score(temp)),
+        }
     }
 
     fn builtin_value(

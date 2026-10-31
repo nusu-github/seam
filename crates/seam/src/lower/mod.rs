@@ -147,6 +147,11 @@ struct FnLower {
     depth: u32,
     /// The `old(e)` snapshots of an `ensures` wrapper, by the rendered `e`.
     olds: HashMap<String, Score>,
+    /// A `float` or string result: `f.<function>.$ret` in storage (3.5),
+    /// instead of the register.
+    ret_nbt: Option<(nbt::Nbt, Ty)>,
+    /// The `old(e)` snapshots of `float` operands, at `f.<function>.$old.<name>`.
+    nbt_olds: HashMap<String, (nbt::Nbt, Ty)>,
     /// The register that holds the function's result: `#<function>.ret`,
     /// written by a `return` inside a block and by the body of a debug
     /// wrapper; `result` in `ensures` reads it.
@@ -154,8 +159,9 @@ struct FnLower {
     /// How many `return`s inside blocks were lowered: each sets
     /// `#<function>.returned`, which the enclosing functions check.
     returns: u32,
-    /// The coroutine tag a `return` removes, so that the instance ends.
-    finish_tag: Option<String>,
+    /// The command that ends the coroutine instance, which a `return`
+    /// runs: the tag's removal, or the clearing of a global's flag.
+    finish: Option<Command>,
     /// In a coroutine with awaits: the objective prefix `co.<function>` of
     /// the locals that live per entity, and their names.
     entity_prefix: Option<String>,
@@ -211,9 +217,11 @@ impl FnLower {
             subs: 0,
             depth: 0,
             olds: HashMap::new(),
+            ret_nbt: None,
+            nbt_olds: HashMap::new(),
             ret: None,
             returns: 0,
-            finish_tag: None,
+            finish: None,
             entity_prefix: None,
             entity_names: HashSet::new(),
             reference: None,
@@ -309,6 +317,37 @@ impl FnLower {
             }
         }
         live.retain(|score| Some(score) != exclude);
+        live
+    }
+
+    /// The `nbt` places a recursive call must save: the `float` and string
+    /// parameters and locals in scope, the `float` temporaries used so far
+    /// and the `old()` snapshots; never the result place.
+    fn live_nbt(&self) -> Vec<nbt::Nbt> {
+        let own = format!("f.{}.", self.prefix);
+        let mut live: Vec<nbt::Nbt> = Vec::new();
+        for scope in &self.scopes {
+            let mut names: Vec<&String> = scope.keys().collect();
+            names.sort();
+            for name in names {
+                if let Var::Nbt(place, _) = &scope[name]
+                    && place.path.starts_with(&own)
+                    && !live.contains(place)
+                {
+                    live.push(place.clone());
+                }
+            }
+        }
+        for n in 0..self.nbt_temps {
+            live.push(self.nbt_local(&format!("$f{n}")));
+        }
+        let mut olds: Vec<&(nbt::Nbt, Ty)> = self.nbt_olds.values().collect();
+        olds.sort_by(|a, b| a.0.path.cmp(&b.0.path));
+        for (place, _) in olds {
+            if !live.contains(place) {
+                live.push(place.clone());
+            }
+        }
         live
     }
 
@@ -413,6 +452,9 @@ struct Lowerer<'a> {
     cycles: HashMap<FnRef, usize>,
     /// `_rt/id`: gives the executor an id score, once something needs one.
     runtime_id: Option<FnId>,
+    /// One command per coroutine that cancels every instance of it, for
+    /// `_rt/rebuild` when the program changed (3.8).
+    coroutine_resets: Vec<Command>,
     /// Per function of a debug build, the `assume count(<query>) <= k`
     /// clauses to recheck where the query forks: the rendered selector, the
     /// clause's index among the function's `assume`s, and its report.
@@ -447,6 +489,7 @@ impl<'a> Lowerer<'a> {
             unset_reports: HashMap::new(),
             cycles: HashMap::new(),
             runtime_id: None,
+            coroutine_resets: Vec::new(),
             assume_checks: HashMap::new(),
             errors: Vec::new(),
         }
@@ -648,12 +691,22 @@ impl<'a> Lowerer<'a> {
             This::None => None,
         };
         let mut fx = FnLower::new(&path, this, &self.objective, &self.storage);
-        for (name, _) in &info.params {
-            let register = fx.register(format!("#{}.{}", fx.prefix, name));
-            fx.declare(name, Var::Score(register));
+        for (name, ty) in &info.params {
+            // `int` and `bool` in registers, `float` and strings in storage (3.5).
+            if matches!(ty, Ty::Float | Ty::Str) {
+                let place = fx.nbt_local(name);
+                fx.declare(name, Var::Nbt(place, ty.clone()));
+            } else {
+                let register = fx.register(format!("#{}.{}", fx.prefix, name));
+                fx.declare(name, Var::Score(register));
+            }
         }
-        if info.ret.is_some() {
-            fx.ret = Some(fx.register(format!("#{}.$ret", fx.prefix)));
+        match &info.ret {
+            Some(ty @ (Ty::Float | Ty::Str)) => {
+                fx.ret_nbt = Some((fx.nbt_local("$ret"), ty.clone()));
+            }
+            Some(_) => fx.ret = Some(fx.register(format!("#{}.$ret", fx.prefix))),
+            None => {}
         }
         fx.reference = Some(reference);
         fx.has_block_returns = recursion::returns_inside_blocks(&decl.body.stmts, false);
@@ -839,6 +892,25 @@ impl<'a> Lowerer<'a> {
             load_commands.push(Command::raw(format!(
                 "scoreboard players set #$c{value} {} {value}",
                 self.objective
+            )));
+        }
+        // A changed program cancels every coroutine instance: the saved
+        // program counters would point into the new automaton at random
+        // (3.8). The build id is a hash of the program.
+        if !self.coroutine_resets.is_empty() {
+            let build = self.build_id();
+            let rebuild = self.add_function("_rt/rebuild", Row::EMPTY);
+            let resets = self.coroutine_resets.clone();
+            self.set_commands(rebuild, resets);
+            load_commands.push(Command::new(Body::Call(rebuild)).with(Modifier::Unless(
+                crate::mir::Cond::Raw(format!(
+                    "data storage {} {{\"$build\":\"{build}\"}}",
+                    self.storage
+                )),
+            )));
+            load_commands.push(Command::raw(format!(
+                "data modify storage {} $build set value \"{build}\"",
+                self.storage
             )));
         }
         let globals: Vec<(String, Option<Expr>)> = module
@@ -1127,6 +1199,17 @@ impl<'a> Lowerer<'a> {
             }
         };
         Ok(format!("{}:seam/e/$({key})", self.program.namespace))
+    }
+
+    /// A hash of the program, for `_rt/rebuild` (3.8): FNV-1a over the
+    /// syntax tree, so that any change to the program changes it.
+    fn build_id(&self) -> String {
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        for byte in format!("{:?}", self.module).bytes() {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x0100_0000_01b3);
+        }
+        format!("{hash:016x}")
     }
 
     /// `_rt/id`: the next id from the counter `#$id` into the executor's

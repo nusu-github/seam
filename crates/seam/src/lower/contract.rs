@@ -134,11 +134,17 @@ impl<'a> Lowerer<'a> {
         for (key, register, _) in &plan {
             fx.olds.insert(key.clone(), register.clone());
         }
+        let nbt_plan = self.nbt_snapshot_plan(fx, decl);
+        for (key, place, ty, _) in &nbt_plan {
+            fx.nbt_olds.insert(key.clone(), (place.clone(), ty.clone()));
+        }
         let mut bx = FnLower::new(&path, fx.this, &self.objective, &self.storage);
         bx.path = format!("{path}.body");
         bx.scopes = fx.scopes.clone();
         bx.ret = fx.ret.clone();
+        bx.ret_nbt = fx.ret_nbt.clone();
         bx.olds = fx.olds.clone();
+        bx.nbt_olds = fx.nbt_olds.clone();
         bx.reference = fx.reference;
         bx.has_block_returns = fx.has_block_returns;
         self.block(&mut bx, &decl.body)?;
@@ -150,6 +156,9 @@ impl<'a> Lowerer<'a> {
         // The wrapper.
         self.entry_checks(fx, decl, info)?;
         self.snapshots(fx, &plan)?;
+        for (_, place, ty, inner) in &nbt_plan {
+            self.lower_into_nbt(fx, place, ty, inner)?;
+        }
         let mut call = Command::new(Body::Call(body_id));
         if let Some(ret) = &fx.ret {
             call.modifiers.push(Modifier::StoreResultScore {
@@ -446,6 +455,13 @@ impl<'a> Lowerer<'a> {
             if plan.iter().any(|(k, _, _)| *k == key) {
                 continue;
             }
+            if matches!(
+                self.checked.types.get(&inner.span()),
+                Some(Ty::Float | Ty::Str)
+            ) {
+                // In storage: `nbt_snapshot_plan`.
+                continue;
+            }
             let name = match inner {
                 Expr::Name(ident) => format!("$old.{}", ident.name),
                 Expr::Field { base, name } if matches!(**base, Expr::This(_)) => {
@@ -462,6 +478,44 @@ impl<'a> Lowerer<'a> {
                 fx.register(format!("#{}.{name}", fx.prefix)),
                 inner,
             ));
+        }
+        plan
+    }
+
+    /// The `old()` operands of `float` or string type: a place
+    /// `f.<function>.$old.<name>` in storage each.
+    fn nbt_snapshot_plan<'e>(
+        &self,
+        fx: &FnLower,
+        decl: &'e FnDecl,
+    ) -> Vec<(String, super::nbt::Nbt, Ty, &'e Expr)> {
+        let mut operands = Vec::new();
+        for clause in &decl.ensures {
+            olds(clause, &mut operands);
+        }
+        let mut plan: Vec<(String, super::nbt::Nbt, Ty, &Expr)> = Vec::new();
+        let mut counter = 0;
+        for inner in operands {
+            let key = render_expr(inner);
+            if plan.iter().any(|(k, _, _, _)| *k == key) {
+                continue;
+            }
+            let ty = match self.checked.types.get(&inner.span()) {
+                Some(ty @ (Ty::Float | Ty::Str)) => ty.clone(),
+                _ => continue,
+            };
+            let name = match inner {
+                Expr::Name(ident) => format!("$old.{}", ident.name),
+                Expr::Field { base, name } if matches!(**base, Expr::This(_)) => {
+                    format!("$old.{}", name.name)
+                }
+                _ => {
+                    let n = counter;
+                    counter += 1;
+                    format!("$old{n}")
+                }
+            };
+            plan.push((key, fx.nbt_local(&name), ty, inner));
         }
         plan
     }
@@ -494,7 +548,9 @@ impl<'a> Lowerer<'a> {
         let mut rx = FnLower::new(&path, fx.this, &self.objective, &self.storage);
         rx.scopes = fx.scopes.clone();
         rx.olds = fx.olds.clone();
+        rx.nbt_olds = fx.nbt_olds.clone();
         rx.ret = fx.ret.clone();
+        rx.ret_nbt = fx.ret_nbt.clone();
         self.report(path, info.row.clone(), headline, expr, rx)
     }
 

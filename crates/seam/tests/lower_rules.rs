@@ -35,6 +35,15 @@ fn compiled(body: &str, path: &str, profile: Profile) -> Vec<String> {
     text.lines().skip(1).map(str::to_owned).collect()
 }
 
+/// `load` without the build id lines of design 3.8, whose hash changes
+/// with the program.
+fn without_build(lines: Vec<String>) -> Vec<String> {
+    lines
+        .into_iter()
+        .filter(|line| !line.contains("$build") && !line.contains("_rt/rebuild"))
+        .collect()
+}
+
 /// The messages of the lowering's diagnostics for `HEADER` plus `body`, in a
 /// release build; empty when it lowers.
 fn lowering_errors(body: &str) -> Vec<String> {
@@ -72,7 +81,7 @@ fn arithmetic_is_destination_driven() {
         ["scoreboard players operation #g t.seam *= #$c7 t.seam"]
     );
     assert_eq!(
-        function("score g: int\nfn f() { g = g * 7 }\n", "load"),
+        without_build(function("score g: int\nfn f() { g = g * 7 }\n", "load")),
         [
             "scoreboard objectives add hp dummy",
             "scoreboard objectives add t.co.boss.phase2.pc dummy",
@@ -661,7 +670,7 @@ fn a_loop_that_awaits_resumes_into_its_head() {
         ]
     );
     assert_eq!(
-        function(count, "load"),
+        without_build(function(count, "load")),
         [
             "scoreboard objectives add hp dummy",
             "scoreboard objectives add t.co.boss.phase2.pc dummy",
@@ -1282,5 +1291,127 @@ fn dyn_splices_pass_values_through_a_macro() {
     assert_eq!(
         function(result, "g.m0"),
         ["$execute store result score #g.z t.seam run data get storage t:other $(a0)"]
+    );
+}
+
+#[test]
+fn float_and_string_parameters_and_results_pass_through_storage() {
+    let program = "fn scale(x: float, k: float) -> float { return x * k }\nfn name(s: string) -> string { return s }\nfn use() {\n nbt a: float = 1.5\n nbt b: float = scale(a, 2.0)\n nbt c: float = scale(scale(a, 2.0), 3.0)\n nbt t: string = name(\"boss\")\n}\n";
+    // A `float` result is written to `f.<function>.$ret`, then `return 1`.
+    assert_eq!(
+        function(program, "scale"),
+        [
+            r##"data modify storage t:seam f.scale.$ret set compute default float {type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"t:seam",path:"f.scale.x"},{type:"minecraft:storage",storage:"t:seam",path:"f.scale.k"}]}"##,
+            "return 1",
+        ]
+    );
+    assert_eq!(
+        function(program, "name"),
+        [
+            "data modify storage t:seam f.name.$ret set from storage t:seam f.name.s",
+            "return 1",
+        ]
+    );
+    // Arguments go to `f.<callee>.<param>`; with a call among them, into
+    // temporaries first; the caller copies the result place.
+    assert_eq!(
+        function(program, "use"),
+        [
+            "data modify storage t:seam f.use.a set value 1.5f",
+            "data modify storage t:seam f.scale.x set from storage t:seam f.use.a",
+            "data modify storage t:seam f.scale.k set value 2.0f",
+            "function t:scale",
+            "data modify storage t:seam f.use.b set from storage t:seam f.scale.$ret",
+            "data modify storage t:seam f.scale.x set from storage t:seam f.use.a",
+            "data modify storage t:seam f.scale.k set value 2.0f",
+            "function t:scale",
+            "data modify storage t:seam f.use.$f0 set from storage t:seam f.scale.$ret",
+            "data modify storage t:seam f.use.$f1 set value 3.0f",
+            "data modify storage t:seam f.scale.x set from storage t:seam f.use.$f0",
+            "data modify storage t:seam f.scale.k set from storage t:seam f.use.$f1",
+            "function t:scale",
+            "data modify storage t:seam f.use.c set from storage t:seam f.scale.$ret",
+            r##"data modify storage t:seam f.name.s set value "boss""##,
+            "function t:name",
+            "data modify storage t:seam f.use.t set from storage t:seam f.name.$ret",
+        ]
+    );
+    // A recursive call saves the `float` parameters in the frame too.
+    let rec = "fn pw(x: float, n: int) -> float { if n == 0 { return 1.0 }\n return x * pw(x, n - 1) }\n";
+    let lowered = function(rec, "pw");
+    assert!(
+        lowered.contains(&r##"data modify storage t:seam/stack frames[-1]."f.pw.x" set from storage t:seam f.pw.x"##.to_owned()),
+        "{lowered:?}"
+    );
+    assert!(
+        lowered.contains(&r##"data modify storage t:seam f.pw.x set from storage t:seam/stack frames[-1]."f.pw.x""##.to_owned()),
+        "{lowered:?}"
+    );
+    // `old()` of a `float` is a snapshot in storage, read by the predicate.
+    let contract = "fn bump(x: float) -> float ensures result >= old(x) { return x + 1.0 }\n";
+    let wrapper = debug(contract, "bump");
+    assert!(
+        wrapper.contains(&"data modify storage t:seam f.bump.$old.x set from storage t:seam f.bump.x".to_owned()),
+        "{wrapper:?}"
+    );
+    assert!(
+        wrapper.iter().any(|c| c.contains("float_value_check") && c.contains("f.bump.$old.x") && c.contains("f.bump.$ret")),
+        "{wrapper:?}"
+    );
+}
+
+#[test]
+fn a_global_coroutine_is_a_singleton_in_registers() {
+    let program = "score ticks: int\nasync fn pulse() {\n  ticks = 1\n  await 20t\n  ticks = 2\n  await until ticks == 5\n  ticks = 3\n}\nfn go() {\n  start pulse()\n  cancel pulse()\n}\n";
+    // The start sets the running flag; the state is `$pc` and `$wake`.
+    assert_eq!(
+        function(program, "pulse"),
+        [
+            "scoreboard players set #pulse.$running t.seam 1",
+            "scoreboard players set #ticks t.seam 1",
+            "scoreboard players set #pulse.$pc t.seam 1",
+            "execute store result score #pulse.$wake t.seam run time query gametime",
+            "scoreboard players add #pulse.$wake t.seam 20",
+            "schedule function t:pulse.wake 20t append",
+        ]
+    );
+    // The wake tests the flag and the time, without a fork.
+    assert_eq!(
+        function(program, "pulse.wake"),
+        [
+            "execute store result score #$now t.seam run time query gametime",
+            "execute if score #pulse.$running t.seam matches 1 if score #pulse.$wake t.seam <= #$now t.seam run function t:pulse.resume",
+        ]
+    );
+    assert_eq!(
+        function(program, "pulse.s2"),
+        [
+            "execute unless score #ticks t.seam matches 5 run return run function t:pulse.s2_wait",
+            "scoreboard players set #ticks t.seam 3",
+            "scoreboard players set #pulse.$running t.seam 0",
+        ]
+    );
+    // `cancel` clears the flag.
+    assert_eq!(
+        function(program, "go"),
+        ["function t:pulse", "scoreboard players set #pulse.$running t.seam 0"]
+    );
+    // A changed program cancels every instance on load: the build id is a
+    // hash of the program, kept in storage.
+    let load = function(program, "load");
+    assert!(
+        load.iter().any(|c| c.starts_with("execute unless data storage t:seam {\"$build\":\"") && c.ends_with("\"} run function t:_rt/rebuild")),
+        "{load:?}"
+    );
+    assert!(
+        load.iter().any(|c| c.starts_with("data modify storage t:seam $build set value \"")),
+        "{load:?}"
+    );
+    assert_eq!(
+        function(program, "_rt/rebuild"),
+        [
+            "tag @e[tag=t.co.boss.phase2] remove t.co.boss.phase2",
+            "scoreboard players set #pulse.$running t.seam 0",
+        ]
     );
 }

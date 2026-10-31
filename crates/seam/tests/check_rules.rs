@@ -125,7 +125,12 @@ fn values_have_locations_and_types() {
     rejects("fn f(b: Boss) { }\n", "parameter `b` cannot be an entity");
     rejects(
         "fn f() -> float { return 1 }\n",
-        "a function can only return `int` or `bool`",
+        "the return value needs `float`, but this is `int`",
+    );
+    accepts("fn f() -> float { return 1.5 }\n");
+    rejects(
+        "fn f() -> Boss { return 1 }\n",
+        "a function returns a value, not an entity",
     );
 }
 
