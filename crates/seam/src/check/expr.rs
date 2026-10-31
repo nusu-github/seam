@@ -1061,7 +1061,29 @@ impl Checker {
                         .with_label(splice.expr.span(), "entity")
                         .with_help("without `dyn`, `${name}` splices the entity's selector"),
                 ),
-                _ => {}
+                Some(Ty::Entity(..)) | None => {}
+                // A place inside quoted text (`"HP: ${hp}"`) would land as
+                // the place's text, `@s hp`, which the player then reads
+                // (3.11). Constants fold to their text and entities to a
+                // selector, which a text component names in a string;
+                // a run-time value has no form that does.
+                Some(_)
+                    if !splice.dynamic
+                        && !self.is_constant(cx, &splice.expr)
+                        && inside_quotes(&command.text, splice.start) =>
+                {
+                    self.error(
+                        Diagnostic::error(
+                            "`${...}` inside quoted text splices the place of the value, not the value",
+                        )
+                        .with_label(splice.expr.span(), "a run-time value")
+                        .with_note("the string would read `@s hp` where the value was meant")
+                        .with_help(
+                            "`dyn ${...}` puts the value in through a macro; or write a text component, `{\"score\":{\"name\":\"@s\",\"objective\":\"hp\"}}`",
+                        ),
+                    );
+                }
+                Some(_) => {}
             }
         }
     }
@@ -1119,4 +1141,21 @@ impl Checker {
             _ => false,
         }
     }
+}
+
+/// Whether byte `at` of a command line lies inside a double-quoted string.
+/// Single quotes are not tracked: an apostrophe in a `say` message is text.
+fn inside_quotes(text: &str, at: usize) -> bool {
+    let bytes = text.as_bytes();
+    let mut quoted = false;
+    let mut i = 0;
+    while i < at.min(bytes.len()) {
+        match bytes[i] {
+            b'\\' if quoted => i += 1,
+            b'"' => quoted = !quoted,
+            _ => {}
+        }
+        i += 1;
+    }
+    quoted
 }
