@@ -1,0 +1,18 @@
+// Recursion: a call that may re-enter its caller saves the caller's
+// registers on the NBT stack around the call (design 3.5).
+namespace recursion
+
+fn fact(n: int) -> int {
+    if n <= 1 { return 1 }
+    return n * fact(n - 1)
+}
+
+fn even(n: int) -> bool {
+    if n == 0 { return true }
+    return odd(n - 1)
+}
+
+fn odd(n: int) -> bool {
+    if n == 0 { return false }
+    return even(n - 1)
+}

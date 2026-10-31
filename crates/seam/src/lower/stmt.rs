@@ -89,9 +89,7 @@ impl Lowerer<'_> {
                     self.value(fx, expr)?;
                     return Ok(());
                 }
-                let command = self.call(fx, callee, args, *span, CallMode::Plain)?;
-                fx.emit(command);
-                Ok(())
+                self.call(fx, callee, args, *span, CallMode::Plain, None)
             }
             Stmt::If {
                 cond,
@@ -428,9 +426,7 @@ impl Lowerer<'_> {
                 let Expr::Call { callee, args, span } = call else {
                     return Err(Failed);
                 };
-                let command = self.call(fx, callee, args, *span, mode)?;
-                fx.emit(command);
-                Ok(())
+                self.call(fx, callee, args, *span, mode, None)
             }
             Stmt::Command(text, span) => {
                 let text = self.splice(fx, text, *span)?;

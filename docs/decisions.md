@@ -424,3 +424,26 @@ clamp readable: the benchmark says two already pays. Registry files per
 expression: slower and noisier. A separate pass choosing per function: the
 decision is local to each expression, so the count at the expression is
 enough.
+
+## D15. Recursion: the caller saves itself on the NBT stack (2026-10-31)
+
+Context. D4 chose fixed registers per function and an NBT stack for
+functions inside a cycle of the call graph; the lowering had to decide who
+saves what, and when.
+
+Decisions.
+
+- The caller saves, around every call that stays inside one strongly
+  connected component: push a frame, store the parameters, the locals in
+  scope and the temporaries used so far (except the register that receives
+  the result), call, restore, pop. Calls out of the component and into
+  functions outside any cycle stay plain.
+- A function that uses the block-return flag clears it after such a call,
+  because the callee is the same function and may have raised it.
+- The storage is `<namespace>:seam`, path `stack`, one compound per frame,
+  keyed by the register names.
+
+Alternatives. The callee saving its own registers on entry: every exit
+path would have to pop, and a `return` inside a block has several. Saving
+only the registers live across the call: a liveness pass for a saving of a
+few commands per recursive call; later, if recursion turns out common.

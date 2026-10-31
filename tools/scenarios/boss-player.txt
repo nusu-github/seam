@@ -16,7 +16,7 @@ scoreboard players get @e[type=zombie,tag=Boss,limit=1] co.boss.phase2.pc
 scoreboard players get @e[type=zombie,tag=Boss,limit=1] co.boss.phase2.wake
 time query gametime
 # 500 hp at 5 per tick: enraged after 4s, the wake 2s later, dead a tick after; 8s is plenty
-!wait 5
+!wait 8
 execute if entity @e[type=zombie,tag=Boss]
 !expect Test failed
 scoreboard players set #testpulse seam 0

@@ -17,7 +17,7 @@ later.
 - [bench/](bench/README.md): a data pack that measures the cost of each
   lowering, to fill the compiler's weight table. Not yet run in-game.
 - [examples/boss.seam](examples/boss.seam): the complete example of the
-  syntax document.
+  syntax document; [examples/fact.seam](examples/fact.seam): recursion.
 
 ## Compiler
 
@@ -37,8 +37,8 @@ file (`--debug` adds the contract checks of design 3.7), `seam cost` prints
 the chain cost of every function (`--debug` for the debug build), and
 `seam check` runs the checker and the release lowering, so that it also
 verifies the `cost <= n` clauses. Not lowered yet: `nbt` and `float` values,
-strings, `dyn`, recursion, captured executors, `await` inside forks and
-context blocks, and global coroutines.
+strings, `dyn`, captured executors, `await` inside forks and context
+blocks, and global coroutines.
 
 ```
 cargo test --workspace

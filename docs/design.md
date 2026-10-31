@@ -278,16 +278,19 @@ and strings (limited, see 3.6). Every variable declares where it lives.
 
 ### 3.5 Functions, calls and forks
 
-- Arguments pass through a convention chosen per function from the call graph
-  (D4): fixed registers named after the callee (`#boss.hit.dmg seam`) for
-  functions outside any recursive cycle, so that a nested call cannot clobber
-  them; an NBT-list stack (`data modify storage ... append`, index `[-1]`)
-  for functions inside a strongly connected component; macro parameters only
-  where `dyn` needs literals. Recursion through `dyn` calls is forbidden
-  because it hides edges from the call graph.
-- The NBT stack is popped on every exit path, early `return` included:
-  `data modify` re-scans the whole storage on each write (MC-258195), so a
-  stack that leaks makes every later call dearer.
+- Arguments pass through fixed registers named after the callee
+  (`#boss.hit.dmg seam`), so that a nested call into another function cannot
+  clobber them (D4). A call that stays inside a strongly connected component
+  of the call graph could, so the caller saves itself around it on an
+  NBT-list stack (`<namespace>:seam stack`, index `[-1]`): it pushes a
+  frame, stores its parameters, its locals in scope and the temporaries used
+  so far (except the register that receives the result), makes the call,
+  restores them and pops. The callee never touches the stack, so every exit
+  path of the callee, early `return` included, leaves it balanced; that
+  matters because `data modify` re-scans the whole storage on each write
+  (MC-258195). Macro parameters only where `dyn` needs literals; recursion
+  through `dyn` calls is forbidden because it hides edges from the call
+  graph. Async recursion is forbidden (3.8).
 - Loop-invariant arguments are hoisted out of forks.
 - Return values use `return <int>`; callers read them with
   `execute store result score ... run function ...`.

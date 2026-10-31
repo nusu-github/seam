@@ -666,3 +666,46 @@ fn a_loop_that_awaits_resumes_into_its_head() {
         ]
     );
 }
+
+#[test]
+fn recursive_calls_save_the_callers_registers_on_the_nbt_stack() {
+    let fact = "fn fact(n: int) -> int { if n <= 1 { return 1 }\n return n * fact(n - 1) }\n";
+    assert_eq!(
+        function(fact, "fact"),
+        [
+            "scoreboard players set #fact.returned seam 0",
+            "execute if score #fact.n seam matches ..1 run function t:fact.0",
+            "execute if score #fact.returned seam matches 1 run return run scoreboard players get #fact.ret seam",
+            "scoreboard players operation #fact.t0 seam = #fact.n seam",
+            "data modify storage t:seam stack append value {}",
+            r##"execute store result storage t:seam stack[-1]."#fact.n" int 1 run scoreboard players get #fact.n seam"##,
+            r##"execute store result storage t:seam stack[-1]."#fact.t0" int 1 run scoreboard players get #fact.t0 seam"##,
+            "scoreboard players remove #fact.n seam 1",
+            "execute store result score #fact.t1 seam run function t:fact",
+            r##"execute store result score #fact.n seam run data get storage t:seam stack[-1]."#fact.n""##,
+            r##"execute store result score #fact.t0 seam run data get storage t:seam stack[-1]."#fact.t0""##,
+            "data remove storage t:seam stack[-1]",
+            "scoreboard players set #fact.returned seam 0",
+            "scoreboard players operation #fact.t0 seam *= #fact.t1 seam",
+            "return run scoreboard players get #fact.t0 seam",
+        ]
+    );
+    // Mutual recursion frames both directions; a call out of the cycle does not.
+    let pair = "fn even(n: int) -> bool { if n == 0 { return true }\n return odd(n - 1) }\nfn odd(n: int) -> bool { if n == 0 { return false }\n return even(n - 1) }\nfn f() -> bool { return even(4) }\n";
+    assert!(
+        function(pair, "even")
+            .contains(&"data modify storage t:seam stack append value {}".to_owned())
+    );
+    assert!(
+        function(pair, "odd")
+            .contains(&"data modify storage t:seam stack append value {}".to_owned())
+    );
+    assert_eq!(
+        function(pair, "f"),
+        [
+            "scoreboard players set #even.n seam 4",
+            "execute store result score #f.t0 seam run function t:even",
+            "return run scoreboard players get #f.t0 seam",
+        ]
+    );
+}

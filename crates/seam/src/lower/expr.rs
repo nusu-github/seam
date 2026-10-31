@@ -526,17 +526,7 @@ impl Lowerer<'_> {
                 Ok(())
             }
             Expr::Call { callee, args, span } if !self.is_builtin(fx, callee) => {
-                let call = self.call(fx, callee, args, *span, CallMode::Plain)?;
-                let mut command = call;
-                command.modifiers.insert(
-                    0,
-                    Modifier::StoreResultScore {
-                        holder: target.holder.clone(),
-                        objective: target.objective.clone(),
-                    },
-                );
-                fx.emit(command);
-                Ok(())
+                self.call(fx, callee, args, *span, CallMode::Plain, Some(target))
             }
             Expr::CommandResult {
                 success,
@@ -898,7 +888,10 @@ impl Lowerer<'_> {
         }
     }
 
-    /// The call command for a function or method, after setting its arguments.
+    /// A call of a function or method: its arguments into the callee's
+    /// registers, the `function` command with its result stored into
+    /// `store`, and, for a call that stays inside a cycle of the call graph,
+    /// the caller's registers saved around it on the NBT stack (`recursion`).
     pub(super) fn call(
         &mut self,
         fx: &mut FnLower,
@@ -906,7 +899,8 @@ impl Lowerer<'_> {
         args: &[Expr],
         span: Span,
         mode: CallMode,
-    ) -> Lowered<Command> {
+        store: Option<&Score>,
+    ) -> Lowered<()> {
         let symbols = self.checked.symbols.clone();
         let (reference, world) = match callee {
             Expr::Name(ident) => {
@@ -944,7 +938,29 @@ impl Lowerer<'_> {
         if mode == CallMode::Cancel {
             let mut command = Command::raw(format!("tag @s remove co.{callee_prefix}"));
             command.modifiers = world.modifiers();
-            return Ok(command);
+            fx.emit(command);
+            return Ok(());
+        }
+        let framed = fx
+            .reference
+            .is_some_and(|caller| self.same_cycle(caller, reference));
+        let storage = format!("{}:seam", self.program.namespace);
+        let saved = if framed {
+            fx.live_registers(store)
+        } else {
+            Vec::new()
+        };
+        if framed {
+            fx.emit(Command::raw(format!(
+                "data modify storage {storage} stack append value {{}}"
+            )));
+            for register in &saved {
+                fx.emit(Command::raw(format!(
+                    "execute store result storage {storage} stack[-1].\"{}\" int 1 run scoreboard players get {}",
+                    register.holder,
+                    register.render()
+                )));
+            }
         }
         // Arguments: straight into the callee's registers, unless an
         // argument itself calls something, which would clobber them.
@@ -971,7 +987,32 @@ impl Lowerer<'_> {
         let _ = span;
         let mut command = Command::new(Body::Call(id));
         command.modifiers = world.modifiers();
-        Ok(command)
+        if let Some(target) = store {
+            command.modifiers.insert(
+                0,
+                Modifier::StoreResultScore {
+                    holder: target.holder.clone(),
+                    objective: target.objective.clone(),
+                },
+            );
+        }
+        fx.emit(command);
+        if framed {
+            for register in &saved {
+                fx.emit(Command::raw(format!(
+                    "execute store result score {} run data get storage {storage} stack[-1].\"{}\"",
+                    register.render(),
+                    register.holder
+                )));
+            }
+            fx.emit(Command::raw(format!(
+                "data remove storage {storage} stack[-1]"
+            )));
+            if fx.has_block_returns {
+                fx.emit(set(&fx.returned_flag(), 0));
+            }
+        }
+        Ok(())
     }
 
     /// A call used as a value: its result stored in a temporary.
@@ -989,15 +1030,7 @@ impl Lowerer<'_> {
             return self.builtin_value(fx, &name.name, args, span);
         }
         let temp = fx.temp();
-        let mut command = self.call(fx, callee, args, span, CallMode::Plain)?;
-        command.modifiers.insert(
-            0,
-            Modifier::StoreResultScore {
-                holder: temp.holder.clone(),
-                objective: temp.objective.clone(),
-            },
-        );
-        fx.emit(command);
+        self.call(fx, callee, args, span, CallMode::Plain, Some(&temp))?;
         Ok(Value::Score(temp))
     }
 

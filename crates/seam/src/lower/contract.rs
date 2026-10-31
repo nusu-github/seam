@@ -98,6 +98,8 @@ impl<'a> Lowerer<'a> {
         bx.path = format!("{path}.body");
         bx.scopes = fx.scopes.clone();
         bx.ret = fx.ret.clone();
+        bx.reference = fx.reference;
+        bx.has_block_returns = fx.has_block_returns;
         self.block(&mut bx, &decl.body)?;
         let commands = bx.finish();
         self.set_commands(body_id, commands);

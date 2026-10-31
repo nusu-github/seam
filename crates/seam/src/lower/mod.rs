@@ -10,14 +10,15 @@
 //! become the state machines of design 3.8.
 //!
 //! Not lowered yet, reported as errors: `nbt` and `float` values, strings,
-//! `dyn`, recursion, captured executors, `await` inside forks and context
-//! blocks, and global coroutines.
+//! `dyn`, captured executors, `await` inside forks and context blocks, and
+//! global coroutines.
 
 mod contract;
 mod coroutine;
 mod cost_check;
 mod expr;
 mod provider;
+mod recursion;
 mod selector;
 mod stmt;
 
@@ -136,6 +137,11 @@ struct FnLower {
     /// the locals that live per entity, and their names.
     entity_prefix: Option<String>,
     entity_names: HashSet<String>,
+    /// The function being lowered, for the call graph's cycles.
+    reference: Option<FnRef>,
+    /// Whether a `return` sits inside a block, so that the flag is in use
+    /// and a recursive call must clear it afterwards.
+    has_block_returns: bool,
 }
 
 impl FnLower {
@@ -155,7 +161,33 @@ impl FnLower {
             finish_tag: None,
             entity_prefix: None,
             entity_names: HashSet::new(),
+            reference: None,
+            has_block_returns: false,
         }
+    }
+
+    /// The registers a recursive call must save: the parameters and locals
+    /// in scope and the temporaries used so far, except `exclude`, which
+    /// receives the call's result.
+    fn live_registers(&self, exclude: Option<&Score>) -> Vec<Score> {
+        let mut live: Vec<Score> = Vec::new();
+        for scope in &self.scopes {
+            let mut names: Vec<&String> = scope.keys().collect();
+            names.sort();
+            for name in names {
+                if let Var::Score(score) = &scope[name]
+                    && score.holder.starts_with('#')
+                    && !live.contains(score)
+                {
+                    live.push(score.clone());
+                }
+            }
+        }
+        for n in 0..self.temps {
+            live.push(Score::register(format!("#{}.t{n}", self.prefix)));
+        }
+        live.retain(|score| Some(score) != exclude);
+        live
     }
 
     /// `#<function>.returned`: set by a `return` inside a block.
@@ -244,6 +276,8 @@ struct Lowerer<'a> {
     objectives: BTreeSet<String>,
     /// The report function of each class invariant, shared by its methods.
     invariant_reports: HashMap<(ClassId, usize), FnId>,
+    /// The cycle of the call graph each recursive function belongs to.
+    cycles: HashMap<FnRef, usize>,
     errors: Vec<Diagnostic>,
 }
 
@@ -265,6 +299,7 @@ impl<'a> Lowerer<'a> {
             const_registers: BTreeSet::new(),
             objectives,
             invariant_reports: HashMap::new(),
+            cycles: HashMap::new(),
             errors: Vec::new(),
         }
     }
@@ -381,6 +416,8 @@ impl<'a> Lowerer<'a> {
             self.constructors.insert(class, id);
         }
 
+        self.cycles = self.call_cycles();
+
         // Bodies.
         for item in &module.items {
             match item {
@@ -426,6 +463,8 @@ impl<'a> Lowerer<'a> {
         if info.ret.is_some() {
             fx.ret = Some(Score::register(format!("#{}.ret", fx.prefix)));
         }
+        fx.reference = Some(reference);
+        fx.has_block_returns = recursion::returns_inside_blocks(&decl.body.stmts, false);
         let result = if info.is_async {
             self.coroutine(&mut fx, decl, &info, id)
         } else if self.profile == Profile::Debug && self.has_contracts(decl, &info) {

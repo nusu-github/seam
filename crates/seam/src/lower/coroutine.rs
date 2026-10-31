@@ -415,6 +415,8 @@ impl Lowerer<'_> {
         kx.finish_tag = Some(co.tag.clone());
         kx.entity_prefix = parent.entity_prefix.clone();
         kx.entity_names = parent.entity_names.clone();
+        kx.reference = parent.reference;
+        kx.has_block_returns = parent.has_block_returns;
         (id, kx)
     }
 

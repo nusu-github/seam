@@ -1,0 +1,15 @@
+# examples/fact.seam: recursion through the NBT stack
+scoreboard players set #fact.n seam 5
+execute store result score #t seam run function recursion:fact
+scoreboard players get #t seam
+!expect has 120
+data get storage recursion:seam stack
+!expect []
+scoreboard players set #even.n seam 7
+execute store result score #t seam run function recursion:even
+scoreboard players get #t seam
+!expect has 0
+scoreboard players set #odd.n seam 7
+execute store result score #t seam run function recursion:odd
+scoreboard players get #t seam
+!expect has 1
