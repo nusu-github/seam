@@ -40,21 +40,35 @@ arithmetic model enough that earlier versions would need a second backend.
 | There is no indirect addressing. Dynamic indices and function values exist only through macro functions (`$(x)`), which re-parse on a cache miss. | `dyn` marks every macro-backed operation. A dynamic index with a static bound may lower to a dispatch tree instead. |
 | The execution context (`@s`, position, rotation, dimension) is an implicit register set that `execute` writes for one command. A called function cannot change its caller's context. | Every named function declares a context requirement row. |
 | Scoreboard arithmetic is 32-bit two's complement with floor division and wraps on overflow. Number providers (26.3) evaluate int and float expression trees in one command and cancel on int overflow. | `int` is i32 with floor division; overflow is a contract violation. `float` lives in NBT and is computed with providers. |
-| Loops are recursive function calls bounded by `maxCommandChainLength`. `return` is early exit. `execute as` forks are bounded by `maxCommandForkCount`. | Both limits are part of the cost model. |
+| Loops are recursive function calls bounded by the `max_command_sequence_length` game rule. `return` is early exit. `execute as` forks are bounded by `max_command_forks`. | Both limits are part of the cost model. |
 | Failure does not stop a function. A failing command (unset score read, division by zero, empty selector) is skipped and the function continues. Success and result of any command are observable with `execute store`. | Contracts turn observable failures into diagnostics in debug builds. |
 | `schedule` runs a function later with no context. | Multi-tick code is a state machine that re-establishes its own context on wake-up. |
 
 ### 2.2 Facts the design relies on
 
-Checked against the Minecraft Wiki on 2026-10-31 unless marked *(verify)*; the
-*(verify)* items are collected in section 7.
+Checked against the Minecraft Wiki and the 26.3 command tree (`misode/mcmeta`,
+branch `26.3-summary`) on 2026-10-31 unless marked *(verify)*; the *(verify)*
+items are collected in section 7.
 
 - `/compute <default | block <pos> | entity <target>> (float <provider> [<scale>] | integer <provider>)`.
   The provider is an inline definition or a registry ID. A float result is
   multiplied by `scale` and floored. The command fails if the provider cannot
   be evaluated in the given context.
-- `/data modify <target> <path> (set|append|insert|merge|prepend) compute <provider>`
-  writes int or float tags with full precision.
+- `/data modify <target> <path> (set|append|insert|merge|prepend) compute (default | block <pos> | entity <target>) (float | integer) <provider>`
+  writes int or float tags with full precision. The context and the mode are
+  mandatory and there is no scale argument.
+- Predicates compare numbers with `int_value_check` and `float_value_check`:
+  fields `value` and `test`, each an inline value or a provider; `test` is a
+  range with `min` and `max`, or a single value. The older `value_check` was
+  removed in 26.3 Pre-Release 1. `execute if predicate` takes a predicate ID or
+  an inline definition.
+- The command limits are the game rules `max_command_sequence_length`
+  (commands per chain) and `max_command_forks` (forks per command), both
+  defaulting to 65536.
+- The 26.3 release uses data pack format 121.0, written as `min_format` and
+  `max_format` in `pack.mcmeta`. *(verify the array form)*
+- `/reload` may not reload the provider registries; the benchmark procedure
+  reopens the world instead. *(verify)*
 - Provider registries: `context_int_provider` and `context_float_provider`.
   Operations in both: `add`, `mul`, `sub`, `div`, `mod`, `pow`, `min`, `max`,
   `avg`, `abs`, `negate`. Int only: `floor_div`, `floor_mod`, `from_float`.
@@ -342,8 +356,8 @@ times. Acceptable at typical instance counts; it is part of the cost model.
 Two metrics.
 
 - `chain`: the exact number of commands per entry point per command chain,
-  checked against `maxCommandChainLength`. Forks are counted separately
-  against `maxCommandForkCount`.
+  checked against `max_command_sequence_length`. Forks are counted separately
+  against `max_command_forks`.
 - `time`: a weighted estimate. Weights per command kind come from the
   benchmark data pack (6.1). Known shapes: `/compute` is one command whose
   work grows with the provider tree; `execute if predicate` builds a loot
@@ -380,7 +394,7 @@ chose.
 5. Emit: `data/<ns>/function/*.mcfunction`, `predicate/*.json`,
    `context_int_provider/*.json`, `context_float_provider/*.json`,
    `advancement/*.json` (events), `data/minecraft/tags/function/{tick,load}.json`,
-   and `pack.mcmeta` pinned to the 26.3 pack format.
+   and `pack.mcmeta` pinned to data pack format 121.0, the 26.3 release.
 
 ## 5. Worked example
 
@@ -465,7 +479,9 @@ Ordered by how much each constrains the implementation.
 1. **Benchmark data pack.** The weight table must be measured: scoreboard
    chains versus `/compute`, `if score` versus `if predicate`, macro cache hit
    versus miss, dispatch tree versus macro, fork scan cost per entity. This is
-   the first artifact to build, before the compiler.
+   the first artifact to build, before the compiler. A first version with 19
+   cases exists in `bench/` (see `bench/README.md`); it has not been run
+   in-game yet.
 2. **Modules and name mangling.** Several packs share one scoreboard. Rules
    for namespaces, objective names and 40-character score holder names.
 3. **Events.** Player actions arrive through advancement triggers. A handler
@@ -489,9 +505,11 @@ Ordered by how much each constrains the implementation.
 - `schedule function` runs with no `@s` and no meaningful position.
 - Scoreboard `/=` and `%=` are floor-based and `*=` wraps, in 26.3.
 - Score holder names are limited to 40 characters.
-- `value_check` predicates accept `context_int_provider` values after the
-  26.3 registry split, and how a float comparison is expressed.
-- Whether a failed `execute if` counts toward `maxCommandChainLength`.
+- The exact JSON of `int_value_check` and `float_value_check`; the wiki lists
+  the fields but has no example yet.
+- Whether a `fixed` score target accepts fake player names such as `#arg0`;
+  the wiki says "player name or UUID".
+- Whether a failed `execute if` counts toward `max_command_sequence_length`.
 - The format of an inline provider in a `/compute` argument.
 - How `execute store result` combines the results of a forking command (not
   relied upon, but worth documenting).
@@ -502,6 +520,8 @@ Ordered by how much each constrains the implementation.
 - Number provider: <https://minecraft.wiki/w/Number_provider>
 - Commands/compute: <https://minecraft.wiki/w/Commands/compute>
 - Commands/data: <https://minecraft.wiki/w/Commands/data>
+- Predicate: <https://minecraft.wiki/w/Predicate>
+- 26.3 command tree: <https://raw.githubusercontent.com/misode/mcmeta/26.3-summary/commands/data.json>
 - Minecraft 26.3 Pre-Release 1 notes: <https://www.minecraft.net/article/minecraft-26-3-pre-release-1>
 - Tutorial: Optimizing a data pack (macro cache): <https://wiki.ronlab.site/content/minecraftwiki_en_all_maxi_2025-11/Tutorial%3AOptimizing_a_data_pack>
 - `MacroFunction` mappings: <https://mappings.dev/25w10a/net/minecraft/commands/functions/MacroFunction.html>
