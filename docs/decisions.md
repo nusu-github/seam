@@ -788,3 +788,168 @@ design 7 the facts the new issues need from the server.
 Alternatives. Deciding the proposals in this entry: each needs its own
 measurement or design, as the items of D19 did, so they go the same way,
 one issue each, and this entry keeps the map.
+
+## D21. Sixth review: the difficulties the thesis forces, with a stance each (2026-10-31)
+
+Status: recorded on 2026-10-31. The four alternatives are filed as issues
+and are decided when they are taken up, as the items of D19 and D20 are.
+The three "keep" positions are recorded with their reason and can be
+reopened.
+
+Context. A sixth review asked a different question from the fifth: which
+difficulties does the thesis itself force the language to carry, and for
+each one, does the constraint stay as a strength or does the language owe
+an alternative. Two answers were given on 2026-10-31. The first named six
+points, all tracked already: entity as context (D2, [#8](https://github.com/nusu-github/seam/issues/8)), record GC
+([#22](https://github.com/nusu-github/seam/issues/22)), closed-world checking against an open world (3.11, [#20](https://github.com/nusu-github/seam/issues/20)), cost
+contracts that leak the lowering (`assume` propagation), the cleanup and
+unloading of flat async (D18, [#26](https://github.com/nusu-github/seam/issues/26)), and single inheritance against ECS
+(`attach` and `detach`, D18). The second added seven. Each is stated here
+with the stance taken.
+
+1. Schema evolution of the persistent world. Alternative needed. The world
+is a long-lived database: entities created by build N survive into build
+N+1 carrying their class tags, score fields and `nbt` records. Renaming a
+field, changing a default or splitting a class leaves the old state
+behind. A renamed field reads as unset on every existing entity, so a
+debug build reports `_dbg/<class>.unset` on every method call (3.7), and
+since field objectives are the user's bare names (3.10) the rename also
+orphans an objective. The build id of 3.8 only cancels coroutines.
+Proposal: treat the layout as a versioned schema. A per-class layout hash
+is stored in `<ns>:seam $layout` next to `$build`; when `load` finds it
+changed, a generated `_rt/migrate` runs. The minimal migration is an
+`attach`-like pass over every tagged entity of each class that fills the
+unset fields with their defaults, which `attach` already does per entity,
+idempotently (3.3). A selector reaches loaded entities only (2.2), so the
+pass cannot run once from `load`: it has to repeat, or the per-entity fill
+has to run on entry to the class's methods, until every entity made by
+the old build has been seen. Renames and removals come from `seam build
+--from <old-pack>`, which diffs two layouts, and from a `migrate Boss {
+hp = old.hp }` block the author writes. [#32](https://github.com/nusu-github/seam/issues/32).
+
+2. Vanilla entity type conversions break the class filter. Alternative
+needed. A class is `type=<vanilla>,tag=<ns>.T` and the type is trusted
+because the compiler is the only writer of the tag (3.3). But the game
+converts mob types on its own: a zombie to a drowned under water, a
+villager to a zombie villager, a skeleton to a stray in powder snow, a
+piglin or a hoglin to its zombified form outside the Nether, and others
+(the list of convertible types is a fact of 2.2 once the warning exists,
+and is to be checked against 26.3). After a conversion `@e[Boss]` no
+longer matches the entity even if the tag was carried over; it drops out
+of every wake and poll scan of 3.8 and its record becomes a leak of
+[#22](https://github.com/nusu-github/seam/issues/22). A conversion makes a new entity, so what crosses it is (verify):
+the tags, the team, the UUID, and the scores, which are keyed by the UUID
+and go with it if it changes. If the scores do not survive, a
+multi-type class only brings back an entity whose fields are all unset,
+`<ns>.id` among them, and the migration pass of 1 is what fills them.
+This is not the open-world point of 3.11: the author did nothing wrong,
+ordinary mechanics did it. Proposal: keep class = type + tag, which is
+cheap and honest; let a class name several vanilla types, `entity Boss :
+minecraft:zombie | minecraft:drowned`, lowered to an entity type tag
+`data/<ns>/tags/entity_type/<class>.json` and `type=#<ns>:<class>` in
+selectors, still one selector argument; warn for a class over a
+convertible type; recommend tag-only classes, which syntax 3 already
+allows, where conversion matters. [#33](https://github.com/nusu-github/seam/issues/33).
+
+3. Cost contracts are local, the server dies globally. Kept: `cost` stays
+the chain metric (3.9) and time does not become a contract. A `cost`
+clause bounds one function's chain, while the server's tick budget is the
+sum over every entry point, and a fork's scan cost, 0.05 per scanned
+entity (6.1), is proportional to the loaded population, a property of the
+world and not of the program. Alternative for visibility only: a `seam
+cost --tick` roll-up that sums every entry point (`tick`, each wake and
+poll of 3.8, advancements later) symbolically, with `|loaded entities|`
+as an explicit variable, and a sampling profiler in debug builds as an
+extension of [#28](https://github.com/nusu-github/seam/issues/28). Not filed; recorded here.
+
+4. Debug and release are two different programs. Alternative needed.
+Contracts exist only in debug builds (3.7). `requires` abandons the call
+in debug and the body runs in release: a difference in control flow, not
+in diagnostics. An arithmetic violation stores 0 in debug; in release it
+wraps on the scoreboard path, stores 0 on the provider path and reads as
+a false condition on the predicate path (3.4), and which path is taken is
+the threshold of D14 (two or more scoreboard commands become one
+`compute`), so rewriting `hp - dmg` as `max(hp - dmg, 0)` changes the
+release overflow behaviour: unspecified behaviour chosen by a heuristic.
+A debug chain is longer than release's, so `cost` is not checked on debug
+builds (3.7) and a program can fit one limit and not the other. Proposal:
+separate checks from reports. The abandon of `requires` and of the entry
+invariants is one command each, `execute unless <clause> run return
+fail`, with no `tellraw` and no `_dbg/` function; keep it in release as a
+"checked" profile, make that profile the default, and offer `--unchecked`
+for the final build. A `requires` violation is then defined in every
+build: the call fails and `result of` reads 0. Document in 3.4 that the
+release result of an arithmetic violation depends on the lowering chosen.
+[#34](https://github.com/nusu-github/seam/issues/34).
+
+5. The object model pulls, the world pushes. Kept: polling stays visible
+as it is. Nothing calls a method except `tick`, coroutines and, for
+players, advancement triggers ([#7](https://github.com/nusu-github/seam/issues/7)); mob events do not exist, only per-tick
+differences, so programs converge on `tick { for e in @e[...] }` scans
+whose cost is proportional to the loaded population. Alternative as a
+bounded primitive: `on change hp { }`, lowered to a shadow objective
+`<ns>.prev.hp` and one comparison, costed as two commands per entity, with
+every handler of a class bundled into one fork per class per tick. Not
+filed; recorded here as a direction for [#7](https://github.com/nusu-github/seam/issues/7).
+
+6. The boundary to foreign functions has no type. Alternative needed,
+small. `function ns:other` passes through with an unknown row and an
+unknown cost (3.11); a `cost` clause over it is an error and its row is
+not checked. The language's name says the seam is explicit, and the
+external call is the widest seam that is not. Proposal: `extern fn
+ns:other() at this cost <= 12` declarations, author-asserted like
+`assume`, with the cost claim checked against the server by a scenario
+that lowers `max_command_sequence_length` until the chain breaks, as the
+chain accounting of 2.2 was measured, since no command reads the chain
+counter from inside a build; the row claim is used by the checker as
+`assume` is; `extern` also covers the objectives and tags of other packs
+if that proves useful. [#35](https://github.com/nusu-github/seam/issues/35).
+
+7. Correctness depends on an embedded model of unpublished, unstable game
+semantics. Kept: D1, 26.3 only, is the strength; the facts of 2.2 are the
+model, and section 7 says which of them ran on the server. Alternative:
+promote `tools/scenarios` and `tools/programs` into a conformance suite
+keyed by game version, with a table from each fact of 2.2 to the scenario
+that verifies it, so that a `--target <version>` can refuse a lowering
+whose facts have not passed on that version. Not filed; recorded here.
+
+Refinements of the first answer's six points, recorded under their issues.
+(a) For [#22](https://github.com/nusu-github/seam/issues/22), the scoreboard may tell a destroyed entity from an unloaded
+one: the game removes an entity's scores when it is removed with a reason
+that destroys it, killed or discarded, which 3.7 already relies on, and
+is believed to keep them when a chunk unloads (verify, a scenario with a
+scored mob in a chunk that unloads and loads again); players are exempt
+in both cases. So a sweep could test the `<ns>.id` score of the entity's
+UUID holder name instead of a selector, which turns "impossible" into
+"needs the UUID string in the record". (b) Death cancels a coroutine
+silently (3.8) and `@s` is gone, so no cleanup can run as the owner:
+cleanup after death needs an owner-less place, [#26](https://github.com/nusu-github/seam/issues/26) or a global
+coroutine, and an "on cancel" block alone is not enough. (c) `detach`
+removes tags and keeps scores while `attach` fills only unset fields
+(3.3), so `detach` then `attach` resurrects stale state; whether `detach`
+resets fields or `attach` gets a fresh mode has to be decided before
+roles are considered (D18). (d) The review's handle proposal matches D2's
+deferred alternative and [#8](https://github.com/nusu-github/seam/issues/8); `let me = this` already pays the O(N) scan of
+a handle (3.3).
+
+Consequences. Four issues: [#32](https://github.com/nusu-github/seam/issues/32), [#33](https://github.com/nusu-github/seam/issues/33), [#34](https://github.com/nusu-github/seam/issues/34), [#35](https://github.com/nusu-github/seam/issues/35). The
+checked profile of 4 is the one that changes the documents most when it
+lands: 3.7's "release builds emit none of them" becomes a statement about
+`--unchecked`, and 3.4 gains the note on the lowering-dependent result.
+The multi-type class of 2 changes the lowering of every selector over the
+class and the type test of `attach` in 3.3; the migration of 1 adds a
+second hash next to `$build` in 3.8 and a runtime function to 3.10.
+Items 3, 5 and 7 change nothing until someone reopens them: 3 and 7 are
+tooling over what exists, and 5 waits for [#7](https://github.com/nusu-github/seam/issues/7). The two (verify) items,
+type conversion and score removal, belong in section 7 until a scenario
+settles them.
+
+Alternatives. Making time a contract (3): the weights of 6.1 are one
+machine's and the loaded population is not the program's, so the clause
+could not be checked statically and would be false on another server.
+Mob events as a first-class mechanism (5): the game offers no hook for a
+mob's state, so every event is a poll under another name, and hiding the
+poll would hide its cost. Supporting several game versions (7): D1's
+reason stands, it is a second backend. Deciding the four alternatives in
+this entry: each needs a design or a measurement of its own, so they go
+the way of D19 and D20, one issue each.

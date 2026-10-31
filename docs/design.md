@@ -6,7 +6,9 @@
 > D16, D17 and D18 were decided on 2026-10-31; the README lists what the
 > compiler does not lower yet. D19 proposes the optimization work that
 > follows version 1: measurements, macro fusion, a region IR; D20 records
-> the proposals of a fifth review as issues [#16](https://github.com/nusu-github/seam/issues/16) to [#30](https://github.com/nusu-github/seam/issues/30).
+> the proposals of a fifth review as issues [#16](https://github.com/nusu-github/seam/issues/16) to [#30](https://github.com/nusu-github/seam/issues/30);
+> D21 records the difficulties the thesis forces, with a stance on each,
+> and files four alternatives as issues [#32](https://github.com/nusu-github/seam/issues/32), [#33](https://github.com/nusu-github/seam/issues/33), [#34](https://github.com/nusu-github/seam/issues/34) and [#35](https://github.com/nusu-github/seam/issues/35).
 
 ## 1. Purpose
 
@@ -239,7 +241,9 @@ error: `pulse` requires a position, but `tick` has none
 A class is an entity type filter plus a set of tags. `entity Boss : minecraft:zombie`
 means `type=zombie` plus the tag `Boss`. The compiler is the only writer of
 class tags, so `@e[Boss]` is sugar for `@e[type=zombie,tag=ns.Boss]` and the type
-is trusted.
+is trusted. The game itself converts some mob types (a zombie under water
+becomes a drowned), after which the `type` filter no longer matches; a
+class over several vanilla types through an entity type tag is [#33](https://github.com/nusu-github/seam/issues/33).
 
 An entity appears in a program at exactly three costs (D2; handles are
 deferred):
@@ -546,7 +550,9 @@ function values for a later version
 
 `requires`, `ensures`, `invariant`, `assume`, `old()`, `result` and
 `requires alive`. All checks exist in debug builds only
-(`seam build --debug`); release builds emit none of them.
+(`seam build --debug`); release builds emit none of them. A checked
+profile that keeps the abandon of `requires` and entry invariants in every
+build, and strips only the reports, is [#34](https://github.com/nusu-github/seam/issues/34).
 
 - A failed command is observed for free. The checked command is wrapped as
   `execute store success score #ok ns.seam run <command>`, still one command; the
@@ -616,7 +622,8 @@ function values for a later version
   then a range test, on entry and again right before each `for` over the
   same query, because a body that summons breaks a count taken at entry.
   A vanilla command that calls a `function` or forks through `execute`
-  has an unknown cost, and a `cost` clause over one is an error (3.11).
+  has an unknown cost, and a `cost` clause over one is an error (3.11);
+  declaring the row and cost of a function of another pack is [#35](https://github.com/nusu-github/seam/issues/35).
 - Context contracts that are decidable from rows are type errors; the rest
   become runtime checks.
 
@@ -1032,9 +1039,10 @@ Calling `pulse()` directly from `tick` produces the error shown in 3.2.
 Entries 1 to 10 are ordered by how much each constrains the
 implementation; the numbers are kept, since the other documents and the
 code cite them. Entries from 11 on are the proposals of D20, grouped by
-theme. The questions still open are tracked as GitHub issues, which hold
-their full description and their progress; the entries here say what was
-decided or point at the issue.
+theme, and entries from 20 on the alternatives of D21. The questions
+still open are tracked as GitHub issues, which hold their full description
+and their progress; the entries here say what was decided or point at the
+issue.
 
 1. **Benchmark data pack.** Measured on 2026-10-31 on a 26.3 dedicated
    server (`bench/results.md`). In scoreboard operations: an inline
@@ -1114,6 +1122,18 @@ decided or point at the issue.
 19. **Tools.** An in-game inspector for debug builds is [#28](https://github.com/nusu-github/seam/issues/28), a
     language server [#29](https://github.com/nusu-github/seam/issues/29), and the migration path from an existing
     data pack [#30](https://github.com/nusu-github/seam/issues/30).
+20. **Schema migration.** Entities made by one build survive into the
+    next with their tags, scores and records; a layout hash next to the
+    build id, a generated `_rt/migrate`, and `seam build --from` are
+    [#32](https://github.com/nusu-github/seam/issues/32).
+21. **Classes over several vanilla types.** Vanilla conversions change a
+    mob's `type` and so its class; an entity type tag in the class filter
+    is [#33](https://github.com/nusu-github/seam/issues/33).
+22. **A checked profile.** Debug and release differ in control flow, not
+    only in diagnostics; keeping the one-command abandon of `requires` and
+    entry invariants in every build is [#34](https://github.com/nusu-github/seam/issues/34).
+23. **Foreign functions.** `function ns:other` has no row and no cost; an
+    `extern fn` declaration is [#35](https://github.com/nusu-github/seam/issues/35).
 
 ## 7. Assumptions to verify in-game
 
@@ -1129,6 +1149,13 @@ decided or point at the issue.
 - Whether `execute store success ... on vehicle` writes 0 when the
   executor has no vehicle, which the orphan check of parts would rely on
   ([#26](https://github.com/nusu-github/seam/issues/26)).
+- What survives a vanilla type conversion (a zombie that becomes a
+  drowned): the entity's `Tags`, its scores, its UUID
+  ([#33](https://github.com/nusu-github/seam/issues/33)).
+- Whether the scoreboard drops a mob's scores when it is killed or
+  discarded and keeps them when its chunk unloads, which a sweep could
+  use to tell a dead entity from an unloaded one
+  ([#22](https://github.com/nusu-github/seam/issues/22), D21).
 
 Settled: how `execute store result` combines the results of a forking
 command (2.2: the last context's result), and the relative cost of every
