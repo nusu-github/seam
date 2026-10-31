@@ -1,0 +1,109 @@
+# Facts about float providers, float predicates, storage strings and macros with nested argument compounds
+forceload add -32 -32 32 32
+!wait 1
+scoreboard objectives add seam dummy
+data remove storage t:t g
+# Float arithmetic into storage: the tag written, its type and precision
+data modify storage t:t g.a set compute default float {type:"minecraft:add",inputs:[1.5,2.25]}
+data get storage t:t g.a
+!expect 3.75f
+data modify storage t:t g.b set compute default float {type:"minecraft:mul",inputs:[1.5,{type:"minecraft:storage",storage:"t:t",path:"g.a"}]}
+data get storage t:t g.b
+!expect 5.625f
+data modify storage t:t g.c set compute default float {type:"minecraft:sub",left:10.0,right:0.25}
+data get storage t:t g.c
+!expect 9.75f
+data modify storage t:t g.d set compute default float {type:"minecraft:div",left:7.0,right:2.0}
+data get storage t:t g.d
+!expect 3.5f
+# pow: which field names?
+data modify storage t:t g.e set compute default float {type:"minecraft:pow",base:2.0,exponent:3.0}
+data get storage t:t g.e
+data modify storage t:t g.e2 set compute default float {type:"minecraft:pow",left:2.0,right:3.0}
+data get storage t:t g.e2
+# sqrt, sin, floor, ceil, round, truncate, abs, negate, min, max, avg, mod
+data modify storage t:t g.f set compute default float {type:"minecraft:sqrt",input:16.0}
+data get storage t:t g.f
+!expect 4.0f
+data modify storage t:t g.g set compute default float {type:"minecraft:floor",input:-1.5}
+data get storage t:t g.g
+!expect -2.0f
+data modify storage t:t g.h set compute default float {type:"minecraft:truncate",input:-1.5}
+data get storage t:t g.h
+!expect -1.0f
+data modify storage t:t g.i set compute default float {type:"minecraft:ceil",input:1.2}
+data get storage t:t g.i
+!expect 2.0f
+data modify storage t:t g.j set compute default float {type:"minecraft:round",input:2.5}
+data get storage t:t g.j
+data modify storage t:t g.k set compute default float {type:"minecraft:abs",input:-3.0}
+data get storage t:t g.k
+!expect 3.0f
+data modify storage t:t g.l set compute default float {type:"minecraft:negate",input:3.0}
+data get storage t:t g.l
+!expect -3.0f
+data modify storage t:t g.m set compute default float {type:"minecraft:max",inputs:[1.0,2.5]}
+data get storage t:t g.m
+!expect 2.5f
+data modify storage t:t g.n set compute default float {type:"minecraft:avg",inputs:[1.0,2.0]}
+data get storage t:t g.n
+!expect 1.5f
+data modify storage t:t g.o set compute default float {type:"minecraft:mod",left:7.5,right:2.0}
+data get storage t:t g.o
+!expect 1.5f
+data modify storage t:t g.p set compute default float {type:"minecraft:sin",input:0.0}
+data get storage t:t g.p
+!expect 0.0f
+# A score inside a float provider: from_int
+scoreboard players set #x seam 3
+data modify storage t:t g.q set compute default float {type:"minecraft:mul",inputs:[0.5,{type:"minecraft:from_int",input:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#x"},score:"seam"}}]}
+data get storage t:t g.q
+!expect 1.5f
+# An int tag read by a storage leaf of a float provider
+data modify storage t:t g.i1 set value 4
+data modify storage t:t g.r set compute default float {type:"minecraft:add",inputs:[0.5,{type:"minecraft:storage",storage:"t:t",path:"g.i1"}]}
+data get storage t:t g.r
+!expect 4.5f
+# from_float into a score: floor or truncation? -1.5 -> ?
+execute store result score #y seam run compute default integer {type:"minecraft:from_float",input:-1.5}
+scoreboard players get #y seam
+execute store result score #y seam run compute default integer {type:"minecraft:from_float",input:{type:"minecraft:truncate",input:-1.5}}
+scoreboard players get #y seam
+!expect has -1
+# compute float with a scale: 3.75 * 100 -> 375
+execute store result score #y seam run compute default float {type:"minecraft:storage",storage:"t:t",path:"g.a"} 100
+scoreboard players get #y seam
+!expect has 375
+# Float predicates: min/max bounds and a single value
+execute if predicate {type:"minecraft:float_value_check",value:{type:"minecraft:storage",storage:"t:t",path:"g.a"},test:{min:3.0}}
+!expect Test passed
+execute if predicate {type:"minecraft:float_value_check",value:{type:"minecraft:storage",storage:"t:t",path:"g.a"},test:{max:3.0}}
+!expect Test failed
+execute if predicate {type:"minecraft:float_value_check",value:{type:"minecraft:storage",storage:"t:t",path:"g.a"},test:3.75}
+!expect Test passed
+execute if predicate {type:"minecraft:float_value_check",value:{type:"minecraft:storage",storage:"t:t",path:"g.a"},test:{min:{type:"minecraft:storage",storage:"t:t",path:"g.c"}}}
+!expect Test failed
+# Strings: set value, copy, length through data get, equality through if data, escapes
+data modify storage t:t g.s set value "he said \"hi\"\\n"
+data get storage t:t g.s
+data modify storage t:t g.s2 set from storage t:t g.s
+execute store result score #z seam run data get storage t:t g.s2
+scoreboard players get #z seam
+!expect has 13
+execute if data storage t:t {g:{s2:"he said \"hi\"\\n"}}
+!expect Test passed
+execute if data storage t:t {g:{s2:"other"}}
+!expect Test failed
+# A string tag read as a number fails
+execute store result score #z seam run compute default integer {type:"minecraft:storage",storage:"t:t",path:"g.s"}
+# Nested argument compounds for macros
+data modify storage t:args boss.hit.m0.a0 set value 5
+data modify storage t:args boss.hit.m0.id set value 7
+data get storage t:args boss.hit.m0
+!expect a0: 5
+# A macro that names a storage id with the argument
+data modify storage t:e/7 hp set value 1.5f
+function seam_chain:mac2 with storage t:args boss.hit.m0
+data get storage t:e/7 hp
+!expect 2.0f
+data remove storage t:t g

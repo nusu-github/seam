@@ -280,8 +280,8 @@ fn declarations_are_checked_once() {
     );
     rejects("fn count() { }\n", "`count` is a built-in function");
     rejects(
-        "entity X : minecraft:zombie { nbt data: float }\n",
-        "`nbt` fields on entities are not supported yet",
+        "entity X : minecraft:zombie { nbt data: Boss }\n",
+        "an `nbt` field holds a value, not an entity",
     );
     rejects("score g: float\n", "a `score` holds an `int` or a `bool`");
     rejects(

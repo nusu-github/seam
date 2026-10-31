@@ -1094,3 +1094,193 @@ fn an_outer_executor_used_in_a_fork_is_captured_by_its_id() {
         ]
     );
 }
+
+#[test]
+fn nbt_values_live_in_storage_and_floats_are_providers() {
+    let body = "nbt f: float = 1.5\nnbt s: string = \"abc\"\nnbt n: int\nfn g() {\n f = f * 2.0 + sqrt(16.0)\n nbt h: float = -f\n score i = int(f)\n nbt k: float = float(i) / 3.0\n if f > 2.0 { n = 1 }\n if s == \"abc\" { n = 2 }\n score l = len(s)\n s = \"x\\\"y\"\n nbt t: string = s\n n += i\n f += 1.0\n}\n";
+    assert_eq!(
+        function(body, "g"),
+        [
+            r##"data modify storage t:seam g.f set compute default float {type:"minecraft:add",inputs:[{type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"t:seam",path:"g.f"},2.0]},{type:"minecraft:sqrt",input:16.0}]}"##,
+            r##"data modify storage t:seam f.g.h set compute default float {type:"minecraft:negate",input:{type:"minecraft:storage",storage:"t:seam",path:"g.f"}}"##,
+            r##"execute store result score #g.$t0 t.seam run compute default integer {type:"minecraft:from_float",input:{type:"minecraft:storage",storage:"t:seam",path:"g.f"}}"##,
+            "scoreboard players operation #g.i t.seam = #g.$t0 t.seam",
+            r##"data modify storage t:seam f.g.k set compute default float {type:"minecraft:div",left:{type:"minecraft:from_int",input:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#g.i"},score:"t.seam"}},right:3.0}"##,
+            r##"execute unless predicate {type:"minecraft:float_value_check",value:{type:"minecraft:storage",storage:"t:seam",path:"g.f"},test:{max:2.0}} run data modify storage t:seam g.n set value 1"##,
+            r##"execute if data storage t:seam {g:{s:"abc"}} run data modify storage t:seam g.n set value 2"##,
+            "execute store result score #g.$t1 t.seam run data get storage t:seam g.s",
+            "scoreboard players operation #g.l t.seam = #g.$t1 t.seam",
+            r##"data modify storage t:seam g.s set value "x\"y""##,
+            "data modify storage t:seam f.g.t set from storage t:seam g.s",
+            "execute store result score #g.$t2 t.seam run data get storage t:seam g.n",
+            "scoreboard players operation #g.$t2 t.seam += #g.i t.seam",
+            "execute store result storage t:seam g.n int 1 run scoreboard players get #g.$t2 t.seam",
+            r##"data modify storage t:seam g.f set compute default float {type:"minecraft:add",inputs:[{type:"minecraft:storage",storage:"t:seam",path:"g.f"},1.0]}"##,
+        ]
+    );
+    // Globals on load: a value with an initializer, the type's zero once
+    // without one.
+    let load = function(body, "load");
+    assert!(load.contains(&"data modify storage t:seam g.f set value 1.5f".to_owned()), "{load:?}");
+    assert!(load.contains(&r##"data modify storage t:seam g.s set value "abc""##.to_owned()), "{load:?}");
+    assert!(
+        load.contains(&"execute unless data storage t:seam g.n run data modify storage t:seam g.n set value 0".to_owned()),
+        "{load:?}"
+    );
+    // An `nbt` int is a storage leaf inside a provider, and an `nbt` place
+    // splices as `storage <id> <path>`.
+    let ints = "nbt n: int\nfn g() as Boss { hp = n * 2 + 1\n execute store result score #a t.seam run data get ${n} }\n";
+    assert_eq!(
+        function(ints, "g"),
+        [
+            r##"execute store result score @s hp run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"t:seam",path:"g.n"},2]},1]}"##,
+            "execute store result score #a t.seam run data get storage t:seam g.n",
+        ]
+    );
+    // Float and string constants.
+    let consts = "const PI = 3.5\nconst NAME = \"boss\"\nnbt f: float\nnbt s: string\nfn g() { f = PI * 2.0\n s = NAME\n if s != NAME { f = 0.0 } }\n";
+    assert_eq!(
+        function(consts, "g"),
+        [
+            r##"data modify storage t:seam g.f set compute default float {type:"minecraft:mul",inputs:[3.5,2.0]}"##,
+            r##"data modify storage t:seam g.s set value "boss""##,
+            r##"execute unless data storage t:seam {g:{s:"boss"}} run data modify storage t:seam g.f set value 0.0f"##,
+        ]
+    );
+}
+
+#[test]
+fn entity_nbt_fields_live_in_records_behind_one_macro_per_statement() {
+    let program = "entity Mage : minecraft:zombie {\n  nbt mana: float = 1.0\n  nbt title: string = \"apprentice\"\n  nbt uses: int\n  fn cast() {\n    mana -= 0.5\n    uses += 1\n    if mana < 0.25 { title = \"spent\" }\n  }\n}\nfn f() as Mage { if mana > 0.25 { cast() } }\nfn g() as Mage {\n  let me = this\n  for b in @e[Mage] { b.mana = me.mana }\n}\n";
+    // The constructor gives the entity an id and writes the defaults into
+    // its record through a macro; `attach` keeps what is set.
+    assert_eq!(
+        function(program, "mage/new"),
+        [
+            "tag @s add t.Mage",
+            "function t:_rt/id",
+            "execute store result storage t:seam/args mage.new.m0.id0 int 1 run scoreboard players get @s t.id",
+            "function t:mage/new.m0 with storage t:seam/args mage.new.m0",
+        ]
+    );
+    assert_eq!(
+        function(program, "mage/new.m0"),
+        [
+            "$data modify storage t:seam/e/$(id0) mana set value 1.0f",
+            r##"$data modify storage t:seam/e/$(id0) title set value "apprentice""##,
+            "$data modify storage t:seam/e/$(id0) uses set value 0",
+        ]
+    );
+    assert_eq!(
+        function(program, "mage/attach.m0"),
+        [
+            "$execute unless data storage t:seam/e/$(id0) mana run data modify storage t:seam/e/$(id0) mana set value 1.0f",
+            r##"$execute unless data storage t:seam/e/$(id0) title run data modify storage t:seam/e/$(id0) title set value "apprentice""##,
+            "$execute unless data storage t:seam/e/$(id0) uses run data modify storage t:seam/e/$(id0) uses set value 0",
+        ]
+    );
+    // Each statement that touches a field becomes a macro: the id is
+    // given if missing, written into the macro's compound, and the macro
+    // names the record as `$(id0)`.
+    assert_eq!(
+        function(program, "mage/cast"),
+        [
+            "execute unless score @s t.id = @s t.id run function t:_rt/id",
+            "execute store result storage t:seam/args mage.cast.m0.id0 int 1 run scoreboard players get @s t.id",
+            "function t:mage/cast.m0 with storage t:seam/args mage.cast.m0",
+            "execute unless score @s t.id = @s t.id run function t:_rt/id",
+            "execute store result storage t:seam/args mage.cast.m1.id0 int 1 run scoreboard players get @s t.id",
+            "function t:mage/cast.m1 with storage t:seam/args mage.cast.m1",
+            "execute unless score @s t.id = @s t.id run function t:_rt/id",
+            "execute store result storage t:seam/args mage.cast.m3.id0 int 1 run scoreboard players get @s t.id",
+            "function t:mage/cast.m3 with storage t:seam/args mage.cast.m3",
+        ]
+    );
+    assert_eq!(
+        function(program, "mage/cast.m0"),
+        [
+            r##"$data modify storage t:seam/e/$(id0) mana set compute default float {type:"minecraft:sub",left:{type:"minecraft:storage",storage:"t:seam/e/$(id0)",path:"mana"},right:0.5}"##
+        ]
+    );
+    assert_eq!(
+        function(program, "mage/cast.m1"),
+        [
+            "$execute store result score #mage.cast.$t0 t.seam run data get storage t:seam/e/$(id0) uses",
+            "scoreboard players add #mage.cast.$t0 t.seam 1",
+            "$execute store result storage t:seam/e/$(id0) uses int 1 run scoreboard players get #mage.cast.$t0 t.seam",
+        ]
+    );
+    // The `if` is a macro whose body is lowered first and is a macro too.
+    assert_eq!(
+        function(program, "mage/cast.m3"),
+        [
+            r##"$execute unless predicate {type:"minecraft:float_value_check",value:{type:"minecraft:storage",storage:"t:seam/e/$(id0)",path:"mana"},test:{min:0.25}} run function t:mage/cast.0"##
+        ]
+    );
+    assert_eq!(
+        function(program, "mage/cast.m2"),
+        [r##"$data modify storage t:seam/e/$(id0) title set value "spent""##]
+    );
+    assert_eq!(
+        function(program, "f.m0"),
+        [
+            r##"$execute unless predicate {type:"minecraft:float_value_check",value:{type:"minecraft:storage",storage:"t:seam/e/$(id0)",path:"mana"},test:{max:0.25}} run function t:mage/cast"##
+        ]
+    );
+    // A captured entity's record is named by its register, an argument
+    // of its own.
+    assert_eq!(
+        function(program, "g.0"),
+        [
+            "execute unless score @s t.id = @s t.id run function t:_rt/id",
+            "execute store result storage t:seam/args g.m0.id0 int 1 run scoreboard players get @s t.id",
+            "execute store result storage t:seam/args g.m0.cap0 int 1 run scoreboard players get #g.$cap0 t.seam",
+            "function t:g.m0 with storage t:seam/args g.m0",
+        ]
+    );
+    assert_eq!(
+        function(program, "g.m0"),
+        ["$data modify storage t:seam/e/$(id0) mana set from storage t:seam/e/$(cap0) mana"]
+    );
+    // No objective for an `nbt` field; the id objective exists.
+    let load = function(program, "load");
+    assert!(load.contains(&"scoreboard objectives add t.id dummy".to_owned()), "{load:?}");
+    assert!(
+        !load.iter().any(|c| c.contains("add mana ") || c.contains("add title ") || c.contains("add uses ")),
+        "{load:?}"
+    );
+}
+
+#[test]
+fn dyn_splices_pass_values_through_a_macro() {
+    // The command becomes a macro function with `$(a<n>)` for each `dyn`
+    // splice; the call site writes the values into the macro's compound.
+    let program = "const K = 7\nnbt s: string = \"abc\"\nfn f(x: int) { tellraw @a \"x is dyn ${x}, k is dyn ${K}, s is dyn ${s}, hp is ${x}\" }\n";
+    assert_eq!(
+        function(program, "f"),
+        [
+            "execute store result storage t:seam/args f.m0.a0 int 1 run scoreboard players get #f.x t.seam",
+            "data modify storage t:seam/args f.m0.a1 set value 7",
+            "data modify storage t:seam/args f.m0.a2 set from storage t:seam g.s",
+            "function t:f.m0 with storage t:seam/args f.m0",
+        ]
+    );
+    assert_eq!(
+        function(program, "f.m0"),
+        [r##"$tellraw @a "x is $(a0), k is $(a1), s is $(a2), hp is #f.x t.seam""##]
+    );
+    // `result of` with a `dyn` splice is a macro too.
+    let result = "fn g(x: int) { score y = result of scoreboard players get #a t.seam ${x}\n score z = result of data get storage t:other dyn ${x} }\n";
+    assert_eq!(
+        function(result, "g"),
+        [
+            "execute store result score #g.y t.seam run scoreboard players get #a t.seam #g.x t.seam",
+            "execute store result storage t:seam/args g.m0.a0 int 1 run scoreboard players get #g.x t.seam",
+            "function t:g.m0 with storage t:seam/args g.m0",
+        ]
+    );
+    assert_eq!(
+        function(result, "g.m0"),
+        ["$execute store result score #g.z t.seam run data get storage t:other $(a0)"]
+    );
+}

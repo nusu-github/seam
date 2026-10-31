@@ -106,12 +106,13 @@ pub fn render_function(program: &Program, id: FnId, function: &Function) -> Stri
 }
 
 pub fn render_command(program: &Program, command: &Command) -> String {
+    let prefix = if command.macro_line { "$" } else { "" };
     let body = render_body(program, &command.body);
     if command.modifiers.is_empty() {
-        return body;
+        return format!("{prefix}{body}");
     }
     let modifiers: Vec<String> = command.modifiers.iter().map(render_modifier).collect();
-    format!("execute {} run {body}", modifiers.join(" "))
+    format!("{prefix}execute {} run {body}", modifiers.join(" "))
 }
 
 fn render_modifier(modifier: &Modifier) -> String {
@@ -164,6 +165,9 @@ fn render_body(program: &Program, body: &Body) -> String {
     match body {
         Body::Raw(text) => text.clone(),
         Body::Call(id) => format!("function {}", program.resource(*id)),
+        Body::CallWith(id, with) => {
+            format!("function {} with storage {with}", program.resource(*id))
+        }
         Body::Return(value) => format!("return {value}"),
         Body::ReturnFail => "return fail".to_owned(),
         Body::ReturnRun(command) => format!("return run {}", render_command(program, command)),

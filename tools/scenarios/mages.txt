@@ -1,0 +1,39 @@
+# nbt fields on entities
+forceload add -32 -32 32 32
+!wait 1
+kill @e[type=zombie]
+data remove storage mg:seam/e/1 mana
+data remove storage mg:seam/e/2 mana
+scoreboard players reset #$id mg.seam
+datapack list
+!expect seam-mages
+# The constructor: id 1, the record with the defaults
+function mg:spawn
+scoreboard players get @e[type=zombie,tag=mg.Mage,limit=1] mg.id
+!expect has 1
+data get storage mg:seam/e/1 mana
+!expect 1.0f
+data get storage mg:seam/e/1 title
+!expect apprentice
+data get storage mg:seam/e/1 uses
+!expect 0
+# cast twice while mana > 0.25: mana 1.0 -> 0.5 -> 0.0, uses 2, title spent; the third tick does nothing
+function mg:tick_cast
+data get storage mg:seam/e/1 mana
+!expect 0.5f
+function mg:tick_cast
+function mg:tick_cast
+data get storage mg:seam/e/1 mana
+!expect 0.0f
+data get storage mg:seam/e/1 uses
+!expect 2
+data get storage mg:seam/e/1 title
+!expect spent
+# A second mage (id 2) takes the first one's mana through a captured record
+function mg:spawn
+data get storage mg:seam/e/2 mana
+!expect 1.0f
+execute as @e[type=zombie,tag=mg.Mage,scores={mg.id=1}] run function mg:mage/spread
+data get storage mg:seam/e/2 mana
+!expect 0.0f
+kill @e[type=zombie]

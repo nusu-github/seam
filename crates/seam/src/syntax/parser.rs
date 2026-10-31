@@ -1203,10 +1203,15 @@ impl<'a> Parser<'a> {
                 ));
                 return Err(Failed);
             }
+            // `dyn ${...}`: the word before the splice makes it dynamic.
+            let dynamic = open >= 4
+                && &text[open - 4..open] == "dyn "
+                && (open == 4 || !text.as_bytes()[open - 5].is_ascii_alphanumeric());
             splices.push(Splice {
-                start: open,
+                start: if dynamic { open - 4 } else { open },
                 end: close + 1,
                 expr,
+                dynamic,
             });
             from = close + 1;
         }

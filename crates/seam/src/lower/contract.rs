@@ -134,7 +134,7 @@ impl<'a> Lowerer<'a> {
         for (key, register, _) in &plan {
             fx.olds.insert(key.clone(), register.clone());
         }
-        let mut bx = FnLower::new(&path, fx.this, &self.objective);
+        let mut bx = FnLower::new(&path, fx.this, &self.objective, &self.storage);
         bx.path = format!("{path}.body");
         bx.scopes = fx.scopes.clone();
         bx.ret = fx.ret.clone();
@@ -491,7 +491,7 @@ impl<'a> Lowerer<'a> {
         }
         let path = format!("_dbg/{}.{suffix}", fx.prefix);
         let headline = format!("{}: {} {}", fx.path, kind.keyword(), render_expr(expr));
-        let mut rx = FnLower::new(&path, fx.this, &self.objective);
+        let mut rx = FnLower::new(&path, fx.this, &self.objective, &self.storage);
         rx.scopes = fx.scopes.clone();
         rx.olds = fx.olds.clone();
         rx.ret = fx.ret.clone();
@@ -522,7 +522,7 @@ impl<'a> Lowerer<'a> {
             at: At::None,
             dim: In::Any,
         };
-        let rx = FnLower::new(&path, Some(class), &self.objective);
+        let rx = FnLower::new(&path, Some(class), &self.objective, &self.storage);
         let id = self.report(path, row, headline, expr, rx)?;
         self.invariant_reports.insert((class, index), id);
         Ok(id)

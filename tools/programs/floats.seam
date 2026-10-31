@@ -1,0 +1,28 @@
+// nbt globals and locals, float providers and the plain string operations,
+// for an in-game check of the fourth phase of D16 and D18.
+namespace fl
+
+nbt f: float = 1.5
+nbt s: string = "abc"
+nbt n: int
+score i: int
+score l: int
+score ok: int
+
+fn g() {
+    f = f * 2.0 + sqrt(16.0)
+    nbt h: float = -f
+    i = int(h)
+    nbt k: float = float(i) / 2.0
+    ok = 0
+    if f > 2.0 { ok += 1 }
+    if k < -3.0 { ok += 2 }
+    if s == "abc" { ok += 4 }
+    l = len(s)
+    s = "x\"y"
+    nbt t: string = s
+    if t == "x\"y" { ok += 8 }
+    n = 5
+    n += i
+    f += 1.0
+}

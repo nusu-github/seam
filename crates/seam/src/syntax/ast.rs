@@ -345,6 +345,9 @@ pub struct Splice {
     pub start: usize,
     pub end: usize,
     pub expr: Expr,
+    /// `dyn ${expr}`: the value itself goes into the text, through a
+    /// macro (syntax 6.1, design 3.6).
+    pub dynamic: bool,
 }
 
 impl Expr {

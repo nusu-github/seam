@@ -159,7 +159,7 @@ fn command_cost(
         }
     }
     let body = match &command.body {
-        Body::Call(id) => {
+        Body::Call(id) | Body::CallWith(id, _) => {
             let mut body = Cost::constant(1);
             body.add(&function_cost(program, *id, stack)?);
             body

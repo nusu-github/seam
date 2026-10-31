@@ -666,6 +666,24 @@ impl Checker {
                 }
                 Some(Ty::Int)
             }
+            "len" => {
+                if !arity(self, 1) {
+                    return None;
+                }
+                match &types[0] {
+                    Some(Ty::Str) => Some(Ty::Int),
+                    Some(other) => {
+                        let given = self.render(other);
+                        self.error_at(
+                            span,
+                            format!("`len` takes a string, but this is `{given}`"),
+                            "call",
+                        );
+                        None
+                    }
+                    None => None,
+                }
+            }
             "abs" => {
                 if !arity(self, 1) {
                     return None;
@@ -1007,12 +1025,18 @@ impl Checker {
     pub(super) fn command(&mut self, cx: &mut FnCtx, row: &Row, command: &CommandText, span: Span) {
         self.command_needs(cx, row, &command.text, span);
         for splice in &command.splices {
-            if let Some(Ty::Unit) = self.expr(cx, row, &splice.expr) {
-                self.error_at(
+            match self.expr(cx, row, &splice.expr) {
+                Some(Ty::Unit) => self.error_at(
                     splice.expr.span(),
                     "this call returns nothing, so there is no value to splice",
                     "no value",
-                );
+                ),
+                Some(Ty::Entity(..)) if splice.dynamic => self.error(
+                    Diagnostic::error("`dyn` splices a value, but this is an entity")
+                        .with_label(splice.expr.span(), "entity")
+                        .with_help("without `dyn`, `${name}` splices the entity's selector"),
+                ),
+                _ => {}
             }
         }
     }

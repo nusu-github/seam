@@ -1,0 +1,14 @@
+// dyn splices: values through a macro, for an in-game check.
+namespace dn
+
+nbt s: string = "abc"
+nbt f: float = 1.5
+nbt t: string
+nbt u: float
+score out: int
+
+fn go(x: int) {
+    scoreboard players set #out dn.seam dyn ${x}
+    data modify storage dn:seam g.t set value "dyn ${s}!"
+    data modify storage dn:seam g.u set value dyn ${f}
+}

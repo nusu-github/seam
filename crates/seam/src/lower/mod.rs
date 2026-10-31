@@ -17,6 +17,7 @@ mod contract;
 mod coroutine;
 mod cost_check;
 mod expr;
+mod nbt;
 mod provider;
 mod recursion;
 mod selector;
@@ -106,6 +107,10 @@ enum Var {
         register: Score,
         modifiers: Vec<Modifier>,
     },
+    /// An `nbt` local: a value in storage, of the given type (3.4).
+    Nbt(nbt::Nbt, Ty),
+    ConstFloat(f64),
+    ConstStr(String),
 }
 
 /// The counters of the flags a block may raise, taken before a block is
@@ -127,6 +132,10 @@ struct FnLower {
     prefix: String,
     /// `<ns>.seam`: the objective of the registers and globals (3.10).
     objective: String,
+    /// `<ns>:seam`: the storage of the `nbt` globals and locals (3.4).
+    storage: String,
+    /// How many `nbt` temporaries were used: `f.<function>.$f<n>`.
+    nbt_temps: u32,
     /// The class of the current executor, for bare field names.
     this: Option<ClassId>,
     /// Commands lowered so far into the current output.
@@ -165,14 +174,36 @@ struct FnLower {
     breaks: u32,
     /// How many captures were made: each takes `#<function>.$cap<n>`.
     caps: u32,
+    /// The arguments of the macro the current statement is becoming: the
+    /// ids of the entities whose `nbt` fields it touches, and the values
+    /// of its `dyn` splices (3.4, 3.6), keyed by their `$(name)`.
+    macro_args: Vec<(String, MacroArg)>,
+    /// Whether a statement is being lowered into a macro function.
+    in_macro: bool,
+    /// How many macro functions this function made: `<function>.m<n>`.
+    macros: u32,
+}
+
+/// What a macro argument is written from, before the `function ... with`.
+#[derive(Clone, Debug)]
+enum MacroArg {
+    /// An id score of an entity record (3.4): `@s <ns>.id`, given first
+    /// when `@s` has none, or a capture register that holds one.
+    Id(Score),
+    Score(Score),
+    Nbt(nbt::Nbt),
+    /// SNBT text.
+    Literal(String),
 }
 
 impl FnLower {
-    fn new(path: &str, this: Option<ClassId>, objective: &str) -> Self {
+    fn new(path: &str, this: Option<ClassId>, objective: &str, storage: &str) -> Self {
         Self {
             path: path.to_owned(),
             prefix: path.replace('/', "."),
             objective: objective.to_owned(),
+            storage: storage.to_owned(),
+            nbt_temps: 0,
             this,
             out: Vec::new(),
             scopes: vec![HashMap::new()],
@@ -191,6 +222,16 @@ impl FnLower {
             continues: 0,
             breaks: 0,
             caps: 0,
+            macro_args: Vec::new(),
+            in_macro: false,
+            macros: 0,
+        }
+    }
+
+    /// The macro argument `key`, added once.
+    fn macro_arg(&mut self, key: &str, arg: MacroArg) {
+        if !self.macro_args.iter().any(|(k, _)| k == key) {
+            self.macro_args.push((key.to_owned(), arg));
         }
     }
 
@@ -215,6 +256,21 @@ impl FnLower {
     /// A register: a fake player in the pack's objective.
     fn register(&self, holder: impl Into<String>) -> Score {
         Score::new(holder, &self.objective)
+    }
+
+    /// `f.<function>.<name>` in the pack's storage: an `nbt` local.
+    fn nbt_local(&self, name: &str) -> nbt::Nbt {
+        nbt::Nbt {
+            storage: self.storage.clone(),
+            path: format!("f.{}.{name}", self.prefix),
+        }
+    }
+
+    /// A fresh `nbt` temporary, `f.<function>.$f<n>`.
+    fn nbt_temp(&mut self) -> nbt::Nbt {
+        let place = self.nbt_local(&format!("$f{}", self.nbt_temps));
+        self.nbt_temps += 1;
+        place
     }
 
     /// `#<function>.$ok`: the success of a watched `compute` in a debug
@@ -337,6 +393,10 @@ struct Lowerer<'a> {
     program: Program,
     /// `<ns>.seam`: the objective of registers and globals (3.10).
     objective: String,
+    /// `<ns>:seam`: the storage of `nbt` globals and locals (3.4).
+    storage: String,
+    /// `<ns>:seam/args`: the storage of the macro arguments (3.6).
+    args_storage: String,
     fn_ids: HashMap<FnRef, FnId>,
     constructors: HashMap<ClassId, FnId>,
     /// `<class>/attach`: the class tags and the defaults of the unset
@@ -367,6 +427,7 @@ impl<'a> Lowerer<'a> {
             checked.symbols.classes.clone(),
         );
         let objective = format!("{}.seam", module.namespace.name);
+        let storage = format!("{}:seam", module.namespace.name);
         let mut objectives = BTreeSet::new();
         objectives.insert(objective.clone());
         Self {
@@ -375,6 +436,8 @@ impl<'a> Lowerer<'a> {
             profile,
             program,
             objective,
+            storage,
+            args_storage: format!("{}:seam/args", module.namespace.name),
             fn_ids: HashMap::new(),
             constructors: HashMap::new(),
             attachers: HashMap::new(),
@@ -503,7 +566,7 @@ impl<'a> Lowerer<'a> {
                 self.fn_ids.insert(FnRef::Method(class, method_index), id);
             }
             for field in &info.fields {
-                if field.kind != FieldKind::Tag {
+                if field.kind == FieldKind::Score {
                     self.objectives.insert(field.name.clone());
                 }
             }
@@ -584,7 +647,7 @@ impl<'a> Lowerer<'a> {
             This::Entity(class) => Some(class),
             This::None => None,
         };
-        let mut fx = FnLower::new(&path, this, &self.objective);
+        let mut fx = FnLower::new(&path, this, &self.objective, &self.storage);
         for (name, _) in &info.params {
             let register = fx.register(format!("#{}.{}", fx.prefix, name));
             fx.declare(name, Var::Score(register));
@@ -616,6 +679,7 @@ impl<'a> Lowerer<'a> {
         for (class, id) in self.constructors.clone() {
             let mut commands = Vec::new();
             let mut attach_commands = Vec::new();
+            let mut nbt_defaults: Vec<(String, String)> = Vec::new();
             let mut current = Some(class);
             let mut chain = Vec::new();
             while let Some(c) = current {
@@ -644,6 +708,25 @@ impl<'a> Lowerer<'a> {
                     let default = decl
                         .and_then(|decl| decl.fields.iter().find(|f| f.name.name == field.name))
                         .and_then(|f| f.default.as_ref());
+                    if field.kind == FieldKind::Nbt {
+                        // Into the entity's record, through the macro below.
+                        let text = match default {
+                            Some(expr) => match (self.const_int(None, expr), self.const_value(None, expr)) {
+                                (Some(value), _) => value.to_string(),
+                                (None, Some(expr::Value::Float(value))) => {
+                                    format!("{}f", nbt::render_float(value))
+                                }
+                                (None, Some(expr::Value::Str(text))) => nbt::snbt_string(&text),
+                                _ => {
+                                    self.unsupported(expr.span(), "a non-constant field default");
+                                    nbt::zero_of(&field.ty).to_owned()
+                                }
+                            },
+                            None => nbt::zero_of(&field.ty).to_owned(),
+                        };
+                        nbt_defaults.push((field.name.clone(), text));
+                        continue;
+                    }
                     let value = match default {
                         Some(expr) => match self.const_int(None, expr) {
                             Some(value) => value,
@@ -661,6 +744,58 @@ impl<'a> Lowerer<'a> {
                     attach_commands.push(Command::raw(format!(
                         "execute unless score @s {0} = @s {0} run scoreboard players set @s {0} {value}",
                         field.name
+                    )));
+                }
+            }
+            if !nbt_defaults.is_empty() {
+                // The record needs the id: a new entity takes the next one,
+                // an attached entity the one it has or the next one. The
+                // defaults are written by a macro that names the record.
+                let class_path = symbols.class(class).name.to_lowercase();
+                let id_score = Score::new("@s", self.scoped("id"));
+                self.objectives.insert(id_score.objective.clone());
+                let give = self.id_function();
+                commands.push(Command::new(Body::Call(give)));
+                attach_commands.push(
+                    Command::new(Body::Call(give)).with(Modifier::Unless(contract::set_cond(&id_score))),
+                );
+                for (path, attach_only_if_unset, target) in [
+                    (format!("{class_path}/new.m0"), false, &mut commands),
+                    (format!("{class_path}/attach.m0"), true, &mut attach_commands),
+                ] {
+                    let prefix = path.replace('/', ".");
+                    let row = Row {
+                        this: This::Entity(class),
+                        at: At::None,
+                        dim: In::Any,
+                    };
+                    let macro_id = self.add_function(path, row);
+                    let record = format!("{}:seam/e/$(id0)", self.program.namespace);
+                    let lines: Vec<Command> = nbt_defaults
+                        .iter()
+                        .map(|(name, text)| {
+                            let mut line = if attach_only_if_unset {
+                                Command::raw(format!(
+                                    "execute unless data storage {record} {name} run data modify storage {record} {name} set value {text}"
+                                ))
+                            } else {
+                                Command::raw(format!(
+                                    "data modify storage {record} {name} set value {text}"
+                                ))
+                            };
+                            line.macro_line = true;
+                            line
+                        })
+                        .collect();
+                    self.set_commands(macro_id, lines);
+                    target.push(Command::raw(format!(
+                        "execute store result storage {} {prefix}.id0 int 1 run scoreboard players get {}",
+                        self.args_storage,
+                        id_score.render()
+                    )));
+                    target.push(Command::new(Body::CallWith(
+                        macro_id,
+                        format!("{} {prefix}", self.args_storage),
                     )));
                 }
             }
@@ -684,12 +819,12 @@ impl<'a> Lowerer<'a> {
             }
         }
         // User blocks first, so that the registers they need are known.
-        let mut fx = FnLower::new("tick", None, &self.objective);
+        let mut fx = FnLower::new("tick", None, &self.objective, &self.storage);
         for block in &tick_blocks {
             let _ = self.block(&mut fx, block);
         }
         let tick_commands = fx.finish();
-        let mut fx = FnLower::new("load", None, &self.objective);
+        let mut fx = FnLower::new("load", None, &self.objective, &self.storage);
         for block in &load_blocks {
             let _ = self.block(&mut fx, block);
         }
@@ -716,7 +851,7 @@ impl<'a> Lowerer<'a> {
                 _ => None,
             })
             .collect();
-        let mut fx = FnLower::new("load", None, &self.objective);
+        let mut fx = FnLower::new("load", None, &self.objective, &self.storage);
         for (name, init) in globals {
             let target = fx.register(format!("#{name}"));
             match init {
@@ -728,6 +863,34 @@ impl<'a> Lowerer<'a> {
                 Some(expr) => {
                     let _ = self.lower_into(&mut fx, &target, &expr);
                 }
+            }
+        }
+        // `nbt` globals: a value on every load with an initializer, the
+        // type's zero once without one, so that the state survives `/reload`.
+        for item in &module.items {
+            let Item::Global(decl) = item else {
+                continue;
+            };
+            if decl.location != Location::Nbt {
+                continue;
+            }
+            let Some(global) = self.checked.symbols.global_named(&decl.name.name) else {
+                continue;
+            };
+            let ty = global.ty.clone();
+            let place = nbt::Nbt {
+                storage: self.storage.clone(),
+                path: format!("g.{}", decl.name.name),
+            };
+            match &decl.init {
+                Some(expr) => {
+                    let _ = self.lower_into_nbt(&mut fx, &place, &ty, expr);
+                }
+                None => fx.emit(Command::raw(format!(
+                    "execute unless data {0} run data modify {0} set value {1}",
+                    place.render(),
+                    nbt::zero_of(&ty)
+                ))),
             }
         }
         load_commands.append(&mut fx.out);
@@ -746,6 +909,56 @@ impl<'a> Lowerer<'a> {
     }
 
     /// The value of a constant expression, if it is an integer constant.
+    /// A `float` or `string` constant: a literal, or a `const` of one.
+    fn const_value(&self, fx: Option<&FnLower>, expr: &Expr) -> Option<expr::Value> {
+        match expr {
+            Expr::Float(value, _) => Some(expr::Value::Float(*value)),
+            Expr::Str(text, _) => Some(expr::Value::Str(text.clone())),
+            Expr::Unary {
+                op: UnaryOp::Neg,
+                expr: inner,
+                ..
+            } => match self.const_value(fx, inner)? {
+                expr::Value::Float(value) => Some(expr::Value::Float(-value)),
+                _ => None,
+            },
+            Expr::Name(ident) => {
+                match fx.and_then(|fx| fx.lookup(&ident.name)) {
+                    Some(Var::ConstFloat(value)) => return Some(expr::Value::Float(*value)),
+                    Some(Var::ConstStr(text)) => return Some(expr::Value::Str(text.clone())),
+                    Some(_) => return None,
+                    None => {}
+                }
+                let constant = self.checked.symbols.const_named(&ident.name)?;
+                let decl = self.module.items.iter().find_map(|item| match item {
+                    Item::Const(decl) if decl.name.name == constant.name => Some(decl),
+                    _ => None,
+                })?;
+                self.const_value(None, &decl.init)
+            }
+            _ => None,
+        }
+    }
+
+    /// The `nbt` place a name denotes: an `nbt` local or an `nbt` global.
+    fn nbt_of_name(&self, fx: &FnLower, name: &str) -> Option<(nbt::Nbt, Ty)> {
+        match fx.lookup(name) {
+            Some(Var::Nbt(place, ty)) => return Some((place.clone(), ty.clone())),
+            Some(_) => return None,
+            None => {}
+        }
+        let global = self.checked.symbols.global_named(name)?;
+        (global.location == Location::Nbt).then(|| {
+            (
+                nbt::Nbt {
+                    storage: self.storage.clone(),
+                    path: format!("g.{name}"),
+                },
+                global.ty.clone(),
+            )
+        })
+    }
+
     pub(crate) fn const_int(&self, fx: Option<&FnLower>, expr: &Expr) -> Option<i32> {
         match expr {
             Expr::Int(value, _) => i32::try_from(*value).ok(),
@@ -818,7 +1031,27 @@ impl<'a> Lowerer<'a> {
                 self.checked.types.get(&splice.expr.span()),
                 Some(Ty::Entity(..))
             );
-            let text = if entity {
+            let text = if splice.dynamic {
+                // The value becomes an argument of the statement's macro,
+                // and the text names it (3.6).
+                let key = format!("a{index}");
+                let arg = match self.value(fx, &splice.expr)? {
+                    expr::Value::Const(value) => MacroArg::Literal(value.to_string()),
+                    expr::Value::Score(score) => MacroArg::Score(score),
+                    expr::Value::Test(test) => {
+                        let temp = fx.temp();
+                        self.store_test(fx, &temp, &test);
+                        MacroArg::Score(temp)
+                    }
+                    expr::Value::Nbt(place, _) => MacroArg::Nbt(place),
+                    expr::Value::Float(value) => {
+                        MacroArg::Literal(format!("{}f", nbt::render_float(value)))
+                    }
+                    expr::Value::Str(text) => MacroArg::Literal(nbt::snbt_string(&text)),
+                };
+                fx.macro_arg(&key, arg);
+                format!("$({key})")
+            } else if entity {
                 match self.world(fx, &splice.expr)? {
                     expr::World::Executor => "@s".to_owned(),
                     expr::World::Selector(selector) => selector,
@@ -829,7 +1062,7 @@ impl<'a> Lowerer<'a> {
                             "here",
                         ));
                     }
-                    expr::World::Capture(modifiers) => {
+                    expr::World::Capture { modifiers, .. } => {
                         // The captured entity is found by its id and tagged
                         // for the one command.
                         let tag = self.scoped(&format!("sel{index}"));
@@ -849,6 +1082,9 @@ impl<'a> Lowerer<'a> {
                         self.store_test(fx, &temp, &test);
                         temp.render()
                     }
+                    expr::Value::Nbt(place, _) => place.render(),
+                    expr::Value::Float(value) => nbt::render_float(value),
+                    expr::Value::Str(text) => text,
                 }
             };
             out.push_str(&text);
@@ -856,6 +1092,41 @@ impl<'a> Lowerer<'a> {
         }
         out.push_str(&command.text[from..]);
         Ok((out, after))
+    }
+
+    /// `<ns>:seam/e/$(<key>)`: the record of the entity `world` names, in
+    /// the macro the current statement becomes (3.4): the executor's id
+    /// is the argument `id0`, a capture's register its own argument.
+    fn record_of(&mut self, fx: &mut FnLower, world: &expr::World, span: Span) -> Lowered<String> {
+        if !fx.in_macro {
+            return Err(self.unsupported(span, "an `nbt` field of an entity here"));
+        }
+        let key = match world {
+            expr::World::Executor => {
+                let id = Score::new("@s", self.scoped("id"));
+                self.objectives.insert(id.objective.clone());
+                fx.macro_arg("id0", MacroArg::Id(id));
+                "id0".to_owned()
+            }
+            expr::World::Capture { register, .. } => {
+                let key = register
+                    .holder
+                    .rsplit('$')
+                    .next()
+                    .unwrap_or("cap")
+                    .to_owned();
+                fx.macro_arg(&key, MacroArg::Score(register.clone()));
+                key
+            }
+            expr::World::Selector(_) | expr::World::Relation(_) => {
+                return Err(self.error(
+                    span,
+                    "an `nbt` field is read through `this` or a bound name",
+                    "here",
+                ));
+            }
+        };
+        Ok(format!("{}:seam/e/$({key})", self.program.namespace))
     }
 
     /// `_rt/id`: the next id from the counter `#$id` into the executor's

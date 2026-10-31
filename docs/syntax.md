@@ -286,9 +286,10 @@ game's own description of its command syntax:
   variable or field its place (`#f.x <ns>.seam`, `@s hp`), an expression
   the place of a temporary that holds it, `this`, a bound name or a query
   its selector, and a captured entity a selector that holds for the one
-  command (design 3.11). A relation cannot be spliced. Splicing a run-time
-  *value* into the text itself needs a macro, so it is written `dyn ${hp}`
-  and makes the command `dyn`.
+  command (design 3.11). A relation cannot be spliced. `dyn ${expr}` puts
+  the *value* itself into the text, through a macro: a score, an `nbt`
+  value, a constant, a string (design 3.6); an entity cannot be a `dyn`
+  splice.
 - The command counts as the game counts it (design 3.9): one per
   `execute` modifier and one for the command itself. A command that calls
   a `function` or forks through `execute as`, `at`, `on` or `facing` has

@@ -1,6 +1,8 @@
 //! Expressions: values, conditions, destination-driven arithmetic, calls.
 
+use super::nbt::Nbt;
 use super::*;
+use crate::types::Ty;
 use crate::mir::{CmpOp, Cond};
 use crate::syntax::ast::{BinaryOp, UnaryOp};
 
@@ -11,6 +13,10 @@ pub(super) enum Value {
     Score(Score),
     /// A boolean known as a condition.
     Test(Test),
+    /// A value in NBT storage, of the given type (3.4).
+    Nbt(Nbt, Ty),
+    Float(f64),
+    Str(String),
 }
 
 /// A conjunction of `execute if` / `unless` conditions.
@@ -64,6 +70,8 @@ pub(super) enum Place {
         field: String,
         tag: bool,
     },
+    /// A value in NBT storage, of the given type (3.4).
+    Nbt(Nbt, Ty),
 }
 
 /// The `execute on` chain or selector an entity expression denotes.
@@ -73,8 +81,11 @@ pub(super) enum World {
     Selector(String),
     Relation(Vec<Hop>),
     /// A captured outer executor: a fork over its class filtered by its id
-    /// (design 3.3).
-    Capture(Vec<Modifier>),
+    /// (design 3.3), and the register that holds the id.
+    Capture {
+        modifiers: Vec<Modifier>,
+        register: Score,
+    },
 }
 
 /// One step of a relation chain: `on <relation>`, or the class filter of
@@ -100,7 +111,7 @@ impl World {
             World::Executor => Vec::new(),
             World::Selector(selector) => vec![Modifier::As(selector.clone())],
             World::Relation(chain) => chain.iter().map(Hop::modifier).collect(),
-            World::Capture(modifiers) => modifiers.clone(),
+            World::Capture { modifiers, .. } => modifiers.clone(),
         }
     }
 
@@ -109,7 +120,7 @@ impl World {
         match self {
             World::Executor => Some("@s".to_owned()),
             World::Selector(selector) => Some(selector.clone()),
-            World::Relation(_) | World::Capture(_) => None,
+            World::Relation(_) | World::Capture { .. } => None,
         }
     }
 }
@@ -198,7 +209,7 @@ fn contains_call(expr: &Expr) -> bool {
 
 impl Lowerer<'_> {
     /// The field `name` of the executor's class, if it is one.
-    fn this_field(&self, fx: &FnLower, name: &str) -> Option<crate::check::FieldInfo> {
+    pub(super) fn this_field(&self, fx: &FnLower, name: &str) -> Option<crate::check::FieldInfo> {
         fx.this
             .and_then(|class| self.checked.symbols.field(class, name).cloned())
     }
@@ -214,8 +225,8 @@ impl Lowerer<'_> {
                 Err(_) => Err(self.error(*span, "literal out of range", "here")),
             },
             Expr::Bool(value, _) => Ok(Value::Const(i32::from(*value))),
-            Expr::Float(_, span) => Err(self.unsupported(*span, "a float value")),
-            Expr::Str(_, span) => Err(self.unsupported(*span, "a string value")),
+            Expr::Float(value, _) => Ok(Value::Float(*value)),
+            Expr::Str(text, _) => Ok(Value::Str(text.clone())),
             Expr::Name(ident) => self.name_value(fx, ident),
             Expr::This(span) | Expr::Selector { span, .. } => {
                 Err(self.error(*span, "an entity is not a value", "here"))
@@ -225,7 +236,17 @@ impl Lowerer<'_> {
                     return Err(self.error(name.span, "a relation is not a value", "here"));
                 };
                 let world = self.world(fx, base)?;
-                if let World::Capture(modifiers) = world {
+                if field.kind == FieldKind::Nbt {
+                    let storage = self.record_of(fx, &world, base.span())?;
+                    return Ok(Value::Nbt(
+                        Nbt {
+                            storage,
+                            path: name.name.clone(),
+                        },
+                        field.ty,
+                    ));
+                }
+                if let World::Capture { modifiers, .. } = world {
                     // Read through the fork that reaches the captured entity.
                     let temp = fx.temp();
                     let mut modifiers = modifiers;
@@ -275,12 +296,24 @@ impl Lowerer<'_> {
                 })
             }
             Expr::Index { span, .. } => Err(self.unsupported(*span, "indexing")),
-            Expr::Call { callee, args, span } => self.call_value(fx, callee, args, *span),
+            Expr::Call { callee, args, span } => {
+                if self.is_float(expr) && self.is_builtin(fx, callee) {
+                    let temp = fx.nbt_temp();
+                    self.float_into(fx, &temp, expr)?;
+                    return Ok(Value::Nbt(temp, Ty::Float));
+                }
+                self.call_value(fx, callee, args, *span)
+            }
             Expr::Unary {
                 op: UnaryOp::Neg,
                 expr: inner,
                 ..
             } => {
+                if self.is_float(expr) {
+                    let temp = fx.nbt_temp();
+                    self.float_into(fx, &temp, expr)?;
+                    return Ok(Value::Nbt(temp, Ty::Float));
+                }
                 let temp = fx.temp();
                 self.lower_into(fx, &temp, inner)?;
                 let minus_one = self.const_register(-1);
@@ -294,6 +327,11 @@ impl Lowerer<'_> {
             } => Ok(Value::Test(self.refute(fx, inner)?)),
             Expr::Binary { op, .. } => match op {
                 BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Rem => {
+                    if self.is_float(expr) {
+                        let temp = fx.nbt_temp();
+                        self.float_into(fx, &temp, expr)?;
+                        return Ok(Value::Nbt(temp, Ty::Float));
+                    }
                     let temp = fx.temp();
                     self.lower_into(fx, &temp, expr)?;
                     Ok(Value::Score(temp))
@@ -326,6 +364,9 @@ impl Lowerer<'_> {
             return match var {
                 Var::Score(score) => Ok(Value::Score(score)),
                 Var::Const(value) => Ok(Value::Const(value)),
+                Var::Nbt(place, ty) => Ok(Value::Nbt(place, ty)),
+                Var::ConstFloat(value) => Ok(Value::Float(value)),
+                Var::ConstStr(text) => Ok(Value::Str(text)),
                 Var::Alias | Var::Query(_) | Var::Relation(_) | Var::Capture { .. } => {
                     Err(self.error(ident.span, "an entity is not a value", "here"))
                 }
@@ -346,14 +387,30 @@ impl Lowerer<'_> {
                     "@s[tag={}]",
                     ident.name
                 )))),
+                FieldKind::Nbt => {
+                    let storage = self.record_of(fx, &World::Executor, ident.span)?;
+                    Value::Nbt(
+                        Nbt {
+                            storage,
+                            path: ident.name.clone(),
+                        },
+                        field.ty,
+                    )
+                }
                 _ => Value::Score(Score::new("@s", ident.name.clone())),
             });
+        }
+        if let Some((place, ty)) = self.nbt_of_name(fx, &ident.name) {
+            return Ok(Value::Nbt(place, ty));
         }
         if self.checked.symbols.global_named(&ident.name).is_some() {
             return Ok(Value::Score(fx.register(format!("#{}", ident.name))));
         }
         if let Some(value) = self.const_int(Some(fx), &Expr::Name(ident.clone())) {
             return Ok(Value::Const(value));
+        }
+        if let Some(value) = self.const_value(Some(fx), &Expr::Name(ident.clone())) {
+            return Ok(value);
         }
         Err(self.unsupported(ident.span, "this name"))
     }
@@ -364,7 +421,7 @@ impl Lowerer<'_> {
             World::Executor => Ok("@s".to_owned()),
             World::Selector(selector) => Ok(selector),
             World::Relation(_) => Err(self.unsupported(base.span(), "a field of a relation")),
-            World::Capture(_) => Err(self.unsupported(base.span(), "this use of a captured entity")),
+            World::Capture { .. } => Err(self.unsupported(base.span(), "this use of a captured entity")),
         }
     }
 
@@ -402,7 +459,7 @@ impl Lowerer<'_> {
                 Some(Var::Alias) => Ok(World::Executor),
                 Some(Var::Query(selector)) => Ok(World::Selector(selector)),
                 Some(Var::Relation(chain)) => Ok(World::Relation(chain)),
-                Some(Var::Capture { modifiers, .. }) => Ok(World::Capture(modifiers)),
+                Some(Var::Capture { modifiers, register }) => Ok(World::Capture { modifiers, register }),
                 _ => Err(self.unsupported(ident.span, "this entity name")),
             },
             Expr::Field { base, name } => {
@@ -422,7 +479,7 @@ impl Lowerer<'_> {
                         chain.push(Hop::On(name.name.clone()));
                         Ok(World::Relation(chain))
                     }
-                    World::Selector(_) | World::Capture(_) => {
+                    World::Selector(_) | World::Capture { .. } => {
                         Err(self.unsupported(name.span, "a relation of this entity"))
                     }
                 }
@@ -466,6 +523,27 @@ impl Lowerer<'_> {
                 self.store_test(fx, &temp, &test);
                 Ok(temp)
             }
+            Value::Nbt(place, Ty::Int | Ty::Bool) => Ok(self.nbt_into_score(fx, &place)),
+            Value::Nbt(..) | Value::Float(_) | Value::Str(_) => {
+                Err(self.error(expr.span(), "not an `int` or `bool` value", "here"))
+            }
+        }
+    }
+
+    /// Whether the checker typed an expression `float`.
+    pub(super) fn is_float(&self, expr: &Expr) -> bool {
+        matches!(self.checked.types.get(&expr.span()), Some(Ty::Float))
+    }
+
+    /// A value as a register or a constant: an `int` in NBT is read into a
+    /// register first; a `float` or a string has no register.
+    pub(super) fn int_value(&mut self, fx: &mut FnLower, value: Value, span: Span) -> Lowered<Value> {
+        match value {
+            Value::Nbt(place, Ty::Int | Ty::Bool) => Ok(Value::Score(self.nbt_into_score(fx, &place))),
+            Value::Nbt(..) | Value::Float(_) | Value::Str(_) => {
+                Err(self.error(span, "not an `int` or `bool` value", "here"))
+            }
+            other => Ok(other),
         }
     }
 
@@ -588,7 +666,9 @@ impl Lowerer<'_> {
                     return self.assign_value(fx, target, value);
                 }
                 self.lower_into(fx, target, &args[0])?;
-                match self.value(fx, &args[1])? {
+                let bound = self.value(fx, &args[1])?;
+                let bound = self.int_value(fx, bound, args[1].span())?;
+                match bound {
                     Value::Const(bound) => {
                         let range = if is_max {
                             format!("..{}", bound - 1)
@@ -602,7 +682,7 @@ impl Lowerer<'_> {
                     Value::Score(score) => {
                         fx.emit(operation(target, if is_max { ">" } else { "<" }, &score))
                     }
-                    Value::Test(_) => {
+                    Value::Test(_) | Value::Nbt(..) | Value::Float(_) | Value::Str(_) => {
                         return Err(self.error(
                             args[1].span(),
                             "`min` and `max` need numbers",
@@ -696,6 +776,12 @@ impl Lowerer<'_> {
                 }
             }
             Value::Test(test) => self.store_test(fx, target, &test),
+            Value::Nbt(place, Ty::Int | Ty::Bool) => fx.emit(Command::raw(format!(
+                "execute store result score {} run data get {}",
+                target.render(),
+                place.render()
+            ))),
+            Value::Nbt(..) | Value::Float(_) | Value::Str(_) => return Err(Failed),
         }
         Ok(())
     }
@@ -716,6 +802,11 @@ impl Lowerer<'_> {
             BinaryOp::Rem => "%=",
             _ => return Err(Failed),
         };
+        let value = match value {
+            Value::Nbt(place, Ty::Int | Ty::Bool) => Value::Score(self.nbt_into_score(fx, &place)),
+            Value::Nbt(..) | Value::Float(_) | Value::Str(_) => return Err(Failed),
+            other => other,
+        };
         match value {
             Value::Const(value) => match op {
                 BinaryOp::Add => fx.emit(add(target, value)),
@@ -731,6 +822,7 @@ impl Lowerer<'_> {
                 self.store_test(fx, &temp, &test);
                 fx.emit(operation(target, symbol, &temp));
             }
+            Value::Nbt(..) | Value::Float(_) | Value::Str(_) => unreachable!("normalized above"),
         }
         Ok(())
     }
@@ -769,6 +861,7 @@ impl Lowerer<'_> {
                 if let Some(var) = fx.lookup(&ident.name).cloned() {
                     return match var {
                         Var::Score(score) => Ok(Place::Score(score)),
+                        Var::Nbt(place, ty) => Ok(Place::Nbt(place, ty)),
                         _ => Err(self.error(ident.span, "not assignable", "here")),
                     };
                 }
@@ -778,8 +871,21 @@ impl Lowerer<'_> {
                             selector: "@s".to_owned(),
                             tag: ident.name.clone(),
                         },
+                        FieldKind::Nbt => {
+                            let storage = self.record_of(fx, &World::Executor, ident.span)?;
+                            Place::Nbt(
+                                Nbt {
+                                    storage,
+                                    path: ident.name.clone(),
+                                },
+                                field.ty,
+                            )
+                        }
                         _ => Place::Score(Score::new("@s", ident.name.clone())),
                     });
+                }
+                if let Some((place, ty)) = self.nbt_of_name(fx, &ident.name) {
+                    return Ok(Place::Nbt(place, ty));
                 }
                 if self.checked.symbols.global_named(&ident.name).is_some() {
                     return Ok(Place::Score(fx.register(format!("#{}", ident.name))));
@@ -790,7 +896,18 @@ impl Lowerer<'_> {
                 let Some(field) = self.field_of(fx, base, name)? else {
                     return Err(self.error(name.span, "a relation cannot be assigned", "here"));
                 };
-                if let World::Capture(modifiers) = self.world(fx, base)? {
+                if field.kind == FieldKind::Nbt {
+                    let world = self.world(fx, base)?;
+                    let storage = self.record_of(fx, &world, base.span())?;
+                    return Ok(Place::Nbt(
+                        Nbt {
+                            storage,
+                            path: name.name.clone(),
+                        },
+                        field.ty,
+                    ));
+                }
+                if let World::Capture { modifiers, .. } = self.world(fx, base)? {
                     return Ok(Place::Captured {
                         modifiers,
                         field: name.name.clone(),
@@ -861,6 +978,12 @@ impl Lowerer<'_> {
                 rhs,
                 ..
             } => {
+                if self.is_float(lhs) {
+                    return self.float_comparison(fx, *op, lhs, rhs);
+                }
+                if matches!(self.checked.types.get(&lhs.span()), Some(Ty::Str)) {
+                    return self.string_comparison(fx, *op, lhs, rhs);
+                }
                 if self.profile == Profile::Debug
                     && (super::provider::is_arithmetic(lhs, fx)
                         || super::provider::is_arithmetic(rhs, fx))
@@ -917,7 +1040,7 @@ impl Lowerer<'_> {
                         Ok(Test::single(matches(&temp, "1")))
                     }
                     World::Executor => Ok(Test::single(Cond::Entity("@s".to_owned()))),
-                    World::Capture(modifiers) => {
+                    World::Capture { modifiers, .. } => {
                         let temp = fx.temp();
                         let mut all = vec![Modifier::StoreSuccessScore {
                             holder: temp.holder.clone(),
@@ -935,17 +1058,23 @@ impl Lowerer<'_> {
                     }
                 }
             }
-            _ => match self.value(fx, expr)? {
-                Value::Test(test) => Ok(test),
-                Value::Score(score) => Ok(Test::single(matches(&score, "1"))),
-                Value::Const(value) => Ok(if value != 0 {
-                    Test::default()
-                } else {
-                    let temp = fx.temp();
-                    fx.emit(set(&temp, 0));
-                    Test::single(matches(&temp, "1"))
-                }),
-            },
+            _ => {
+                let value = self.value(fx, expr)?;
+                match self.int_value(fx, value, expr.span())? {
+                    Value::Test(test) => Ok(test),
+                    Value::Score(score) => Ok(Test::single(matches(&score, "1"))),
+                    Value::Const(value) => Ok(if value != 0 {
+                        Test::default()
+                    } else {
+                        let temp = fx.temp();
+                        fx.emit(set(&temp, 0));
+                        Test::single(matches(&temp, "1"))
+                    }),
+                    Value::Nbt(..) | Value::Float(_) | Value::Str(_) => {
+                        unreachable!("normalized above")
+                    }
+                }
+            }
         }
     }
 
@@ -993,6 +1122,8 @@ impl Lowerer<'_> {
         left: Value,
         right: Value,
     ) -> Lowered<Test> {
+        let left = self.int_value(fx, left, Span::default())?;
+        let right = self.int_value(fx, right, Span::default())?;
         let (left, right) = match (left, right) {
             (Value::Test(test), other) => {
                 let temp = fx.temp();
@@ -1197,6 +1328,26 @@ impl Lowerer<'_> {
         span: Span,
     ) -> Lowered<Value> {
         match name {
+            "int" => {
+                let [inner] = args else { return Err(Failed) };
+                let provider = self.float_provider(fx, inner)?;
+                let temp = fx.temp();
+                fx.emit(Command::raw(format!(
+                    "compute default integer {{type:\"minecraft:from_float\",input:{provider}}}"
+                )).with(Modifier::StoreResultScore {
+                    holder: temp.holder.clone(),
+                    objective: temp.objective.clone(),
+                }));
+                Ok(Value::Score(temp))
+            }
+            "len" => {
+                let [text] = args else { return Err(Failed) };
+                match self.value(fx, text)? {
+                    Value::Str(text) => Ok(Value::Const(text.chars().count() as i32)),
+                    Value::Nbt(place, Ty::Str) => Ok(Value::Score(self.nbt_into_score(fx, &place))),
+                    _ => Err(self.error(span, "`len` takes a string", "here")),
+                }
+            }
             "count" => {
                 let [query] = args else { return Err(Failed) };
                 let World::Selector(selector) = self.world(fx, query)? else {

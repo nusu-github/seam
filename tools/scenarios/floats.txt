@@ -1,0 +1,31 @@
+# nbt globals and locals, float providers, strings
+forceload add -32 -32 32 32
+!wait 1
+datapack list
+!expect seam-floats
+# Before: the initializers
+data get storage fl:seam g.f
+!expect 1.5f
+data get storage fl:seam g.s
+!expect abc
+data get storage fl:seam g.n
+!expect 0
+function fl:g
+# f = 1.5 * 2 + 4 = 7, then += 1
+data get storage fl:seam g.f
+!expect 8.0f
+# h = -7, i = int(h) = -7, k = -7 / 2 = -3.5
+scoreboard players get #i fl.seam
+!expect has -7
+data get storage fl:seam f.g.k
+!expect -3.5f
+# f > 2, k < -3, s == "abc", t == "x\"y": 1 + 2 + 4 + 8
+scoreboard players get #ok fl.seam
+!expect has 15
+scoreboard players get #l fl.seam
+!expect has 3
+data get storage fl:seam g.s
+!expect 'x"y'
+# n = 5 + i
+data get storage fl:seam g.n
+!expect -2

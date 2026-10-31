@@ -1,0 +1,13 @@
+# dyn splices through macros
+forceload add -32 -32 32 32
+!wait 1
+datapack list
+!expect seam-dyns
+scoreboard players set #go.x dn.seam 42
+function dn:go
+scoreboard players get #out dn.seam
+!expect has 42
+data get storage dn:seam g.t
+!expect abc!
+data get storage dn:seam g.u
+!expect 1.5

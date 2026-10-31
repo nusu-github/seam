@@ -353,45 +353,64 @@ and strings (limited, see 3.6). Every variable declares where it lives.
   (`score x = ...`, `nbt f = ...`), so an assignment between two variables is
   a visible move. The compiler never chooses a location, so the generated
   commands read like the source.
-- Where `nbt` lives (D16, D18): the storage `<namespace>:seam`. A
-  global at `g.<name>`, a local at `f.<function>.<name>`, a field of an
-  entity at `e.<id>.<name>`, keyed by an id score of the entity
-  (objective `<ns>.id`, drawn from the counter `#$id` the first time an
-  entity needs one). Mobs cannot carry custom NBT (only markers have a
-  `data` compound) and players' NBT is read-only, so storage is the only
-  place for a field; an entity write also costs sixteen scoreboard
-  operations against one for storage (6.1). Globals and locals have static
-  paths: one command per access. A field's path has the id in it, so every
-  statement that reads or writes an entity's `nbt` field becomes one macro
-  function: the statement stores the ids it needs into the macro's
-  compound (`execute store result storage ... int 1 run scoreboard players
-  get @s <ns>.id`, after `execute unless score @s <ns>.id = @s <ns>.id run
-  function <ns>:_rt/id` has given the entity one) and calls it
-  `with storage`: about six operations with a cached argument set,
-  eighteen without. Passing the id rather than the entity keeps the
-  game from serializing the whole entity for `with entity`, lets one
-  statement name two entities (`me.f = this.f`), and is the ground for
-  handles (6.8). The cost is per statement, not per field, `seam cost`
-  shows it, and the use site needs no `dyn`: the declaration
-  `nbt name: type` on an entity is the visible choice. Records of entities
-  that no longer exist stay in storage until a sweep exists.
+- Where `nbt` lives (D16, D18): a global at `g.<name>` and a local at
+  `f.<function>.<name>` of the storage `<ns>:seam`, with the `float`
+  temporaries at `f.<function>.$f<n>`; a field of an entity at `<name>` of
+  the entity's own record, the storage `<ns>:seam/e/<id>`, keyed by the
+  entity's id score (objective `<ns>.id`, drawn from the counter `#$id`;
+  a constructor gives it, `attach` and a capture give it when it is
+  missing). Mobs cannot carry custom NBT (only markers have a `data`
+  compound) and players' NBT is read-only, so storage is the only place
+  for a field; an entity write also costs sixteen scoreboard operations
+  against one for storage (6.1), and `data modify` copies the compound of
+  the storage id it writes, so each record is a storage of its own.
+  Globals and locals have static paths: one command per access. A
+  record's storage id has the entity's id in it, so every statement that
+  reads or writes an entity's `nbt` field becomes one macro function
+  `<function>.m<n>`, whose lines name the record as
+  `<ns>:seam/e/$(id0)`: the statement gives the executor an id if it has
+  none (`execute unless score @s <ns>.id = @s <ns>.id run function
+  <ns>:_rt/id`), writes the id into the macro's compound
+  (`execute store result storage <ns>:seam/args <function>.m<n>.id0 int 1
+  run scoreboard players get @s <ns>.id`), and calls the macro `with
+  storage <ns>:seam/args <function>.m<n>`; a captured entity's record is
+  named by its register, `$(cap<n>)`, so that one statement names two
+  entities (`b.mana = me.mana`). About six operations with a cached
+  argument set, eighteen without (6.1). A constructor writes the defaults
+  of the `nbt` fields through such a macro (`<class>/new.m0`), `attach`
+  writes the ones that are unset (`<class>/attach.m0`). The cost is per
+  statement, not per field, `seam cost` shows it, and the use site needs
+  no `dyn`: the declaration `nbt name: type` on an entity is the visible
+  choice. A debug build does not check that an `nbt` field is set.
+  Records of entities that no longer exist stay in storage until a sweep
+  exists.
 - `float` is a 32-bit float and can only live in `nbt`. Its arithmetic is
-  a float provider: an assignment is one
-  `data modify storage <path> set compute default float <provider>`, with
-  `storage` leaves for `nbt` values and `from_int` leaves for scores; a
-  comparison is one `float_value_check` predicate with provider bounds;
-  `float(i)` is `from_int`, `int(f)` is `from_float` (its rounding is to be
-  verified; `truncate` first if it is not toward zero); the built-ins map
-  one to one onto `sqrt`, `sin`, `cos`, `pow`, `floor`, `ceil`, `round`,
-  `truncate`, `avg`. Fixed-point is a library type over `int` for values
-  that must be compared cheaply or looped on; storing a float expression as
-  fixed-point is one command:
+  a float provider (verified on 26.3, `tools/scenarios/facts-float.txt`):
+  an assignment is one `data modify storage <id> <path> set compute
+  default float <provider>`, with `storage` leaves for `nbt` values (an
+  `int` tag reads as a float too) and `from_int` leaves for scores, a
+  literal as a copy (`set value 1.5f`) and a variable as a copy (`set
+  from`); a comparison is one `float_value_check` predicate with provider
+  bounds, `>=` as `min`, `<=` as `max`, `==` as the value, and the strict
+  forms and `!=` as the negation, since the ranges are closed; a `float`
+  expression used as a value goes through a temporary at
+  `f.<function>.$f<n>`; `float(i)` is `from_int`, `int(f)` is `from_float`,
+  which truncates toward zero; the built-ins map one to one onto `sqrt`,
+  `sin`, `cos`, `pow` (`base`, `exponent`), `floor`, `ceil`, `round`
+  (half up), `truncate`, `avg`, `min`, `max`, `abs`. A debug build does not
+  watch float arithmetic, which does not fail. Fixed-point is a library
+  type over `int` for values that must be compared cheaply or looped on;
+  storing a float expression as fixed-point is one command:
   `execute store result score ... run compute default float <p> 100`.
 - `string` values live in `nbt` or `const`. Without `dyn`: assignment of a
-  literal (`set value`), a copy (`set from`), `len(s)` (the result of
-  `data get` on a string), equality with a literal (`execute if data`), and
-  display through a raw `tellraw` with a `storage` component.
-  Concatenation and splicing into a command are `dyn` (3.6).
+  literal (`set value "..."`, escaped as SNBT), a copy (`set from`),
+  `len(s)` (the result of `data get` on a string), equality and inequality
+  with a literal (`execute if data storage <id> {<path>:"..."}`), and
+  display through a `tellraw` whose `storage` component the program writes,
+  or through the place splice `${s}`, `storage <id> <path>`. Splicing the
+  text itself into a command is `dyn ${s}` (3.6). Two strings cannot be
+  compared, and there is no concatenation in this version (D18): a macro
+  inserts a value verbatim, so a quote in it would break the line.
 - `int` semantics (D3): division and modulo are floor-based, matching
   scoreboard `/=` and `%=` and the providers' `floor_div` and `floor_mod`.
   Overflow is a contract violation, and so is division by zero. A debug
@@ -483,35 +502,34 @@ Everything the program asks for that lowers to a macro function is marked
 needs, as for an entity's `nbt` field, is marked by the declaration
 instead; 3.4):
 
-- dynamic indices into storage lists, dynamic storage paths, dynamic selector
-  arguments, dynamic tags;
-- string concatenation (substitution into a `data modify ... set value "..."`
-  line);
-- function values.
+- `dyn ${expr}` in a vanilla command: the value itself, not its place,
+  goes into the text, so that a score can name a storage path, an
+  objective or a tag, and a string can appear in text;
+- later: dynamic indices into storage lists, dynamic selector arguments,
+  function values.
 
-Substrings with static indices (`data modify ... set string ... <start> <end>`)
-and string length (the result of `data get` on a string) are not `dyn`. A
-dynamic index into a list with a static bound may lower to a dispatch tree of
-`execute if score` instead of a macro; the cost model chooses.
+String length (the result of `data get` on a string) is not `dyn`, and
+string concatenation is not in this version (3.4). A dynamic index into a
+list with a static bound may lower to a dispatch tree of `execute if score`
+instead of a macro; the cost model chooses.
 
 Macro cost is a cache-miss cost: 8 argument sets are cached per function. A
 loop over distinct indices misses on every iteration; a `dyn` call repeated
 with the same arguments is cheap after the first. Measured (6.1): about six
 scoreboard operations for a hit, eighteen for a miss.
 
-Lowering (D16, D18). A statement with `dyn` becomes a macro function
-`<function>.m<n>` whose text carries `$(name)` for each spliced value. The
-call site writes the values into that macro's own compound,
-`<namespace>:seam $args.<function>.m<n>` (`execute store result storage ...
-int 1 run scoreboard players get` for a score, `data modify ... set from
-storage` for an `nbt` value), then runs
-`function <ns>:<function>.m<n> with storage <namespace>:seam $args.<function>.m<n>`.
-One compound per macro keeps the cache keyed on that macro's own arguments.
-The first version supports the splice `dyn ${x}` in a vanilla command and
-string concatenation `dyn a + b`; dynamic indices wait for lists, function
-values for a later version. Statements on entity `nbt` fields use the same
-machinery with the entities' ids in the compound (3.4), without `dyn` at
-the use site.
+Lowering (D16, D18). A statement with a `dyn` splice becomes a macro
+function `<function>.m<n>` whose text carries `$(a<i>)` for the `i`-th
+splice. The call site writes the values into that macro's own compound,
+`<ns>:seam/args <function>.m<n>` (`execute store result storage ... int 1
+run scoreboard players get` for a score, `data modify ... set from storage`
+for an `nbt` value, `set value` for a constant), then runs
+`function <ns>:<function>.m<n> with storage <ns>:seam/args <function>.m<n>`.
+One compound per macro keeps the cache keyed on that macro's own
+arguments. The same statement-level machinery carries the ids of the
+entities whose `nbt` fields a statement touches (3.4), without `dyn` at
+the use site; a statement may do both. Dynamic indices wait for lists,
+function values for a later version.
 
 ### 3.7 Contracts
 
@@ -1009,17 +1027,18 @@ Ordered by how much each constrains the implementation.
    such as `on player.use_item(...)` would lower to an advancement JSON with
    a function reward plus a `revoke`, with row `{ this: Player, at: this }`.
    Entity events are polled.
-4. **Strings and the `dyn` surface.** Decided in D16 and D18 (3.4, 3.6):
-   literals, copies, `len`, equality with a literal and display are plain;
-   splices are `dyn`; concatenation is not in the first version.
+4. **Strings and the `dyn` surface.** Decided in D16 and D18 and
+   implemented (3.4, 3.6): literals, copies, `len`, equality with a literal
+   and display are plain; `dyn ${s}` splices the text; concatenation is
+   not in the first version.
 5. **Syntax.** Decided on 2026-10-31 (D7); see [syntax.md](syntax.md). The
    name is Seam (D10).
 6. **Tests.** `/test` and test instances (1.21.5 and later) could host a
    `test` block. Not in v1.
-7. **`nbt` fields on entities.** Decided in D16 and D18 (3.4): allowed, in
-   storage keyed by the entity's id score, one macro per statement, one
-   storage id per record (`<ns>:seam/e/<id>`), so that a write copies
-   that record only.
+7. **`nbt` fields on entities.** Decided in D16 and D18 and implemented
+   (3.4): allowed, in storage keyed by the entity's id score, one macro per
+   statement, one storage id per record (`<ns>:seam/e/<id>`), so that a
+   write copies that record only.
 8. **Handles (`ref T`).** Deferred from v1 (D2). The likely implementation is
    an ID score plus `$execute as @e[scores={id=$(id)},limit=1]`, resolving to
    `T?`.
@@ -1059,7 +1078,14 @@ report, the unset-field check), the watched arithmetic of debug builds
 `schedule`-driven wake after 40 ticks, polling until the condition,
 `kill`) behave as designed. The benchmark ran the same day
 (`bench/results.md`), and the chain accounting of 3.9 was measured with
-`tools/scenarios/chain-limit.txt` and `chain-limit-2.txt`.
+`tools/scenarios/chain-limit.txt` and `chain-limit-2.txt`. The probe
+programs of `tools/programs/` verified the rest in-game, each with a
+scenario of the same name: `loops` (`continue`, `break`, `attach`,
+relation filters, a `return` in an `if let` body), `captures` (captured
+executors, splices), `floats` (`nbt` globals and locals, float providers,
+strings), `mages` (`nbt` fields of entities and their records) and `dyns`
+(`dyn` splices); `facts-float.txt` measured the float providers
+themselves.
 
 ## References
 

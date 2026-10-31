@@ -372,7 +372,7 @@ impl Lowerer<'_> {
         if let Some(cond) = until {
             // Still false: wait another tick.
             let wait = self.add_function(format!("{path}_wait"), co.resumed_row.clone());
-            let mut wx = FnLower::new(&path, Some(co.owner), &self.objective);
+            let mut wx = FnLower::new(&path, Some(co.owner), &self.objective, &self.storage);
             self.co_poll_next_tick(co, &mut wx);
             self.set_commands(wait, wx.out);
             let modifiers = self.refute(&mut kx, cond)?.modifiers();
@@ -408,7 +408,7 @@ impl Lowerer<'_> {
     /// A new function of the coroutine, seeing the parent's scopes.
     fn co_fn(&mut self, co: &Co, parent: &FnLower, path: String, row: Row) -> (FnId, FnLower) {
         let id = self.add_function(path.clone(), row);
-        let mut kx = FnLower::new(&path, Some(co.owner), &self.objective);
+        let mut kx = FnLower::new(&path, Some(co.owner), &self.objective, &self.storage);
         kx.prefix = co.prefix.clone();
         kx.scopes = parent.scopes.clone();
         kx.temps = co.temps.max(parent.temps);

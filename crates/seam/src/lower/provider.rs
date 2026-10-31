@@ -21,6 +21,7 @@
 
 use super::*;
 use crate::syntax::ast::{BinaryOp, UnaryOp};
+use crate::types::Ty;
 
 /// A context int provider, rendered as SNBT.
 #[derive(Clone, Debug)]
@@ -33,7 +34,7 @@ pub(super) struct Provider {
 impl Lowerer<'_> {
     /// The provider for an expression, when every leaf and operator has one.
     /// Emits nothing.
-    pub(super) fn provider(&mut self, fx: &FnLower, expr: &Expr) -> Option<Provider> {
+    pub(super) fn provider(&mut self, fx: &mut FnLower, expr: &Expr) -> Option<Provider> {
         if let Some(value) = self.const_int(Some(fx), expr) {
             return Some(Provider {
                 snbt: value.to_string(),
@@ -42,6 +43,30 @@ impl Lowerer<'_> {
         }
         match expr {
             Expr::Name(ident) => {
+                if let Some((place, Ty::Int | Ty::Bool)) = self.nbt_of_name(fx, &ident.name) {
+                    return Some(Provider {
+                        snbt: super::nbt::storage_leaf(&place),
+                        ops: 0,
+                    });
+                }
+                if fx.lookup(&ident.name).is_none()
+                    && let Some(field) = self.this_field(fx, &ident.name)
+                    && field.kind == FieldKind::Nbt
+                {
+                    // An `nbt` field of the executor: a storage leaf in the
+                    // statement's macro, for `int` and `bool`.
+                    if !matches!(field.ty, Ty::Int | Ty::Bool) {
+                        return None;
+                    }
+                    let storage = self.record_of(fx, &super::expr::World::Executor, ident.span).ok()?;
+                    return Some(Provider {
+                        snbt: super::nbt::storage_leaf(&super::nbt::Nbt {
+                            storage,
+                            path: ident.name.clone(),
+                        }),
+                        ops: 0,
+                    });
+                }
                 let score = self.name_score(fx, &ident.name)?;
                 Some(Provider {
                     snbt: self.score_leaf(&score),
@@ -60,6 +85,19 @@ impl Lowerer<'_> {
                 let field = self.checked.symbols.field(fx.this?, &name.name)?.clone();
                 if field.kind == FieldKind::Tag {
                     return None;
+                }
+                if field.kind == FieldKind::Nbt {
+                    if !matches!(field.ty, Ty::Int | Ty::Bool) {
+                        return None;
+                    }
+                    let storage = self.record_of(fx, &super::expr::World::Executor, name.span).ok()?;
+                    return Some(Provider {
+                        snbt: super::nbt::storage_leaf(&super::nbt::Nbt {
+                            storage,
+                            path: name.name.clone(),
+                        }),
+                        ops: 0,
+                    });
                 }
                 Some(Provider {
                     snbt: self.score_leaf(&Score::new(holder, name.name.clone())),
@@ -167,7 +205,7 @@ impl Lowerer<'_> {
         if let Some(class) = fx.this
             && let Some(field) = self.checked.symbols.field(class, name)
         {
-            return (field.kind != FieldKind::Tag).then(|| Score::new("@s", name.to_owned()));
+            return (field.kind == FieldKind::Score).then(|| Score::new("@s", name.to_owned()));
         }
         if self.checked.symbols.global_named(name).is_some() {
             return Some(fx.register(format!("#{name}")));

@@ -162,7 +162,7 @@ impl Lowerer<'_> {
         path: &str,
         this: Option<ClassId>,
     ) -> HashMap<String, u64> {
-        let fx = FnLower::new(path, this, &self.objective);
+        let fx = FnLower::new(path, this, &self.objective, &self.storage);
         let mut bounds = HashMap::new();
         for clause in &decl.assumes {
             self.collect_bounds(&fx, clause, &mut bounds);

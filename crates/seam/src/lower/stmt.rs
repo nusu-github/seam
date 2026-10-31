@@ -6,7 +6,8 @@ use std::collections::HashSet;
 use super::contract::set_cond;
 use super::coroutine::names_in_block;
 use super::expr::{CallMode, Place, Value, World, add, operation, set};
-use super::Marks;
+use super::{MacroArg, Marks};
+use crate::types::Ty;
 use super::*;
 use crate::mir::Cond;
 use crate::syntax::ast::{AssignOp, BinaryOp};
@@ -30,7 +31,150 @@ impl Lowerer<'_> {
         result.map(|()| commands)
     }
 
+    /// A statement that touches an `nbt` field of an entity becomes a macro
+    /// function (design 3.4): the record's storage names the entity's id
+    /// as `$(id0)`, written into the macro's compound right before the
+    /// call; the rest lowers as usual.
     pub(super) fn stmt(&mut self, fx: &mut FnLower, stmt: &Stmt) -> Lowered<()> {
+        if !self.needs_macro(fx, stmt) {
+            return self.stmt_inner(fx, stmt);
+        }
+        let marks = fx.marks();
+        let saved_args = std::mem::take(&mut fx.macro_args);
+        let was_in_macro = std::mem::replace(&mut fx.in_macro, true);
+        let (result, commands) = fx.capture(|fx| self.stmt_inner(fx, stmt));
+        fx.in_macro = was_in_macro;
+        let args = std::mem::replace(&mut fx.macro_args, saved_args);
+        result?;
+        let commands: Vec<Command> = commands
+            .into_iter()
+            .map(|mut command| {
+                command.macro_line = format!("{command:?}").contains("$(");
+                command
+            })
+            .collect();
+        let n = fx.macros;
+        fx.macros += 1;
+        let row = self.row_here(fx);
+        let id = self.add_function(format!("{}.m{n}", fx.path), row);
+        self.set_commands(id, commands);
+        let compound = format!("{}.m{n}", fx.prefix);
+        let mut given_id = false;
+        for (key, arg) in args {
+            let slot = format!("storage {} {compound}.{key}", self.args_storage);
+            match arg {
+                MacroArg::Id(score) => {
+                    if score.holder == "@s" && !given_id {
+                        let give = self.id_function();
+                        fx.emit(
+                            Command::new(Body::Call(give)).with(Modifier::Unless(set_cond(&score))),
+                        );
+                        given_id = true;
+                    }
+                    fx.emit(Command::raw(format!(
+                        "execute store result {slot} int 1 run scoreboard players get {}",
+                        score.render()
+                    )));
+                }
+                MacroArg::Score(score) => fx.emit(Command::raw(format!(
+                    "execute store result {slot} int 1 run scoreboard players get {}",
+                    score.render()
+                ))),
+                MacroArg::Nbt(place) => fx.emit(Command::raw(format!(
+                    "data modify {slot} set from {}",
+                    place.render()
+                ))),
+                MacroArg::Literal(text) => {
+                    fx.emit(Command::raw(format!("data modify {slot} set value {text}")))
+                }
+            }
+        }
+        fx.emit(Command::new(Body::CallWith(
+            id,
+            format!("{} {compound}", self.args_storage),
+        )));
+        self.propagate(fx, marks);
+        Ok(())
+    }
+
+    /// Whether the statement's own expressions touch an `nbt` field of an
+    /// entity (its bodies decide for themselves).
+    fn needs_macro(&self, fx: &FnLower, stmt: &Stmt) -> bool {
+        let mut exprs: Vec<&Expr> = Vec::new();
+        match stmt {
+            Stmt::Local { init, .. } | Stmt::Let { init, .. } => exprs.push(init),
+            Stmt::Assign { place, value, .. } => {
+                exprs.push(place);
+                exprs.push(value);
+            }
+            Stmt::Expr(expr) | Stmt::If { cond: expr, .. } | Stmt::While { cond: expr, .. } => {
+                exprs.push(expr)
+            }
+            Stmt::IfLet { value, .. } => exprs.push(value),
+            Stmt::ForQuery { query, .. } => exprs.push(query),
+            Stmt::ForRange { from, to, .. } => {
+                exprs.push(from);
+                exprs.push(to);
+            }
+            Stmt::Return(Some(expr), _) => exprs.push(expr),
+            Stmt::Command(command, _) => {
+                if command.splices.iter().any(|splice| splice.dynamic) {
+                    return true;
+                }
+                exprs.extend(command.splices.iter().map(|splice| &splice.expr))
+            }
+            _ => {}
+        }
+        exprs.iter().any(|expr| self.mentions_entity_nbt(fx, expr))
+    }
+
+    fn mentions_entity_nbt(&self, fx: &FnLower, expr: &Expr) -> bool {
+        let nbt_field = |class: Option<ClassId>, name: &str| {
+            class.is_some_and(|class| {
+                self.checked
+                    .symbols
+                    .field(class, name)
+                    .is_some_and(|field| field.kind == FieldKind::Nbt)
+            })
+        };
+        match expr {
+            Expr::Name(ident) => fx.lookup(&ident.name).is_none() && nbt_field(fx.this, &ident.name),
+            Expr::Field { base, name } => {
+                let class = match self.checked.types.get(&base.span()) {
+                    Some(Ty::Entity(class, _)) => Some(*class),
+                    _ => fx.this,
+                };
+                nbt_field(class, &name.name) || self.mentions_entity_nbt(fx, base)
+            }
+            Expr::Unary { expr: inner, .. } | Expr::Old(inner, _) | Expr::Dyn(inner, _) => {
+                self.mentions_entity_nbt(fx, inner)
+            }
+            Expr::Binary { lhs, rhs, .. } => {
+                self.mentions_entity_nbt(fx, lhs) || self.mentions_entity_nbt(fx, rhs)
+            }
+            Expr::Index { base, index, .. } => {
+                self.mentions_entity_nbt(fx, base) || self.mentions_entity_nbt(fx, index)
+            }
+            Expr::Call { callee, args, .. } => {
+                self.mentions_entity_nbt(fx, callee)
+                    || args.iter().any(|arg| self.mentions_entity_nbt(fx, arg))
+            }
+            Expr::CommandResult { command, .. } => command
+                .splices
+                .iter()
+                .any(|splice| splice.dynamic || self.mentions_entity_nbt(fx, &splice.expr)),
+            Expr::Selector { args, .. } => args.iter().any(|arg| match arg {
+                SelectorArg::Compare { value, .. } => self.mentions_entity_nbt(fx, value),
+                SelectorArg::Between { low, high, .. } => {
+                    self.mentions_entity_nbt(fx, low) || self.mentions_entity_nbt(fx, high)
+                }
+                _ => false,
+            }),
+            Expr::Int(..) | Expr::Float(..) | Expr::Bool(..) | Expr::Str(..) | Expr::This(_) => false,
+        }
+    }
+
+    fn stmt_inner(&mut self, fx: &mut FnLower, stmt: &Stmt) -> Lowered<()> {
         match stmt {
             Stmt::Local {
                 location,
@@ -39,10 +183,15 @@ impl Lowerer<'_> {
                 init,
             } => match location {
                 Location::Const => {
-                    let Some(value) = self.const_int(Some(fx), init) else {
-                        return Err(self.unsupported(init.span(), "a non-integer constant"));
-                    };
-                    fx.declare(&name.name, Var::Const(value));
+                    if let Some(value) = self.const_int(Some(fx), init) {
+                        fx.declare(&name.name, Var::Const(value));
+                        return Ok(());
+                    }
+                    match self.const_value(Some(fx), init) {
+                        Some(Value::Float(value)) => fx.declare(&name.name, Var::ConstFloat(value)),
+                        Some(Value::Str(text)) => fx.declare(&name.name, Var::ConstStr(text)),
+                        _ => return Err(self.unsupported(init.span(), "a non-constant `const`")),
+                    }
                     Ok(())
                 }
                 Location::Score => {
@@ -52,7 +201,16 @@ impl Lowerer<'_> {
                     fx.declare(&name.name, Var::Score(register));
                     Ok(())
                 }
-                Location::Nbt => Err(self.unsupported(name.span, "an `nbt` local")),
+                Location::Nbt => {
+                    let ty = match self.checked.types.get(&init.span()) {
+                        Some(ty) => ty.clone(),
+                        None => Ty::Int,
+                    };
+                    let place = fx.nbt_local(&name.name);
+                    self.lower_into_nbt(fx, &place, &ty, init)?;
+                    fx.declare(&name.name, Var::Nbt(place, ty));
+                    Ok(())
+                }
             },
             Stmt::Let { name, init } => {
                 let var = match init {
@@ -65,7 +223,7 @@ impl Lowerer<'_> {
                         World::Executor => Var::Alias,
                         World::Selector(selector) => Var::Query(selector),
                         World::Relation(chain) => Var::Relation(chain),
-                        World::Capture(_) => {
+                        World::Capture { .. } => {
                             return Err(self.unsupported(other.span(), "this binding"));
                         }
                     },
@@ -264,7 +422,9 @@ impl Lowerer<'_> {
                         other_holder: score.holder.clone(),
                         other_objective: score.objective.clone(),
                     },
-                    Value::Test(_) => return Err(Failed),
+                    Value::Test(_) | Value::Nbt(..) | Value::Float(_) | Value::Str(_) => {
+                        return Err(Failed);
+                    }
                 };
                 let row = self.row_here(fx);
                 let path = format!("{}.{}", fx.path, fx.subs);
@@ -525,6 +685,17 @@ impl Lowerer<'_> {
                         Value::Score(score) => fx.emit(Command::new(Body::ReturnRun(Box::new(
                             Command::raw(format!("scoreboard players get {}", score.render())),
                         )))),
+                        Value::Nbt(place, Ty::Int | Ty::Bool) => {
+                            fx.emit(Command::new(Body::ReturnRun(Box::new(Command::raw(
+                                format!("data get {}", place.render()),
+                            )))));
+                        }
+                        Value::Nbt(..) | Value::Float(_) | Value::Str(_) => {
+                            return Err(self.unsupported(
+                                expr.span(),
+                                "returning a `float` or a string",
+                            ));
+                        }
                         Value::Test(test) => {
                             let temp = fx.temp();
                             let text = format!(
@@ -801,6 +972,47 @@ impl Lowerer<'_> {
                     self.apply(fx, &target, op, right)
                 }
             },
+            Place::Nbt(target, ty) => {
+                if op == AssignOp::Set {
+                    return self.lower_into_nbt(fx, &target, &ty, value);
+                }
+                let op = match op {
+                    AssignOp::Add => BinaryOp::Add,
+                    AssignOp::Sub => BinaryOp::Sub,
+                    AssignOp::Mul => BinaryOp::Mul,
+                    AssignOp::Div => BinaryOp::Div,
+                    _ => BinaryOp::Rem,
+                };
+                match ty {
+                    Ty::Float => {
+                        // `x op= v` is `x = x op v`, one `compute`.
+                        let combined = Expr::Binary {
+                            op,
+                            lhs: Box::new(place.clone()),
+                            rhs: Box::new(value.clone()),
+                            span: value.span(),
+                        };
+                        self.float_into(fx, &target, &combined)
+                    }
+                    Ty::Str => Err(self.error(
+                        value.span(),
+                        "a string takes `=` only; concatenation is not in this version",
+                        "here",
+                    )),
+                    _ => {
+                        // Through a register: read, apply, store back.
+                        let temp = self.nbt_into_score(fx, &target);
+                        let right = self.value(fx, value)?;
+                        self.apply(fx, &temp, op, right)?;
+                        fx.emit(Command::raw(format!(
+                            "execute store result {} int 1 run scoreboard players get {}",
+                            target.render(),
+                            temp.render()
+                        )));
+                        Ok(())
+                    }
+                }
+            }
             Place::Captured {
                 modifiers,
                 field,
@@ -820,6 +1032,15 @@ impl Lowerer<'_> {
                         let temp = fx.temp();
                         fx.emit(operation(&temp, "=", &score));
                         Value::Score(temp)
+                    }
+                    Value::Nbt(place, Ty::Int | Ty::Bool) => {
+                        Value::Score(self.nbt_into_score(fx, &place))
+                    }
+                    Value::Nbt(..) | Value::Float(_) | Value::Str(_) => {
+                        return Err(self.unsupported(
+                            value.span(),
+                            "a `float` or string field of a captured entity",
+                        ));
                     }
                     other => other,
                 };
@@ -845,7 +1066,9 @@ impl Lowerer<'_> {
                                 remove_tag.with(Modifier::Unless(cond)),
                             ]
                         }
-                        Value::Test(_) => unreachable!("stored above"),
+                        Value::Test(_) | Value::Nbt(..) | Value::Float(_) | Value::Str(_) => {
+                            unreachable!("normalized above")
+                        }
                     };
                     for write in &mut writes {
                         let mut all = modifiers.clone();
@@ -884,7 +1107,11 @@ impl Lowerer<'_> {
                 if op != AssignOp::Set {
                     return Err(self.error(value.span(), "a tag takes `=` only", "here"));
                 }
-                match self.value(fx, value)? {
+                let computed = self.value(fx, value)?;
+                match self.int_value(fx, computed, value.span())? {
+                    Value::Nbt(..) | Value::Float(_) | Value::Str(_) => {
+                        unreachable!("normalized above")
+                    }
                     Value::Const(0) => {
                         fx.emit(Command::raw(format!("tag {selector} remove {tag}")))
                     }
@@ -964,7 +1191,7 @@ fn writes(command: &Command, register: &str) -> bool {
     match &command.body {
         Body::Raw(text) => text.split_whitespace().any(|word| word == register),
         Body::ReturnRun(inner) => writes(inner, register),
-        Body::Call(_) | Body::Return(_) | Body::ReturnFail => false,
+        Body::Call(_) | Body::CallWith(..) | Body::Return(_) | Body::ReturnFail => false,
     }
 }
 

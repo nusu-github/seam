@@ -86,6 +86,7 @@ pub const BUILTIN_FUNCTIONS: &[&str] = &[
     "float",
     "floor",
     "int",
+    "len",
     "max",
     "min",
     "pow",
@@ -504,11 +505,27 @@ pub fn collect(module: &Module) -> (Symbols, Vec<Diagnostic>) {
                         }
                     },
                 },
-                FieldKind::Nbt => {
-                    errors.push(error(field.name.span, "`nbt` fields on entities are not supported yet", "field")
-                        .with_note("open question 6.7 of the design document: entity NBT is expensive to write and absent on players"));
-                    continue;
-                }
+                FieldKind::Nbt => match &field.ty {
+                    None => {
+                        errors.push(error(field.name.span, "an `nbt` field needs a type", "field"));
+                        Ty::Int
+                    }
+                    Some(ty) => match resolve_type(&symbols, ty) {
+                        Ok(ty) if ty.allowed_in(Location::Nbt) => ty,
+                        Ok(_) => {
+                            errors.push(error(
+                                field.name.span,
+                                "an `nbt` field holds a value, not an entity",
+                                "field",
+                            ));
+                            Ty::Int
+                        }
+                        Err(message) => {
+                            errors.push(error(field.name.span, message, "field"));
+                            Ty::Int
+                        }
+                    },
+                },
             };
             fields.push(FieldInfo {
                 name: field.name.name.clone(),

@@ -1,0 +1,31 @@
+// nbt fields on entities: records keyed by id, one macro per statement,
+// for an in-game check of the fourth phase of D16 and D18.
+namespace mg
+
+entity Mage : minecraft:zombie {
+    nbt mana: float = 1.0
+    nbt title: string = "apprentice"
+    nbt uses: int
+
+    fn cast() {
+        mana -= 0.5
+        uses += 1
+        if mana < 0.25 { title = "spent" }
+    }
+
+    // Every mage takes this one's mana: a captured record.
+    fn spread() {
+        let me = this
+        for b in @e[Mage] { b.mana = me.mana }
+    }
+}
+
+fn spawn() at {
+    summon Mage
+}
+
+fn tick_cast() {
+    for m in @e[Mage] {
+        if m.mana > 0.25 { m.cast() }
+    }
+}

@@ -60,6 +60,9 @@ pub struct Function {
 pub struct Command {
     pub modifiers: Vec<Modifier>,
     pub body: Body,
+    /// A macro line: written with a leading `$`, its `$(name)` parts
+    /// substituted from the arguments of `function ... with` (3.6).
+    pub macro_line: bool,
 }
 
 impl Command {
@@ -67,6 +70,7 @@ impl Command {
         Self {
             modifiers: Vec::new(),
             body,
+            macro_line: false,
         }
     }
 
@@ -151,6 +155,9 @@ pub enum Body {
     Raw(String),
     /// `function <id>`; the cost model follows it.
     Call(FnId),
+    /// `function <id> with storage <id> <path>`: a macro call with its
+    /// arguments from that compound.
+    CallWith(FnId, String),
     /// `return <value>`
     Return(i32),
     /// `return fail`
