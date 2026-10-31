@@ -1009,6 +1009,7 @@ impl<'a> Parser<'a> {
                 Ok(Stmt::In(dim, body))
             }
             Token::Return => {
+                let span = self.span();
                 self.pos += 1;
                 let value = if self.at_statement_end() {
                     None
@@ -1016,7 +1017,7 @@ impl<'a> Parser<'a> {
                     Some(self.expr()?)
                 };
                 self.end_statement()?;
-                Ok(Stmt::Return(value))
+                Ok(Stmt::Return(value, span))
             }
             Token::Await => self.await_statement(),
             Token::Start => {
@@ -1966,8 +1967,8 @@ mod tests {
         assert!(matches!(&stmts[7], Stmt::AwaitUntil(_)));
         assert!(matches!(&stmts[8], Stmt::Start(Expr::Call { .. })));
         assert!(matches!(&stmts[9], Stmt::Cancel(Expr::Call { .. })));
-        assert!(matches!(&stmts[10], Stmt::Return(None)));
-        assert!(matches!(&stmts[11], Stmt::Return(Some(_))));
+        assert!(matches!(&stmts[10], Stmt::Return(None, _)));
+        assert!(matches!(&stmts[11], Stmt::Return(Some(_), _)));
     }
 
     #[test]

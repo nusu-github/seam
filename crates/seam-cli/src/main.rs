@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
+use seam::check;
 use seam::cost::chain_cost;
 use seam::diag;
 use seam::emit::emit;
@@ -49,8 +50,8 @@ fn main() -> ExitCode {
     }
 }
 
-/// `check` parses the file. `build` and `cost` stop after parsing until the
-/// checker connects the AST to the back end.
+/// `check` parses and checks the file. `build` and `cost` stop there until
+/// the lowering connects the checked program to the back end.
 fn check(path: &Path) -> ExitCode {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
@@ -60,12 +61,22 @@ fn check(path: &Path) -> ExitCode {
         }
     };
     let file = SourceFile::new(path.display().to_string(), text);
-    match parser::parse(&file) {
-        Ok(module) => {
+    let module = match parser::parse(&file) {
+        Ok(module) => module,
+        Err(diagnostics) => {
+            eprint!("{}", diag::render(&file, &diagnostics));
+            return ExitCode::FAILURE;
+        }
+    };
+    match check::check(&module) {
+        Ok(checked) => {
+            eprint!("{}", diag::render(&file, &checked.warnings));
             println!(
-                "ok: {} items in namespace `{}`",
+                "ok: {} items in namespace `{}`, {} classes, {} functions",
                 module.items.len(),
-                module.namespace.name
+                module.namespace.name,
+                checked.symbols.info.len(),
+                checked.symbols.functions.len()
             );
             ExitCode::SUCCESS
         }

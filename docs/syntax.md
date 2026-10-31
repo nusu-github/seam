@@ -188,8 +188,10 @@ compile time; its type is inferred from the initializer or written as
   still reach it; using the name inside the fork costs the scoped tag of
   design 3.3.
 - Inside `for b in q { }` and `if let b = r { }` the executor is `b`, and
-  `this` names it too. `return` is not allowed inside `for b in q { }`
-  (design 3.5). Assigning between
+  `this` names it too. `return` is not allowed inside `for b in q { }`,
+  `if let` or `summon` bodies, and `await` is allowed neither there nor
+  inside `at this`, `positioned`, `in` or `anchored` blocks (design 3.5
+  and 3.8). Assigning between
   variables of different locations is allowed and is the explicit move of
   design 3.4; the declarations make it visible.
 - `place` is a local, a global, a field (`hp`, `this.hp`) or a field of a

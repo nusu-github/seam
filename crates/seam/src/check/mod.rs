@@ -1,0 +1,363 @@
+//! The checker: name resolution, context rows, types and multiplicities
+//! (`docs/design.md` 3.2 to 3.8).
+//!
+//! The checker walks every function once, carrying the row that holds at
+//! each statement, and reports every violation it finds rather than
+//! stopping at the first. The result, [`Checked`], holds the symbol tables
+//! and the type of every expression, for the lowering that follows.
+
+mod command;
+mod expr;
+mod stmt;
+mod symbols;
+
+use std::collections::HashMap;
+
+use crate::ctx::{At, ClassId, In, Mismatch, Row, This};
+use crate::diag::Diagnostic;
+use crate::source::Span;
+use crate::syntax::ast::*;
+use crate::types::{Location, Ty};
+
+pub use symbols::{ClassInfo, FieldInfo, FnInfo, FnRef, Symbols, VarInfo};
+
+/// A program that passed the checker.
+#[derive(Clone, Debug)]
+pub struct Checked {
+    pub symbols: Symbols,
+    /// The type of every expression, by its span.
+    pub types: HashMap<Span, Ty>,
+    pub warnings: Vec<Diagnostic>,
+}
+
+/// Check a parsed module. Every error is reported; the result is returned
+/// only when there was none.
+pub fn check(module: &Module) -> Result<Checked, Vec<Diagnostic>> {
+    let (symbols, errors) = symbols::collect(module);
+    let mut checker = Checker {
+        symbols,
+        types: HashMap::new(),
+        errors,
+        warnings: Vec::new(),
+    };
+    checker.module(module);
+    let mut errors = checker.errors;
+    if errors.is_empty() {
+        Ok(Checked {
+            symbols: checker.symbols,
+            types: checker.types,
+            warnings: checker.warnings,
+        })
+    } else {
+        errors.sort_by_key(|d| d.labels.first().map_or(0, |label| label.span.start));
+        Err(errors)
+    }
+}
+
+struct Checker {
+    symbols: Symbols,
+    types: HashMap<Span, Ty>,
+    errors: Vec<Diagnostic>,
+    warnings: Vec<Diagnostic>,
+}
+
+/// What a name in scope refers to.
+#[derive(Clone, Debug)]
+enum Binding {
+    /// A `score`, `nbt` or `const` local, or a parameter.
+    Local {
+        ty: Ty,
+        location: Location,
+        assignable: bool,
+    },
+    /// A world-side name: a bound entity, or a `let` of a query, a relation
+    /// or `this`. `executor` is set when the name is an entity that was the
+    /// executor where it was bound.
+    World { ty: Ty, executor: Option<u32> },
+}
+
+#[derive(Default)]
+struct Scope {
+    names: HashMap<String, Binding>,
+}
+
+/// Which contract clause an expression is in, for `old`, `result` and
+/// `alive`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Clause {
+    None,
+    Requires,
+    Ensures,
+    Other,
+}
+
+/// How a call expression is used.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CallMode {
+    Plain,
+    Start,
+    Cancel,
+}
+
+/// The state of one function body while it is checked.
+struct FnCtx {
+    /// For messages: the function's name, or `tick` and `load`.
+    name: String,
+    /// The executor the function was declared with; the row after an
+    /// `await` returns to it.
+    owner: This,
+    ret: Option<Ty>,
+    is_async: bool,
+    scopes: Vec<Scope>,
+    /// Identity of the current executor; a bound name that aliases it is
+    /// `this`.
+    executor: u32,
+    next_executor: u32,
+    /// Nesting inside bodies that run as another entity (`for b in q`,
+    /// `if let`, `summon`).
+    fork_depth: u32,
+    /// Nesting inside context blocks (`at this`, `positioned`, `in`,
+    /// `anchored`).
+    block_depth: u32,
+    clause: Clause,
+}
+
+impl FnCtx {
+    fn new(name: impl Into<String>, owner: This, ret: Option<Ty>, is_async: bool) -> Self {
+        Self {
+            name: name.into(),
+            owner,
+            ret,
+            is_async,
+            scopes: vec![Scope::default()],
+            executor: 0,
+            next_executor: 1,
+            fork_depth: 0,
+            block_depth: 0,
+            clause: Clause::None,
+        }
+    }
+
+    fn push(&mut self) {
+        self.scopes.push(Scope::default());
+    }
+
+    fn pop(&mut self) {
+        self.scopes.pop();
+    }
+
+    fn lookup(&self, name: &str) -> Option<&Binding> {
+        self.scopes
+            .iter()
+            .rev()
+            .find_map(|scope| scope.names.get(name))
+    }
+
+    fn declared_here(&self, name: &str) -> bool {
+        self.scopes
+            .last()
+            .is_some_and(|scope| scope.names.contains_key(name))
+    }
+
+    fn declare(&mut self, name: &str, binding: Binding) {
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.names.insert(name.to_owned(), binding);
+        }
+    }
+
+    /// Enter a body that runs as another entity; returns the new executor's id.
+    fn enter_executor(&mut self) -> u32 {
+        let id = self.next_executor;
+        self.next_executor += 1;
+        self.executor = id;
+        id
+    }
+
+    /// The row after an `await`: the owner, at its own position.
+    fn row_after_await(&self) -> Row {
+        match self.owner {
+            This::Entity(class) => Row {
+                this: This::Entity(class),
+                at: At::This,
+                dim: In::Any,
+            },
+            This::None => Row::EMPTY,
+        }
+    }
+}
+
+/// The row that holds after two branches: the weaker position, the
+/// dimension only when both agree.
+fn meet(a: &Row, b: &Row) -> Row {
+    Row {
+        this: a.this,
+        at: a.at.min(b.at),
+        dim: if a.dim == b.dim {
+            a.dim.clone()
+        } else {
+            In::Any
+        },
+    }
+}
+
+impl Checker {
+    fn error_at(&mut self, span: Span, message: impl Into<String>, label: impl Into<String>) {
+        self.errors
+            .push(Diagnostic::error(message).with_label(span, label));
+    }
+
+    fn error(&mut self, diagnostic: Diagnostic) {
+        self.errors.push(diagnostic);
+    }
+
+    fn warn(&mut self, diagnostic: Diagnostic) {
+        self.warnings.push(diagnostic);
+    }
+
+    fn class_name(&self, class: ClassId) -> String {
+        self.symbols.classes.name(class).to_owned()
+    }
+
+    fn render(&self, ty: &Ty) -> String {
+        ty.render(&self.symbols.classes)
+    }
+
+    fn module(&mut self, module: &Module) {
+        for item in &module.items {
+            match item {
+                Item::Entity(decl) => self.entity(decl),
+                Item::Fn(decl) => {
+                    if let Some(index) = self.symbols.free_fn_named(&decl.name.name) {
+                        self.function(decl, FnRef::Free(index));
+                    }
+                }
+                Item::Global(decl) => self.global(decl),
+                Item::Const(_) => {}
+                Item::Tick(block) => self.entry("tick", block),
+                Item::Load(block) => self.entry("load", block),
+            }
+        }
+    }
+
+    fn entry(&mut self, name: &str, block: &Block) {
+        let mut cx = FnCtx::new(name, This::None, None, false);
+        self.block(&mut cx, Row::EMPTY, block);
+    }
+
+    fn global(&mut self, decl: &GlobalDecl) {
+        let Some(init) = &decl.init else { return };
+        let Some(info) = self.symbols.global_named(&decl.name.name).cloned() else {
+            return;
+        };
+        let mut cx = FnCtx::new("load", This::None, None, false);
+        if let Some(ty) = self.expr(&mut cx, &Row::EMPTY, init)
+            && ty != info.ty
+        {
+            let (declared, given) = (self.render(&info.ty), self.render(&ty));
+            self.error_at(
+                init.span(),
+                format!(
+                    "`{}` is declared `{declared}`, but the initializer is `{given}`",
+                    decl.name.name
+                ),
+                "initializer",
+            );
+        }
+    }
+
+    fn entity(&mut self, decl: &EntityDecl) {
+        let Some(class) = self.symbols.class_named(&decl.name.name) else {
+            return;
+        };
+        let row = Row::EMPTY.requiring_this(class);
+        for field in &decl.fields {
+            let Some(default) = &field.default else {
+                continue;
+            };
+            let Some(info) = self.symbols.field(class, &field.name.name).cloned() else {
+                continue;
+            };
+            let mut cx = FnCtx::new(decl.name.name.clone(), This::None, None, false);
+            if let Some(ty) = self.expr(&mut cx, &Row::EMPTY, default)
+                && ty != info.ty
+            {
+                let (declared, given) = (self.render(&info.ty), self.render(&ty));
+                self.error_at(
+                    default.span(),
+                    format!(
+                        "the default of `{}` must be `{declared}`, but it is `{given}`",
+                        field.name.name
+                    ),
+                    "default",
+                );
+            }
+            if !self.is_constant(&cx, default) {
+                self.error_at(
+                    default.span(),
+                    "a field default must be a constant",
+                    "not constant",
+                );
+            }
+        }
+        for invariant in &decl.invariants {
+            let mut cx = FnCtx::new(decl.name.name.clone(), This::Entity(class), None, false);
+            cx.clause = Clause::Other;
+            self.expect_type(&mut cx, &row, invariant, &Ty::Bool, "an invariant");
+        }
+        for (index, method) in decl.methods.iter().enumerate() {
+            if index < self.symbols.class(class).methods.len() {
+                self.function(method, FnRef::Method(class, index));
+            }
+        }
+    }
+
+    fn function(&mut self, decl: &FnDecl, reference: FnRef) {
+        let info = self.symbols.function(reference).clone();
+        let mut cx = FnCtx::new(
+            info.name.clone(),
+            info.row.this,
+            info.ret.clone(),
+            info.is_async,
+        );
+        for (name, ty) in &info.params {
+            cx.declare(
+                name,
+                Binding::Local {
+                    ty: ty.clone(),
+                    location: Location::Score,
+                    assignable: false,
+                },
+            );
+        }
+        if info.class.is_some() && info.row.at == At::Some {
+            self.warn(
+                Diagnostic::warning(format!(
+                    "`{}` declares a bare `at`; a method usually means `at this`",
+                    info.name
+                ))
+                .with_label(decl.name.span, "declared here")
+                .with_help("write `at this` if the method uses its own entity's position"),
+            );
+        }
+        let row = info.row.clone();
+        cx.clause = Clause::Requires;
+        for condition in &decl.requires {
+            self.expect_type(&mut cx, &row, condition, &Ty::Bool, "`requires`");
+        }
+        cx.clause = Clause::Ensures;
+        for condition in &decl.ensures {
+            self.expect_type(&mut cx, &row, condition, &Ty::Bool, "`ensures`");
+        }
+        cx.clause = Clause::Other;
+        for condition in &decl.assumes {
+            self.expect_type(&mut cx, &row, condition, &Ty::Bool, "`assume`");
+        }
+        if let Some((cost, span)) = decl.cost
+            && cost < 0
+        {
+            self.error_at(span, "a cost budget cannot be negative", "negative");
+        }
+        cx.clause = Clause::None;
+        self.block(&mut cx, row, &decl.body);
+    }
+}

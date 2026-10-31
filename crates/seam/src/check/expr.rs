@@ -1,0 +1,1034 @@
+//! Expression typing: values, selectors, fields, calls and built-ins.
+
+use super::symbols::{BUILTIN_FUNCTIONS, RELATIONS};
+use super::*;
+use crate::ctx::check_call;
+use crate::types::Multiplicity;
+
+/// Vanilla selector keys that take a number, split by whether `<` and `>`
+/// make sense on them (they do not on floats, whose ranges are closed).
+const FLOAT_KEYS: &[&str] = &[
+    "distance",
+    "x",
+    "y",
+    "z",
+    "dx",
+    "dy",
+    "dz",
+    "x_rotation",
+    "y_rotation",
+];
+const INT_KEYS: &[&str] = &["level"];
+/// Vanilla keys passed through as `key = value`.
+const VANILLA_KEYS: &[&str] = &[
+    "advancements",
+    "gamemode",
+    "limit",
+    "name",
+    "nbt",
+    "predicate",
+    "scores",
+    "sort",
+    "tag",
+    "team",
+    "type",
+];
+
+impl Checker {
+    /// Type an expression and remember the type.
+    pub(super) fn expr(&mut self, cx: &mut FnCtx, row: &Row, expr: &Expr) -> Option<Ty> {
+        let ty = self.expr_inner(cx, row, expr);
+        if let Some(ty) = &ty {
+            self.types.insert(expr.span(), ty.clone());
+        }
+        ty
+    }
+
+    /// Type an expression and require a type.
+    pub(super) fn expect_type(
+        &mut self,
+        cx: &mut FnCtx,
+        row: &Row,
+        expr: &Expr,
+        expected: &Ty,
+        what: &str,
+    ) {
+        if let Some(ty) = self.expr(cx, row, expr)
+            && ty != *expected
+        {
+            let (wanted, given) = (self.render(expected), self.render(&ty));
+            self.error_at(
+                expr.span(),
+                format!("{what} needs `{wanted}`, but this is `{given}`"),
+                format!("`{given}`"),
+            );
+        }
+    }
+
+    fn expr_inner(&mut self, cx: &mut FnCtx, row: &Row, expr: &Expr) -> Option<Ty> {
+        match expr {
+            Expr::Int(value, span) => {
+                if i32::try_from(*value).is_err() {
+                    self.error_at(*span, "an integer literal must fit in 32 bits", "too large");
+                    return None;
+                }
+                Some(Ty::Int)
+            }
+            Expr::Float(..) => Some(Ty::Float),
+            Expr::Bool(..) => Some(Ty::Bool),
+            Expr::Str(..) => Some(Ty::Str),
+            Expr::This(span) => self.this_type(cx, row, *span),
+            Expr::Name(ident) => self.name(cx, row, ident),
+            Expr::Selector { var, args, span } => self.selector(cx, row, *var, args, *span),
+            Expr::Field { base, name } => self.field(cx, row, base, name),
+            Expr::Index { span, .. } => {
+                self.error_at(
+                    *span,
+                    "indexing is reserved for a version with list types",
+                    "not available",
+                );
+                None
+            }
+            Expr::Call { callee, args, span } => {
+                self.call(cx, row, callee, args, *span, CallMode::Plain)
+            }
+            Expr::Unary {
+                op,
+                expr: inner,
+                span,
+            } => {
+                let ty = self.expr(cx, row, inner)?;
+                match op {
+                    UnaryOp::Neg if ty.is_numeric() => Some(ty),
+                    UnaryOp::Not if ty == Ty::Bool => Some(ty),
+                    UnaryOp::Neg => {
+                        let given = self.render(&ty);
+                        self.error_at(
+                            *span,
+                            format!("`-` needs a number, but this is `{given}`"),
+                            "here",
+                        );
+                        None
+                    }
+                    UnaryOp::Not => {
+                        let given = self.render(&ty);
+                        self.error_at(
+                            *span,
+                            format!("`!` needs a `bool`, but this is `{given}`"),
+                            "here",
+                        );
+                        None
+                    }
+                }
+            }
+            Expr::Binary { op, lhs, rhs, span } => {
+                let left = self.expr(cx, row, lhs);
+                let right = self.expr(cx, row, rhs);
+                let (left, right) = (left?, right?);
+                self.binary(*op, left, right, *span)
+            }
+            Expr::Old(inner, span) => {
+                if cx.clause != Clause::Ensures {
+                    self.error_at(*span, "`old` is only allowed in `ensures`", "here");
+                }
+                self.expr(cx, row, inner)
+            }
+            Expr::Dyn(inner, _) => self.expr(cx, row, inner),
+            Expr::CommandResult {
+                success,
+                command,
+                span,
+            } => {
+                self.command_needs(cx, row, command, *span);
+                Some(if *success { Ty::Bool } else { Ty::Int })
+            }
+        }
+    }
+
+    fn binary(&mut self, op: BinaryOp, left: Ty, right: Ty, span: Span) -> Option<Ty> {
+        let symbol = match op {
+            BinaryOp::Add => "+",
+            BinaryOp::Sub => "-",
+            BinaryOp::Mul => "*",
+            BinaryOp::Div => "/",
+            BinaryOp::Rem => "%",
+            BinaryOp::Eq => "==",
+            BinaryOp::Ne => "!=",
+            BinaryOp::Lt => "<",
+            BinaryOp::Le => "<=",
+            BinaryOp::Gt => ">",
+            BinaryOp::Ge => ">=",
+            BinaryOp::And => "&&",
+            BinaryOp::Or => "||",
+        };
+        let ok = match op {
+            BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Rem => {
+                (left == right && left.is_numeric()).then(|| left.clone())
+            }
+            BinaryOp::Eq | BinaryOp::Ne => (left == right
+                && matches!(left, Ty::Int | Ty::Float | Ty::Bool | Ty::Str))
+            .then_some(Ty::Bool),
+            BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge => {
+                (left == right && left.is_numeric()).then_some(Ty::Bool)
+            }
+            BinaryOp::And | BinaryOp::Or => {
+                (left == Ty::Bool && right == Ty::Bool).then_some(Ty::Bool)
+            }
+        };
+        if ok.is_none() {
+            let (l, r) = (self.render(&left), self.render(&right));
+            let mut diagnostic =
+                Diagnostic::error(format!("`{symbol}` cannot combine `{l}` and `{r}`"))
+                    .with_label(span, "here");
+            if left.is_numeric() && right.is_numeric() {
+                diagnostic =
+                    diagnostic.with_help("convert one side with `float(...)` or `int(...)`");
+            }
+            self.error(diagnostic);
+        }
+        ok
+    }
+
+    fn this_type(&mut self, cx: &FnCtx, row: &Row, span: Span) -> Option<Ty> {
+        match row.this {
+            This::Entity(class) => Some(Ty::Entity(class, Multiplicity::One)),
+            This::None => {
+                self.error(
+                    Diagnostic::error(format!(
+                        "`this` needs an executor, but `{}` has none",
+                        cx.name
+                    ))
+                    .with_label(span, "no executor here")
+                    .with_help(
+                        "declare `as Class` on the function, or use it inside `for b in q { ... }`",
+                    ),
+                );
+                None
+            }
+        }
+    }
+
+    fn name(&mut self, cx: &mut FnCtx, row: &Row, ident: &Ident) -> Option<Ty> {
+        if let Some(binding) = cx.lookup(&ident.name).cloned() {
+            return Some(match binding {
+                Binding::Local { ty, .. } | Binding::World { ty, .. } => ty,
+            });
+        }
+        match ident.name.as_str() {
+            "result" => {
+                if cx.clause != Clause::Ensures {
+                    self.error_at(ident.span, "`result` is only allowed in `ensures`", "here");
+                    return None;
+                }
+                return match cx.ret.clone() {
+                    Some(ty) => Some(ty),
+                    None => {
+                        self.error_at(
+                            ident.span,
+                            format!("`{}` returns nothing, so there is no `result`", cx.name),
+                            "here",
+                        );
+                        None
+                    }
+                };
+            }
+            "alive" => {
+                if cx.clause != Clause::Requires {
+                    self.error_at(ident.span, "`alive` is only allowed in `requires`", "here");
+                    return None;
+                }
+                if row.this == This::None {
+                    self.error_at(ident.span, "`alive` needs an executor", "here");
+                }
+                return Some(Ty::Bool);
+            }
+            _ => {}
+        }
+        // A field of the current executor's class, written without `this.`.
+        if let This::Entity(class) = row.this
+            && let Some(field) = self.symbols.field(class, &ident.name).cloned()
+        {
+            return Some(field.ty);
+        }
+        if let Some(global) = self.symbols.global_named(&ident.name).cloned() {
+            return Some(global.ty);
+        }
+        if let Some(constant) = self.symbols.const_named(&ident.name).cloned() {
+            return Some(constant.ty);
+        }
+        if self.symbols.class_named(&ident.name).is_some() {
+            self.error(
+                Diagnostic::error(format!("`{}` is a class, not a value", ident.name))
+                    .with_label(ident.span, "class")
+                    .with_help(format!("query its entities with `@e[{}]`", ident.name)),
+            );
+            return None;
+        }
+        let is_function = self.symbols.free_fn_named(&ident.name).is_some()
+            || BUILTIN_FUNCTIONS.contains(&ident.name.as_str())
+            || matches!(row.this, This::Entity(class) if self.symbols.method(class, &ident.name).is_some());
+        if is_function {
+            self.error_at(
+                ident.span,
+                format!(
+                    "`{}` is a function; call it with `{}(...)`",
+                    ident.name, ident.name
+                ),
+                "function",
+            );
+            return None;
+        }
+        let mut diagnostic = Diagnostic::error(format!("unknown name `{}`", ident.name))
+            .with_label(ident.span, "unknown");
+        if let This::None = row.this
+            && self
+                .symbols
+                .info
+                .iter()
+                .any(|class| class.fields.iter().any(|f| f.name == ident.name))
+        {
+            diagnostic = diagnostic.with_help("fields are read through their entity: `this.hp` inside a method, or `b.hp` after binding `b`");
+        }
+        self.error(diagnostic);
+        None
+    }
+
+    fn field(&mut self, cx: &mut FnCtx, row: &Row, base: &Expr, name: &Ident) -> Option<Ty> {
+        let base_ty = self.expr(cx, row, base)?;
+        let Ty::Entity(class, multiplicity) = base_ty else {
+            let given = self.render(&base_ty);
+            self.error_at(
+                name.span,
+                format!(
+                    "`{}` is read from a `{given}`, which is not an entity",
+                    name.name
+                ),
+                "field",
+            );
+            return None;
+        };
+        if let Some((_, relation)) = RELATIONS
+            .iter()
+            .find(|(relation, _)| *relation == name.name)
+        {
+            let result = if multiplicity == Multiplicity::Many || *relation == Multiplicity::Many {
+                Multiplicity::Many
+            } else {
+                Multiplicity::Optional
+            };
+            return Some(Ty::Entity(self.symbols.entity(), result));
+        }
+        if multiplicity != Multiplicity::One {
+            let what = if multiplicity == Multiplicity::Many {
+                "a query"
+            } else {
+                "an optional entity"
+            };
+            let help = if multiplicity == Multiplicity::Many {
+                "bind it: `for b in ... { b.field }`"
+            } else {
+                "bind it: `if let b = ... { b.field }`"
+            };
+            self.error(
+                Diagnostic::error(format!("cannot read `{}` of {what}", name.name))
+                    .with_label(name.span, "field")
+                    .with_help(help),
+            );
+            return None;
+        }
+        match self.symbols.field(class, &name.name).cloned() {
+            Some(field) => Some(field.ty),
+            None => {
+                let class_name = self.class_name(class);
+                self.error_at(
+                    name.span,
+                    format!("`{class_name}` has no field `{}`", name.name),
+                    "unknown field",
+                );
+                None
+            }
+        }
+    }
+
+    /// Whether an expression denotes the current executor.
+    pub(super) fn is_executor(&self, cx: &FnCtx, expr: &Expr) -> bool {
+        match expr {
+            Expr::This(_) => true,
+            Expr::Name(ident) => {
+                matches!(cx.lookup(&ident.name), Some(Binding::World { executor: Some(id), .. }) if *id == cx.executor)
+            }
+            _ => false,
+        }
+    }
+
+    pub(super) fn call(
+        &mut self,
+        cx: &mut FnCtx,
+        row: &Row,
+        callee: &Expr,
+        args: &[Expr],
+        span: Span,
+        mode: CallMode,
+    ) -> Option<Ty> {
+        // Built-ins are plain names that nothing in scope shadows.
+        if let Expr::Name(ident) = callee
+            && cx.lookup(&ident.name).is_none()
+            && BUILTIN_FUNCTIONS.contains(&ident.name.as_str())
+        {
+            if mode != CallMode::Plain {
+                self.error_at(
+                    span,
+                    "`start` and `cancel` need an async function",
+                    "built-in",
+                );
+            }
+            return self.builtin(cx, row, &ident.name, args, span);
+        }
+        let (reference, effective_row, receiver_name) = match callee {
+            Expr::Name(ident) => {
+                let method = match row.this {
+                    This::Entity(class) => self.symbols.method(class, &ident.name),
+                    This::None => None,
+                };
+                let reference =
+                    method.or_else(|| self.symbols.free_fn_named(&ident.name).map(FnRef::Free));
+                let Some(reference) = reference else {
+                    self.error_at(
+                        ident.span,
+                        format!("unknown function `{}`", ident.name),
+                        "unknown",
+                    );
+                    for arg in args {
+                        self.expr(cx, row, arg);
+                    }
+                    return None;
+                };
+                (reference, row.clone(), None)
+            }
+            Expr::Field { base, name } => {
+                let base_ty = self.expr(cx, row, base)?;
+                let Ty::Entity(class, multiplicity) = base_ty else {
+                    let given = self.render(&base_ty);
+                    self.error_at(
+                        name.span,
+                        format!(
+                            "`{}` is called on a `{given}`, which is not an entity",
+                            name.name
+                        ),
+                        "method",
+                    );
+                    return None;
+                };
+                let Some(reference) = self.symbols.method(class, &name.name) else {
+                    let class_name = self.class_name(class);
+                    self.error_at(
+                        name.span,
+                        format!("`{class_name}` has no method `{}`", name.name),
+                        "unknown method",
+                    );
+                    for arg in args {
+                        self.expr(cx, row, arg);
+                    }
+                    return None;
+                };
+                let effective = if multiplicity == Multiplicity::One && self.is_executor(cx, base) {
+                    row.clone()
+                } else {
+                    row.enter_as(class)
+                };
+                (reference, effective, Some(multiplicity))
+            }
+            _ => {
+                self.error_at(span, "only functions and methods can be called", "call");
+                return None;
+            }
+        };
+        let info = self.symbols.function(reference).clone();
+        match mode {
+            CallMode::Plain if info.is_async => {
+                self.error(
+                    Diagnostic::error(format!(
+                        "`{}` is async and cannot be called directly",
+                        info.name
+                    ))
+                    .with_label(span, "call")
+                    .with_help(format!(
+                        "start it as a coroutine: `start {}(...)`",
+                        info.name
+                    )),
+                );
+            }
+            CallMode::Start | CallMode::Cancel if !info.is_async => {
+                let verb = if mode == CallMode::Start {
+                    "start"
+                } else {
+                    "cancel"
+                };
+                self.error_at(
+                    span,
+                    format!(
+                        "`{verb}` needs an async function, but `{}` is not async",
+                        info.name
+                    ),
+                    "call",
+                );
+            }
+            _ => {}
+        }
+        if args.len() != info.params.len() {
+            self.error_at(
+                span,
+                format!(
+                    "`{}` takes {} argument(s), but {} were given",
+                    info.name,
+                    info.params.len(),
+                    args.len()
+                ),
+                "call",
+            );
+        }
+        for (index, arg) in args.iter().enumerate() {
+            let ty = self.expr(cx, row, arg);
+            if let (Some(ty), Some((param, expected))) = (ty, info.params.get(index))
+                && ty != *expected
+            {
+                let (wanted, given) = (self.render(expected), self.render(&ty));
+                self.error_at(
+                    arg.span(),
+                    format!("argument `{param}` needs `{wanted}`, but this is `{given}`"),
+                    "argument",
+                );
+            }
+        }
+        let mismatches = check_call(&self.symbols.classes, &effective_row, &info.row);
+        self.report_mismatches(&info, &mismatches, span, &cx.name, receiver_name);
+        Some(info.ret.clone().unwrap_or(Ty::Unit))
+    }
+
+    fn report_mismatches(
+        &mut self,
+        callee: &FnInfo,
+        mismatches: &[Mismatch],
+        span: Span,
+        site: &str,
+        receiver: Option<Multiplicity>,
+    ) {
+        let name = &callee.name;
+        for mismatch in mismatches {
+            let diagnostic = match mismatch {
+                Mismatch::This { needed, had } => {
+                    let needed_name = self.class_name(*needed);
+                    let message = match had {
+                        This::None => format!("`{name}` requires an executor of class `{needed_name}`, but `{site}` has none"),
+                        This::Entity(had) => format!(
+                            "`{name}` requires an executor of class `{needed_name}`, but the executor here is a `{}`",
+                            self.class_name(*had)
+                        ),
+                    };
+                    Diagnostic::error(message)
+                        .with_label(span, "called here")
+                        .with_help(format!("call it from a method of `{needed_name}`, or inside `for b in @e[{needed_name}] {{ ... }}`"))
+                }
+                Mismatch::At { needed: At::This, had: At::Some } => {
+                    let help = match receiver {
+                        Some(Multiplicity::Many) => format!("iterate with the entity's position: `for b in ... at b {{ b.{name}() }}`"),
+                        Some(Multiplicity::Optional) => format!("bind with the entity's position: `if let b = ... at b {{ b.{name}() }}`"),
+                        _ => "use `for b in q at b { ... }` or `at this { ... }`".to_owned(),
+                    };
+                    Diagnostic::error(format!("`{name}` requires the executor's own position, but the position here belongs to something else"))
+                        .with_label(span, "called here")
+                        .with_note(format!("`{name}` declares `at this`"))
+                        .with_help(help)
+                }
+                Mismatch::At { needed: At::This, .. } => {
+                    Diagnostic::error(format!("`{name}` requires the executor's own position, but `{site}` has none"))
+                        .with_label(span, "called here")
+                        .with_note(format!("`{name}` declares `at this`"))
+                        .with_help("use `for b in q at b { ... }` or `at this { ... }`")
+                }
+                Mismatch::At { .. } => Diagnostic::error(format!("`{name}` requires a position, but `{site}` has none"))
+                    .with_label(span, "called here")
+                    .with_note(format!("`{name}` declares `at` in its signature"))
+                    .with_help(format!("give it one: `for p in @a at p {{ {name}() }}`, `at this {{ ... }}` or `positioned ... {{ ... }}`")),
+                Mismatch::In { .. } => {
+                    Diagnostic::error(format!("`{name}` {}", mismatch.describe(&self.symbols.classes))).with_label(span, "called here")
+                }
+            };
+            self.error(diagnostic);
+        }
+    }
+
+    fn builtin(
+        &mut self,
+        cx: &mut FnCtx,
+        row: &Row,
+        name: &str,
+        args: &[Expr],
+        span: Span,
+    ) -> Option<Ty> {
+        let types: Vec<Option<Ty>> = args.iter().map(|arg| self.expr(cx, row, arg)).collect();
+        let arity = |this: &mut Self, n: usize| -> bool {
+            if args.len() != n {
+                this.error_at(
+                    span,
+                    format!(
+                        "`{name}` takes {n} argument(s), but {} were given",
+                        args.len()
+                    ),
+                    "call",
+                );
+                false
+            } else {
+                true
+            }
+        };
+        let numeric_pair = |this: &mut Self| -> Option<Ty> {
+            if !arity(this, 2) {
+                return None;
+            }
+            match (&types[0], &types[1]) {
+                (Some(a), Some(b)) if a == b && a.is_numeric() => Some(a.clone()),
+                (Some(a), Some(b)) => {
+                    let (l, r) = (this.render(a), this.render(b));
+                    this.error_at(span, format!("`{name}` needs two numbers of the same type, but these are `{l}` and `{r}`"), "call");
+                    None
+                }
+                _ => None,
+            }
+        };
+        let float_fn = |this: &mut Self, n: usize| -> Option<Ty> {
+            if !arity(this, n) {
+                return None;
+            }
+            for ty in types.iter().flatten() {
+                if *ty != Ty::Float {
+                    let given = this.render(ty);
+                    this.error_at(
+                        span,
+                        format!("`{name}` works on `float`, but this is `{given}`"),
+                        "call",
+                    );
+                    return None;
+                }
+            }
+            Some(Ty::Float)
+        };
+        match name {
+            "count" | "exists" => {
+                if !arity(self, 1) {
+                    return None;
+                }
+                match &types[0] {
+                    Some(Ty::Entity(_, Multiplicity::Many | Multiplicity::Optional)) => {
+                        Some(if name == "count" { Ty::Int } else { Ty::Bool })
+                    }
+                    Some(other) => {
+                        let given = self.render(other);
+                        self.error_at(
+                            span,
+                            format!("`{name}` needs a query, but this is `{given}`"),
+                            "call",
+                        );
+                        None
+                    }
+                    None => None,
+                }
+            }
+            "min" | "max" => numeric_pair(self),
+            "wrapping_add" | "wrapping_sub" | "wrapping_mul" => {
+                let ty = numeric_pair(self)?;
+                if ty != Ty::Int {
+                    self.error_at(span, format!("`{name}` works on `int`"), "call");
+                    return None;
+                }
+                Some(Ty::Int)
+            }
+            "abs" => {
+                if !arity(self, 1) {
+                    return None;
+                }
+                match &types[0] {
+                    Some(ty) if ty.is_numeric() => Some(ty.clone()),
+                    Some(other) => {
+                        let given = self.render(other);
+                        self.error_at(
+                            span,
+                            format!("`abs` needs a number, but this is `{given}`"),
+                            "call",
+                        );
+                        None
+                    }
+                    None => None,
+                }
+            }
+            "float" => {
+                if !arity(self, 1) {
+                    return None;
+                }
+                match &types[0] {
+                    Some(Ty::Int) => Some(Ty::Float),
+                    Some(other) => {
+                        let given = self.render(other);
+                        self.error_at(
+                            span,
+                            format!("`float` converts an `int`, but this is `{given}`"),
+                            "call",
+                        );
+                        None
+                    }
+                    None => None,
+                }
+            }
+            "int" => {
+                if !arity(self, 1) {
+                    return None;
+                }
+                match &types[0] {
+                    Some(Ty::Float) => Some(Ty::Int),
+                    Some(other) => {
+                        let given = self.render(other);
+                        self.error_at(
+                            span,
+                            format!("`int` converts a `float`, but this is `{given}`"),
+                            "call",
+                        );
+                        None
+                    }
+                    None => None,
+                }
+            }
+            "sqrt" | "sin" | "cos" | "floor" | "ceil" | "round" | "truncate" => float_fn(self, 1),
+            "pow" => float_fn(self, 2),
+            "avg" => {
+                if args.is_empty() {
+                    self.error_at(span, "`avg` needs at least one argument", "call");
+                    return None;
+                }
+                float_fn(self, args.len())
+            }
+            "swap" => {
+                if !arity(self, 2) {
+                    return None;
+                }
+                if let (Some(a), Some(b)) = (&types[0], &types[1])
+                    && a != b
+                {
+                    let (l, r) = (self.render(a), self.render(b));
+                    self.error_at(span, format!("`swap` needs two values of the same type, but these are `{l}` and `{r}`"), "call");
+                }
+                Some(Ty::Unit)
+            }
+            _ => None,
+        }
+    }
+
+    fn selector(
+        &mut self,
+        cx: &mut FnCtx,
+        row: &Row,
+        var: char,
+        args: &[SelectorArg],
+        span: Span,
+    ) -> Option<Ty> {
+        let mut needs_at: Option<&'static str> = None;
+        let mut limit_one = false;
+        let base_class = match var {
+            's' => match row.this {
+                This::Entity(class) => class,
+                This::None => {
+                    self.error(
+                        Diagnostic::error(format!("`@s` needs an executor, but `{}` has none", cx.name))
+                            .with_label(span, "`@s`")
+                            .with_help("declare `as Class` on the function, or use it inside `for b in q { ... }`"),
+                    );
+                    return None;
+                }
+            },
+            'a' | 'p' | 'r' => self.symbols.player(),
+            'e' | 'n' => self.symbols.entity(),
+            other => {
+                self.error_at(span, format!("unknown selector `@{other}`"), "selector");
+                return None;
+            }
+        };
+        if matches!(var, 'p' | 'n') {
+            needs_at = Some("`@p` and `@n` pick the entity nearest to the executor's position");
+        }
+        let mut class = None;
+        for arg in args {
+            if let SelectorArg::Name(ident) = arg
+                && let Some(id) = self.symbols.class_named(&ident.name)
+            {
+                if class.is_some() {
+                    self.error_at(
+                        ident.span,
+                        "a selector names at most one class",
+                        "second class",
+                    );
+                }
+                class = Some(id);
+            }
+        }
+        let class = class.unwrap_or(base_class);
+        for arg in args {
+            match arg {
+                SelectorArg::Name(ident) => {
+                    if self.symbols.class_named(&ident.name).is_some() {
+                        continue;
+                    }
+                    match self.symbols.field(class, &ident.name).cloned() {
+                        Some(field) if field.kind == FieldKind::Tag => {}
+                        Some(_) => {
+                            self.error_at(
+                                ident.span,
+                                format!(
+                                    "`{}` is a score field; compare it, as in `{} <= 100`",
+                                    ident.name, ident.name
+                                ),
+                                "score",
+                            );
+                        }
+                        None => {
+                            let class_name = self.class_name(class);
+                            self.error(
+                                Diagnostic::error(format!(
+                                    "`{}` is neither a class nor a tag field of `{class_name}`",
+                                    ident.name
+                                ))
+                                .with_label(ident.span, "unknown")
+                                .with_help("a vanilla argument is written `key = value`"),
+                            );
+                        }
+                    }
+                }
+                SelectorArg::Not(ident) => match self.symbols.field(class, &ident.name).cloned() {
+                    Some(field) if field.kind == FieldKind::Tag => {}
+                    _ => {
+                        let class_name = self.class_name(class);
+                        self.error_at(
+                            ident.span,
+                            format!("`!{}` needs a tag field of `{class_name}`", ident.name),
+                            "not a tag",
+                        );
+                    }
+                },
+                SelectorArg::Compare { key, op, value } => {
+                    let value_ty = self.expr(cx, row, value);
+                    self.selector_key(class, key, Some(*op), &[value_ty], &mut needs_at);
+                }
+                SelectorArg::Between {
+                    low,
+                    low_op,
+                    key,
+                    high_op,
+                    high,
+                } => {
+                    let low_ty = self.expr(cx, row, low);
+                    let high_ty = self.expr(cx, row, high);
+                    if !matches!(low_op, BinaryOp::Lt | BinaryOp::Le)
+                        || !matches!(high_op, BinaryOp::Lt | BinaryOp::Le)
+                    {
+                        self.error_at(
+                            key.span,
+                            "a double comparison reads from low to high: `5 <= distance <= 10`",
+                            "here",
+                        );
+                    }
+                    let op = if matches!(low_op, BinaryOp::Lt) || matches!(high_op, BinaryOp::Lt) {
+                        BinaryOp::Lt
+                    } else {
+                        BinaryOp::Le
+                    };
+                    self.selector_key(class, key, Some(op), &[low_ty, high_ty], &mut needs_at);
+                }
+                SelectorArg::Vanilla { key, value } => match key.name.as_str() {
+                    "limit" => {
+                        if matches!(value, SelValue::Int(1)) {
+                            limit_one = true;
+                        }
+                    }
+                    "sort" => {
+                        if matches!(value, SelValue::Name(name) if name.name == "nearest" || name.name == "furthest")
+                        {
+                            needs_at.get_or_insert("`sort=nearest` and `sort=furthest` measure from the executor's position");
+                        }
+                    }
+                    other if VANILLA_KEYS.contains(&other) => {}
+                    other if FLOAT_KEYS.contains(&other) || INT_KEYS.contains(&other) => {
+                        self.error_at(
+                            key.span,
+                            format!("`{other}` is written as a comparison, as in `{other} <= 10`"),
+                            "range",
+                        );
+                    }
+                    other => {
+                        self.error_at(
+                            key.span,
+                            format!("unknown selector argument `{other}`"),
+                            "unknown",
+                        );
+                    }
+                },
+            }
+        }
+        if let Some(reason) = needs_at
+            && row.at < At::Some
+        {
+            self.error(
+                Diagnostic::error(format!("this selector needs a position, but `{}` has none", cx.name))
+                    .with_label(span, "selector")
+                    .with_note(reason)
+                    .with_help("use it inside `for p in @a at p { ... }`, `at this { ... }` or a function that declares `at`"),
+            );
+        }
+        let multiplicity = match var {
+            's' if args.is_empty() => Multiplicity::One,
+            's' | 'p' | 'n' | 'r' => Multiplicity::Optional,
+            _ if limit_one => Multiplicity::Optional,
+            _ => Multiplicity::Many,
+        };
+        Some(Ty::Entity(class, multiplicity))
+    }
+
+    /// A numeric selector key: a score field of the class, or a vanilla key.
+    fn selector_key(
+        &mut self,
+        class: ClassId,
+        key: &Ident,
+        op: Option<BinaryOp>,
+        values: &[Option<Ty>],
+        needs_at: &mut Option<&'static str>,
+    ) {
+        let name = key.name.as_str();
+        if let Some(field) = self.symbols.field(class, name).cloned() {
+            if field.kind == FieldKind::Tag {
+                self.error_at(
+                    key.span,
+                    format!("`{name}` is a tag; write it bare or as `!{name}`"),
+                    "tag",
+                );
+                return;
+            }
+            if op == Some(BinaryOp::Ne) {
+                self.error_at(
+                    key.span,
+                    "`!=` is not available on scores: vanilla has no negated score range",
+                    "here",
+                );
+            }
+            for ty in values.iter().flatten() {
+                if *ty != Ty::Int {
+                    let given = self.render(ty);
+                    self.error_at(
+                        key.span,
+                        format!("`{name}` is compared with an `int`, but this is `{given}`"),
+                        "score",
+                    );
+                }
+            }
+            return;
+        }
+        if FLOAT_KEYS.contains(&name) {
+            if matches!(op, Some(BinaryOp::Lt | BinaryOp::Gt)) {
+                self.error_at(key.span, format!("`<` and `>` are not available on `{name}`, whose ranges are closed; use `<=` and `>=`"), "here");
+            }
+            if op == Some(BinaryOp::Ne) {
+                self.error_at(
+                    key.span,
+                    format!("`!=` is not available on `{name}`"),
+                    "here",
+                );
+            }
+            for ty in values.iter().flatten() {
+                if !ty.is_numeric() {
+                    let given = self.render(ty);
+                    self.error_at(
+                        key.span,
+                        format!("`{name}` is compared with a number, but this is `{given}`"),
+                        "range",
+                    );
+                }
+            }
+            if matches!(name, "distance" | "dx" | "dy" | "dz") {
+                needs_at.get_or_insert(
+                    "`distance` and `dx`/`dy`/`dz` measure from the executor's position",
+                );
+            }
+            return;
+        }
+        if INT_KEYS.contains(&name) {
+            for ty in values.iter().flatten() {
+                if *ty != Ty::Int {
+                    let given = self.render(ty);
+                    self.error_at(
+                        key.span,
+                        format!("`{name}` is compared with an `int`, but this is `{given}`"),
+                        "range",
+                    );
+                }
+            }
+            return;
+        }
+        let class_name = self.class_name(class);
+        self.error(
+            Diagnostic::error(format!("`{name}` is neither a score field of `{class_name}` nor a numeric vanilla argument"))
+                .with_label(key.span, "unknown")
+                .with_help("numeric vanilla arguments: distance, x, y, z, dx, dy, dz, x_rotation, y_rotation, level"),
+        );
+    }
+
+    /// Check what a vanilla command line needs against the row.
+    pub(super) fn command_needs(&mut self, cx: &FnCtx, row: &Row, command: &str, span: Span) {
+        let needs = command::needs(command);
+        let shown: String = if command.chars().count() > 40 {
+            format!("{}…", command.chars().take(39).collect::<String>())
+        } else {
+            command.to_owned()
+        };
+        if needs.this && row.this == This::None {
+            self.error(
+                Diagnostic::error(format!(
+                    "`{shown}` needs an executor, but `{}` has none",
+                    cx.name
+                ))
+                .with_label(span, "`@s` is used here")
+                .with_help(
+                    "declare `as Class` on the function, or run it inside `for b in q { ... }`",
+                ),
+            );
+        }
+        if needs.at
+            && row.at == At::None
+            && let Some(reason) = needs.reason
+        {
+            self.error(
+                Diagnostic::error(format!("`{shown}` needs a position, but `{}` has none", cx.name))
+                    .with_label(span, "command")
+                    .with_note(reason)
+                    .with_help("run it inside `for p in @a at p { ... }`, `at this { ... }` or a function that declares `at`"),
+            );
+        }
+    }
+
+    /// Whether an expression is a compile-time constant.
+    pub(super) fn is_constant(&self, cx: &FnCtx, expr: &Expr) -> bool {
+        match expr {
+            Expr::Int(..) | Expr::Float(..) | Expr::Bool(..) | Expr::Str(..) => true,
+            Expr::Name(ident) => match cx.lookup(&ident.name) {
+                Some(Binding::Local {
+                    location: Location::Const,
+                    ..
+                }) => true,
+                Some(_) => false,
+                None => self.symbols.const_named(&ident.name).is_some(),
+            },
+            Expr::Unary { expr: inner, .. } => self.is_constant(cx, inner),
+            Expr::Binary { lhs, rhs, .. } => self.is_constant(cx, lhs) && self.is_constant(cx, rhs),
+            Expr::Call { callee, args, .. } => {
+                matches!(&**callee, Expr::Name(name) if name.name == "float" || name.name == "int")
+                    && args.iter().all(|arg| self.is_constant(cx, arg))
+            }
+            _ => false,
+        }
+    }
+}

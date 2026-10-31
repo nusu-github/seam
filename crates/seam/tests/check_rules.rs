@@ -1,0 +1,306 @@
+//! The rules of `docs/design.md` 3.2 to 3.8, one scenario each: the checker
+//! must reject the program with the expected message, or accept it.
+
+use seam::check::check;
+use seam::diag;
+use seam::source::SourceFile;
+use seam::syntax::parser::parse;
+
+const BOSS: &str = "namespace t\nentity Boss : minecraft:zombie {\n  score hp: int = 100\n  tag enraged\n  fn hit(dmg: int) { hp = hp - dmg }\n  fn burst() at this { particle minecraft:flame ~ ~1 ~ 1 1 1 0 1 }\n  async fn phase2() { await 1t }\n}\n";
+
+fn messages(body: &str) -> Vec<String> {
+    let source = format!("{BOSS}{body}");
+    let file = SourceFile::new("t.seam", source);
+    let module = parse(&file).unwrap_or_else(|d| panic!("parse: {}", diag::render(&file, &d)));
+    match check(&module) {
+        Ok(_) => Vec::new(),
+        Err(diagnostics) => diagnostics.into_iter().map(|d| d.message).collect(),
+    }
+}
+
+fn rendered(body: &str) -> String {
+    let source = format!("{BOSS}{body}");
+    let file = SourceFile::new("t.seam", source);
+    let module = parse(&file).unwrap_or_else(|d| panic!("parse: {}", diag::render(&file, &d)));
+    match check(&module) {
+        Ok(_) => String::new(),
+        Err(diagnostics) => diag::render(&file, &diagnostics),
+    }
+}
+
+fn accepts(body: &str) {
+    let messages = messages(body);
+    assert!(messages.is_empty(), "unexpected errors: {messages:?}");
+}
+
+fn rejects(body: &str, expected: &str) {
+    let messages = messages(body);
+    assert!(
+        messages.iter().any(|m| m.contains(expected)),
+        "expected a message containing {expected:?}, got {messages:?}"
+    );
+}
+
+#[test]
+fn tick_cannot_call_a_function_that_needs_a_position() {
+    let output = rendered(
+        "fn pulse() at { for b in @e[Boss, distance <= 10] { b.hit(5) } }\ntick { pulse() }\n",
+    );
+    assert!(
+        output.contains("error: `pulse` requires a position, but `tick` has none"),
+        "{output}"
+    );
+    assert!(
+        output.contains("note: `pulse` declares `at` in its signature"),
+        "{output}"
+    );
+    assert!(
+        output.contains("help: give it one: `for p in @a at p { pulse() }`"),
+        "{output}"
+    );
+    accepts(
+        "fn pulse() at { for b in @e[Boss, distance <= 10] { b.hit(5) } }\ntick { for p in @a at p { pulse() } }\n",
+    );
+}
+
+#[test]
+fn a_fork_provides_the_executor_but_not_its_position() {
+    rejects(
+        "fn f() at { for b in @e[Boss] { b.burst() } }\n",
+        "`burst` requires the executor's own position, but the position here belongs to something else",
+    );
+    accepts("fn f() at { for b in @e[Boss] at b { b.burst() } }\n");
+    accepts("fn f() { for b in @e[Boss] at b { b.burst() } }\n");
+}
+
+#[test]
+fn methods_resolve_fields_and_this() {
+    accepts("entity Elite : Boss { fn rage() { enraged = true; hit(1); this.hp = 3 } }\n");
+    rejects("fn f() { hp = 1 }\n", "unknown name `hp`");
+    rejects(
+        "fn f() { this.hp = 1 }\n",
+        "`this` needs an executor, but `f` has none",
+    );
+    rejects(
+        "fn f() as Player { this.hp = 1 }\n",
+        "`Player` has no field `hp`",
+    );
+    rejects(
+        "fn f() as Boss { enraged = 3 }\n",
+        "cannot assign `int` to a `bool`",
+    );
+}
+
+#[test]
+fn values_have_locations_and_types() {
+    rejects(
+        "fn f() { score x = 1.5 }\n",
+        "`float` cannot live in a `score`",
+    );
+    accepts("fn f() { nbt x = 1.5; nbt y = x * 2.0; score z = int(y) }\n");
+    rejects(
+        "fn f() { score x = 1 + 1.5 }\n",
+        "`+` cannot combine `int` and `float`",
+    );
+    rejects(
+        "fn f() { const k = count(@e[Boss]) }\n",
+        "a `const` needs a constant initializer",
+    );
+    rejects(
+        "fn f() { const k = 1; k = 2 }\n",
+        "`k` is a constant and cannot be assigned",
+    );
+    rejects(
+        "fn f() { let q = @e[Boss]; q = @a }\n",
+        "names a world-side value and cannot be assigned",
+    );
+    rejects(
+        "fn f() { let x = 1 + 1 }\n",
+        "`let` names a world-side value",
+    );
+    rejects(
+        "fn f() { if 1 { } }\n",
+        "`if` needs `bool`, but this is `int`",
+    );
+    rejects("fn f(b: Boss) { }\n", "parameter `b` cannot be an entity");
+    rejects(
+        "fn f() -> float { return 1 }\n",
+        "a function can only return `int` or `bool`",
+    );
+}
+
+#[test]
+fn multiplicity_is_checked() {
+    rejects(
+        "fn f() as Boss { if let b = @e[Boss] { } }\n",
+        "`if let` binds zero or one entity, but this is a query",
+    );
+    accepts("fn f() at { if let b = @e[Boss, limit = 1] { b.hit(1) } }\n");
+    rejects(
+        "fn f() { for b in @p { } }\n",
+        "`for` iterates a query, but this is zero or one entity",
+    );
+    rejects(
+        "fn f() { score n = @e[Boss].hp }\n",
+        "cannot read `hp` of a query",
+    );
+    accepts("fn f() as Boss { if let a = this.attacker { let o = a.owner } }\n");
+    rejects(
+        "fn f() { if let a = this.attacker { } }\n",
+        "`this` needs an executor",
+    );
+}
+
+#[test]
+fn selectors_need_positions_and_known_arguments() {
+    rejects(
+        "fn f() { score n = count(@e[Boss, distance <= 10]) }\n",
+        "this selector needs a position, but `f` has none",
+    );
+    accepts(
+        "fn f() at { score n = count(@e[Boss, distance <= 10, enraged, !enraged, hp <= 5, limit = 2]) }\n",
+    );
+    rejects(
+        "fn f() { score n = count(@e[Boss, distance < 10]) }\n",
+        "`<` and `>` are not available on `distance`",
+    );
+    rejects(
+        "fn f() { score n = count(@e[Boss, hp != 5]) }\n",
+        "`!=` is not available on scores",
+    );
+    rejects(
+        "fn f() { score n = count(@e[Boss, flying]) }\n",
+        "`flying` is neither a class nor a tag field of `Boss`",
+    );
+    rejects(
+        "fn f() { score n = count(@e[Boss, enraged <= 1]) }\n",
+        "`enraged` is a tag",
+    );
+    rejects(
+        "fn f() { score n = count(@e[Boss, bogus = 1]) }\n",
+        "unknown selector argument `bogus`",
+    );
+    rejects(
+        "fn f() { kill @s }\n",
+        "`kill @s` needs an executor, but `f` has none",
+    );
+    rejects(
+        "fn f() as Boss { tp @s ~ ~1 ~ }\n",
+        "`tp @s ~ ~1 ~` needs a position, but `f` has none",
+    );
+    accepts("fn f() as Boss at this { tp @s ~ ~1 ~ }\n");
+}
+
+#[test]
+fn coroutines_follow_the_async_rules() {
+    rejects(
+        "fn f() { await 1t }\n",
+        "`await` is only allowed in an `async fn`",
+    );
+    rejects(
+        "async fn f() as Boss { for b in @e[Boss] { await 1t } }\n",
+        "`await` is only allowed where `this` is the coroutine's owner",
+    );
+    rejects(
+        "async fn f() as Boss { at this { await 1t } }\n",
+        "`await` cannot be inside `at this`",
+    );
+    rejects(
+        "fn f() as Boss { phase2() }\n",
+        "`phase2` is async and cannot be called directly",
+    );
+    rejects(
+        "fn f() as Boss { start hit(1) }\n",
+        "`start` needs an async function",
+    );
+    accepts("fn f() as Boss { start phase2(); cancel phase2() }\n");
+    rejects(
+        "async fn f() as Boss at { }\n",
+        "an async function cannot require `at` or `in`",
+    );
+    rejects(
+        "async fn f() as Boss ensures true { }\n",
+        "an async function cannot have `ensures`",
+    );
+    accepts("async fn f() as Boss { await 1t; burst(); await until hp == 0 }\n");
+    rejects(
+        "async fn f() as Boss { burst() }\n",
+        "`burst` requires the executor's own position, but `f` has none",
+    );
+}
+
+#[test]
+fn contracts_and_returns() {
+    accepts(
+        "fn f(x: int) -> int requires x > 0 ensures result >= 0 && result == old(x) { return x }\n",
+    );
+    rejects(
+        "fn f() { score y = old(1) }\n",
+        "`old` is only allowed in `ensures`",
+    );
+    rejects(
+        "fn f() ensures result == 1 { }\n",
+        "`f` returns nothing, so there is no `result`",
+    );
+    rejects(
+        "fn f() -> int { for b in @e[Boss] { return 1 } }\n",
+        "`return` cannot leave a fork",
+    );
+    rejects(
+        "fn f() -> int { return }\n",
+        "`f` returns `int`, so `return` needs a value",
+    );
+    rejects("fn f() { return 1 }\n", "`f` returns nothing");
+    rejects("fn f() requires 1 { }\n", "`requires` needs `bool`");
+}
+
+#[test]
+fn summon_needs_a_position_and_a_vanilla_type() {
+    rejects(
+        "fn f() { summon Boss }\n",
+        "`summon` needs a position, but `f` has none",
+    );
+    accepts("fn f() at { summon Boss { hp = 5; enraged = true; burst() } }\n");
+    rejects(
+        "entity Marker { }\nfn f() at { summon Marker }\n",
+        "`Marker` has no vanilla entity type to summon",
+    );
+    rejects(
+        "fn f() at { summon Boss { return } }\n",
+        "`return` cannot leave a fork",
+    );
+}
+
+#[test]
+fn declarations_are_checked_once() {
+    rejects("fn f() { }\nfn f() { }\n", "`f` is already declared");
+    rejects(
+        "entity A : B { }\nentity B : A { }\n",
+        "inherits from itself",
+    );
+    rejects("fn count() { }\n", "`count` is a built-in function");
+    rejects(
+        "entity X : minecraft:zombie { nbt data: float }\n",
+        "`nbt` fields on entities are not supported yet",
+    );
+    rejects("score g: float\n", "a `score` holds an `int` or a `bool`");
+    rejects(
+        "const K: int = 1.5\n",
+        "`K` is declared `int`, but the initializer is `float`",
+    );
+    accepts("const K = 2 * 3\nscore g: int = K\nfn f() { g = K + 1 }\n");
+}
+
+#[test]
+fn a_bare_at_on_a_method_is_a_warning() {
+    let source = format!("{BOSS}entity Elite : Boss {{ fn aura() at {{ }} }}\n");
+    let file = SourceFile::new("t.seam", source);
+    let module = parse(&file).unwrap();
+    let checked = check(&module).unwrap();
+    assert_eq!(checked.warnings.len(), 1);
+    assert!(
+        checked.warnings[0]
+            .message
+            .contains("a method usually means `at this`")
+    );
+}

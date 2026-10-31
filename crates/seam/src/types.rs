@@ -1,6 +1,6 @@
 //! Value types, locations and multiplicities (`docs/design.md` 3.3 and 3.4).
 
-use crate::ctx::ClassId;
+use crate::ctx::{ClassId, Classes};
 
 /// Where a value lives.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -18,19 +18,21 @@ pub enum Location {
 pub enum Multiplicity {
     /// Exactly one: the executor. Only a context, never a value.
     One,
-    /// Zero or one: a relation, `@p`, `limit=1`.
+    /// Zero or one: a relation, `@p`, `limit = 1`.
     Optional,
     /// Zero or more: a query.
     Many,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Ty {
     Int,
     Float,
     Bool,
     Str,
     Entity(ClassId, Multiplicity),
+    /// The type of a call that returns nothing.
+    Unit,
 }
 
 impl Ty {
@@ -40,7 +42,30 @@ impl Ty {
         match self {
             Ty::Int | Ty::Bool => true,
             Ty::Float | Ty::Str => location != Location::Score,
-            Ty::Entity(..) => false,
+            Ty::Entity(..) | Ty::Unit => false,
+        }
+    }
+
+    pub fn is_numeric(&self) -> bool {
+        matches!(self, Ty::Int | Ty::Float)
+    }
+
+    /// `int`, `Boss`, `Boss?`, `Query<Boss>`, as the syntax writes them.
+    pub fn render(&self, classes: &Classes) -> String {
+        match self {
+            Ty::Int => "int".to_owned(),
+            Ty::Float => "float".to_owned(),
+            Ty::Bool => "bool".to_owned(),
+            Ty::Str => "string".to_owned(),
+            Ty::Unit => "nothing".to_owned(),
+            Ty::Entity(class, multiplicity) => {
+                let name = classes.name(*class);
+                match multiplicity {
+                    Multiplicity::One => name.to_owned(),
+                    Multiplicity::Optional => format!("{name}?"),
+                    Multiplicity::Many => format!("Query<{name}>"),
+                }
+            }
         }
     }
 }
@@ -63,5 +88,20 @@ mod tests {
             assert!(Ty::Bool.allowed_in(location));
             assert!(!Ty::Entity(ClassId(0), Multiplicity::One).allowed_in(location));
         }
+    }
+
+    #[test]
+    fn renders_like_the_syntax() {
+        let mut classes = Classes::new();
+        let boss = classes.add("Boss", None);
+        assert_eq!(
+            Ty::Entity(boss, Multiplicity::Many).render(&classes),
+            "Query<Boss>"
+        );
+        assert_eq!(
+            Ty::Entity(boss, Multiplicity::Optional).render(&classes),
+            "Boss?"
+        );
+        assert_eq!(Ty::Unit.render(&classes), "nothing");
     }
 }

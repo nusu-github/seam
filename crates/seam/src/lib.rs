@@ -3,8 +3,8 @@
 //! The pipeline follows section 4 of the design document:
 //!
 //! 1. [`syntax`]: tokens, the AST and the parser of `docs/syntax.md`.
-//! 2. [`ctx`] and [`types`]: context requirement rows, value locations and
-//!    multiplicities. The checker will be built on these.
+//! 2. [`check`]: the checker, built on [`ctx`] (context requirement rows)
+//!    and [`types`] (value locations and multiplicities).
 //! 3. [`mir`]: the command graph, every command with its explicit `execute`
 //!    prefix.
 //! 4. [`cost`]: chain cost, symbolic in selector cardinalities.
@@ -14,6 +14,7 @@
 //! server can reuse all of it. [`examples`] holds hand-built MIR programs that
 //! stand in for the front end until the parser exists.
 
+pub mod check;
 pub mod cost;
 pub mod ctx;
 pub mod diag;

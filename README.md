@@ -26,13 +26,15 @@ server can reuse it; the binary is a thin front end.
 
 | Crate | Contents |
 |---|---|
-| `crates/seam` | `syntax` (tokens, AST, parser, the vanilla command names), `ctx` (context rows and the call check of design 3.2), `types` (locations, multiplicities), `mir` (the command graph), `cost` (chain cost, symbolic in selector cardinalities), `emit` (the data pack), `examples` (hand-built programs) |
+| `crates/seam` | `syntax` (tokens, AST, parser, the vanilla command names), `check` (the checker: names, rows, types, multiplicities, contracts), `ctx` (context rows and the call check of design 3.2), `types` (locations, multiplicities), `mir` (the command graph), `cost` (chain cost, symbolic in selector cardinalities), `emit` (the data pack), `examples` (hand-built programs) |
 | `crates/seam-cli` | the `seam` binary: `check`, `build`, `cost`, `example` |
 
-The back end works end to end on hand-built programs, and the front end
-parses `docs/syntax.md` into the AST, so `seam check` reports syntax errors.
-The checker that connects the AST to the rows and the back end is the next
-piece of work; `build` and `cost` stop after parsing.
+The front end parses `docs/syntax.md` into the AST, and the checker
+verifies names, context rows, types, multiplicities, contracts and the async
+rules, so `seam check` reports the errors of design sections 3.2 to 3.8. The
+back end works end to end on hand-built programs; the lowering from the
+checked program to the command graph is the next piece of work, so `build`
+and `cost` stop after checking.
 
 ```
 cargo test --workspace

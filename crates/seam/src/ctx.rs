@@ -44,6 +44,11 @@ impl Classes {
         self.entries[id.0].parent
     }
 
+    /// Link a class to its parent after both exist.
+    pub fn set_parent(&mut self, id: ClassId, parent: Option<ClassId>) {
+        self.entries[id.0].parent = parent;
+    }
+
     pub fn len(&self) -> usize {
         self.entries.len()
     }

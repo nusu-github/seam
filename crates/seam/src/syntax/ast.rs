@@ -18,6 +18,17 @@ pub struct Resource {
     pub span: Span,
 }
 
+impl Resource {
+    /// `minecraft:zombie`, with the default namespace made explicit.
+    pub fn render(&self) -> String {
+        format!(
+            "{}:{}",
+            self.namespace.as_deref().unwrap_or("minecraft"),
+            self.path
+        )
+    }
+}
+
 /// One source file: `namespace ns` followed by items.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Module {
@@ -213,7 +224,8 @@ pub enum Stmt {
     },
     /// `anchored eyes { ... }`
     Anchored(Anchor, Block),
-    Return(Option<Expr>),
+    /// `return` or `return expr`, with the span of the keyword.
+    Return(Option<Expr>, Span),
     /// `await 40t`: the wait in ticks.
     AwaitTime(u64, Span),
     /// `await until expr`

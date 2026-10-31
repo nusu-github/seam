@@ -253,10 +253,11 @@ and strings (limited, see 3.6). Every variable declares where it lives.
 - Loop-invariant arguments are hoisted out of forks.
 - Return values use `return <int>`; callers read them with
   `execute store result score ... run function ...`.
-- `return` inside `for b in q { ... }` is an error: a fork cannot stop its
-  other iterations. Inside `while` and an integer `for`, whose bodies are
-  recursive functions, `return` sets a flag that the enclosing function
-  checks after the loop: one command per loop that contains a `return`.
+- `return` inside `for b in q { ... }`, `if let` and `summon` bodies is an
+  error: they run as another entity, and a fork cannot stop its other
+  iterations. Inside `while`, an integer `for` and context blocks, whose
+  bodies are separate functions, `return` sets a flag that the enclosing
+  function checks afterwards: one command per such block.
 - A fork body of one command is inlined into the `execute` chain; longer
   bodies become a function. Aggregation over a query is therefore one command:
   `execute as @e[Boss] run scoreboard players operation #sum seam += @s hp`.
@@ -328,7 +329,9 @@ Rules forced by `schedule` dropping the context and by the absence of handles:
   context survives an await.
 - `await` may appear only where `this` is the coroutine's owner: inside `if`,
   `while` and integer-range `for`, but not inside `for b in <query>` bodies.
-  To wait per entity, `start b.phase2()`.
+  To wait per entity, `start b.phase2()`. It may not appear inside
+  `at this`, `positioned`, `in` or `anchored` blocks either: their context
+  does not survive the wait.
 - Sync code starts an async function with `start` (fire and forget). Async
   code calls async functions with `await f()`; the callee is inlined into the
   caller's automaton. Async recursion is forbidden.
@@ -412,8 +415,10 @@ chose.
 
 ### 3.10 Compiler-owned runtime
 
-- `load`: creates every objective the pack uses and initializes constants
-  (`#c5 seam = 5` for multiplication and division by constants).
+- `load`: creates every objective the pack uses, initializes constants
+  (`#c5 seam = 5` for multiplication and division by constants), and sets
+  every global without an initializer to 0 or `false`, so that no score is
+  ever read unset.
 - `tick`: `scoreboard players add #now seam 1`.
 - Naming: one objective `seam` for temporaries and globals (`#t0`, `#arg0`,
   `#old.<field>`, `#now`); per-entity fields as `<ns>.<field>`; coroutine
@@ -444,8 +449,10 @@ what the parser cannot read yet.
 
 1. Parse to an AST. Vanilla command statements are parsed against the
    embedded 26.3 command tree (3.11).
-2. Typed HIR: types, locations, rows, multiplicities, contracts, async
-   colouring. Every error in this document is reported here.
+2. The checker (`check`): names, context rows, types, locations,
+   multiplicities, contracts and the async rules. Every error in this
+   document is reported here. It produces the symbol tables and the type of
+   every expression for the lowering.
 3. MIR: a command graph. Nodes are commands with an explicit `execute` prefix
    (the context), edges are sequencing. Function boundaries are decided here:
    forks with multi-command bodies, contract wrappers, async segments,
