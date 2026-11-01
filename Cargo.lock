@@ -423,7 +423,7 @@ dependencies = [
 
 [[package]]
 name = "seam"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "insta",
  "seam-base",
@@ -436,14 +436,14 @@ dependencies = [
 
 [[package]]
 name = "seam-base"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "codespan-reporting",
 ]
 
 [[package]]
 name = "seam-check"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "petgraph",
  "seam-base",
@@ -453,7 +453,7 @@ dependencies = [
 
 [[package]]
 name = "seam-cli"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "clap",
  "seam",
@@ -461,7 +461,7 @@ dependencies = [
 
 [[package]]
 name = "seam-lower"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "petgraph",
  "seam-base",
@@ -474,11 +474,11 @@ dependencies = [
 
 [[package]]
 name = "seam-mc"
-version = "0.1.1"
+version = "0.1.2"
 
 [[package]]
 name = "seam-mir"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "insta",
  "seam-base",
@@ -488,7 +488,7 @@ dependencies = [
 
 [[package]]
 name = "seam-syntax"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "insta",
  "logos",

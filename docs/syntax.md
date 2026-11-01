@@ -266,29 +266,33 @@ quotes and outside any `{ }` or `[ ]`, so a one-line block such as
 `for b in q { kill @s }` works and SNBT arrays such as `[I; 1, 2]` survive.
 So `kill @s` is a command
 and `kill(this)` a call; `time = 5` is an assignment and `time set day` a
-command. The compiler reads the command against the 26.3 command tree, the
-game's own description of its command syntax:
+command. The compiler recognises the command by its first word, which must
+be a command of Java Edition 26.3, and keeps the rest of the line as text:
 
-- The command is checked: an unknown subcommand, a missing or extra
-  argument, or a malformed argument is an error. Where the compiler cannot
-  parse an argument yet, the error says so and points to an unchecked
-  command (6.2).
-- Its row requirement is inferred. `@s` anywhere requires `this`. Relative
-  or local coordinates, `@p`, `@n`, and the selector arguments `distance`,
-  `dx`, `dy`, `dz` and `sort = nearest` require `at`. A command that acts
-  on the executor when its target is left out (`kill`, `clear`,
-  `gamemode <mode>`, `tp <destination>`, `effect clear`, `team join`,
-  `trigger`, `spectate`, `transfer`) requires `this`, and one that acts at
-  the executor's position when its position is left out (`summon <type>`,
-  `particle <effect>`, `setworldspawn`, `spawnpoint`, `locate`, `place`)
-  requires `at` (design 3.11).
-- An argument in a position the compiler knows to hold an objective, an
-  entity tag or a function (a table of command paths: the tree types a tag
-  name as a plain word) is resolved against the program: `hp` in
-  `scoreboard players set @s hp 0` is the field `hp` of the executor's
-  class, and `enraged` in `tag @s add enraged` is the tag field. A name
-  that is not declared passes through unchanged, so objectives and tags of
-  other packs can be named.
+- What is checked in this version is the first word and the row
+  requirement below. Subcommands, the number and the syntax of the
+  arguments and registry ids are not checked yet
+  ([#13](https://github.com/nusu-github/seam/issues/13)): a misspelled
+  argument passes to the game unchanged and fails at `/reload` or when
+  the function runs. A command the compiler cannot express otherwise goes
+  in an unchecked command (6.2), which hands it to the game as written.
+- Its row requirement is inferred from the text. `@s` anywhere requires
+  `this`. Relative or local coordinates, `@p`, `@n`, and the selector
+  arguments `distance`, `dx`, `dy`, `dz` and `sort = nearest` require
+  `at`. A command that acts on the executor when its target is left out
+  (`kill`, `clear`, `gamemode <mode>`, `tp <destination>`, `effect clear`,
+  `team join`, `trigger`, `spectate`, `transfer`) requires `this`, and one
+  that acts at the executor's position when its position is left out
+  (`summon <type>`, `particle <effect>`, `setworldspawn`, `spawnpoint`,
+  `locate`, `place`) requires `at` (design 3.11). The scan does not know
+  yet what an `execute as` or `positioned` prefix provides, nor where
+  quoted text begins ([#45](https://github.com/nusu-github/seam/issues/45)).
+- Names the program declares are their own objective and tag names
+  (design 3.10), so `hp` in `scoreboard players set @s hp 0` and `enraged`
+  in `tag @s add enraged` work as written, and so do the objectives and
+  tags of other packs; the compiler translates none of them. Resolving a
+  `function` argument to a function of this program is
+  [#13](https://github.com/nusu-github/seam/issues/13).
 - A field name is the name of its objective, shared by every class that
   declares it; two classes that declare the same field name must agree on
   its kind and type (a checker rule still to be written).

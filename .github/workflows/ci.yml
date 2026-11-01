@@ -29,3 +29,16 @@ jobs:
           for f in examples/*.seam tools/programs/*.seam; do
             cargo run -q -p seam-cli -- check "$f"
           done
+
+  msrv:
+    name: Minimum supported Rust version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # The version here is the `rust-version` of the workspace manifest.
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.88'
+      - uses: Swatinem/rust-cache@v2
+      - name: Check
+        run: cargo check --workspace --all-targets

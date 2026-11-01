@@ -9,6 +9,8 @@
 > the proposals of a fifth review as issues [#16](https://github.com/nusu-github/seam/issues/16) to [#30](https://github.com/nusu-github/seam/issues/30);
 > D21 records the difficulties the thesis forces, with a stance on each,
 > and files four alternatives as issues [#32](https://github.com/nusu-github/seam/issues/32), [#33](https://github.com/nusu-github/seam/issues/33), [#34](https://github.com/nusu-github/seam/issues/34) and [#35](https://github.com/nusu-github/seam/issues/35).
+> D22 (2026-11-01) fixes the scope of v0.2.0 from a survey of the other
+> data pack tools and ships binaries with every release.
 
 ## 1. Purpose
 
@@ -94,7 +96,12 @@ items are collected in section 7.
   needed.
 - The 26.3 command tree, `commands/data.json` in `misode/mcmeta` (branch
   `26.3-summary`), describes every vanilla command and the parser of each
-  argument. The compiler embeds it (3.11).
+  argument. The compiler embeds its root names and nothing else of it yet
+  (3.11); parsing the arguments against the tree is
+  [#13](https://github.com/nusu-github/seam/issues/13). The server jar's
+  own data generator (`--reports`) writes the same tree (verified on
+  2026-11-01: the two are structurally identical) and is the source #13
+  will embed.
 - Provider registries: `context_int_provider` and `context_float_provider`.
   Operations in both: `add`, `mul`, `sub`, `div`, `mod`, `pow`, `min`, `max`,
   `avg`, `abs`, `negate`. Int only: `floor_div`, `floor_mod`, `from_float`.
@@ -426,7 +433,11 @@ and strings (limited, see 3.6). Every variable declares where it lives.
   `f.<function>.$f<n>`; `float(i)` is `from_int`, `int(f)` is `from_float`,
   which truncates toward zero; the built-ins map one to one onto `sqrt`,
   `sin`, `cos`, `pow` (`base`, `exponent`), `floor`, `ceil`, `round`
-  (half up), `truncate`, `avg`, `min`, `max`, `abs`. A debug build does not
+  (half up), `truncate`, `avg`, `min`, `max`, `abs`. A `float` holds
+  integers exactly only up to 2^24 (16,777,216; 2.2): `float(s)` of a
+  larger score rounds to the nearest representable value, and the spacing
+  grows with the magnitude, so a score that counts without bound, such as
+  the game time, is reduced first, `float(t % 1200)`. A debug build does not
   watch float arithmetic, which does not fail: a result that is not finite
   lands as `0.0f` (2.2), and `int(f)` or a fixed-point store of one fails
   and stores 0, unwatched ([#40](https://github.com/nusu-github/seam/issues/40)). Fixed-point is a library
@@ -872,30 +883,39 @@ the cost of every entry point together with the lowering it chose.
 ### 3.11 Vanilla commands in source
 
 A statement that starts with a vanilla command name is a vanilla command
-(syntax 6.1). The compiler parses it against the embedded 26.3 command tree
-and takes three things from the tree: a syntax check; the kinds of the
-arguments, from which a row requirement is inferred (`@s` means `this`;
-relative or local coordinates, `@p`, `@n` and distance-based selector
-arguments mean `at`; and so do the commands that act on the executor or
-at its position when their target or position is left out, which the
-tree only marks optional: `kill`, `clear`, `gamemode <mode>`,
-`tp <destination>`, `effect clear`, `team join <team>`, `trigger`,
-`spectate` and `transfer` need `this`, and `summon <type>`,
+(syntax 6.1). In this version the compiler recognises it by its first
+word, which must be one of the 94 roots of the 26.3 command tree, and
+keeps the arguments as text. From the text it infers a row requirement:
+`@s` means `this`; relative or local coordinates, `@p`, `@n` and the
+distance-based selector arguments (`distance`, `dx`, `dy`, `dz`,
+`sort=nearest`, `sort=furthest`) mean `at`; and so do the commands that
+act on the executor or at its position when their target or position is
+left out, which the tree only marks optional: `kill`, `clear`,
+`gamemode <mode>`, `tp <destination>`, `effect clear`, `team join <team>`,
+`trigger`, `spectate` and `transfer` need `this`, and `summon <type>`,
 `particle <effect>`, `setworldspawn`, `spawnpoint`, `locate` and `place`
-need `at`; the compiler keeps that table, because what an omitted
-argument defaults to is the game's meaning, not the tree's); and the
-positions of objective, tag and function arguments (a table of command
-paths, since the tree types a tag name as a plain word), where names
-declared by the program are resolved to their generated names and other
-names pass through. `${NAME}` splices a constant; splicing a run-time
-value is a macro and therefore `dyn`. A vanilla command counts as the
-game counts it (3.9): one per `execute` modifier and one for the command.
-`execute` modifiers are not modelled in this version: the requirement is
-inferred from the whole line and the context inside `run` is not checked
-again.
+need `at` (the compiler keeps that table, because what an omitted
+argument defaults to is the game's meaning, not the tree's). The scan
+reads the whole line, quoted text and `execute` prefixes included, so an
+`as` or a `positioned` that provides the context still raises the
+requirement ([#45](https://github.com/nusu-github/seam/issues/45)). Names
+the program declares need no translation: a field's objective and a
+`tag` field's tag are the bare names (3.10), so
+`scoreboard players set @s hp 0` and `tag @s add enraged` name them as
+written, and a name the program does not declare passes through. Parsing
+the arguments against the tree, with the kind of each argument, the
+registry ids and the resolution of `function` targets to the program's
+own functions, is [#13](https://github.com/nusu-github/seam/issues/13);
+until it lands, a misspelled subcommand or argument passes to the game
+unchanged and fails there. The `${...}` splices are described below. A
+vanilla command counts as the game counts it (3.9): one per `execute`
+modifier and one for the command. `execute` modifiers are not modelled in
+this version: the requirement is inferred from the whole line and the
+context inside `run` is not checked again.
 
-What a checked command guarantees: that it parses, that its row
-requirement is counted, and that declared names are resolved. It does not
+What a checked command guarantees in this version: that its first word
+is a command of 26.3, and that the row requirement read from its text is
+counted. It does not
 keep the language's other guarantees: a command may add or remove a class
 tag, reset a field the program owns, call a function of the program
 through `function`, or change the executor inside `execute`; those are
@@ -940,8 +960,9 @@ is [#16](https://github.com/nusu-github/seam/issues/16).
 
 ## 4. Compilation pipeline (sketch)
 
-1. Parse to an AST. Vanilla command statements are parsed against the
-   embedded 26.3 command tree (3.11).
+1. Parse to an AST. A vanilla command statement is recognised by its
+   first word and kept as text (3.11); parsing its arguments against the
+   command tree is [#13](https://github.com/nusu-github/seam/issues/13).
 2. The checker (`check`): names, context rows, types, locations,
    multiplicities, contracts and the async rules. Every error in this
    document is reported here. It produces, for the lowering, the symbol

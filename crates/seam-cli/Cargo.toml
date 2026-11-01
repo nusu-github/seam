@@ -3,6 +3,7 @@ name = "seam-cli"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+repository.workspace = true
 description = "Command-line front end of the Seam compiler"
 publish = false
 
@@ -13,3 +14,15 @@ path = "src/main.rs"
 [dependencies]
 seam.workspace = true
 clap.workspace = true
+
+# `cargo binstall --git https://github.com/nusu-github/seam seam-cli` fetches
+# the archive that `.github/workflows/release.yml` attaches to the release of
+# the version's tag; the names here and there must agree.
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/seam-v{ version }-{ target }.tar.gz"
+bin-dir = "seam-v{ version }-{ target }/{ bin }{ binary-ext }"
+pkg-fmt = "tgz"
+
+[package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
+pkg-url = "{ repo }/releases/download/v{ version }/seam-v{ version }-{ target }.zip"
+pkg-fmt = "zip"
