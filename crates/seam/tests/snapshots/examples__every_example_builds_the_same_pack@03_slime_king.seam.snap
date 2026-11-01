@@ -1,0 +1,242 @@
+---
+source: crates/seam/tests/examples.rs
+expression: packs(path)
+input_file: examples/03_slime_king.seam
+---
+######## release
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "slime_king:load"
+  ]
+}
+
+==> data/minecraft/tags/function/tick.json <==
+{
+  "values": [
+    "slime_king:tick"
+  ]
+}
+
+==> data/slime_king/function/king/attach.mcfunction <==
+# slime_king:king/attach  { this: King }
+tag @s add slime_king.King
+execute unless score @s health = @s health run scoreboard players set @s health 100
+
+==> data/slime_king/function/king/hurt.0.mcfunction <==
+# slime_king:king/hurt.0  { this: Entity, at: this }
+effect give @s minecraft:levitation 2 5
+particle minecraft:angry_villager ~ ~2 ~ 0 0 0 0 5
+
+==> data/slime_king/function/king/hurt.1.mcfunction <==
+# slime_king:king/hurt.1  { this: MiniSlime, at: this }
+function slime_king:minislime/new
+data merge entity @s {Size:0}
+
+==> data/slime_king/function/king/hurt.2.mcfunction <==
+# slime_king:king/hurt.2  { this: King }
+execute summon slime run function slime_king:king/hurt.1
+scoreboard players add #king.hurt.i slime_king.seam 1
+execute if score #king.hurt.i slime_king.seam matches ..2 run function slime_king:king/hurt.2
+
+==> data/slime_king/function/king/hurt.3.mcfunction <==
+# slime_king:king/hurt.3  { this: King }
+tag @s add split
+scoreboard players set #king.hurt.i slime_king.seam 0
+execute if score #king.hurt.i slime_king.seam matches ..2 run function slime_king:king/hurt.2
+
+==> data/slime_king/function/king/hurt.mcfunction <==
+# slime_king:king/hurt  { this: King, at: this }
+execute on attacker at @s run function slime_king:king/hurt.0
+execute if predicate {type:"minecraft:int_value_check",value:{type:"minecraft:sub",left:{type:"minecraft:score",target:"this",score:"health"},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#king.hurt.dmg"},score:"slime_king.seam"}},test:{max:50}} unless entity @s[tag=split] run function slime_king:king/hurt.3
+
+==> data/slime_king/function/king/new.mcfunction <==
+# slime_king:king/new  { this: King, at: this }
+tag @s add slime_king.King
+scoreboard players set @s health 100
+
+==> data/slime_king/function/king/watch.0.mcfunction <==
+# slime_king:king/watch.0  { this: King }
+execute store result score #king.hurt.dmg slime_king.seam run compute default integer {type:"minecraft:sub",left:{type:"minecraft:score",target:"this",score:"health"},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#king.watch.now"},score:"slime_king.seam"}}
+function slime_king:king/hurt
+
+==> data/slime_king/function/king/watch.mcfunction <==
+# slime_king:king/watch  { this: King, at: this }
+execute store result score #king.watch.now slime_king.seam run data get entity @s Health
+execute if score #king.watch.now slime_king.seam < @s health run function slime_king:king/watch.0
+scoreboard players operation @s health = #king.watch.now slime_king.seam
+
+==> data/slime_king/function/load.mcfunction <==
+# slime_king:load  {}
+scoreboard objectives add health dummy
+scoreboard objectives add slime_king.seam dummy
+
+==> data/slime_king/function/minislime/attach.mcfunction <==
+# slime_king:minislime/attach  { this: MiniSlime }
+tag @s add slime_king.MiniSlime
+
+==> data/slime_king/function/minislime/new.mcfunction <==
+# slime_king:minislime/new  { this: MiniSlime, at: this }
+tag @s add slime_king.MiniSlime
+
+==> data/slime_king/function/spawn.0.mcfunction <==
+# slime_king:spawn.0  { this: King, at: this }
+function slime_king:king/new
+data merge entity @s {Size:7}
+attribute @s minecraft:max_health base set 100
+data modify entity @s Health set value 100f
+
+==> data/slime_king/function/spawn.mcfunction <==
+# slime_king:spawn  { at }
+execute summon slime run function slime_king:spawn.0
+
+==> data/slime_king/function/tick.mcfunction <==
+# slime_king:tick  {}
+execute as @e[type=slime,tag=slime_king.King] at @s run function slime_king:king/watch
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "slime_king (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}
+
+######## debug
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "slime_king:load"
+  ]
+}
+
+==> data/minecraft/tags/function/tick.json <==
+{
+  "values": [
+    "slime_king:tick"
+  ]
+}
+
+==> data/slime_king/function/_dbg/king.hurt.arith.mcfunction <==
+# slime_king:_dbg/king.hurt.arith  { this: King }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"king/hurt: health - dmg overflowed or divided by zero; the result is 0"}]
+
+==> data/slime_king/function/_dbg/king.hurt.requires.mcfunction <==
+# slime_king:_dbg/king.hurt.requires  { this: King, at: this }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"king/hurt: requires dmg > 0 failed"},{"text":": dmg = "},{"score":{"name":"#king.hurt.dmg","objective":"slime_king.seam"}}]
+return fail
+
+==> data/slime_king/function/_dbg/king.unset.mcfunction <==
+# slime_king:_dbg/king.unset  { this: King }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"King: a score field of this entity is unset; `summon King` sets them"},{"text":": health = "},{"score":{"name":"@s","objective":"health"}}]
+return fail
+
+==> data/slime_king/function/_dbg/king.watch.arith.mcfunction <==
+# slime_king:_dbg/king.watch.arith  { this: King }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"king/watch: health - now overflowed or divided by zero; the result is 0"}]
+
+==> data/slime_king/function/king/attach.mcfunction <==
+# slime_king:king/attach  { this: King }
+tag @s add slime_king.King
+execute unless score @s health = @s health run scoreboard players set @s health 100
+
+==> data/slime_king/function/king/hurt.0.mcfunction <==
+# slime_king:king/hurt.0  { this: Entity, at: this }
+effect give @s minecraft:levitation 2 5
+particle minecraft:angry_villager ~ ~2 ~ 0 0 0 0 5
+
+==> data/slime_king/function/king/hurt.1.mcfunction <==
+# slime_king:king/hurt.1  { this: MiniSlime, at: this }
+function slime_king:minislime/new
+data merge entity @s {Size:0}
+
+==> data/slime_king/function/king/hurt.2.mcfunction <==
+# slime_king:king/hurt.2  { this: King }
+execute summon slime run function slime_king:king/hurt.1
+scoreboard players add #king.hurt.i slime_king.seam 1
+execute if score #king.hurt.i slime_king.seam matches ..2 run function slime_king:king/hurt.2
+
+==> data/slime_king/function/king/hurt.3.mcfunction <==
+# slime_king:king/hurt.3  { this: King }
+tag @s add split
+scoreboard players set #king.hurt.i slime_king.seam 0
+execute if score #king.hurt.i slime_king.seam matches ..2 run function slime_king:king/hurt.2
+
+==> data/slime_king/function/king/hurt.mcfunction <==
+# slime_king:king/hurt  { this: King, at: this }
+execute unless score @s health = @s health run return run function slime_king:_dbg/king.unset
+execute unless score #king.hurt.dmg slime_king.seam matches 1.. run return run function slime_king:_dbg/king.hurt.requires
+execute on attacker at @s run function slime_king:king/hurt.0
+execute store success score #king.hurt.$ok slime_king.seam store result score #king.hurt.$t0 slime_king.seam run compute default integer {type:"minecraft:sub",left:{type:"minecraft:score",target:"this",score:"health"},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#king.hurt.dmg"},score:"slime_king.seam"}}
+execute if score #king.hurt.$ok slime_king.seam matches 0 run function slime_king:_dbg/king.hurt.arith
+execute if score #king.hurt.$t0 slime_king.seam matches ..50 unless entity @s[tag=split] run function slime_king:king/hurt.3
+
+==> data/slime_king/function/king/new.mcfunction <==
+# slime_king:king/new  { this: King, at: this }
+tag @s add slime_king.King
+scoreboard players set @s health 100
+
+==> data/slime_king/function/king/watch.0.mcfunction <==
+# slime_king:king/watch.0  { this: King }
+execute store success score #king.watch.$ok slime_king.seam store result score #king.hurt.dmg slime_king.seam run compute default integer {type:"minecraft:sub",left:{type:"minecraft:score",target:"this",score:"health"},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#king.watch.now"},score:"slime_king.seam"}}
+execute if score #king.watch.$ok slime_king.seam matches 0 run function slime_king:_dbg/king.watch.arith
+function slime_king:king/hurt
+
+==> data/slime_king/function/king/watch.mcfunction <==
+# slime_king:king/watch  { this: King, at: this }
+execute unless score @s health = @s health run return run function slime_king:_dbg/king.unset
+execute store result score #king.watch.now slime_king.seam run data get entity @s Health
+execute if score #king.watch.now slime_king.seam < @s health run function slime_king:king/watch.0
+scoreboard players operation @s health = #king.watch.now slime_king.seam
+
+==> data/slime_king/function/load.mcfunction <==
+# slime_king:load  {}
+scoreboard objectives add health dummy
+scoreboard objectives add slime_king.seam dummy
+
+==> data/slime_king/function/minislime/attach.mcfunction <==
+# slime_king:minislime/attach  { this: MiniSlime }
+tag @s add slime_king.MiniSlime
+
+==> data/slime_king/function/minislime/new.mcfunction <==
+# slime_king:minislime/new  { this: MiniSlime, at: this }
+tag @s add slime_king.MiniSlime
+
+==> data/slime_king/function/spawn.0.mcfunction <==
+# slime_king:spawn.0  { this: King, at: this }
+function slime_king:king/new
+data merge entity @s {Size:7}
+attribute @s minecraft:max_health base set 100
+data modify entity @s Health set value 100f
+
+==> data/slime_king/function/spawn.mcfunction <==
+# slime_king:spawn  { at }
+execute summon slime run function slime_king:spawn.0
+
+==> data/slime_king/function/tick.mcfunction <==
+# slime_king:tick  {}
+execute as @e[type=slime,tag=slime_king.King] at @s run function slime_king:king/watch
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "slime_king (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}

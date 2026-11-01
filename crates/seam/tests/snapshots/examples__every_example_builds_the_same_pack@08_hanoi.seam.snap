@@ -1,0 +1,502 @@
+---
+source: crates/seam/tests/examples.rs
+expression: packs(path)
+input_file: examples/08_hanoi.seam
+---
+######## release
+
+==> data/hanoi/function/draw.0.mcfunction <==
+# hanoi:draw.0  {}
+execute store result storage hanoi:seam/args draw.m0.a0 int 1 run scoreboard players get #draw.lo hanoi.seam
+execute store result storage hanoi:seam/args draw.m0.a1 int 1 run scoreboard players get #draw.y hanoi.seam
+execute store result storage hanoi:seam/args draw.m0.a2 int 1 run scoreboard players get #draw.hi hanoi.seam
+execute store result storage hanoi:seam/args draw.m0.a3 int 1 run scoreboard players get #draw.y hanoi.seam
+function hanoi:draw.m0 with storage hanoi:seam/args draw.m0
+
+==> data/hanoi/function/draw.1.mcfunction <==
+# hanoi:draw.1  {}
+execute store result storage hanoi:seam/args draw.m1.a0 int 1 run scoreboard players get #draw.lo hanoi.seam
+execute store result storage hanoi:seam/args draw.m1.a1 int 1 run scoreboard players get #draw.y hanoi.seam
+execute store result storage hanoi:seam/args draw.m1.a2 int 1 run scoreboard players get #draw.hi hanoi.seam
+execute store result storage hanoi:seam/args draw.m1.a3 int 1 run scoreboard players get #draw.y hanoi.seam
+function hanoi:draw.m1 with storage hanoi:seam/args draw.m1
+
+==> data/hanoi/function/draw.m0.mcfunction <==
+# hanoi:draw.m0  {}
+$fill ~$(a0) ~$(a1) ~ ~$(a2) ~$(a3) ~ minecraft:gold_block
+
+==> data/hanoi/function/draw.m1.mcfunction <==
+# hanoi:draw.m1  {}
+$fill ~$(a0) ~$(a1) ~ ~$(a2) ~$(a3) ~ minecraft:air
+
+==> data/hanoi/function/draw.mcfunction <==
+# hanoi:draw  { at }
+execute store result score #draw.lo hanoi.seam run compute default integer {type:"minecraft:sub",left:{type:"minecraft:mul",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#draw.peg"},score:"hanoi.seam"},12]},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#draw.n"},score:"hanoi.seam"}}
+execute store result score #draw.hi hanoi.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:mul",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#draw.peg"},score:"hanoi.seam"},12]},{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#draw.n"},score:"hanoi.seam"}]}
+execute store success score #draw.$t0 hanoi.seam if score #draw.on hanoi.seam matches 1
+execute if score #draw.$t0 hanoi.seam matches 1 run function hanoi:draw.0
+execute if score #draw.$t0 hanoi.seam matches 0 run function hanoi:draw.1
+
+==> data/hanoi/function/hanoi.0.mcfunction <==
+# hanoi:hanoi.0  {}
+scoreboard players set #hanoi.$returned hanoi.seam 1
+return 1
+
+==> data/hanoi/function/hanoi.mcfunction <==
+# hanoi:hanoi  { at }
+scoreboard players set #hanoi.$returned hanoi.seam 0
+execute if score #hanoi.n hanoi.seam matches 0 run function hanoi:hanoi.0
+execute if score #hanoi.$returned hanoi.seam matches 1 run return 1
+data modify storage hanoi:seam/stack frames append value {}
+execute store result storage hanoi:seam/stack frames[-1]."#hanoi.from" int 1 run scoreboard players get #hanoi.from hanoi.seam
+execute store result storage hanoi:seam/stack frames[-1]."#hanoi.n" int 1 run scoreboard players get #hanoi.n hanoi.seam
+execute store result storage hanoi:seam/stack frames[-1]."#hanoi.to" int 1 run scoreboard players get #hanoi.to hanoi.seam
+execute store result storage hanoi:seam/stack frames[-1]."#hanoi.via" int 1 run scoreboard players get #hanoi.via hanoi.seam
+execute store result score #hanoi.$t0 hanoi.seam run compute default integer {type:"minecraft:sub",left:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#hanoi.n"},score:"hanoi.seam"},right:1}
+scoreboard players operation #hanoi.$t1 hanoi.seam = #hanoi.from hanoi.seam
+scoreboard players operation #hanoi.$t2 hanoi.seam = #hanoi.via hanoi.seam
+scoreboard players operation #hanoi.$t3 hanoi.seam = #hanoi.to hanoi.seam
+scoreboard players operation #hanoi.n hanoi.seam = #hanoi.$t0 hanoi.seam
+scoreboard players operation #hanoi.from hanoi.seam = #hanoi.$t1 hanoi.seam
+scoreboard players operation #hanoi.to hanoi.seam = #hanoi.$t2 hanoi.seam
+scoreboard players operation #hanoi.via hanoi.seam = #hanoi.$t3 hanoi.seam
+function hanoi:hanoi
+execute store result score #hanoi.from hanoi.seam run data get storage hanoi:seam/stack frames[-1]."#hanoi.from"
+execute store result score #hanoi.n hanoi.seam run data get storage hanoi:seam/stack frames[-1]."#hanoi.n"
+execute store result score #hanoi.to hanoi.seam run data get storage hanoi:seam/stack frames[-1]."#hanoi.to"
+execute store result score #hanoi.via hanoi.seam run data get storage hanoi:seam/stack frames[-1]."#hanoi.via"
+data remove storage hanoi:seam/stack frames[-1]
+scoreboard players set #hanoi.$returned hanoi.seam 0
+scoreboard players operation #move_disc.n hanoi.seam = #hanoi.n hanoi.seam
+scoreboard players operation #move_disc.from hanoi.seam = #hanoi.from hanoi.seam
+scoreboard players operation #move_disc.to hanoi.seam = #hanoi.to hanoi.seam
+function hanoi:move_disc
+data modify storage hanoi:seam/stack frames append value {}
+execute store result storage hanoi:seam/stack frames[-1]."#hanoi.from" int 1 run scoreboard players get #hanoi.from hanoi.seam
+execute store result storage hanoi:seam/stack frames[-1]."#hanoi.n" int 1 run scoreboard players get #hanoi.n hanoi.seam
+execute store result storage hanoi:seam/stack frames[-1]."#hanoi.to" int 1 run scoreboard players get #hanoi.to hanoi.seam
+execute store result storage hanoi:seam/stack frames[-1]."#hanoi.via" int 1 run scoreboard players get #hanoi.via hanoi.seam
+execute store result storage hanoi:seam/stack frames[-1]."#hanoi.$t0" int 1 run scoreboard players get #hanoi.$t0 hanoi.seam
+execute store result storage hanoi:seam/stack frames[-1]."#hanoi.$t1" int 1 run scoreboard players get #hanoi.$t1 hanoi.seam
+execute store result storage hanoi:seam/stack frames[-1]."#hanoi.$t2" int 1 run scoreboard players get #hanoi.$t2 hanoi.seam
+execute store result storage hanoi:seam/stack frames[-1]."#hanoi.$t3" int 1 run scoreboard players get #hanoi.$t3 hanoi.seam
+execute store result score #hanoi.$t4 hanoi.seam run compute default integer {type:"minecraft:sub",left:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#hanoi.n"},score:"hanoi.seam"},right:1}
+scoreboard players operation #hanoi.$t5 hanoi.seam = #hanoi.via hanoi.seam
+scoreboard players operation #hanoi.$t6 hanoi.seam = #hanoi.to hanoi.seam
+scoreboard players operation #hanoi.$t7 hanoi.seam = #hanoi.from hanoi.seam
+scoreboard players operation #hanoi.n hanoi.seam = #hanoi.$t4 hanoi.seam
+scoreboard players operation #hanoi.from hanoi.seam = #hanoi.$t5 hanoi.seam
+scoreboard players operation #hanoi.to hanoi.seam = #hanoi.$t6 hanoi.seam
+scoreboard players operation #hanoi.via hanoi.seam = #hanoi.$t7 hanoi.seam
+function hanoi:hanoi
+execute store result score #hanoi.from hanoi.seam run data get storage hanoi:seam/stack frames[-1]."#hanoi.from"
+execute store result score #hanoi.n hanoi.seam run data get storage hanoi:seam/stack frames[-1]."#hanoi.n"
+execute store result score #hanoi.to hanoi.seam run data get storage hanoi:seam/stack frames[-1]."#hanoi.to"
+execute store result score #hanoi.via hanoi.seam run data get storage hanoi:seam/stack frames[-1]."#hanoi.via"
+execute store result score #hanoi.$t0 hanoi.seam run data get storage hanoi:seam/stack frames[-1]."#hanoi.$t0"
+execute store result score #hanoi.$t1 hanoi.seam run data get storage hanoi:seam/stack frames[-1]."#hanoi.$t1"
+execute store result score #hanoi.$t2 hanoi.seam run data get storage hanoi:seam/stack frames[-1]."#hanoi.$t2"
+execute store result score #hanoi.$t3 hanoi.seam run data get storage hanoi:seam/stack frames[-1]."#hanoi.$t3"
+data remove storage hanoi:seam/stack frames[-1]
+scoreboard players set #hanoi.$returned hanoi.seam 0
+
+==> data/hanoi/function/load.mcfunction <==
+# hanoi:load  {}
+scoreboard objectives add hanoi.seam dummy
+scoreboard players set #$c12 hanoi.seam 12
+execute unless score #h0 hanoi.seam = #h0 hanoi.seam run scoreboard players set #h0 hanoi.seam 0
+execute unless score #h1 hanoi.seam = #h1 hanoi.seam run scoreboard players set #h1 hanoi.seam 0
+execute unless score #h2 hanoi.seam = #h2 hanoi.seam run scoreboard players set #h2 hanoi.seam 0
+execute unless score #moves hanoi.seam = #moves hanoi.seam run scoreboard players set #moves hanoi.seam 0
+
+==> data/hanoi/function/move_disc.0.mcfunction <==
+# hanoi:move_disc.0  {}
+scoreboard players remove #h1 hanoi.seam 1
+scoreboard players operation #move_disc.y hanoi.seam = #h1 hanoi.seam
+
+==> data/hanoi/function/move_disc.1.mcfunction <==
+# hanoi:move_disc.1  {}
+scoreboard players remove #h2 hanoi.seam 1
+scoreboard players operation #move_disc.y hanoi.seam = #h2 hanoi.seam
+
+==> data/hanoi/function/move_disc.2.mcfunction <==
+# hanoi:move_disc.2  {}
+scoreboard players remove #h0 hanoi.seam 1
+scoreboard players operation #move_disc.y hanoi.seam = #h0 hanoi.seam
+
+==> data/hanoi/function/move_disc.3.mcfunction <==
+# hanoi:move_disc.3  {}
+execute store success score #move_disc.$t0 hanoi.seam if score #move_disc.from hanoi.seam matches 1
+execute if score #move_disc.$t0 hanoi.seam matches 1 run function hanoi:move_disc.0
+execute if score #move_disc.$t0 hanoi.seam matches 0 run function hanoi:move_disc.1
+
+==> data/hanoi/function/move_disc.4.mcfunction <==
+# hanoi:move_disc.4  {}
+scoreboard players operation #move_disc.y hanoi.seam = #h1 hanoi.seam
+scoreboard players add #h1 hanoi.seam 1
+
+==> data/hanoi/function/move_disc.5.mcfunction <==
+# hanoi:move_disc.5  {}
+scoreboard players operation #move_disc.y hanoi.seam = #h2 hanoi.seam
+scoreboard players add #h2 hanoi.seam 1
+
+==> data/hanoi/function/move_disc.6.mcfunction <==
+# hanoi:move_disc.6  {}
+scoreboard players operation #move_disc.y hanoi.seam = #h0 hanoi.seam
+scoreboard players add #h0 hanoi.seam 1
+
+==> data/hanoi/function/move_disc.7.mcfunction <==
+# hanoi:move_disc.7  {}
+execute store success score #move_disc.$t2 hanoi.seam if score #move_disc.to hanoi.seam matches 1
+execute if score #move_disc.$t2 hanoi.seam matches 1 run function hanoi:move_disc.4
+execute if score #move_disc.$t2 hanoi.seam matches 0 run function hanoi:move_disc.5
+
+==> data/hanoi/function/move_disc.mcfunction <==
+# hanoi:move_disc  { at }
+scoreboard players set #move_disc.y hanoi.seam 0
+execute store success score #move_disc.$t1 hanoi.seam if score #move_disc.from hanoi.seam matches 0
+execute if score #move_disc.$t1 hanoi.seam matches 1 run function hanoi:move_disc.2
+execute if score #move_disc.$t1 hanoi.seam matches 0 run function hanoi:move_disc.3
+scoreboard players operation #draw.peg hanoi.seam = #move_disc.from hanoi.seam
+scoreboard players operation #draw.y hanoi.seam = #move_disc.y hanoi.seam
+scoreboard players operation #draw.n hanoi.seam = #move_disc.n hanoi.seam
+scoreboard players set #draw.on hanoi.seam 0
+function hanoi:draw
+execute store success score #move_disc.$t3 hanoi.seam if score #move_disc.to hanoi.seam matches 0
+execute if score #move_disc.$t3 hanoi.seam matches 1 run function hanoi:move_disc.6
+execute if score #move_disc.$t3 hanoi.seam matches 0 run function hanoi:move_disc.7
+scoreboard players operation #draw.peg hanoi.seam = #move_disc.to hanoi.seam
+scoreboard players operation #draw.y hanoi.seam = #move_disc.y hanoi.seam
+scoreboard players operation #draw.n hanoi.seam = #move_disc.n hanoi.seam
+scoreboard players set #draw.on hanoi.seam 1
+function hanoi:draw
+scoreboard players add #moves hanoi.seam 1
+
+==> data/hanoi/function/solve.0.mcfunction <==
+# hanoi:solve.0  {}
+scoreboard players set #draw.peg hanoi.seam 0
+scoreboard players operation #draw.y hanoi.seam = #h0 hanoi.seam
+execute store result score #draw.n hanoi.seam run compute default integer {type:"minecraft:sub",left:5,right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#solve.i"},score:"hanoi.seam"}}
+scoreboard players set #draw.on hanoi.seam 1
+function hanoi:draw
+scoreboard players add #h0 hanoi.seam 1
+scoreboard players add #solve.i hanoi.seam 1
+execute if score #solve.i hanoi.seam matches ..4 run function hanoi:solve.0
+
+==> data/hanoi/function/solve.mcfunction <==
+# hanoi:solve  { at }
+scoreboard players set #h0 hanoi.seam 0
+scoreboard players set #h1 hanoi.seam 0
+scoreboard players set #h2 hanoi.seam 0
+scoreboard players set #moves hanoi.seam 0
+scoreboard players set #solve.i hanoi.seam 0
+execute if score #solve.i hanoi.seam matches ..4 run function hanoi:solve.0
+scoreboard players set #hanoi.n hanoi.seam 5
+scoreboard players set #hanoi.from hanoi.seam 0
+scoreboard players set #hanoi.to hanoi.seam 2
+scoreboard players set #hanoi.via hanoi.seam 1
+function hanoi:hanoi
+tellraw @a "Solved"
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "hanoi:load"
+  ]
+}
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "hanoi (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}
+
+######## debug
+
+==> data/hanoi/function/_dbg/draw.arith.1.mcfunction <==
+# hanoi:_dbg/draw.arith.1  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"draw: peg * GAP + n overflowed or divided by zero; the result is 0"}]
+
+==> data/hanoi/function/_dbg/draw.arith.mcfunction <==
+# hanoi:_dbg/draw.arith  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"draw: peg * GAP - n overflowed or divided by zero; the result is 0"}]
+
+==> data/hanoi/function/_dbg/hanoi.arith.1.mcfunction <==
+# hanoi:_dbg/hanoi.arith.1  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"hanoi: n - 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/hanoi/function/_dbg/hanoi.arith.mcfunction <==
+# hanoi:_dbg/hanoi.arith  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"hanoi: n - 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/hanoi/function/_dbg/move_disc.arith.1.mcfunction <==
+# hanoi:_dbg/move_disc.arith.1  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"move_disc: h1 - 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/hanoi/function/_dbg/move_disc.arith.2.mcfunction <==
+# hanoi:_dbg/move_disc.arith.2  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"move_disc: h2 - 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/hanoi/function/_dbg/move_disc.arith.3.mcfunction <==
+# hanoi:_dbg/move_disc.arith.3  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"move_disc: h0 + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/hanoi/function/_dbg/move_disc.arith.4.mcfunction <==
+# hanoi:_dbg/move_disc.arith.4  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"move_disc: h1 + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/hanoi/function/_dbg/move_disc.arith.5.mcfunction <==
+# hanoi:_dbg/move_disc.arith.5  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"move_disc: h2 + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/hanoi/function/_dbg/move_disc.arith.6.mcfunction <==
+# hanoi:_dbg/move_disc.arith.6  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"move_disc: moves + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/hanoi/function/_dbg/move_disc.arith.mcfunction <==
+# hanoi:_dbg/move_disc.arith  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"move_disc: h0 - 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/hanoi/function/_dbg/solve.arith.1.mcfunction <==
+# hanoi:_dbg/solve.arith.1  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"solve: h0 + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/hanoi/function/_dbg/solve.arith.mcfunction <==
+# hanoi:_dbg/solve.arith  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"solve: DISCS - i overflowed or divided by zero; the result is 0"}]
+
+==> data/hanoi/function/draw.0.mcfunction <==
+# hanoi:draw.0  {}
+execute store result storage hanoi:seam/args draw.m0.a0 int 1 run scoreboard players get #draw.lo hanoi.seam
+execute store result storage hanoi:seam/args draw.m0.a1 int 1 run scoreboard players get #draw.y hanoi.seam
+execute store result storage hanoi:seam/args draw.m0.a2 int 1 run scoreboard players get #draw.hi hanoi.seam
+execute store result storage hanoi:seam/args draw.m0.a3 int 1 run scoreboard players get #draw.y hanoi.seam
+function hanoi:draw.m0 with storage hanoi:seam/args draw.m0
+
+==> data/hanoi/function/draw.1.mcfunction <==
+# hanoi:draw.1  {}
+execute store result storage hanoi:seam/args draw.m1.a0 int 1 run scoreboard players get #draw.lo hanoi.seam
+execute store result storage hanoi:seam/args draw.m1.a1 int 1 run scoreboard players get #draw.y hanoi.seam
+execute store result storage hanoi:seam/args draw.m1.a2 int 1 run scoreboard players get #draw.hi hanoi.seam
+execute store result storage hanoi:seam/args draw.m1.a3 int 1 run scoreboard players get #draw.y hanoi.seam
+function hanoi:draw.m1 with storage hanoi:seam/args draw.m1
+
+==> data/hanoi/function/draw.m0.mcfunction <==
+# hanoi:draw.m0  {}
+$fill ~$(a0) ~$(a1) ~ ~$(a2) ~$(a3) ~ minecraft:gold_block
+
+==> data/hanoi/function/draw.m1.mcfunction <==
+# hanoi:draw.m1  {}
+$fill ~$(a0) ~$(a1) ~ ~$(a2) ~$(a3) ~ minecraft:air
+
+==> data/hanoi/function/draw.mcfunction <==
+# hanoi:draw  { at }
+execute store success score #draw.$ok hanoi.seam store result score #draw.lo hanoi.seam run compute default integer {type:"minecraft:sub",left:{type:"minecraft:mul",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#draw.peg"},score:"hanoi.seam"},12]},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#draw.n"},score:"hanoi.seam"}}
+execute if score #draw.$ok hanoi.seam matches 0 run function hanoi:_dbg/draw.arith
+execute store success score #draw.$ok hanoi.seam store result score #draw.hi hanoi.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:mul",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#draw.peg"},score:"hanoi.seam"},12]},{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#draw.n"},score:"hanoi.seam"}]}
+execute if score #draw.$ok hanoi.seam matches 0 run function hanoi:_dbg/draw.arith.1
+execute store success score #draw.$t0 hanoi.seam if score #draw.on hanoi.seam matches 1
+execute if score #draw.$t0 hanoi.seam matches 1 run function hanoi:draw.0
+execute if score #draw.$t0 hanoi.seam matches 0 run function hanoi:draw.1
+
+==> data/hanoi/function/hanoi.0.mcfunction <==
+# hanoi:hanoi.0  {}
+scoreboard players set #hanoi.$returned hanoi.seam 1
+return 1
+
+==> data/hanoi/function/hanoi.mcfunction <==
+# hanoi:hanoi  { at }
+scoreboard players set #hanoi.$returned hanoi.seam 0
+execute if score #hanoi.n hanoi.seam matches 0 run function hanoi:hanoi.0
+execute if score #hanoi.$returned hanoi.seam matches 1 run return 1
+data modify storage hanoi:seam/stack frames append value {}
+execute store result storage hanoi:seam/stack frames[-1]."#hanoi.from" int 1 run scoreboard players get #hanoi.from hanoi.seam
+execute store result storage hanoi:seam/stack frames[-1]."#hanoi.n" int 1 run scoreboard players get #hanoi.n hanoi.seam
+execute store result storage hanoi:seam/stack frames[-1]."#hanoi.to" int 1 run scoreboard players get #hanoi.to hanoi.seam
+execute store result storage hanoi:seam/stack frames[-1]."#hanoi.via" int 1 run scoreboard players get #hanoi.via hanoi.seam
+execute store success score #hanoi.$ok hanoi.seam store result score #hanoi.$t0 hanoi.seam run compute default integer {type:"minecraft:sub",left:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#hanoi.n"},score:"hanoi.seam"},right:1}
+execute if score #hanoi.$ok hanoi.seam matches 0 run function hanoi:_dbg/hanoi.arith
+scoreboard players operation #hanoi.$t1 hanoi.seam = #hanoi.from hanoi.seam
+scoreboard players operation #hanoi.$t2 hanoi.seam = #hanoi.via hanoi.seam
+scoreboard players operation #hanoi.$t3 hanoi.seam = #hanoi.to hanoi.seam
+scoreboard players operation #hanoi.n hanoi.seam = #hanoi.$t0 hanoi.seam
+scoreboard players operation #hanoi.from hanoi.seam = #hanoi.$t1 hanoi.seam
+scoreboard players operation #hanoi.to hanoi.seam = #hanoi.$t2 hanoi.seam
+scoreboard players operation #hanoi.via hanoi.seam = #hanoi.$t3 hanoi.seam
+function hanoi:hanoi
+execute store result score #hanoi.from hanoi.seam run data get storage hanoi:seam/stack frames[-1]."#hanoi.from"
+execute store result score #hanoi.n hanoi.seam run data get storage hanoi:seam/stack frames[-1]."#hanoi.n"
+execute store result score #hanoi.to hanoi.seam run data get storage hanoi:seam/stack frames[-1]."#hanoi.to"
+execute store result score #hanoi.via hanoi.seam run data get storage hanoi:seam/stack frames[-1]."#hanoi.via"
+data remove storage hanoi:seam/stack frames[-1]
+scoreboard players set #hanoi.$returned hanoi.seam 0
+scoreboard players operation #move_disc.n hanoi.seam = #hanoi.n hanoi.seam
+scoreboard players operation #move_disc.from hanoi.seam = #hanoi.from hanoi.seam
+scoreboard players operation #move_disc.to hanoi.seam = #hanoi.to hanoi.seam
+function hanoi:move_disc
+data modify storage hanoi:seam/stack frames append value {}
+execute store result storage hanoi:seam/stack frames[-1]."#hanoi.from" int 1 run scoreboard players get #hanoi.from hanoi.seam
+execute store result storage hanoi:seam/stack frames[-1]."#hanoi.n" int 1 run scoreboard players get #hanoi.n hanoi.seam
+execute store result storage hanoi:seam/stack frames[-1]."#hanoi.to" int 1 run scoreboard players get #hanoi.to hanoi.seam
+execute store result storage hanoi:seam/stack frames[-1]."#hanoi.via" int 1 run scoreboard players get #hanoi.via hanoi.seam
+execute store result storage hanoi:seam/stack frames[-1]."#hanoi.$t0" int 1 run scoreboard players get #hanoi.$t0 hanoi.seam
+execute store result storage hanoi:seam/stack frames[-1]."#hanoi.$t1" int 1 run scoreboard players get #hanoi.$t1 hanoi.seam
+execute store result storage hanoi:seam/stack frames[-1]."#hanoi.$t2" int 1 run scoreboard players get #hanoi.$t2 hanoi.seam
+execute store result storage hanoi:seam/stack frames[-1]."#hanoi.$t3" int 1 run scoreboard players get #hanoi.$t3 hanoi.seam
+execute store success score #hanoi.$ok hanoi.seam store result score #hanoi.$t4 hanoi.seam run compute default integer {type:"minecraft:sub",left:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#hanoi.n"},score:"hanoi.seam"},right:1}
+execute if score #hanoi.$ok hanoi.seam matches 0 run function hanoi:_dbg/hanoi.arith.1
+scoreboard players operation #hanoi.$t5 hanoi.seam = #hanoi.via hanoi.seam
+scoreboard players operation #hanoi.$t6 hanoi.seam = #hanoi.to hanoi.seam
+scoreboard players operation #hanoi.$t7 hanoi.seam = #hanoi.from hanoi.seam
+scoreboard players operation #hanoi.n hanoi.seam = #hanoi.$t4 hanoi.seam
+scoreboard players operation #hanoi.from hanoi.seam = #hanoi.$t5 hanoi.seam
+scoreboard players operation #hanoi.to hanoi.seam = #hanoi.$t6 hanoi.seam
+scoreboard players operation #hanoi.via hanoi.seam = #hanoi.$t7 hanoi.seam
+function hanoi:hanoi
+execute store result score #hanoi.from hanoi.seam run data get storage hanoi:seam/stack frames[-1]."#hanoi.from"
+execute store result score #hanoi.n hanoi.seam run data get storage hanoi:seam/stack frames[-1]."#hanoi.n"
+execute store result score #hanoi.to hanoi.seam run data get storage hanoi:seam/stack frames[-1]."#hanoi.to"
+execute store result score #hanoi.via hanoi.seam run data get storage hanoi:seam/stack frames[-1]."#hanoi.via"
+execute store result score #hanoi.$t0 hanoi.seam run data get storage hanoi:seam/stack frames[-1]."#hanoi.$t0"
+execute store result score #hanoi.$t1 hanoi.seam run data get storage hanoi:seam/stack frames[-1]."#hanoi.$t1"
+execute store result score #hanoi.$t2 hanoi.seam run data get storage hanoi:seam/stack frames[-1]."#hanoi.$t2"
+execute store result score #hanoi.$t3 hanoi.seam run data get storage hanoi:seam/stack frames[-1]."#hanoi.$t3"
+data remove storage hanoi:seam/stack frames[-1]
+scoreboard players set #hanoi.$returned hanoi.seam 0
+
+==> data/hanoi/function/load.mcfunction <==
+# hanoi:load  {}
+scoreboard objectives add hanoi.seam dummy
+execute unless score #h0 hanoi.seam = #h0 hanoi.seam run scoreboard players set #h0 hanoi.seam 0
+execute unless score #h1 hanoi.seam = #h1 hanoi.seam run scoreboard players set #h1 hanoi.seam 0
+execute unless score #h2 hanoi.seam = #h2 hanoi.seam run scoreboard players set #h2 hanoi.seam 0
+execute unless score #moves hanoi.seam = #moves hanoi.seam run scoreboard players set #moves hanoi.seam 0
+
+==> data/hanoi/function/move_disc.0.mcfunction <==
+# hanoi:move_disc.0  {}
+execute store success score #move_disc.$ok hanoi.seam store result score #h1 hanoi.seam run compute default integer {type:"minecraft:sub",left:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#h1"},score:"hanoi.seam"},right:1}
+execute if score #move_disc.$ok hanoi.seam matches 0 run function hanoi:_dbg/move_disc.arith.1
+scoreboard players operation #move_disc.y hanoi.seam = #h1 hanoi.seam
+
+==> data/hanoi/function/move_disc.1.mcfunction <==
+# hanoi:move_disc.1  {}
+execute store success score #move_disc.$ok hanoi.seam store result score #h2 hanoi.seam run compute default integer {type:"minecraft:sub",left:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#h2"},score:"hanoi.seam"},right:1}
+execute if score #move_disc.$ok hanoi.seam matches 0 run function hanoi:_dbg/move_disc.arith.2
+scoreboard players operation #move_disc.y hanoi.seam = #h2 hanoi.seam
+
+==> data/hanoi/function/move_disc.2.mcfunction <==
+# hanoi:move_disc.2  {}
+execute store success score #move_disc.$ok hanoi.seam store result score #h0 hanoi.seam run compute default integer {type:"minecraft:sub",left:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#h0"},score:"hanoi.seam"},right:1}
+execute if score #move_disc.$ok hanoi.seam matches 0 run function hanoi:_dbg/move_disc.arith
+scoreboard players operation #move_disc.y hanoi.seam = #h0 hanoi.seam
+
+==> data/hanoi/function/move_disc.3.mcfunction <==
+# hanoi:move_disc.3  {}
+execute store success score #move_disc.$t0 hanoi.seam if score #move_disc.from hanoi.seam matches 1
+execute if score #move_disc.$t0 hanoi.seam matches 1 run function hanoi:move_disc.0
+execute if score #move_disc.$t0 hanoi.seam matches 0 run function hanoi:move_disc.1
+
+==> data/hanoi/function/move_disc.4.mcfunction <==
+# hanoi:move_disc.4  {}
+scoreboard players operation #move_disc.y hanoi.seam = #h1 hanoi.seam
+execute store success score #move_disc.$ok hanoi.seam store result score #h1 hanoi.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#h1"},score:"hanoi.seam"},1]}
+execute if score #move_disc.$ok hanoi.seam matches 0 run function hanoi:_dbg/move_disc.arith.4
+
+==> data/hanoi/function/move_disc.5.mcfunction <==
+# hanoi:move_disc.5  {}
+scoreboard players operation #move_disc.y hanoi.seam = #h2 hanoi.seam
+execute store success score #move_disc.$ok hanoi.seam store result score #h2 hanoi.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#h2"},score:"hanoi.seam"},1]}
+execute if score #move_disc.$ok hanoi.seam matches 0 run function hanoi:_dbg/move_disc.arith.5
+
+==> data/hanoi/function/move_disc.6.mcfunction <==
+# hanoi:move_disc.6  {}
+scoreboard players operation #move_disc.y hanoi.seam = #h0 hanoi.seam
+execute store success score #move_disc.$ok hanoi.seam store result score #h0 hanoi.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#h0"},score:"hanoi.seam"},1]}
+execute if score #move_disc.$ok hanoi.seam matches 0 run function hanoi:_dbg/move_disc.arith.3
+
+==> data/hanoi/function/move_disc.7.mcfunction <==
+# hanoi:move_disc.7  {}
+execute store success score #move_disc.$t2 hanoi.seam if score #move_disc.to hanoi.seam matches 1
+execute if score #move_disc.$t2 hanoi.seam matches 1 run function hanoi:move_disc.4
+execute if score #move_disc.$t2 hanoi.seam matches 0 run function hanoi:move_disc.5
+
+==> data/hanoi/function/move_disc.mcfunction <==
+# hanoi:move_disc  { at }
+scoreboard players set #move_disc.y hanoi.seam 0
+execute store success score #move_disc.$t1 hanoi.seam if score #move_disc.from hanoi.seam matches 0
+execute if score #move_disc.$t1 hanoi.seam matches 1 run function hanoi:move_disc.2
+execute if score #move_disc.$t1 hanoi.seam matches 0 run function hanoi:move_disc.3
+scoreboard players operation #draw.peg hanoi.seam = #move_disc.from hanoi.seam
+scoreboard players operation #draw.y hanoi.seam = #move_disc.y hanoi.seam
+scoreboard players operation #draw.n hanoi.seam = #move_disc.n hanoi.seam
+scoreboard players set #draw.on hanoi.seam 0
+function hanoi:draw
+execute store success score #move_disc.$t3 hanoi.seam if score #move_disc.to hanoi.seam matches 0
+execute if score #move_disc.$t3 hanoi.seam matches 1 run function hanoi:move_disc.6
+execute if score #move_disc.$t3 hanoi.seam matches 0 run function hanoi:move_disc.7
+scoreboard players operation #draw.peg hanoi.seam = #move_disc.to hanoi.seam
+scoreboard players operation #draw.y hanoi.seam = #move_disc.y hanoi.seam
+scoreboard players operation #draw.n hanoi.seam = #move_disc.n hanoi.seam
+scoreboard players set #draw.on hanoi.seam 1
+function hanoi:draw
+execute store success score #move_disc.$ok hanoi.seam store result score #moves hanoi.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#moves"},score:"hanoi.seam"},1]}
+execute if score #move_disc.$ok hanoi.seam matches 0 run function hanoi:_dbg/move_disc.arith.6
+
+==> data/hanoi/function/solve.0.mcfunction <==
+# hanoi:solve.0  {}
+scoreboard players set #draw.peg hanoi.seam 0
+scoreboard players operation #draw.y hanoi.seam = #h0 hanoi.seam
+execute store success score #solve.$ok hanoi.seam store result score #draw.n hanoi.seam run compute default integer {type:"minecraft:sub",left:5,right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#solve.i"},score:"hanoi.seam"}}
+execute if score #solve.$ok hanoi.seam matches 0 run function hanoi:_dbg/solve.arith
+scoreboard players set #draw.on hanoi.seam 1
+function hanoi:draw
+execute store success score #solve.$ok hanoi.seam store result score #h0 hanoi.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#h0"},score:"hanoi.seam"},1]}
+execute if score #solve.$ok hanoi.seam matches 0 run function hanoi:_dbg/solve.arith.1
+scoreboard players add #solve.i hanoi.seam 1
+execute if score #solve.i hanoi.seam matches ..4 run function hanoi:solve.0
+
+==> data/hanoi/function/solve.mcfunction <==
+# hanoi:solve  { at }
+scoreboard players set #h0 hanoi.seam 0
+scoreboard players set #h1 hanoi.seam 0
+scoreboard players set #h2 hanoi.seam 0
+scoreboard players set #moves hanoi.seam 0
+scoreboard players set #solve.i hanoi.seam 0
+execute if score #solve.i hanoi.seam matches ..4 run function hanoi:solve.0
+scoreboard players set #hanoi.n hanoi.seam 5
+scoreboard players set #hanoi.from hanoi.seam 0
+scoreboard players set #hanoi.to hanoi.seam 2
+scoreboard players set #hanoi.via hanoi.seam 1
+function hanoi:hanoi
+tellraw @a "Solved"
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "hanoi:load"
+  ]
+}
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "hanoi (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}

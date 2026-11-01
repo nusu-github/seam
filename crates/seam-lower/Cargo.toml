@@ -1,0 +1,16 @@
+[package]
+name = "seam-lower"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Lowering of a checked Seam program to the command graph"
+publish = false
+
+[dependencies]
+petgraph.workspace = true
+seam-base.workspace = true
+seam-mc.workspace = true
+seam-syntax.workspace = true
+seam-check.workspace = true
+seam-mir.workspace = true
+serde_json.workspace = true

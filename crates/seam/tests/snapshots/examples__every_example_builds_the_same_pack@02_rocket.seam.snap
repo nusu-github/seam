@@ -1,0 +1,236 @@
+---
+source: crates/seam/tests/examples.rs
+expression: packs(path)
+input_file: examples/02_rocket.seam
+---
+######## release
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "rocket:load"
+  ]
+}
+
+==> data/rocket/function/_rt/rebuild.mcfunction <==
+# rocket:_rt/rebuild  {}
+tag @e[tag=rocket.co.launch] remove rocket.co.launch
+
+==> data/rocket/function/launch.0.0.mcfunction <==
+# rocket:launch.0.0  { this: Entity }
+scoreboard players add @s rocket.co.launch.i 1
+function rocket:launch.0
+
+==> data/rocket/function/launch.0.1.0.mcfunction <==
+# rocket:launch.0.1.0  { this: Entity, at: this }
+playsound minecraft:block.note_block.pling master @a ~ ~ ~ 1 1
+particle minecraft:campfire_cosy_smoke ~ ~ ~ 0.3 0.1 0.3 0.05 20
+
+==> data/rocket/function/launch.0.1.mcfunction <==
+# rocket:launch.0.1  { this: Entity }
+execute at @s run function rocket:launch.0.1.0
+scoreboard players set @s rocket.co.launch.pc 2
+execute store result score @s rocket.co.launch.wake run time query gametime
+scoreboard players add @s rocket.co.launch.wake 20
+schedule function rocket:launch.wake 20t append
+
+==> data/rocket/function/launch.0.mcfunction <==
+# rocket:launch.0  { this: Entity }
+execute if score @s rocket.co.launch.i matches ..2 run function rocket:launch.0.1
+execute unless score @s rocket.co.launch.i matches ..2 run function rocket:launch.k1
+
+==> data/rocket/function/launch.k1.0.0.mcfunction <==
+# rocket:launch.k1.0.0  { this: Entity }
+scoreboard players add @s rocket.co.launch.t 1
+function rocket:launch.k1.0
+
+==> data/rocket/function/launch.k1.0.1.mcfunction <==
+# rocket:launch.k1.0.1  { this: Entity }
+execute at @s run particle minecraft:firework ~ ~ ~ 0.2 0.2 0.2 0.1 15
+scoreboard players set @s rocket.co.launch.pc 1
+execute store result score @s rocket.co.launch.wake run time query gametime
+scoreboard players add @s rocket.co.launch.wake 2
+schedule function rocket:launch.wake 2t append
+
+==> data/rocket/function/launch.k1.0.mcfunction <==
+# rocket:launch.k1.0  { this: Entity }
+execute if score @s rocket.co.launch.t matches ..19 run function rocket:launch.k1.0.1
+execute unless score @s rocket.co.launch.t matches ..19 run function rocket:launch.k2
+
+==> data/rocket/function/launch.k1.mcfunction <==
+# rocket:launch.k1  { this: Entity }
+execute at @s run playsound minecraft:entity.generic.explode master @a ~ ~ ~ 1 1
+effect give @s minecraft:levitation 2 30
+scoreboard players set @s rocket.co.launch.t 0
+function rocket:launch.k1.0
+
+==> data/rocket/function/launch.k2.mcfunction <==
+# rocket:launch.k2  { this: Entity }
+effect give @s minecraft:slow_falling 10 0
+tag @s remove rocket.co.launch
+
+==> data/rocket/function/launch.mcfunction <==
+# rocket:launch  { this: Entity }
+tag @s add rocket.co.launch
+scoreboard players set @s rocket.co.launch.i 0
+function rocket:launch.0
+
+==> data/rocket/function/launch.poll.mcfunction <==
+# rocket:launch.poll  {}
+execute store result score #$now rocket.seam run time query gametime
+execute as @e[tag=rocket.co.launch] at @s if score @s rocket.co.launch.wake <= #$now rocket.seam run function rocket:launch.resume
+
+==> data/rocket/function/launch.resume.mcfunction <==
+# rocket:launch.resume  { this: Entity, at: this }
+execute if score @s rocket.co.launch.pc matches 1 run return run function rocket:launch.k1.0.0
+execute if score @s rocket.co.launch.pc matches 2 run return run function rocket:launch.0.0
+
+==> data/rocket/function/launch.wake.mcfunction <==
+# rocket:launch.wake  {}
+execute store result score #$now rocket.seam run time query gametime
+execute as @e[tag=rocket.co.launch] at @s if score @s rocket.co.launch.wake <= #$now rocket.seam run function rocket:launch.resume
+
+==> data/rocket/function/load.mcfunction <==
+# rocket:load  {}
+scoreboard objectives add rocket.co.launch.i dummy
+scoreboard objectives add rocket.co.launch.pc dummy
+scoreboard objectives add rocket.co.launch.t dummy
+scoreboard objectives add rocket.co.launch.wake dummy
+scoreboard objectives add rocket.seam dummy
+execute unless data storage rocket:seam {"$build":"6873f7df5dc69cf5"} run function rocket:_rt/rebuild
+data modify storage rocket:seam $build set value "6873f7df5dc69cf5"
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "rocket (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}
+
+######## debug
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "rocket:load"
+  ]
+}
+
+==> data/rocket/function/_rt/rebuild.mcfunction <==
+# rocket:_rt/rebuild  {}
+tag @e[tag=rocket.co.launch] remove rocket.co.launch
+
+==> data/rocket/function/launch.0.0.mcfunction <==
+# rocket:launch.0.0  { this: Entity }
+scoreboard players add @s rocket.co.launch.i 1
+function rocket:launch.0
+
+==> data/rocket/function/launch.0.1.0.mcfunction <==
+# rocket:launch.0.1.0  { this: Entity, at: this }
+playsound minecraft:block.note_block.pling master @a ~ ~ ~ 1 1
+particle minecraft:campfire_cosy_smoke ~ ~ ~ 0.3 0.1 0.3 0.05 20
+
+==> data/rocket/function/launch.0.1.mcfunction <==
+# rocket:launch.0.1  { this: Entity }
+execute at @s run function rocket:launch.0.1.0
+scoreboard players set @s rocket.co.launch.pc 2
+execute store result score @s rocket.co.launch.wake run time query gametime
+scoreboard players add @s rocket.co.launch.wake 20
+schedule function rocket:launch.wake 20t append
+
+==> data/rocket/function/launch.0.mcfunction <==
+# rocket:launch.0  { this: Entity }
+execute if score @s rocket.co.launch.i matches ..2 run function rocket:launch.0.1
+execute unless score @s rocket.co.launch.i matches ..2 run function rocket:launch.k1
+
+==> data/rocket/function/launch.k1.0.0.mcfunction <==
+# rocket:launch.k1.0.0  { this: Entity }
+scoreboard players add @s rocket.co.launch.t 1
+function rocket:launch.k1.0
+
+==> data/rocket/function/launch.k1.0.1.mcfunction <==
+# rocket:launch.k1.0.1  { this: Entity }
+execute at @s run particle minecraft:firework ~ ~ ~ 0.2 0.2 0.2 0.1 15
+scoreboard players set @s rocket.co.launch.pc 1
+execute store result score @s rocket.co.launch.wake run time query gametime
+scoreboard players add @s rocket.co.launch.wake 2
+schedule function rocket:launch.wake 2t append
+
+==> data/rocket/function/launch.k1.0.mcfunction <==
+# rocket:launch.k1.0  { this: Entity }
+execute if score @s rocket.co.launch.t matches ..19 run function rocket:launch.k1.0.1
+execute unless score @s rocket.co.launch.t matches ..19 run function rocket:launch.k2
+
+==> data/rocket/function/launch.k1.mcfunction <==
+# rocket:launch.k1  { this: Entity }
+execute at @s run playsound minecraft:entity.generic.explode master @a ~ ~ ~ 1 1
+effect give @s minecraft:levitation 2 30
+scoreboard players set @s rocket.co.launch.t 0
+function rocket:launch.k1.0
+
+==> data/rocket/function/launch.k2.mcfunction <==
+# rocket:launch.k2  { this: Entity }
+effect give @s minecraft:slow_falling 10 0
+tag @s remove rocket.co.launch
+
+==> data/rocket/function/launch.mcfunction <==
+# rocket:launch  { this: Entity }
+tag @s add rocket.co.launch
+scoreboard players set @s rocket.co.launch.i 0
+function rocket:launch.0
+
+==> data/rocket/function/launch.poll.mcfunction <==
+# rocket:launch.poll  {}
+execute store result score #$now rocket.seam run time query gametime
+execute as @e[tag=rocket.co.launch] at @s if score @s rocket.co.launch.wake <= #$now rocket.seam run function rocket:launch.resume
+
+==> data/rocket/function/launch.resume.mcfunction <==
+# rocket:launch.resume  { this: Entity, at: this }
+execute if score @s rocket.co.launch.pc matches 1 run return run function rocket:launch.s1
+execute if score @s rocket.co.launch.pc matches 2 run return run function rocket:launch.s2
+
+==> data/rocket/function/launch.s1.mcfunction <==
+# rocket:launch.s1  { this: Entity, at: this }
+function rocket:launch.k1.0.0
+
+==> data/rocket/function/launch.s2.mcfunction <==
+# rocket:launch.s2  { this: Entity, at: this }
+function rocket:launch.0.0
+
+==> data/rocket/function/launch.wake.mcfunction <==
+# rocket:launch.wake  {}
+execute store result score #$now rocket.seam run time query gametime
+execute as @e[tag=rocket.co.launch] at @s if score @s rocket.co.launch.wake <= #$now rocket.seam run function rocket:launch.resume
+
+==> data/rocket/function/load.mcfunction <==
+# rocket:load  {}
+scoreboard objectives add rocket.co.launch.i dummy
+scoreboard objectives add rocket.co.launch.pc dummy
+scoreboard objectives add rocket.co.launch.t dummy
+scoreboard objectives add rocket.co.launch.wake dummy
+scoreboard objectives add rocket.seam dummy
+execute unless data storage rocket:seam {"$build":"6873f7df5dc69cf5"} run function rocket:_rt/rebuild
+data modify storage rocket:seam $build set value "6873f7df5dc69cf5"
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "rocket (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}

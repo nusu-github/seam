@@ -1,0 +1,266 @@
+---
+source: crates/seam/tests/examples.rs
+expression: packs(path)
+input_file: tools/programs/mages.seam
+---
+######## release
+
+==> data/mg/function/_rt/id.mcfunction <==
+# mg:_rt/id  {}
+scoreboard players add #$id mg.seam 1
+scoreboard players operation @s mg.id = #$id mg.seam
+
+==> data/mg/function/load.mcfunction <==
+# mg:load  {}
+scoreboard objectives add mg.id dummy
+scoreboard objectives add mg.seam dummy
+
+==> data/mg/function/mage/attach.m0.mcfunction <==
+# mg:mage/attach.m0  { this: Mage }
+$execute unless data storage mg:seam/e/$(id0) mana run data modify storage mg:seam/e/$(id0) mana set value 1.0f
+$execute unless data storage mg:seam/e/$(id0) title run data modify storage mg:seam/e/$(id0) title set value "apprentice"
+$execute unless data storage mg:seam/e/$(id0) uses run data modify storage mg:seam/e/$(id0) uses set value 0
+
+==> data/mg/function/mage/attach.mcfunction <==
+# mg:mage/attach  { this: Mage }
+tag @s add mg.Mage
+execute unless score @s mg.id = @s mg.id run function mg:_rt/id
+execute store result storage mg:seam/args mage.attach.m0.id0 int 1 run scoreboard players get @s mg.id
+function mg:mage/attach.m0 with storage mg:seam/args mage.attach.m0
+
+==> data/mg/function/mage/cast.0.mcfunction <==
+# mg:mage/cast.0  { this: Mage }
+execute unless score @s mg.id = @s mg.id run function mg:_rt/id
+execute store result storage mg:seam/args mage.cast.m2.id0 int 1 run scoreboard players get @s mg.id
+function mg:mage/cast.m2 with storage mg:seam/args mage.cast.m2
+
+==> data/mg/function/mage/cast.m0.mcfunction <==
+# mg:mage/cast.m0  { this: Mage }
+$data modify storage mg:seam/e/$(id0) mana set compute default float {type:"minecraft:sub",left:{type:"minecraft:storage",storage:"mg:seam/e/$(id0)",path:"mana"},right:0.5}
+
+==> data/mg/function/mage/cast.m1.mcfunction <==
+# mg:mage/cast.m1  { this: Mage }
+$execute store result score #mage.cast.$t0 mg.seam run data get storage mg:seam/e/$(id0) uses
+scoreboard players add #mage.cast.$t0 mg.seam 1
+$execute store result storage mg:seam/e/$(id0) uses int 1 run scoreboard players get #mage.cast.$t0 mg.seam
+
+==> data/mg/function/mage/cast.m2.mcfunction <==
+# mg:mage/cast.m2  { this: Mage }
+$data modify storage mg:seam/e/$(id0) title set value "spent"
+
+==> data/mg/function/mage/cast.m3.mcfunction <==
+# mg:mage/cast.m3  { this: Mage }
+$execute unless predicate {type:"minecraft:float_value_check",value:{type:"minecraft:storage",storage:"mg:seam/e/$(id0)",path:"mana"},test:{min:0.25}} run function mg:mage/cast.0
+
+==> data/mg/function/mage/cast.mcfunction <==
+# mg:mage/cast  { this: Mage }
+execute unless score @s mg.id = @s mg.id run function mg:_rt/id
+execute store result storage mg:seam/args mage.cast.m0.id0 int 1 run scoreboard players get @s mg.id
+function mg:mage/cast.m0 with storage mg:seam/args mage.cast.m0
+execute unless score @s mg.id = @s mg.id run function mg:_rt/id
+execute store result storage mg:seam/args mage.cast.m1.id0 int 1 run scoreboard players get @s mg.id
+function mg:mage/cast.m1 with storage mg:seam/args mage.cast.m1
+execute unless score @s mg.id = @s mg.id run function mg:_rt/id
+execute store result storage mg:seam/args mage.cast.m3.id0 int 1 run scoreboard players get @s mg.id
+function mg:mage/cast.m3 with storage mg:seam/args mage.cast.m3
+
+==> data/mg/function/mage/new.m0.mcfunction <==
+# mg:mage/new.m0  { this: Mage }
+$data modify storage mg:seam/e/$(id0) mana set value 1.0f
+$data modify storage mg:seam/e/$(id0) title set value "apprentice"
+$data modify storage mg:seam/e/$(id0) uses set value 0
+
+==> data/mg/function/mage/new.mcfunction <==
+# mg:mage/new  { this: Mage, at: this }
+tag @s add mg.Mage
+function mg:_rt/id
+execute store result storage mg:seam/args mage.new.m0.id0 int 1 run scoreboard players get @s mg.id
+function mg:mage/new.m0 with storage mg:seam/args mage.new.m0
+
+==> data/mg/function/mage/spread.0.mcfunction <==
+# mg:mage/spread.0  { this: Mage, at }
+execute unless score @s mg.id = @s mg.id run function mg:_rt/id
+execute store result storage mg:seam/args mage.spread.m0.id0 int 1 run scoreboard players get @s mg.id
+execute store result storage mg:seam/args mage.spread.m0.cap0 int 1 run scoreboard players get #mage.spread.$cap0 mg.seam
+function mg:mage/spread.m0 with storage mg:seam/args mage.spread.m0
+
+==> data/mg/function/mage/spread.m0.mcfunction <==
+# mg:mage/spread.m0  { this: Mage }
+$data modify storage mg:seam/e/$(id0) mana set from storage mg:seam/e/$(cap0) mana
+
+==> data/mg/function/mage/spread.mcfunction <==
+# mg:mage/spread  { this: Mage }
+execute unless score @s mg.id = @s mg.id run function mg:_rt/id
+scoreboard players operation #mage.spread.$cap0 mg.seam = @s mg.id
+execute as @e[type=zombie,tag=mg.Mage] run function mg:mage/spread.0
+
+==> data/mg/function/spawn.mcfunction <==
+# mg:spawn  { at }
+execute summon zombie run function mg:mage/new
+
+==> data/mg/function/tick_cast.0.mcfunction <==
+# mg:tick_cast.0  { this: Mage, at }
+execute unless score @s mg.id = @s mg.id run function mg:_rt/id
+execute store result storage mg:seam/args tick_cast.m0.id0 int 1 run scoreboard players get @s mg.id
+function mg:tick_cast.m0 with storage mg:seam/args tick_cast.m0
+
+==> data/mg/function/tick_cast.m0.mcfunction <==
+# mg:tick_cast.m0  { this: Mage }
+$execute unless predicate {type:"minecraft:float_value_check",value:{type:"minecraft:storage",storage:"mg:seam/e/$(id0)",path:"mana"},test:{max:0.25}} run function mg:mage/cast
+
+==> data/mg/function/tick_cast.mcfunction <==
+# mg:tick_cast  {}
+execute as @e[type=zombie,tag=mg.Mage] run function mg:tick_cast.0
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "mg:load"
+  ]
+}
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "mg (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}
+
+######## debug
+
+==> data/mg/function/_rt/id.mcfunction <==
+# mg:_rt/id  {}
+scoreboard players add #$id mg.seam 1
+scoreboard players operation @s mg.id = #$id mg.seam
+
+==> data/mg/function/load.mcfunction <==
+# mg:load  {}
+scoreboard objectives add mg.id dummy
+scoreboard objectives add mg.seam dummy
+
+==> data/mg/function/mage/attach.m0.mcfunction <==
+# mg:mage/attach.m0  { this: Mage }
+$execute unless data storage mg:seam/e/$(id0) mana run data modify storage mg:seam/e/$(id0) mana set value 1.0f
+$execute unless data storage mg:seam/e/$(id0) title run data modify storage mg:seam/e/$(id0) title set value "apprentice"
+$execute unless data storage mg:seam/e/$(id0) uses run data modify storage mg:seam/e/$(id0) uses set value 0
+
+==> data/mg/function/mage/attach.mcfunction <==
+# mg:mage/attach  { this: Mage }
+tag @s add mg.Mage
+execute unless score @s mg.id = @s mg.id run function mg:_rt/id
+execute store result storage mg:seam/args mage.attach.m0.id0 int 1 run scoreboard players get @s mg.id
+function mg:mage/attach.m0 with storage mg:seam/args mage.attach.m0
+
+==> data/mg/function/mage/cast.0.mcfunction <==
+# mg:mage/cast.0  { this: Mage }
+execute unless score @s mg.id = @s mg.id run function mg:_rt/id
+execute store result storage mg:seam/args mage.cast.m2.id0 int 1 run scoreboard players get @s mg.id
+function mg:mage/cast.m2 with storage mg:seam/args mage.cast.m2
+
+==> data/mg/function/mage/cast.m0.mcfunction <==
+# mg:mage/cast.m0  { this: Mage }
+$data modify storage mg:seam/e/$(id0) mana set compute default float {type:"minecraft:sub",left:{type:"minecraft:storage",storage:"mg:seam/e/$(id0)",path:"mana"},right:0.5}
+
+==> data/mg/function/mage/cast.m1.mcfunction <==
+# mg:mage/cast.m1  { this: Mage }
+$execute store result score #mage.cast.$t0 mg.seam run data get storage mg:seam/e/$(id0) uses
+scoreboard players add #mage.cast.$t0 mg.seam 1
+$execute store result storage mg:seam/e/$(id0) uses int 1 run scoreboard players get #mage.cast.$t0 mg.seam
+
+==> data/mg/function/mage/cast.m2.mcfunction <==
+# mg:mage/cast.m2  { this: Mage }
+$data modify storage mg:seam/e/$(id0) title set value "spent"
+
+==> data/mg/function/mage/cast.m3.mcfunction <==
+# mg:mage/cast.m3  { this: Mage }
+$execute unless predicate {type:"minecraft:float_value_check",value:{type:"minecraft:storage",storage:"mg:seam/e/$(id0)",path:"mana"},test:{min:0.25}} run function mg:mage/cast.0
+
+==> data/mg/function/mage/cast.mcfunction <==
+# mg:mage/cast  { this: Mage }
+execute unless score @s mg.id = @s mg.id run function mg:_rt/id
+execute store result storage mg:seam/args mage.cast.m0.id0 int 1 run scoreboard players get @s mg.id
+function mg:mage/cast.m0 with storage mg:seam/args mage.cast.m0
+execute unless score @s mg.id = @s mg.id run function mg:_rt/id
+execute store result storage mg:seam/args mage.cast.m1.id0 int 1 run scoreboard players get @s mg.id
+function mg:mage/cast.m1 with storage mg:seam/args mage.cast.m1
+execute unless score @s mg.id = @s mg.id run function mg:_rt/id
+execute store result storage mg:seam/args mage.cast.m3.id0 int 1 run scoreboard players get @s mg.id
+function mg:mage/cast.m3 with storage mg:seam/args mage.cast.m3
+
+==> data/mg/function/mage/new.m0.mcfunction <==
+# mg:mage/new.m0  { this: Mage }
+$data modify storage mg:seam/e/$(id0) mana set value 1.0f
+$data modify storage mg:seam/e/$(id0) title set value "apprentice"
+$data modify storage mg:seam/e/$(id0) uses set value 0
+
+==> data/mg/function/mage/new.mcfunction <==
+# mg:mage/new  { this: Mage, at: this }
+tag @s add mg.Mage
+function mg:_rt/id
+execute store result storage mg:seam/args mage.new.m0.id0 int 1 run scoreboard players get @s mg.id
+function mg:mage/new.m0 with storage mg:seam/args mage.new.m0
+
+==> data/mg/function/mage/spread.0.mcfunction <==
+# mg:mage/spread.0  { this: Mage, at }
+execute unless score @s mg.id = @s mg.id run function mg:_rt/id
+execute store result storage mg:seam/args mage.spread.m0.id0 int 1 run scoreboard players get @s mg.id
+execute store result storage mg:seam/args mage.spread.m0.cap0 int 1 run scoreboard players get #mage.spread.$cap0 mg.seam
+function mg:mage/spread.m0 with storage mg:seam/args mage.spread.m0
+
+==> data/mg/function/mage/spread.m0.mcfunction <==
+# mg:mage/spread.m0  { this: Mage }
+$data modify storage mg:seam/e/$(id0) mana set from storage mg:seam/e/$(cap0) mana
+
+==> data/mg/function/mage/spread.mcfunction <==
+# mg:mage/spread  { this: Mage }
+execute unless score @s mg.id = @s mg.id run function mg:_rt/id
+scoreboard players operation #mage.spread.$cap0 mg.seam = @s mg.id
+execute as @e[type=zombie,tag=mg.Mage] run function mg:mage/spread.0
+
+==> data/mg/function/spawn.mcfunction <==
+# mg:spawn  { at }
+execute summon zombie run function mg:mage/new
+
+==> data/mg/function/tick_cast.0.mcfunction <==
+# mg:tick_cast.0  { this: Mage, at }
+execute unless score @s mg.id = @s mg.id run function mg:_rt/id
+execute store result storage mg:seam/args tick_cast.m0.id0 int 1 run scoreboard players get @s mg.id
+function mg:tick_cast.m0 with storage mg:seam/args tick_cast.m0
+
+==> data/mg/function/tick_cast.m0.mcfunction <==
+# mg:tick_cast.m0  { this: Mage }
+$execute unless predicate {type:"minecraft:float_value_check",value:{type:"minecraft:storage",storage:"mg:seam/e/$(id0)",path:"mana"},test:{max:0.25}} run function mg:mage/cast
+
+==> data/mg/function/tick_cast.mcfunction <==
+# mg:tick_cast  {}
+execute as @e[type=zombie,tag=mg.Mage] run function mg:tick_cast.0
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "mg:load"
+  ]
+}
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "mg (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}

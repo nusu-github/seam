@@ -1,0 +1,230 @@
+---
+source: crates/seam/tests/examples.rs
+expression: packs(path)
+input_file: tools/programs/selfcall.seam
+---
+######## release
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "sc:load"
+  ]
+}
+
+==> data/sc/function/go.mcfunction <==
+# sc:go  {}
+scoreboard players set #trace sc.seam 0
+scoreboard players set #hanoi.n sc.seam 5
+scoreboard players set #hanoi.a sc.seam 0
+scoreboard players set #hanoi.b sc.seam 2
+scoreboard players set #hanoi.c sc.seam 1
+function sc:hanoi
+
+==> data/sc/function/hanoi.0.mcfunction <==
+# sc:hanoi.0  {}
+scoreboard players set #hanoi.$returned sc.seam 1
+return 1
+
+==> data/sc/function/hanoi.mcfunction <==
+# sc:hanoi  {}
+scoreboard players set #hanoi.$returned sc.seam 0
+execute if score #hanoi.n sc.seam matches 0 run function sc:hanoi.0
+execute if score #hanoi.$returned sc.seam matches 1 run return 1
+data modify storage sc:seam/stack frames append value {}
+execute store result storage sc:seam/stack frames[-1]."#hanoi.a" int 1 run scoreboard players get #hanoi.a sc.seam
+execute store result storage sc:seam/stack frames[-1]."#hanoi.b" int 1 run scoreboard players get #hanoi.b sc.seam
+execute store result storage sc:seam/stack frames[-1]."#hanoi.c" int 1 run scoreboard players get #hanoi.c sc.seam
+execute store result storage sc:seam/stack frames[-1]."#hanoi.n" int 1 run scoreboard players get #hanoi.n sc.seam
+execute store result score #hanoi.$t0 sc.seam run compute default integer {type:"minecraft:sub",left:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#hanoi.n"},score:"sc.seam"},right:1}
+scoreboard players operation #hanoi.$t1 sc.seam = #hanoi.a sc.seam
+scoreboard players operation #hanoi.$t2 sc.seam = #hanoi.c sc.seam
+scoreboard players operation #hanoi.$t3 sc.seam = #hanoi.b sc.seam
+scoreboard players operation #hanoi.n sc.seam = #hanoi.$t0 sc.seam
+scoreboard players operation #hanoi.a sc.seam = #hanoi.$t1 sc.seam
+scoreboard players operation #hanoi.b sc.seam = #hanoi.$t2 sc.seam
+scoreboard players operation #hanoi.c sc.seam = #hanoi.$t3 sc.seam
+function sc:hanoi
+execute store result score #hanoi.a sc.seam run data get storage sc:seam/stack frames[-1]."#hanoi.a"
+execute store result score #hanoi.b sc.seam run data get storage sc:seam/stack frames[-1]."#hanoi.b"
+execute store result score #hanoi.c sc.seam run data get storage sc:seam/stack frames[-1]."#hanoi.c"
+execute store result score #hanoi.n sc.seam run data get storage sc:seam/stack frames[-1]."#hanoi.n"
+data remove storage sc:seam/stack frames[-1]
+scoreboard players set #hanoi.$returned sc.seam 0
+scoreboard players operation #step.a sc.seam = #hanoi.a sc.seam
+scoreboard players operation #step.b sc.seam = #hanoi.b sc.seam
+function sc:step
+data modify storage sc:seam/stack frames append value {}
+execute store result storage sc:seam/stack frames[-1]."#hanoi.a" int 1 run scoreboard players get #hanoi.a sc.seam
+execute store result storage sc:seam/stack frames[-1]."#hanoi.b" int 1 run scoreboard players get #hanoi.b sc.seam
+execute store result storage sc:seam/stack frames[-1]."#hanoi.c" int 1 run scoreboard players get #hanoi.c sc.seam
+execute store result storage sc:seam/stack frames[-1]."#hanoi.n" int 1 run scoreboard players get #hanoi.n sc.seam
+execute store result storage sc:seam/stack frames[-1]."#hanoi.$t0" int 1 run scoreboard players get #hanoi.$t0 sc.seam
+execute store result storage sc:seam/stack frames[-1]."#hanoi.$t1" int 1 run scoreboard players get #hanoi.$t1 sc.seam
+execute store result storage sc:seam/stack frames[-1]."#hanoi.$t2" int 1 run scoreboard players get #hanoi.$t2 sc.seam
+execute store result storage sc:seam/stack frames[-1]."#hanoi.$t3" int 1 run scoreboard players get #hanoi.$t3 sc.seam
+execute store result score #hanoi.$t4 sc.seam run compute default integer {type:"minecraft:sub",left:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#hanoi.n"},score:"sc.seam"},right:1}
+scoreboard players operation #hanoi.$t5 sc.seam = #hanoi.c sc.seam
+scoreboard players operation #hanoi.$t6 sc.seam = #hanoi.b sc.seam
+scoreboard players operation #hanoi.$t7 sc.seam = #hanoi.a sc.seam
+scoreboard players operation #hanoi.n sc.seam = #hanoi.$t4 sc.seam
+scoreboard players operation #hanoi.a sc.seam = #hanoi.$t5 sc.seam
+scoreboard players operation #hanoi.b sc.seam = #hanoi.$t6 sc.seam
+scoreboard players operation #hanoi.c sc.seam = #hanoi.$t7 sc.seam
+function sc:hanoi
+execute store result score #hanoi.a sc.seam run data get storage sc:seam/stack frames[-1]."#hanoi.a"
+execute store result score #hanoi.b sc.seam run data get storage sc:seam/stack frames[-1]."#hanoi.b"
+execute store result score #hanoi.c sc.seam run data get storage sc:seam/stack frames[-1]."#hanoi.c"
+execute store result score #hanoi.n sc.seam run data get storage sc:seam/stack frames[-1]."#hanoi.n"
+execute store result score #hanoi.$t0 sc.seam run data get storage sc:seam/stack frames[-1]."#hanoi.$t0"
+execute store result score #hanoi.$t1 sc.seam run data get storage sc:seam/stack frames[-1]."#hanoi.$t1"
+execute store result score #hanoi.$t2 sc.seam run data get storage sc:seam/stack frames[-1]."#hanoi.$t2"
+execute store result score #hanoi.$t3 sc.seam run data get storage sc:seam/stack frames[-1]."#hanoi.$t3"
+data remove storage sc:seam/stack frames[-1]
+scoreboard players set #hanoi.$returned sc.seam 0
+
+==> data/sc/function/load.mcfunction <==
+# sc:load  {}
+scoreboard objectives add sc.seam dummy
+scoreboard players set #$c3 sc.seam 3
+scoreboard players set #$c9 sc.seam 9
+scoreboard players set #$c100003 sc.seam 100003
+execute unless score #trace sc.seam = #trace sc.seam run scoreboard players set #trace sc.seam 0
+
+==> data/sc/function/step.mcfunction <==
+# sc:step  {}
+execute store result score #trace sc.seam run compute default integer {type:"minecraft:floor_mod",left:{type:"minecraft:add",inputs:[{type:"minecraft:add",inputs:[{type:"minecraft:mul",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#trace"},score:"sc.seam"},9]},{type:"minecraft:mul",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#step.a"},score:"sc.seam"},3]}]},{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#step.b"},score:"sc.seam"}]},right:100003}
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "sc (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}
+
+######## debug
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "sc:load"
+  ]
+}
+
+==> data/sc/function/_dbg/hanoi.arith.1.mcfunction <==
+# sc:_dbg/hanoi.arith.1  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"hanoi: n - 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/sc/function/_dbg/hanoi.arith.mcfunction <==
+# sc:_dbg/hanoi.arith  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"hanoi: n - 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/sc/function/_dbg/step.arith.mcfunction <==
+# sc:_dbg/step.arith  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"step: (trace * 9 + a * 3 + b) % 100003 overflowed or divided by zero; the result is 0"}]
+
+==> data/sc/function/go.mcfunction <==
+# sc:go  {}
+scoreboard players set #trace sc.seam 0
+scoreboard players set #hanoi.n sc.seam 5
+scoreboard players set #hanoi.a sc.seam 0
+scoreboard players set #hanoi.b sc.seam 2
+scoreboard players set #hanoi.c sc.seam 1
+function sc:hanoi
+
+==> data/sc/function/hanoi.0.mcfunction <==
+# sc:hanoi.0  {}
+scoreboard players set #hanoi.$returned sc.seam 1
+return 1
+
+==> data/sc/function/hanoi.mcfunction <==
+# sc:hanoi  {}
+scoreboard players set #hanoi.$returned sc.seam 0
+execute if score #hanoi.n sc.seam matches 0 run function sc:hanoi.0
+execute if score #hanoi.$returned sc.seam matches 1 run return 1
+data modify storage sc:seam/stack frames append value {}
+execute store result storage sc:seam/stack frames[-1]."#hanoi.a" int 1 run scoreboard players get #hanoi.a sc.seam
+execute store result storage sc:seam/stack frames[-1]."#hanoi.b" int 1 run scoreboard players get #hanoi.b sc.seam
+execute store result storage sc:seam/stack frames[-1]."#hanoi.c" int 1 run scoreboard players get #hanoi.c sc.seam
+execute store result storage sc:seam/stack frames[-1]."#hanoi.n" int 1 run scoreboard players get #hanoi.n sc.seam
+execute store success score #hanoi.$ok sc.seam store result score #hanoi.$t0 sc.seam run compute default integer {type:"minecraft:sub",left:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#hanoi.n"},score:"sc.seam"},right:1}
+execute if score #hanoi.$ok sc.seam matches 0 run function sc:_dbg/hanoi.arith
+scoreboard players operation #hanoi.$t1 sc.seam = #hanoi.a sc.seam
+scoreboard players operation #hanoi.$t2 sc.seam = #hanoi.c sc.seam
+scoreboard players operation #hanoi.$t3 sc.seam = #hanoi.b sc.seam
+scoreboard players operation #hanoi.n sc.seam = #hanoi.$t0 sc.seam
+scoreboard players operation #hanoi.a sc.seam = #hanoi.$t1 sc.seam
+scoreboard players operation #hanoi.b sc.seam = #hanoi.$t2 sc.seam
+scoreboard players operation #hanoi.c sc.seam = #hanoi.$t3 sc.seam
+function sc:hanoi
+execute store result score #hanoi.a sc.seam run data get storage sc:seam/stack frames[-1]."#hanoi.a"
+execute store result score #hanoi.b sc.seam run data get storage sc:seam/stack frames[-1]."#hanoi.b"
+execute store result score #hanoi.c sc.seam run data get storage sc:seam/stack frames[-1]."#hanoi.c"
+execute store result score #hanoi.n sc.seam run data get storage sc:seam/stack frames[-1]."#hanoi.n"
+data remove storage sc:seam/stack frames[-1]
+scoreboard players set #hanoi.$returned sc.seam 0
+scoreboard players operation #step.a sc.seam = #hanoi.a sc.seam
+scoreboard players operation #step.b sc.seam = #hanoi.b sc.seam
+function sc:step
+data modify storage sc:seam/stack frames append value {}
+execute store result storage sc:seam/stack frames[-1]."#hanoi.a" int 1 run scoreboard players get #hanoi.a sc.seam
+execute store result storage sc:seam/stack frames[-1]."#hanoi.b" int 1 run scoreboard players get #hanoi.b sc.seam
+execute store result storage sc:seam/stack frames[-1]."#hanoi.c" int 1 run scoreboard players get #hanoi.c sc.seam
+execute store result storage sc:seam/stack frames[-1]."#hanoi.n" int 1 run scoreboard players get #hanoi.n sc.seam
+execute store result storage sc:seam/stack frames[-1]."#hanoi.$t0" int 1 run scoreboard players get #hanoi.$t0 sc.seam
+execute store result storage sc:seam/stack frames[-1]."#hanoi.$t1" int 1 run scoreboard players get #hanoi.$t1 sc.seam
+execute store result storage sc:seam/stack frames[-1]."#hanoi.$t2" int 1 run scoreboard players get #hanoi.$t2 sc.seam
+execute store result storage sc:seam/stack frames[-1]."#hanoi.$t3" int 1 run scoreboard players get #hanoi.$t3 sc.seam
+execute store success score #hanoi.$ok sc.seam store result score #hanoi.$t4 sc.seam run compute default integer {type:"minecraft:sub",left:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#hanoi.n"},score:"sc.seam"},right:1}
+execute if score #hanoi.$ok sc.seam matches 0 run function sc:_dbg/hanoi.arith.1
+scoreboard players operation #hanoi.$t5 sc.seam = #hanoi.c sc.seam
+scoreboard players operation #hanoi.$t6 sc.seam = #hanoi.b sc.seam
+scoreboard players operation #hanoi.$t7 sc.seam = #hanoi.a sc.seam
+scoreboard players operation #hanoi.n sc.seam = #hanoi.$t4 sc.seam
+scoreboard players operation #hanoi.a sc.seam = #hanoi.$t5 sc.seam
+scoreboard players operation #hanoi.b sc.seam = #hanoi.$t6 sc.seam
+scoreboard players operation #hanoi.c sc.seam = #hanoi.$t7 sc.seam
+function sc:hanoi
+execute store result score #hanoi.a sc.seam run data get storage sc:seam/stack frames[-1]."#hanoi.a"
+execute store result score #hanoi.b sc.seam run data get storage sc:seam/stack frames[-1]."#hanoi.b"
+execute store result score #hanoi.c sc.seam run data get storage sc:seam/stack frames[-1]."#hanoi.c"
+execute store result score #hanoi.n sc.seam run data get storage sc:seam/stack frames[-1]."#hanoi.n"
+execute store result score #hanoi.$t0 sc.seam run data get storage sc:seam/stack frames[-1]."#hanoi.$t0"
+execute store result score #hanoi.$t1 sc.seam run data get storage sc:seam/stack frames[-1]."#hanoi.$t1"
+execute store result score #hanoi.$t2 sc.seam run data get storage sc:seam/stack frames[-1]."#hanoi.$t2"
+execute store result score #hanoi.$t3 sc.seam run data get storage sc:seam/stack frames[-1]."#hanoi.$t3"
+data remove storage sc:seam/stack frames[-1]
+scoreboard players set #hanoi.$returned sc.seam 0
+
+==> data/sc/function/load.mcfunction <==
+# sc:load  {}
+scoreboard objectives add sc.seam dummy
+execute unless score #trace sc.seam = #trace sc.seam run scoreboard players set #trace sc.seam 0
+
+==> data/sc/function/step.mcfunction <==
+# sc:step  {}
+execute store success score #step.$ok sc.seam store result score #trace sc.seam run compute default integer {type:"minecraft:floor_mod",left:{type:"minecraft:add",inputs:[{type:"minecraft:add",inputs:[{type:"minecraft:mul",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#trace"},score:"sc.seam"},9]},{type:"minecraft:mul",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#step.a"},score:"sc.seam"},3]}]},{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#step.b"},score:"sc.seam"}]},right:100003}
+execute if score #step.$ok sc.seam matches 0 run function sc:_dbg/step.arith
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "sc (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}

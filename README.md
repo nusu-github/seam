@@ -31,13 +31,21 @@ Edition 26.3 and later.
 
 ## Compiler
 
-A Cargo workspace. The core is a library without I/O, so that a language
-server can reuse it; the binary is a thin front end.
+A Cargo workspace, one crate per stage of the pipeline, so that each crate
+depends only on the stages before it and a change stays inside the crate
+it concerns. None of the libraries does I/O except the data pack writer, so
+a language server can reuse all of them; the binary is a thin front end.
 
-| Crate | Contents |
-|---|---|
-| `crates/seam` | `syntax` (tokens, AST, parser, the vanilla command names), `check` (the checker: names, rows, types, multiplicities, contracts), `lower` (the checked program to the command graph; `lower/contract` adds the checks of a debug build, `lower/coroutine` the state machines, `lower/provider` the `compute` and predicate forms), `ctx` (context rows and the call check of design 3.2), `types` (locations, multiplicities), `mir` (the command graph), `cost` (chain cost, symbolic in selector cardinalities), `emit` (the data pack), `examples` (hand-built programs) |
-| `crates/seam-cli` | the `seam` binary: `check`, `build`, `cost`, `example` |
+| Crate | Contents | Depends on |
+|---|---|---|
+| `crates/seam-base` | `source` (files, spans), `diag` (diagnostics and their rendering), `ctx` (context rows and the call check of design 3.2), `types` (locations, multiplicities) | nothing |
+| `crates/seam-mc` | Minecraft Java Edition 26.3 as text, with nothing of the language: SNBT literals, scores and storage paths, number providers and value-check predicates as trees rendered inline, score ranges, the selector keys, the vanilla command names and what a command line needs from its context | nothing |
+| `crates/seam-syntax` | tokens, the AST, the parser of `docs/syntax.md` | `seam-base`, `seam-mc`, `logos` |
+| `crates/seam-check` | the checker: names, rows, types, multiplicities, contracts, the async rules; its result records the target of every call and the value of every constant for the lowering | `seam-base`, `seam-mc`, `seam-syntax` |
+| `crates/seam-mir` | `mir` (the command graph), `cost` (chain cost, symbolic in selector cardinalities), `emit` (the data pack), `examples` (hand-built programs) | `seam-base`, `seam-mc`, `serde_json` |
+| `crates/seam-lower` | the checked program to the command graph; `contract` adds the checks of a debug build, `coroutine` the state machines, `provider` the `compute` and predicate forms | all of the above |
+| `crates/seam` | the facade: every stage re-exported under its design-document name (`seam::syntax`, `seam::check`, `seam::lower`, `seam::emit`, ...), and the end-to-end tests | all of the above |
+| `crates/seam-cli` | the `seam` binary: `check`, `build`, `cost`, `example` | `seam`, `clap` |
 
 The pipeline runs end to end: the parser builds the AST of `docs/syntax.md`,
 the checker verifies names, context rows, types, multiplicities, contracts
@@ -89,9 +97,13 @@ for instance `boss_fight:pulse = 3 + 17*|@e[type=zombie,tag=boss_fight.Boss,dist
 `example boss` writes the hand-built program of design section 5, which the
 lowering of the same source reproduces exactly.
 
-Golden tests use [insta](https://insta.rs); after an intended change to the
-generated output, review and accept the snapshots with `cargo insta review`
-or `INSTA_UPDATE=always cargo test`.
+Golden tests use [insta](https://insta.rs). The expected commands of
+`crates/seam/tests/lower_rules.rs` are inline snapshots next to the source
+that produces them, and `crates/seam/tests/examples.rs` pins the release and
+debug pack of every program in `examples/` and `tools/programs/`. After an
+intended change to the generated output, review the diffs with
+`cargo insta review` (or accept them all with `cargo insta test --accept`);
+`cargo install cargo-insta` provides the command.
 
 ## License
 

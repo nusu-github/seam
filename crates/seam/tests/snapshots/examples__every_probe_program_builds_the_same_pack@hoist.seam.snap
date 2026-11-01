@@ -1,0 +1,257 @@
+---
+source: crates/seam/tests/examples.rs
+expression: packs(path)
+input_file: tools/programs/hoist.seam
+---
+######## release
+
+==> data/hoist/function/after.0.mcfunction <==
+# hoist:after.0  { this: Unit, at }
+function hoist:unit/mid
+scoreboard players set #unit.leaf.x hoist.seam 5
+function hoist:unit/leaf
+
+==> data/hoist/function/after.mcfunction <==
+# hoist:after  {}
+execute as @e[type=zombie,tag=hoist.Unit] run function hoist:after.0
+
+==> data/hoist/function/before.0.mcfunction <==
+# hoist:before.0  { this: Unit, at }
+scoreboard players set #unit.leaf.x hoist.seam 5
+function hoist:unit/leaf
+function hoist:unit/mid
+
+==> data/hoist/function/before.mcfunction <==
+# hoist:before  {}
+execute as @e[type=zombie,tag=hoist.Unit] run function hoist:before.0
+
+==> data/hoist/function/branch.0.mcfunction <==
+# hoist:branch.0  { this: Unit }
+scoreboard players set #unit.leaf.x hoist.seam 9
+function hoist:unit/leaf
+
+==> data/hoist/function/branch.1.mcfunction <==
+# hoist:branch.1  { this: Unit, at }
+scoreboard players set #unit.leaf.x hoist.seam 5
+function hoist:unit/leaf
+execute if score @s hp matches 1.. run function hoist:branch.0
+
+==> data/hoist/function/branch.mcfunction <==
+# hoist:branch  {}
+execute as @e[type=zombie,tag=hoist.Unit] run function hoist:branch.1
+
+==> data/hoist/function/bump.mcfunction <==
+# hoist:bump  {}
+scoreboard players add #g hoist.seam 1
+
+==> data/hoist/function/find.mcfunction <==
+# hoist:find  {}
+scoreboard players set #found hoist.seam 0
+execute as @e[type=zombie,tag=hoist.Unit,limit=1] run scoreboard players set #found hoist.seam 1
+
+==> data/hoist/function/hit.mcfunction <==
+# hoist:hit  {}
+scoreboard players set #unit.leaf.x hoist.seam 5
+execute as @e[type=zombie,tag=hoist.Unit] run function hoist:unit/leaf
+
+==> data/hoist/function/load.mcfunction <==
+# hoist:load  {}
+scoreboard objectives add hoist.seam dummy
+scoreboard objectives add hp dummy
+execute unless score #found hoist.seam = #found hoist.seam run scoreboard players set #found hoist.seam 0
+execute unless score #count hoist.seam = #count hoist.seam run scoreboard players set #count hoist.seam 0
+execute unless score #g hoist.seam = #g hoist.seam run scoreboard players set #g hoist.seam 0
+
+==> data/hoist/function/reset.0.mcfunction <==
+# hoist:reset.0  { this: Unit, at }
+scoreboard players set #g hoist.seam 5
+function hoist:bump
+
+==> data/hoist/function/reset.mcfunction <==
+# hoist:reset  {}
+execute as @e[type=zombie,tag=hoist.Unit] run function hoist:reset.0
+
+==> data/hoist/function/spawn.mcfunction <==
+# hoist:spawn  { at }
+execute summon zombie run function hoist:unit/new
+
+==> data/hoist/function/tally.mcfunction <==
+# hoist:tally  {}
+scoreboard players set #count hoist.seam 0
+execute as @e[type=zombie,tag=hoist.Unit] run scoreboard players set #count hoist.seam 1
+
+==> data/hoist/function/unit/attach.mcfunction <==
+# hoist:unit/attach  { this: Unit }
+tag @s add hoist.Unit
+execute unless score @s hp = @s hp run scoreboard players set @s hp 100
+
+==> data/hoist/function/unit/leaf.mcfunction <==
+# hoist:unit/leaf  { this: Unit }
+scoreboard players operation @s hp -= #unit.leaf.x hoist.seam
+
+==> data/hoist/function/unit/mid.mcfunction <==
+# hoist:unit/mid  { this: Unit }
+scoreboard players set #unit.leaf.x hoist.seam 9
+function hoist:unit/leaf
+
+==> data/hoist/function/unit/new.mcfunction <==
+# hoist:unit/new  { this: Unit, at: this }
+tag @s add hoist.Unit
+scoreboard players set @s hp 100
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "hoist:load"
+  ]
+}
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "hoist (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}
+
+######## debug
+
+==> data/hoist/function/_dbg/bump.arith.mcfunction <==
+# hoist:_dbg/bump.arith  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"bump: g + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/hoist/function/_dbg/unit.leaf.arith.mcfunction <==
+# hoist:_dbg/unit.leaf.arith  { this: Unit }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"unit/leaf: hp - x overflowed or divided by zero; the result is 0"}]
+
+==> data/hoist/function/_dbg/unit.unset.mcfunction <==
+# hoist:_dbg/unit.unset  { this: Unit }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"Unit: a score field of this entity is unset; `summon Unit` sets them"},{"text":": hp = "},{"score":{"name":"@s","objective":"hp"}}]
+return fail
+
+==> data/hoist/function/after.0.mcfunction <==
+# hoist:after.0  { this: Unit, at }
+function hoist:unit/mid
+scoreboard players set #unit.leaf.x hoist.seam 5
+function hoist:unit/leaf
+
+==> data/hoist/function/after.mcfunction <==
+# hoist:after  {}
+execute as @e[type=zombie,tag=hoist.Unit] run function hoist:after.0
+
+==> data/hoist/function/before.0.mcfunction <==
+# hoist:before.0  { this: Unit, at }
+scoreboard players set #unit.leaf.x hoist.seam 5
+function hoist:unit/leaf
+function hoist:unit/mid
+
+==> data/hoist/function/before.mcfunction <==
+# hoist:before  {}
+execute as @e[type=zombie,tag=hoist.Unit] run function hoist:before.0
+
+==> data/hoist/function/branch.0.mcfunction <==
+# hoist:branch.0  { this: Unit }
+scoreboard players set #unit.leaf.x hoist.seam 9
+function hoist:unit/leaf
+
+==> data/hoist/function/branch.1.mcfunction <==
+# hoist:branch.1  { this: Unit, at }
+scoreboard players set #unit.leaf.x hoist.seam 5
+function hoist:unit/leaf
+execute if score @s hp matches 1.. run function hoist:branch.0
+
+==> data/hoist/function/branch.mcfunction <==
+# hoist:branch  {}
+execute as @e[type=zombie,tag=hoist.Unit] run function hoist:branch.1
+
+==> data/hoist/function/bump.mcfunction <==
+# hoist:bump  {}
+execute store success score #bump.$ok hoist.seam store result score #g hoist.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#g"},score:"hoist.seam"},1]}
+execute if score #bump.$ok hoist.seam matches 0 run function hoist:_dbg/bump.arith
+
+==> data/hoist/function/find.mcfunction <==
+# hoist:find  {}
+scoreboard players set #found hoist.seam 0
+execute as @e[type=zombie,tag=hoist.Unit,limit=1] run scoreboard players set #found hoist.seam 1
+
+==> data/hoist/function/hit.mcfunction <==
+# hoist:hit  {}
+scoreboard players set #unit.leaf.x hoist.seam 5
+execute as @e[type=zombie,tag=hoist.Unit] run function hoist:unit/leaf
+
+==> data/hoist/function/load.mcfunction <==
+# hoist:load  {}
+scoreboard objectives add hoist.seam dummy
+scoreboard objectives add hp dummy
+execute unless score #found hoist.seam = #found hoist.seam run scoreboard players set #found hoist.seam 0
+execute unless score #count hoist.seam = #count hoist.seam run scoreboard players set #count hoist.seam 0
+execute unless score #g hoist.seam = #g hoist.seam run scoreboard players set #g hoist.seam 0
+
+==> data/hoist/function/reset.0.mcfunction <==
+# hoist:reset.0  { this: Unit, at }
+scoreboard players set #g hoist.seam 5
+function hoist:bump
+
+==> data/hoist/function/reset.mcfunction <==
+# hoist:reset  {}
+execute as @e[type=zombie,tag=hoist.Unit] run function hoist:reset.0
+
+==> data/hoist/function/spawn.mcfunction <==
+# hoist:spawn  { at }
+execute summon zombie run function hoist:unit/new
+
+==> data/hoist/function/tally.mcfunction <==
+# hoist:tally  {}
+scoreboard players set #count hoist.seam 0
+execute as @e[type=zombie,tag=hoist.Unit] run scoreboard players set #count hoist.seam 1
+
+==> data/hoist/function/unit/attach.mcfunction <==
+# hoist:unit/attach  { this: Unit }
+tag @s add hoist.Unit
+execute unless score @s hp = @s hp run scoreboard players set @s hp 100
+
+==> data/hoist/function/unit/leaf.mcfunction <==
+# hoist:unit/leaf  { this: Unit }
+execute unless score @s hp = @s hp run return run function hoist:_dbg/unit.unset
+execute store success score #unit.leaf.$ok hoist.seam store result score @s hp run compute default integer {type:"minecraft:sub",left:{type:"minecraft:score",target:"this",score:"hp"},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#unit.leaf.x"},score:"hoist.seam"}}
+execute if score #unit.leaf.$ok hoist.seam matches 0 run function hoist:_dbg/unit.leaf.arith
+
+==> data/hoist/function/unit/mid.mcfunction <==
+# hoist:unit/mid  { this: Unit }
+execute unless score @s hp = @s hp run return run function hoist:_dbg/unit.unset
+scoreboard players set #unit.leaf.x hoist.seam 9
+function hoist:unit/leaf
+
+==> data/hoist/function/unit/new.mcfunction <==
+# hoist:unit/new  { this: Unit, at: this }
+tag @s add hoist.Unit
+scoreboard players set @s hp 100
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "hoist:load"
+  ]
+}
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "hoist (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}

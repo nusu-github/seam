@@ -11,5 +11,5 @@ name = "seam"
 path = "src/main.rs"
 
 [dependencies]
-seam = { path = "../seam" }
+seam.workspace = true
 clap.workspace = true

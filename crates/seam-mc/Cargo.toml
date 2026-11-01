@@ -1,0 +1,9 @@
+[package]
+name = "seam-mc"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Minecraft Java Edition 26.3 as text: SNBT, number providers and predicates, score ranges, selectors, the vanilla command names"
+publish = false
+
+[dependencies]

@@ -1,0 +1,730 @@
+//! Declarations: classes, fields, methods, free functions, globals and
+//! constants, collected before any body is checked so that order does not
+//! matter.
+
+use super::{Const, fold};
+use seam_base::ctx::{At, ClassId, Classes, In, Row, This};
+use seam_base::diag::Diagnostic;
+use seam_base::source::Span;
+use seam_base::types::{Location, Multiplicity, Ty};
+use seam_syntax::ast::*;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FieldInfo {
+    pub name: String,
+    pub kind: FieldKind,
+    pub ty: Ty,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FnInfo {
+    pub name: String,
+    /// The index in `Module::items` of the `fn` item, or of the `entity`
+    /// item that declares the method.
+    pub item: usize,
+    pub class: Option<ClassId>,
+    pub params: Vec<(String, Ty)>,
+    pub ret: Option<Ty>,
+    pub row: Row,
+    pub is_async: bool,
+    pub has_ensures: bool,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClassInfo {
+    pub name: String,
+    /// The index in `Module::items` of the `entity` item; `None` for the
+    /// built-in classes.
+    pub item: Option<usize>,
+    /// The vanilla entity type of this class, when it declares one itself.
+    pub vanilla: Option<String>,
+    pub fields: Vec<FieldInfo>,
+    pub methods: Vec<FnInfo>,
+    pub builtin: bool,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct VarInfo {
+    pub name: String,
+    /// The index in `Module::items` of the declaration.
+    pub item: usize,
+    pub location: Location,
+    pub ty: Ty,
+    /// The value of a `const` whose initializer folds; `None` for a global.
+    pub value: Option<Const>,
+    pub span: Span,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FnRef {
+    Free(usize),
+    Method(ClassId, usize),
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Symbols {
+    pub classes: Classes,
+    /// One entry per class, parallel to `classes`.
+    pub info: Vec<ClassInfo>,
+    pub functions: Vec<FnInfo>,
+    pub globals: Vec<VarInfo>,
+    pub consts: Vec<VarInfo>,
+}
+
+/// The `execute on` relations, readable as fields of any entity.
+pub const RELATIONS: &[(&str, Multiplicity)] = &[
+    ("attacker", Multiplicity::Optional),
+    ("controller", Multiplicity::Optional),
+    ("leasher", Multiplicity::Optional),
+    ("origin", Multiplicity::Optional),
+    ("owner", Multiplicity::Optional),
+    ("passengers", Multiplicity::Many),
+    ("target", Multiplicity::Optional),
+    ("vehicle", Multiplicity::Optional),
+];
+
+/// Names that are functions of the language itself.
+pub const BUILTIN_FUNCTIONS: &[&str] = &[
+    "abs",
+    "avg",
+    "ceil",
+    "cos",
+    "count",
+    "exists",
+    "float",
+    "floor",
+    "int",
+    "len",
+    "max",
+    "min",
+    "pow",
+    "round",
+    "sin",
+    "sqrt",
+    "swap",
+    "truncate",
+    "wrapping_add",
+    "wrapping_mul",
+    "wrapping_sub",
+];
+
+impl Symbols {
+    pub fn entity(&self) -> ClassId {
+        ClassId(0)
+    }
+
+    pub fn player(&self) -> ClassId {
+        ClassId(1)
+    }
+
+    pub fn class(&self, id: ClassId) -> &ClassInfo {
+        &self.info[id.0]
+    }
+
+    pub fn class_named(&self, name: &str) -> Option<ClassId> {
+        self.info
+            .iter()
+            .position(|class| class.name == name)
+            .map(ClassId)
+    }
+
+    pub fn function(&self, reference: FnRef) -> &FnInfo {
+        match reference {
+            FnRef::Free(index) => &self.functions[index],
+            FnRef::Method(class, index) => &self.info[class.0].methods[index],
+        }
+    }
+
+    pub fn free_fn_named(&self, name: &str) -> Option<usize> {
+        self.functions
+            .iter()
+            .position(|function| function.name == name)
+    }
+
+    /// A method of the class or of one of its parents.
+    pub fn method(&self, class: ClassId, name: &str) -> Option<FnRef> {
+        let mut current = Some(class);
+        while let Some(id) = current {
+            if let Some(index) = self.info[id.0].methods.iter().position(|m| m.name == name) {
+                return Some(FnRef::Method(id, index));
+            }
+            current = self.classes.parent(id);
+        }
+        None
+    }
+
+    /// A field of the class or of one of its parents.
+    pub fn field(&self, class: ClassId, name: &str) -> Option<&FieldInfo> {
+        let mut current = Some(class);
+        while let Some(id) = current {
+            if let Some(field) = self.info[id.0].fields.iter().find(|f| f.name == name) {
+                return Some(field);
+            }
+            current = self.classes.parent(id);
+        }
+        None
+    }
+
+    /// The vanilla entity type a class is summoned as, from itself or the
+    /// nearest parent that declares one.
+    pub fn vanilla_type(&self, class: ClassId) -> Option<&str> {
+        let mut current = Some(class);
+        while let Some(id) = current {
+            if let Some(vanilla) = &self.info[id.0].vanilla {
+                return Some(vanilla);
+            }
+            current = self.classes.parent(id);
+        }
+        None
+    }
+
+    pub fn global_named(&self, name: &str) -> Option<&VarInfo> {
+        self.globals.iter().find(|var| var.name == name)
+    }
+
+    pub fn const_named(&self, name: &str) -> Option<&VarInfo> {
+        self.consts.iter().find(|var| var.name == name)
+    }
+}
+
+fn error(span: Span, message: impl Into<String>, label: impl Into<String>) -> Diagnostic {
+    Diagnostic::error(message).with_label(span, label)
+}
+
+/// `int`, `float`, `bool`, `string`, a class, `Class?` or `Query<Class>`.
+pub fn resolve_type(symbols: &Symbols, ty: &TypeExpr) -> Result<Ty, String> {
+    let (name, multiplicity) = match ty {
+        TypeExpr::Named(name) => match name.name.as_str() {
+            "int" => return Ok(Ty::Int),
+            "float" => return Ok(Ty::Float),
+            "bool" => return Ok(Ty::Bool),
+            "string" => return Ok(Ty::Str),
+            _ => (name, Multiplicity::One),
+        },
+        TypeExpr::Optional(name) => (name, Multiplicity::Optional),
+        TypeExpr::Query(name) => (name, Multiplicity::Many),
+    };
+    match symbols.class_named(&name.name) {
+        Some(class) => Ok(Ty::Entity(class, multiplicity)),
+        None => Err(format!("unknown type `{}`", name.name)),
+    }
+}
+
+/// The type of a constant initializer, from literals and earlier constants.
+fn const_type(symbols: &Symbols, expr: &Expr) -> Result<Ty, Span> {
+    match expr {
+        Expr::Int(_, _) => Ok(Ty::Int),
+        Expr::Float(_, _) => Ok(Ty::Float),
+        Expr::Bool(_, _) => Ok(Ty::Bool),
+        Expr::Str(_, _) => Ok(Ty::Str),
+        Expr::Name(name) => symbols
+            .const_named(&name.name)
+            .map(|c| c.ty.clone())
+            .ok_or(name.span),
+        Expr::Unary {
+            op: UnaryOp::Neg,
+            expr: inner,
+            span,
+        } => match const_type(symbols, inner)? {
+            ty if ty.is_numeric() => Ok(ty),
+            _ => Err(*span),
+        },
+        Expr::Unary {
+            op: UnaryOp::Not,
+            expr: inner,
+            span,
+        } => match const_type(symbols, inner)? {
+            Ty::Bool => Ok(Ty::Bool),
+            _ => Err(*span),
+        },
+        Expr::Binary { op, lhs, rhs, span } => {
+            let (left, right) = (const_type(symbols, lhs)?, const_type(symbols, rhs)?);
+            if left != right {
+                return Err(*span);
+            }
+            match op {
+                BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Rem
+                    if left.is_numeric() =>
+                {
+                    Ok(left)
+                }
+                BinaryOp::And | BinaryOp::Or if left == Ty::Bool => Ok(Ty::Bool),
+                BinaryOp::Eq | BinaryOp::Ne => Ok(Ty::Bool),
+                BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge if left.is_numeric() => {
+                    Ok(Ty::Bool)
+                }
+                _ => Err(*span),
+            }
+        }
+        other => Err(other.span()),
+    }
+}
+
+/// The signature of a function or method.
+fn fn_info(
+    symbols: &Symbols,
+    decl: &FnDecl,
+    item: usize,
+    class: Option<ClassId>,
+    errors: &mut Vec<Diagnostic>,
+) -> FnInfo {
+    let mut params = Vec::new();
+    for param in &decl.params {
+        let ty = match resolve_type(symbols, &param.ty) {
+            Ok(Ty::Entity(..)) => {
+                errors.push(
+                    error(
+                        param.name.span,
+                        format!("parameter `{}` cannot be an entity", param.name.name),
+                        "entities are contexts, not values",
+                    )
+                    .with_help("call the function inside `for b in q { ... }` and use `this`"),
+                );
+                Ty::Int
+            }
+            Ok(ty) => ty,
+            Err(message) => {
+                errors.push(error(param.name.span, message, "in this parameter"));
+                Ty::Int
+            }
+        };
+        if params.iter().any(|(name, _)| name == &param.name.name) {
+            errors.push(error(
+                param.name.span,
+                format!("parameter `{}` is declared twice", param.name.name),
+                "second",
+            ));
+        }
+        params.push((param.name.name.clone(), ty));
+    }
+    let ret = match &decl.ret {
+        None => None,
+        Some(ty) => match resolve_type(symbols, ty) {
+            Ok(ty @ (Ty::Int | Ty::Bool | Ty::Float | Ty::Str)) => Some(ty),
+            Ok(_) => {
+                errors.push(
+                    error(
+                        decl.name.span,
+                        "a function returns a value, not an entity",
+                        "return type",
+                    )
+                    .with_note("entities are contexts: bind one with `if let` or `for` instead"),
+                );
+                Some(Ty::Int)
+            }
+            Err(message) => {
+                errors.push(error(decl.name.span, message, "in the return type"));
+                Some(Ty::Int)
+            }
+        },
+    };
+    let this = match (class, &decl.row.this) {
+        (Some(class), None) => This::Entity(class),
+        (Some(_), Some(name)) => {
+            errors.push(error(
+                name.span,
+                "a method cannot declare `as`; its executor is its class",
+                "remove this",
+            ));
+            This::Entity(class.unwrap_or(symbols.entity()))
+        }
+        (None, Some(name)) => match symbols.class_named(&name.name) {
+            Some(class) => This::Entity(class),
+            None => {
+                errors.push(error(
+                    name.span,
+                    format!("unknown class `{}` after `as`", name.name),
+                    "unknown",
+                ));
+                This::None
+            }
+        },
+        (None, None) => This::None,
+    };
+    let at = match decl.row.at {
+        None => At::None,
+        Some(AtSyntax::Some) => At::Some,
+        Some(AtSyntax::This) => At::This,
+    };
+    let dim = match &decl.row.dim {
+        Some(resource) => In::Dim(resource.render()),
+        None => In::Any,
+    };
+    if decl.is_async && (at != At::None || dim != In::Any) {
+        errors.push(
+            error(
+                decl.name.span,
+                "an async function cannot require `at` or `in`",
+                "async",
+            )
+            .with_note("after an `await` only the executor's own position is left; see design 3.8"),
+        );
+    }
+    if decl.is_async && !decl.ensures.is_empty() {
+        errors.push(
+            error(
+                decl.name.span,
+                "an async function cannot have `ensures`",
+                "async",
+            )
+            .with_note("a postcondition has no meaning across an `await`"),
+        );
+    }
+    FnInfo {
+        name: decl.name.name.clone(),
+        item,
+        class,
+        params,
+        ret,
+        row: Row { this, at, dim },
+        is_async: decl.is_async,
+        has_ensures: !decl.ensures.is_empty(),
+        span: decl.span,
+    }
+}
+
+/// Collect every declaration of the module.
+pub fn collect(module: &Module) -> (Symbols, Vec<Diagnostic>) {
+    let mut errors = Vec::new();
+    let mut symbols = Symbols::default();
+
+    let entity = symbols.classes.add("Entity", None);
+    symbols.info.push(ClassInfo {
+        name: "Entity".to_owned(),
+        item: None,
+        vanilla: None,
+        fields: Vec::new(),
+        methods: Vec::new(),
+        builtin: true,
+        span: Span::default(),
+    });
+    let player = symbols.classes.add("Player", Some(entity));
+    symbols.info.push(ClassInfo {
+        name: "Player".to_owned(),
+        item: None,
+        vanilla: Some("minecraft:player".to_owned()),
+        fields: Vec::new(),
+        methods: Vec::new(),
+        builtin: true,
+        span: Span::default(),
+    });
+    debug_assert_eq!(player, symbols.player());
+
+    // Classes first, so that parents and fields may refer to later ones.
+    let mut declared: Vec<(ClassId, &EntityDecl)> = Vec::new();
+    for (index, item) in module.items.iter().enumerate() {
+        let Item::Entity(decl) = item else { continue };
+        if symbols.class_named(&decl.name.name).is_some() {
+            errors.push(error(
+                decl.name.span,
+                format!("`{}` is already declared", decl.name.name),
+                "second declaration",
+            ));
+            continue;
+        }
+        let id = symbols.classes.add(decl.name.name.clone(), None);
+        symbols.info.push(ClassInfo {
+            name: decl.name.name.clone(),
+            item: Some(index),
+            vanilla: None,
+            fields: Vec::new(),
+            methods: Vec::new(),
+            builtin: false,
+            span: decl.span,
+        });
+        declared.push((id, decl));
+    }
+    for (id, decl) in &declared {
+        match &decl.parent {
+            None => symbols.classes.set_parent(*id, Some(entity)),
+            Some(Parent::Vanilla(resource)) => {
+                symbols.classes.set_parent(*id, Some(entity));
+                symbols.info[id.0].vanilla = Some(resource.render());
+            }
+            Some(Parent::Class(name)) => match symbols.class_named(&name.name) {
+                Some(parent) if parent != *id => symbols.classes.set_parent(*id, Some(parent)),
+                Some(_) => {
+                    errors.push(error(
+                        name.span,
+                        format!("`{}` cannot be its own parent", name.name),
+                        "here",
+                    ));
+                    symbols.classes.set_parent(*id, Some(entity));
+                }
+                None => {
+                    errors.push(
+                        error(
+                            name.span,
+                            format!("unknown parent class `{}`", name.name),
+                            "unknown",
+                        )
+                        .with_help(
+                            "a vanilla type is written with its namespace: `minecraft:zombie`",
+                        ),
+                    );
+                    symbols.classes.set_parent(*id, Some(entity));
+                }
+            },
+        }
+    }
+    for (id, decl) in &declared {
+        let mut seen = vec![*id];
+        let mut current = symbols.classes.parent(*id);
+        while let Some(parent) = current {
+            if seen.contains(&parent) {
+                errors.push(error(
+                    decl.name.span,
+                    format!("`{}` inherits from itself", decl.name.name),
+                    "cycle",
+                ));
+                symbols.classes.set_parent(*id, Some(entity));
+                break;
+            }
+            seen.push(parent);
+            current = symbols.classes.parent(parent);
+        }
+    }
+    for (id, decl) in &declared {
+        let mut fields: Vec<FieldInfo> = Vec::new();
+        for field in &decl.fields {
+            if fields.iter().any(|f| f.name == field.name.name) {
+                errors.push(error(
+                    field.name.span,
+                    format!("field `{}` is declared twice", field.name.name),
+                    "second",
+                ));
+                continue;
+            }
+            let ty = match field.kind {
+                FieldKind::Tag => Ty::Bool,
+                FieldKind::Score => match &field.ty {
+                    None => Ty::Int,
+                    Some(ty) => match resolve_type(&symbols, ty) {
+                        Ok(ty @ (Ty::Int | Ty::Bool)) => ty,
+                        Ok(_) => {
+                            errors.push(
+                                error(
+                                    field.name.span,
+                                    "a `score` field holds an `int` or a `bool`",
+                                    "field",
+                                )
+                                .with_help("use `nbt` for other types"),
+                            );
+                            Ty::Int
+                        }
+                        Err(message) => {
+                            errors.push(error(field.name.span, message, "field"));
+                            Ty::Int
+                        }
+                    },
+                },
+                FieldKind::Nbt => match &field.ty {
+                    None => {
+                        errors.push(error(
+                            field.name.span,
+                            "an `nbt` field needs a type",
+                            "field",
+                        ));
+                        Ty::Int
+                    }
+                    Some(ty) => match resolve_type(&symbols, ty) {
+                        Ok(ty) if ty.allowed_in(Location::Nbt) => ty,
+                        Ok(_) => {
+                            errors.push(error(
+                                field.name.span,
+                                "an `nbt` field holds a value, not an entity",
+                                "field",
+                            ));
+                            Ty::Int
+                        }
+                        Err(message) => {
+                            errors.push(error(field.name.span, message, "field"));
+                            Ty::Int
+                        }
+                    },
+                },
+            };
+            fields.push(FieldInfo {
+                name: field.name.name.clone(),
+                kind: field.kind,
+                ty,
+                span: field.span,
+            });
+        }
+        symbols.info[id.0].fields = fields;
+    }
+    for (id, decl) in &declared {
+        let mut methods: Vec<FnInfo> = Vec::new();
+        for method in &decl.methods {
+            if methods.iter().any(|m| m.name == method.name.name) {
+                errors.push(error(
+                    method.name.span,
+                    format!("method `{}` is declared twice", method.name.name),
+                    "second",
+                ));
+                continue;
+            }
+            let item = symbols.info[id.0]
+                .item
+                .expect("a declared class has an item");
+            methods.push(fn_info(&symbols, method, item, Some(*id), &mut errors));
+        }
+        symbols.info[id.0].methods = methods;
+    }
+
+    for (index, item) in module.items.iter().enumerate() {
+        match item {
+            Item::Fn(decl) => {
+                if BUILTIN_FUNCTIONS.contains(&decl.name.name.as_str()) {
+                    errors.push(error(
+                        decl.name.span,
+                        format!("`{}` is a built-in function", decl.name.name),
+                        "shadows it",
+                    ));
+                    continue;
+                }
+                if symbols.free_fn_named(&decl.name.name).is_some() {
+                    errors.push(error(
+                        decl.name.span,
+                        format!("`{}` is already declared", decl.name.name),
+                        "second declaration",
+                    ));
+                    continue;
+                }
+                let info = fn_info(&symbols, decl, index, None, &mut errors);
+                symbols.functions.push(info);
+            }
+            Item::Global(decl) => {
+                if symbols.global_named(&decl.name.name).is_some()
+                    || symbols.const_named(&decl.name.name).is_some()
+                {
+                    errors.push(error(
+                        decl.name.span,
+                        format!("`{}` is already declared", decl.name.name),
+                        "second declaration",
+                    ));
+                    continue;
+                }
+                let ty = match (decl.location, &decl.ty) {
+                    (Location::Score, None) => Ty::Int,
+                    (Location::Score, Some(ty)) => match resolve_type(&symbols, ty) {
+                        Ok(ty @ (Ty::Int | Ty::Bool)) => ty,
+                        Ok(_) => {
+                            errors.push(
+                                error(
+                                    decl.name.span,
+                                    "a `score` holds an `int` or a `bool`",
+                                    "variable",
+                                )
+                                .with_help("use `nbt` for other types"),
+                            );
+                            Ty::Int
+                        }
+                        Err(message) => {
+                            errors.push(error(decl.name.span, message, "variable"));
+                            Ty::Int
+                        }
+                    },
+                    (_, None) => {
+                        errors.push(error(
+                            decl.name.span,
+                            "an `nbt` variable needs a type",
+                            "variable",
+                        ));
+                        Ty::Int
+                    }
+                    (_, Some(ty)) => match resolve_type(&symbols, ty) {
+                        Ok(ty) if ty.allowed_in(Location::Nbt) => ty,
+                        Ok(ty) => {
+                            errors.push(error(
+                                decl.name.span,
+                                format!("`{}` cannot be stored", ty.render(&symbols.classes)),
+                                "variable",
+                            ));
+                            Ty::Int
+                        }
+                        Err(message) => {
+                            errors.push(error(decl.name.span, message, "variable"));
+                            Ty::Int
+                        }
+                    },
+                };
+                symbols.globals.push(VarInfo {
+                    name: decl.name.name.clone(),
+                    item: index,
+                    location: decl.location,
+                    ty,
+                    value: None,
+                    span: decl.span,
+                });
+            }
+            Item::Const(decl) => {
+                if symbols.global_named(&decl.name.name).is_some()
+                    || symbols.const_named(&decl.name.name).is_some()
+                {
+                    errors.push(error(
+                        decl.name.span,
+                        format!("`{}` is already declared", decl.name.name),
+                        "second declaration",
+                    ));
+                    continue;
+                }
+                let inferred = match const_type(&symbols, &decl.init) {
+                    Ok(ty) => ty,
+                    Err(span) => {
+                        errors.push(
+                            error(
+                                span,
+                                "a `const` needs a constant initializer",
+                                "not constant",
+                            )
+                            .with_help(
+                                "literals, earlier constants and arithmetic on them are constant",
+                            ),
+                        );
+                        Ty::Int
+                    }
+                };
+                let ty = match &decl.ty {
+                    None => inferred,
+                    Some(ty) => match resolve_type(&symbols, ty) {
+                        Ok(declared) if declared == inferred => declared,
+                        Ok(declared) => {
+                            errors.push(error(
+                                decl.init.span(),
+                                format!(
+                                    "`{}` is declared `{}`, but the initializer is `{}`",
+                                    decl.name.name,
+                                    declared.render(&symbols.classes),
+                                    inferred.render(&symbols.classes)
+                                ),
+                                "initializer",
+                            ));
+                            declared
+                        }
+                        Err(message) => {
+                            errors.push(error(decl.name.span, message, "constant"));
+                            inferred
+                        }
+                    },
+                };
+                let value = fold(&decl.init, &|name| {
+                    symbols.const_named(name).and_then(|c| c.value.clone())
+                });
+                symbols.consts.push(VarInfo {
+                    name: decl.name.name.clone(),
+                    item: index,
+                    location: Location::Const,
+                    ty,
+                    value,
+                    span: decl.span,
+                });
+            }
+            _ => {}
+        }
+    }
+    (symbols, errors)
+}

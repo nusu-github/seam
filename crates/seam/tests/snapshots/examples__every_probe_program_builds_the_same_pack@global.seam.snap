@@ -1,0 +1,178 @@
+---
+source: crates/seam/tests/examples.rs
+expression: packs(path)
+input_file: tools/programs/global.seam
+---
+######## release
+
+==> data/gl/function/_rt/rebuild.mcfunction <==
+# gl:_rt/rebuild  {}
+scoreboard players set #pulse.$running gl.seam 0
+
+==> data/gl/function/load.mcfunction <==
+# gl:load  {}
+scoreboard objectives add gl.seam dummy
+execute unless data storage gl:seam {"$build":"d70007629e152e10"} run function gl:_rt/rebuild
+data modify storage gl:seam $build set value "d70007629e152e10"
+execute unless score #ticks gl.seam = #ticks gl.seam run scoreboard players set #ticks gl.seam 0
+
+==> data/gl/function/pulse.mcfunction <==
+# gl:pulse  {}
+scoreboard players set #pulse.$running gl.seam 1
+scoreboard players set #ticks gl.seam 1
+scoreboard players set #pulse.$pc gl.seam 1
+execute store result score #pulse.$wake gl.seam run time query gametime
+scoreboard players add #pulse.$wake gl.seam 20
+schedule function gl:pulse.wake 20t append
+
+==> data/gl/function/pulse.poll.mcfunction <==
+# gl:pulse.poll  {}
+execute store result score #$now gl.seam run time query gametime
+execute if score #pulse.$running gl.seam matches 1 if score #pulse.$wake gl.seam <= #$now gl.seam run function gl:pulse.resume
+
+==> data/gl/function/pulse.resume.mcfunction <==
+# gl:pulse.resume  {}
+execute if score #pulse.$pc gl.seam matches 1 run return run function gl:pulse.s1
+execute if score #pulse.$pc gl.seam matches 2 run return run function gl:pulse.s2
+
+==> data/gl/function/pulse.s1.mcfunction <==
+# gl:pulse.s1  {}
+scoreboard players set #ticks gl.seam 2
+scoreboard players set #pulse.$pc gl.seam 2
+execute store result score #pulse.$wake gl.seam run time query gametime
+scoreboard players add #pulse.$wake gl.seam 1
+schedule function gl:pulse.poll 1t replace
+
+==> data/gl/function/pulse.s2.mcfunction <==
+# gl:pulse.s2  {}
+execute unless score #ticks gl.seam matches 5 run return run function gl:pulse.s2_wait
+scoreboard players set #ticks gl.seam 3
+scoreboard players set #pulse.$running gl.seam 0
+
+==> data/gl/function/pulse.s2_wait.mcfunction <==
+# gl:pulse.s2_wait  {}
+execute store result score #pulse.$wake gl.seam run time query gametime
+scoreboard players add #pulse.$wake gl.seam 1
+schedule function gl:pulse.poll 1t replace
+
+==> data/gl/function/pulse.wake.mcfunction <==
+# gl:pulse.wake  {}
+execute store result score #$now gl.seam run time query gametime
+execute if score #pulse.$running gl.seam matches 1 if score #pulse.$wake gl.seam <= #$now gl.seam run function gl:pulse.resume
+
+==> data/gl/function/start_it.mcfunction <==
+# gl:start_it  {}
+function gl:pulse
+
+==> data/gl/function/stop_it.mcfunction <==
+# gl:stop_it  {}
+scoreboard players set #pulse.$running gl.seam 0
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "gl:load"
+  ]
+}
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "gl (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}
+
+######## debug
+
+==> data/gl/function/_rt/rebuild.mcfunction <==
+# gl:_rt/rebuild  {}
+scoreboard players set #pulse.$running gl.seam 0
+
+==> data/gl/function/load.mcfunction <==
+# gl:load  {}
+scoreboard objectives add gl.seam dummy
+execute unless data storage gl:seam {"$build":"d70007629e152e10"} run function gl:_rt/rebuild
+data modify storage gl:seam $build set value "d70007629e152e10"
+execute unless score #ticks gl.seam = #ticks gl.seam run scoreboard players set #ticks gl.seam 0
+
+==> data/gl/function/pulse.mcfunction <==
+# gl:pulse  {}
+scoreboard players set #pulse.$running gl.seam 1
+scoreboard players set #ticks gl.seam 1
+scoreboard players set #pulse.$pc gl.seam 1
+execute store result score #pulse.$wake gl.seam run time query gametime
+scoreboard players add #pulse.$wake gl.seam 20
+schedule function gl:pulse.wake 20t append
+
+==> data/gl/function/pulse.poll.mcfunction <==
+# gl:pulse.poll  {}
+execute store result score #$now gl.seam run time query gametime
+execute if score #pulse.$running gl.seam matches 1 if score #pulse.$wake gl.seam <= #$now gl.seam run function gl:pulse.resume
+
+==> data/gl/function/pulse.resume.mcfunction <==
+# gl:pulse.resume  {}
+execute if score #pulse.$pc gl.seam matches 1 run return run function gl:pulse.s1
+execute if score #pulse.$pc gl.seam matches 2 run return run function gl:pulse.s2
+
+==> data/gl/function/pulse.s1.mcfunction <==
+# gl:pulse.s1  {}
+scoreboard players set #ticks gl.seam 2
+scoreboard players set #pulse.$pc gl.seam 2
+execute store result score #pulse.$wake gl.seam run time query gametime
+scoreboard players add #pulse.$wake gl.seam 1
+schedule function gl:pulse.poll 1t replace
+
+==> data/gl/function/pulse.s2.mcfunction <==
+# gl:pulse.s2  {}
+execute unless score #ticks gl.seam matches 5 run return run function gl:pulse.s2_wait
+scoreboard players set #ticks gl.seam 3
+scoreboard players set #pulse.$running gl.seam 0
+
+==> data/gl/function/pulse.s2_wait.mcfunction <==
+# gl:pulse.s2_wait  {}
+execute store result score #pulse.$wake gl.seam run time query gametime
+scoreboard players add #pulse.$wake gl.seam 1
+schedule function gl:pulse.poll 1t replace
+
+==> data/gl/function/pulse.wake.mcfunction <==
+# gl:pulse.wake  {}
+execute store result score #$now gl.seam run time query gametime
+execute if score #pulse.$running gl.seam matches 1 if score #pulse.$wake gl.seam <= #$now gl.seam run function gl:pulse.resume
+
+==> data/gl/function/start_it.mcfunction <==
+# gl:start_it  {}
+function gl:pulse
+
+==> data/gl/function/stop_it.mcfunction <==
+# gl:stop_it  {}
+scoreboard players set #pulse.$running gl.seam 0
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "gl:load"
+  ]
+}
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "gl (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}

@@ -1,0 +1,280 @@
+---
+source: crates/seam/tests/examples.rs
+expression: packs(path)
+input_file: examples/05_wisp.seam
+---
+######## release
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "wisp:load"
+  ]
+}
+
+==> data/minecraft/tags/function/tick.json <==
+{
+  "values": [
+    "wisp:tick"
+  ]
+}
+
+==> data/wisp/function/_rt/id.mcfunction <==
+# wisp:_rt/id  {}
+scoreboard players add #$id wisp.seam 1
+scoreboard players operation @s wisp.id = #$id wisp.seam
+
+==> data/wisp/function/load.mcfunction <==
+# wisp:load  {}
+scoreboard objectives add wisp.id dummy
+scoreboard objectives add wisp.seam dummy
+
+==> data/wisp/function/orbit.0.mcfunction <==
+# wisp:orbit.0  { this: Wisp }
+execute unless score @s wisp.id = @s wisp.id run function wisp:_rt/id
+execute store result storage wisp:seam/args orbit.m1.id0 int 1 run scoreboard players get @s wisp.id
+function wisp:orbit.m1 with storage wisp:seam/args orbit.m1
+
+==> data/wisp/function/orbit.m0.mcfunction <==
+# wisp:orbit.m0  { this: Wisp }
+$data modify storage wisp:seam/e/$(id0) angle set compute default float {type:"minecraft:add",inputs:[{type:"minecraft:storage",storage:"wisp:seam/e/$(id0)",path:"angle"},0.1]}
+
+==> data/wisp/function/orbit.m1.mcfunction <==
+# wisp:orbit.m1  { this: Wisp }
+$data modify storage wisp:seam/e/$(id0) angle set compute default float {type:"minecraft:sub",left:{type:"minecraft:storage",storage:"wisp:seam/e/$(id0)",path:"angle"},right:6.2831855}
+
+==> data/wisp/function/orbit.m2.mcfunction <==
+# wisp:orbit.m2  { this: Wisp }
+$execute unless predicate {type:"minecraft:float_value_check",value:{type:"minecraft:storage",storage:"wisp:seam/e/$(id0)",path:"angle"},test:{max:6.2831855}} run function wisp:orbit.0
+
+==> data/wisp/function/orbit.m3.mcfunction <==
+# wisp:orbit.m3  { this: Wisp }
+$data modify storage wisp:seam f.orbit.x set compute default float {type:"minecraft:mul",inputs:[{type:"minecraft:cos",input:{type:"minecraft:storage",storage:"wisp:seam/e/$(id0)",path:"angle"}},2.5]}
+
+==> data/wisp/function/orbit.m4.mcfunction <==
+# wisp:orbit.m4  { this: Wisp }
+$data modify storage wisp:seam f.orbit.z set compute default float {type:"minecraft:mul",inputs:[{type:"minecraft:sin",input:{type:"minecraft:storage",storage:"wisp:seam/e/$(id0)",path:"angle"}},2.5]}
+
+==> data/wisp/function/orbit.m5.mcfunction <==
+# wisp:orbit.m5  { this: Wisp }
+$tp @s ~$(a0) ~1 ~$(a1)
+
+==> data/wisp/function/orbit.mcfunction <==
+# wisp:orbit  { this: Wisp, at }
+execute unless score @s wisp.id = @s wisp.id run function wisp:_rt/id
+execute store result storage wisp:seam/args orbit.m0.id0 int 1 run scoreboard players get @s wisp.id
+function wisp:orbit.m0 with storage wisp:seam/args orbit.m0
+execute unless score @s wisp.id = @s wisp.id run function wisp:_rt/id
+execute store result storage wisp:seam/args orbit.m2.id0 int 1 run scoreboard players get @s wisp.id
+function wisp:orbit.m2 with storage wisp:seam/args orbit.m2
+execute unless score @s wisp.id = @s wisp.id run function wisp:_rt/id
+execute store result storage wisp:seam/args orbit.m3.id0 int 1 run scoreboard players get @s wisp.id
+function wisp:orbit.m3 with storage wisp:seam/args orbit.m3
+execute unless score @s wisp.id = @s wisp.id run function wisp:_rt/id
+execute store result storage wisp:seam/args orbit.m4.id0 int 1 run scoreboard players get @s wisp.id
+function wisp:orbit.m4 with storage wisp:seam/args orbit.m4
+data modify storage wisp:seam/args orbit.m5.a0 set from storage wisp:seam f.orbit.x
+data modify storage wisp:seam/args orbit.m5.a1 set from storage wisp:seam f.orbit.z
+function wisp:orbit.m5 with storage wisp:seam/args orbit.m5
+
+==> data/wisp/function/spawn.0.mcfunction <==
+# wisp:spawn.0  { this: Wisp, at: this }
+function wisp:wisp/new
+data merge entity @s {NoAI:1b,Invulnerable:1b}
+execute unless score @s wisp.id = @s wisp.id run function wisp:_rt/id
+execute store result storage wisp:seam/args spawn.m0.id0 int 1 run scoreboard players get @s wisp.id
+function wisp:spawn.m0 with storage wisp:seam/args spawn.m0
+
+==> data/wisp/function/spawn.1.mcfunction <==
+# wisp:spawn.1  {}
+execute summon allay run function wisp:spawn.0
+scoreboard players add #spawn.i wisp.seam 1
+execute if score #spawn.i wisp.seam matches ..2 run function wisp:spawn.1
+
+==> data/wisp/function/spawn.m0.mcfunction <==
+# wisp:spawn.m0  { this: Wisp }
+$data modify storage wisp:seam/e/$(id0) angle set compute default float {type:"minecraft:div",left:{type:"minecraft:mul",inputs:[{type:"minecraft:from_int",input:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#spawn.i"},score:"wisp.seam"}},6.2831855]},right:3.0}
+
+==> data/wisp/function/spawn.mcfunction <==
+# wisp:spawn  { at }
+scoreboard players set #spawn.i wisp.seam 0
+execute if score #spawn.i wisp.seam matches ..2 run function wisp:spawn.1
+
+==> data/wisp/function/tick.mcfunction <==
+# wisp:tick  {}
+execute as @a at @s as @e[type=allay,tag=wisp.Wisp,distance=..16] run function wisp:orbit
+
+==> data/wisp/function/wisp/attach.m0.mcfunction <==
+# wisp:wisp/attach.m0  { this: Wisp }
+$execute unless data storage wisp:seam/e/$(id0) angle run data modify storage wisp:seam/e/$(id0) angle set value 0.0f
+
+==> data/wisp/function/wisp/attach.mcfunction <==
+# wisp:wisp/attach  { this: Wisp }
+tag @s add wisp.Wisp
+execute unless score @s wisp.id = @s wisp.id run function wisp:_rt/id
+execute store result storage wisp:seam/args wisp.attach.m0.id0 int 1 run scoreboard players get @s wisp.id
+function wisp:wisp/attach.m0 with storage wisp:seam/args wisp.attach.m0
+
+==> data/wisp/function/wisp/new.m0.mcfunction <==
+# wisp:wisp/new.m0  { this: Wisp }
+$data modify storage wisp:seam/e/$(id0) angle set value 0.0f
+
+==> data/wisp/function/wisp/new.mcfunction <==
+# wisp:wisp/new  { this: Wisp, at: this }
+tag @s add wisp.Wisp
+function wisp:_rt/id
+execute store result storage wisp:seam/args wisp.new.m0.id0 int 1 run scoreboard players get @s wisp.id
+function wisp:wisp/new.m0 with storage wisp:seam/args wisp.new.m0
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "wisp (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}
+
+######## debug
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "wisp:load"
+  ]
+}
+
+==> data/minecraft/tags/function/tick.json <==
+{
+  "values": [
+    "wisp:tick"
+  ]
+}
+
+==> data/wisp/function/_rt/id.mcfunction <==
+# wisp:_rt/id  {}
+scoreboard players add #$id wisp.seam 1
+scoreboard players operation @s wisp.id = #$id wisp.seam
+
+==> data/wisp/function/load.mcfunction <==
+# wisp:load  {}
+scoreboard objectives add wisp.id dummy
+scoreboard objectives add wisp.seam dummy
+
+==> data/wisp/function/orbit.0.mcfunction <==
+# wisp:orbit.0  { this: Wisp }
+execute unless score @s wisp.id = @s wisp.id run function wisp:_rt/id
+execute store result storage wisp:seam/args orbit.m1.id0 int 1 run scoreboard players get @s wisp.id
+function wisp:orbit.m1 with storage wisp:seam/args orbit.m1
+
+==> data/wisp/function/orbit.m0.mcfunction <==
+# wisp:orbit.m0  { this: Wisp }
+$data modify storage wisp:seam/e/$(id0) angle set compute default float {type:"minecraft:add",inputs:[{type:"minecraft:storage",storage:"wisp:seam/e/$(id0)",path:"angle"},0.1]}
+
+==> data/wisp/function/orbit.m1.mcfunction <==
+# wisp:orbit.m1  { this: Wisp }
+$data modify storage wisp:seam/e/$(id0) angle set compute default float {type:"minecraft:sub",left:{type:"minecraft:storage",storage:"wisp:seam/e/$(id0)",path:"angle"},right:6.2831855}
+
+==> data/wisp/function/orbit.m2.mcfunction <==
+# wisp:orbit.m2  { this: Wisp }
+$execute unless predicate {type:"minecraft:float_value_check",value:{type:"minecraft:storage",storage:"wisp:seam/e/$(id0)",path:"angle"},test:{max:6.2831855}} run function wisp:orbit.0
+
+==> data/wisp/function/orbit.m3.mcfunction <==
+# wisp:orbit.m3  { this: Wisp }
+$data modify storage wisp:seam f.orbit.x set compute default float {type:"minecraft:mul",inputs:[{type:"minecraft:cos",input:{type:"minecraft:storage",storage:"wisp:seam/e/$(id0)",path:"angle"}},2.5]}
+
+==> data/wisp/function/orbit.m4.mcfunction <==
+# wisp:orbit.m4  { this: Wisp }
+$data modify storage wisp:seam f.orbit.z set compute default float {type:"minecraft:mul",inputs:[{type:"minecraft:sin",input:{type:"minecraft:storage",storage:"wisp:seam/e/$(id0)",path:"angle"}},2.5]}
+
+==> data/wisp/function/orbit.m5.mcfunction <==
+# wisp:orbit.m5  { this: Wisp }
+$tp @s ~$(a0) ~1 ~$(a1)
+
+==> data/wisp/function/orbit.mcfunction <==
+# wisp:orbit  { this: Wisp, at }
+execute unless score @s wisp.id = @s wisp.id run function wisp:_rt/id
+execute store result storage wisp:seam/args orbit.m0.id0 int 1 run scoreboard players get @s wisp.id
+function wisp:orbit.m0 with storage wisp:seam/args orbit.m0
+execute unless score @s wisp.id = @s wisp.id run function wisp:_rt/id
+execute store result storage wisp:seam/args orbit.m2.id0 int 1 run scoreboard players get @s wisp.id
+function wisp:orbit.m2 with storage wisp:seam/args orbit.m2
+execute unless score @s wisp.id = @s wisp.id run function wisp:_rt/id
+execute store result storage wisp:seam/args orbit.m3.id0 int 1 run scoreboard players get @s wisp.id
+function wisp:orbit.m3 with storage wisp:seam/args orbit.m3
+execute unless score @s wisp.id = @s wisp.id run function wisp:_rt/id
+execute store result storage wisp:seam/args orbit.m4.id0 int 1 run scoreboard players get @s wisp.id
+function wisp:orbit.m4 with storage wisp:seam/args orbit.m4
+data modify storage wisp:seam/args orbit.m5.a0 set from storage wisp:seam f.orbit.x
+data modify storage wisp:seam/args orbit.m5.a1 set from storage wisp:seam f.orbit.z
+function wisp:orbit.m5 with storage wisp:seam/args orbit.m5
+
+==> data/wisp/function/spawn.0.mcfunction <==
+# wisp:spawn.0  { this: Wisp, at: this }
+function wisp:wisp/new
+data merge entity @s {NoAI:1b,Invulnerable:1b}
+execute unless score @s wisp.id = @s wisp.id run function wisp:_rt/id
+execute store result storage wisp:seam/args spawn.m0.id0 int 1 run scoreboard players get @s wisp.id
+function wisp:spawn.m0 with storage wisp:seam/args spawn.m0
+
+==> data/wisp/function/spawn.1.mcfunction <==
+# wisp:spawn.1  {}
+execute summon allay run function wisp:spawn.0
+scoreboard players add #spawn.i wisp.seam 1
+execute if score #spawn.i wisp.seam matches ..2 run function wisp:spawn.1
+
+==> data/wisp/function/spawn.m0.mcfunction <==
+# wisp:spawn.m0  { this: Wisp }
+$data modify storage wisp:seam/e/$(id0) angle set compute default float {type:"minecraft:div",left:{type:"minecraft:mul",inputs:[{type:"minecraft:from_int",input:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#spawn.i"},score:"wisp.seam"}},6.2831855]},right:3.0}
+
+==> data/wisp/function/spawn.mcfunction <==
+# wisp:spawn  { at }
+scoreboard players set #spawn.i wisp.seam 0
+execute if score #spawn.i wisp.seam matches ..2 run function wisp:spawn.1
+
+==> data/wisp/function/tick.mcfunction <==
+# wisp:tick  {}
+execute as @a at @s as @e[type=allay,tag=wisp.Wisp,distance=..16] run function wisp:orbit
+
+==> data/wisp/function/wisp/attach.m0.mcfunction <==
+# wisp:wisp/attach.m0  { this: Wisp }
+$execute unless data storage wisp:seam/e/$(id0) angle run data modify storage wisp:seam/e/$(id0) angle set value 0.0f
+
+==> data/wisp/function/wisp/attach.mcfunction <==
+# wisp:wisp/attach  { this: Wisp }
+tag @s add wisp.Wisp
+execute unless score @s wisp.id = @s wisp.id run function wisp:_rt/id
+execute store result storage wisp:seam/args wisp.attach.m0.id0 int 1 run scoreboard players get @s wisp.id
+function wisp:wisp/attach.m0 with storage wisp:seam/args wisp.attach.m0
+
+==> data/wisp/function/wisp/new.m0.mcfunction <==
+# wisp:wisp/new.m0  { this: Wisp }
+$data modify storage wisp:seam/e/$(id0) angle set value 0.0f
+
+==> data/wisp/function/wisp/new.mcfunction <==
+# wisp:wisp/new  { this: Wisp, at: this }
+tag @s add wisp.Wisp
+function wisp:_rt/id
+execute store result storage wisp:seam/args wisp.new.m0.id0 int 1 run scoreboard players get @s wisp.id
+function wisp:wisp/new.m0 with storage wisp:seam/args wisp.new.m0
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "wisp (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}

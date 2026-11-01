@@ -1,0 +1,90 @@
+---
+source: crates/seam/tests/examples.rs
+expression: packs(path)
+input_file: examples/01_gaze.seam
+---
+######## release
+
+==> data/gaze/function/load.mcfunction <==
+# gaze:load  {}
+scoreboard objectives add gaze.seam dummy
+
+==> data/gaze/function/midas.mcfunction <==
+# gaze:midas  { this: Entity, at: this }
+execute anchored eyes run setblock ^ ^ ^5 minecraft:diamond_block
+
+==> data/gaze/function/tick.mcfunction <==
+# gaze:tick  {}
+execute as @a at @s anchored eyes run particle minecraft:flame ^ ^ ^5 0 0 0 0 10
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "gaze:load"
+  ]
+}
+
+==> data/minecraft/tags/function/tick.json <==
+{
+  "values": [
+    "gaze:tick"
+  ]
+}
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "gaze (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}
+
+######## debug
+
+==> data/gaze/function/load.mcfunction <==
+# gaze:load  {}
+scoreboard objectives add gaze.seam dummy
+
+==> data/gaze/function/midas.mcfunction <==
+# gaze:midas  { this: Entity, at: this }
+execute anchored eyes run setblock ^ ^ ^5 minecraft:diamond_block
+
+==> data/gaze/function/tick.mcfunction <==
+# gaze:tick  {}
+execute as @a at @s anchored eyes run particle minecraft:flame ^ ^ ^5 0 0 0 0 10
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "gaze:load"
+  ]
+}
+
+==> data/minecraft/tags/function/tick.json <==
+{
+  "values": [
+    "gaze:tick"
+  ]
+}
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "gaze (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}

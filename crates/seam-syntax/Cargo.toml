@@ -1,0 +1,15 @@
+[package]
+name = "seam-syntax"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Surface syntax of the Seam language: tokens, AST, parser, vanilla command names"
+publish = false
+
+[dependencies]
+seam-base.workspace = true
+seam-mc.workspace = true
+logos.workspace = true
+
+[dev-dependencies]
+insta.workspace = true

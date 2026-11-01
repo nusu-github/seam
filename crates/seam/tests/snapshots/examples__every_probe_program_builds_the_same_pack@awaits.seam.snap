@@ -1,0 +1,654 @@
+---
+source: crates/seam/tests/examples.rs
+expression: packs(path)
+input_file: tools/programs/awaits.seam
+---
+######## release
+
+==> data/aw/function/_rt/rebuild.mcfunction <==
+# aw:_rt/rebuild  {}
+tag @e[tag=aw.co.mage.charge] remove aw.co.mage.charge
+tag @e[tag=aw.co.mage.cast] remove aw.co.mage.cast
+scoreboard players set #beat.$running aw.seam 0
+scoreboard players set #drum.$running aw.seam 0
+
+==> data/aw/function/beat.mcfunction <==
+# aw:beat  {}
+scoreboard players set #beat.$running aw.seam 1
+scoreboard players add #steps aw.seam 1
+scoreboard players set #beat.$pc aw.seam 1
+execute store result score #beat.$wake aw.seam run time query gametime
+scoreboard players add #beat.$wake aw.seam 10
+schedule function aw:beat.wake 10t append
+
+==> data/aw/function/beat.poll.mcfunction <==
+# aw:beat.poll  {}
+execute store result score #$now aw.seam run time query gametime
+execute if score #beat.$running aw.seam matches 1 if score #beat.$wake aw.seam <= #$now aw.seam run function aw:beat.resume
+
+==> data/aw/function/beat.resume.mcfunction <==
+# aw:beat.resume  {}
+execute if score #beat.$pc aw.seam matches 1 run return run function aw:beat.s1
+
+==> data/aw/function/beat.s1.mcfunction <==
+# aw:beat.s1  {}
+scoreboard players add #steps aw.seam 1
+scoreboard players set #beat.$running aw.seam 0
+
+==> data/aw/function/beat.wake.mcfunction <==
+# aw:beat.wake  {}
+execute store result score #$now aw.seam run time query gametime
+execute if score #beat.$running aw.seam matches 1 if score #beat.$wake aw.seam <= #$now aw.seam run function aw:beat.resume
+
+==> data/aw/function/drum.k1.mcfunction <==
+# aw:drum.k1  {}
+scoreboard players add #steps aw.seam 1
+scoreboard players set #drum.$pc aw.seam 1
+execute store result score #drum.$wake aw.seam run time query gametime
+scoreboard players add #drum.$wake aw.seam 10
+schedule function aw:drum.wake 10t append
+
+==> data/aw/function/drum.k2.mcfunction <==
+# aw:drum.k2  {}
+scoreboard players operation #log aw.seam = #steps aw.seam
+scoreboard players set #drum.$running aw.seam 0
+
+==> data/aw/function/drum.mcfunction <==
+# aw:drum  {}
+scoreboard players set #drum.$running aw.seam 1
+scoreboard players set #steps aw.seam 0
+scoreboard players add #steps aw.seam 1
+scoreboard players set #drum.$pc aw.seam 2
+execute store result score #drum.$wake aw.seam run time query gametime
+scoreboard players add #drum.$wake aw.seam 10
+schedule function aw:drum.wake 10t append
+
+==> data/aw/function/drum.poll.mcfunction <==
+# aw:drum.poll  {}
+execute store result score #$now aw.seam run time query gametime
+execute if score #drum.$running aw.seam matches 1 if score #drum.$wake aw.seam <= #$now aw.seam run function aw:drum.resume
+
+==> data/aw/function/drum.resume.mcfunction <==
+# aw:drum.resume  {}
+execute if score #drum.$pc aw.seam matches 1 run return run function aw:drum.s1
+execute if score #drum.$pc aw.seam matches 2 run return run function aw:drum.s2
+
+==> data/aw/function/drum.s1.mcfunction <==
+# aw:drum.s1  {}
+scoreboard players add #steps aw.seam 1
+function aw:drum.k2
+
+==> data/aw/function/drum.s2.mcfunction <==
+# aw:drum.s2  {}
+scoreboard players add #steps aw.seam 1
+function aw:drum.k1
+
+==> data/aw/function/drum.wake.mcfunction <==
+# aw:drum.wake  {}
+execute store result score #$now aw.seam run time query gametime
+execute if score #drum.$running aw.seam matches 1 if score #drum.$wake aw.seam <= #$now aw.seam run function aw:drum.resume
+
+==> data/aw/function/load.mcfunction <==
+# aw:load  {}
+scoreboard objectives add aw.co.mage.cast.charge.k dummy
+scoreboard objectives add aw.co.mage.cast.charge.n dummy
+scoreboard objectives add aw.co.mage.cast.k dummy
+scoreboard objectives add aw.co.mage.cast.pc dummy
+scoreboard objectives add aw.co.mage.cast.wake dummy
+scoreboard objectives add aw.co.mage.charge.k dummy
+scoreboard objectives add aw.co.mage.charge.n dummy
+scoreboard objectives add aw.co.mage.charge.pc dummy
+scoreboard objectives add aw.co.mage.charge.wake dummy
+scoreboard objectives add aw.seam dummy
+scoreboard objectives add hp dummy
+scoreboard objectives add mana dummy
+execute unless data storage aw:seam {"$build":"f925dfc150ebe9f2"} run function aw:_rt/rebuild
+data modify storage aw:seam $build set value "f925dfc150ebe9f2"
+execute unless score #log aw.seam = #log aw.seam run scoreboard players set #log aw.seam 0
+execute unless score #steps aw.seam = #steps aw.seam run scoreboard players set #steps aw.seam 0
+
+==> data/aw/function/mage/attach.mcfunction <==
+# aw:mage/attach  { this: Mage }
+tag @s add aw.Mage
+execute unless score @s hp = @s hp run scoreboard players set @s hp 10
+execute unless score @s mana = @s mana run scoreboard players set @s mana 0
+
+==> data/aw/function/mage/cast.0.0.mcfunction <==
+# aw:mage/cast.0.0  { this: Mage }
+scoreboard players add @s mana 1
+scoreboard players add @s aw.co.mage.cast.charge.k 1
+scoreboard players set @s aw.co.mage.cast.pc 3
+execute store result score @s aw.co.mage.cast.wake run time query gametime
+scoreboard players add @s aw.co.mage.cast.wake 1
+schedule function aw:mage/cast.wake 1t append
+
+==> data/aw/function/mage/cast.0.mcfunction <==
+# aw:mage/cast.0  { this: Mage }
+execute store success score #mage.cast.$t1 aw.seam if score @s aw.co.mage.cast.charge.k < @s aw.co.mage.cast.charge.n
+execute if score #mage.cast.$t1 aw.seam matches 1 run function aw:mage/cast.0.0
+execute if score #mage.cast.$t1 aw.seam matches 0 run function aw:mage/cast.k4
+
+==> data/aw/function/mage/cast.k1.mcfunction <==
+# aw:mage/cast.k1  { this: Mage }
+scoreboard players operation #log aw.seam = @s aw.co.mage.cast.k
+scoreboard players set @s aw.co.mage.cast.pc 1
+execute store result score @s aw.co.mage.cast.wake run time query gametime
+scoreboard players add @s aw.co.mage.cast.wake 2
+schedule function aw:mage/cast.wake 2t append
+
+==> data/aw/function/mage/cast.k2.mcfunction <==
+# aw:mage/cast.k2  { this: Mage }
+scoreboard players operation #steps aw.seam = @s mana
+tag @s remove aw.co.mage.cast
+
+==> data/aw/function/mage/cast.k3.0.mcfunction <==
+# aw:mage/cast.k3.0  { this: Mage }
+function aw:mage/cast.k2
+scoreboard players set #mage.cast.$returned aw.seam 1
+return 1
+
+==> data/aw/function/mage/cast.k3.mcfunction <==
+# aw:mage/cast.k3  { this: Mage }
+scoreboard players set #mage.cast.$returned aw.seam 0
+execute if score @s hp matches ..4 run function aw:mage/cast.k3.0
+execute if score #mage.cast.$returned aw.seam matches 1 run return 1
+scoreboard players add @s mana 10
+function aw:mage/cast.k2
+
+==> data/aw/function/mage/cast.k4.0.mcfunction <==
+# aw:mage/cast.k4.0  { this: Mage }
+function aw:mage/cast.k1
+scoreboard players set #mage.cast.$returned aw.seam 1
+return 1
+
+==> data/aw/function/mage/cast.k4.mcfunction <==
+# aw:mage/cast.k4  { this: Mage }
+scoreboard players set #mage.cast.$returned aw.seam 0
+execute if score @s hp matches ..4 run function aw:mage/cast.k4.0
+execute if score #mage.cast.$returned aw.seam matches 1 run return 1
+scoreboard players add @s mana 10
+function aw:mage/cast.k1
+
+==> data/aw/function/mage/cast.mcfunction <==
+# aw:mage/cast  { this: Mage }
+tag @s add aw.co.mage.cast
+scoreboard players set @s aw.co.mage.cast.k 100
+scoreboard players set @s aw.co.mage.cast.charge.n 3
+scoreboard players set @s aw.co.mage.cast.charge.k 0
+function aw:mage/cast.0
+
+==> data/aw/function/mage/cast.poll.mcfunction <==
+# aw:mage/cast.poll  {}
+execute store result score #$now aw.seam run time query gametime
+execute as @e[type=zombie,tag=aw.Mage,tag=aw.co.mage.cast] at @s if score @s aw.co.mage.cast.wake <= #$now aw.seam run function aw:mage/cast.resume
+
+==> data/aw/function/mage/cast.resume.mcfunction <==
+# aw:mage/cast.resume  { this: Mage, at: this }
+execute if score @s aw.co.mage.cast.pc matches 1 run return run function aw:mage/cast.s1
+execute if score @s aw.co.mage.cast.pc matches 2 run return run function aw:mage/cast.s1.0
+execute if score @s aw.co.mage.cast.pc matches 3 run return run function aw:mage/cast.0
+
+==> data/aw/function/mage/cast.s1.0.0.mcfunction <==
+# aw:mage/cast.s1.0.0  { this: Mage }
+scoreboard players add @s mana 1
+scoreboard players add @s aw.co.mage.cast.charge.k 1
+scoreboard players set @s aw.co.mage.cast.pc 2
+execute store result score @s aw.co.mage.cast.wake run time query gametime
+scoreboard players add @s aw.co.mage.cast.wake 1
+schedule function aw:mage/cast.wake 1t append
+
+==> data/aw/function/mage/cast.s1.0.mcfunction <==
+# aw:mage/cast.s1.0  { this: Mage }
+execute store success score #mage.cast.$t0 aw.seam if score @s aw.co.mage.cast.charge.k < @s aw.co.mage.cast.charge.n
+execute if score #mage.cast.$t0 aw.seam matches 1 run function aw:mage/cast.s1.0.0
+execute if score #mage.cast.$t0 aw.seam matches 0 run function aw:mage/cast.k3
+
+==> data/aw/function/mage/cast.s1.mcfunction <==
+# aw:mage/cast.s1  { this: Mage, at: this }
+scoreboard players set @s aw.co.mage.cast.charge.n 2
+scoreboard players set @s aw.co.mage.cast.charge.k 0
+function aw:mage/cast.s1.0
+
+==> data/aw/function/mage/cast.wake.mcfunction <==
+# aw:mage/cast.wake  {}
+execute store result score #$now aw.seam run time query gametime
+execute as @e[type=zombie,tag=aw.Mage,tag=aw.co.mage.cast] at @s if score @s aw.co.mage.cast.wake <= #$now aw.seam run function aw:mage/cast.resume
+
+==> data/aw/function/mage/charge.0.0.mcfunction <==
+# aw:mage/charge.0.0  { this: Mage }
+scoreboard players add @s mana 1
+scoreboard players add @s aw.co.mage.charge.k 1
+scoreboard players set @s aw.co.mage.charge.pc 1
+execute store result score @s aw.co.mage.charge.wake run time query gametime
+scoreboard players add @s aw.co.mage.charge.wake 1
+schedule function aw:mage/charge.wake 1t append
+
+==> data/aw/function/mage/charge.0.mcfunction <==
+# aw:mage/charge.0  { this: Mage }
+execute store success score #mage.charge.$t0 aw.seam if score @s aw.co.mage.charge.k < @s aw.co.mage.charge.n
+execute if score #mage.charge.$t0 aw.seam matches 1 run function aw:mage/charge.0.0
+execute if score #mage.charge.$t0 aw.seam matches 0 run function aw:mage/charge.k1
+
+==> data/aw/function/mage/charge.k1.0.mcfunction <==
+# aw:mage/charge.k1.0  { this: Mage }
+tag @s remove aw.co.mage.charge
+scoreboard players set #mage.charge.$returned aw.seam 1
+return 1
+
+==> data/aw/function/mage/charge.k1.mcfunction <==
+# aw:mage/charge.k1  { this: Mage }
+scoreboard players set #mage.charge.$returned aw.seam 0
+execute if score @s hp matches ..4 run function aw:mage/charge.k1.0
+execute if score #mage.charge.$returned aw.seam matches 1 run return 1
+scoreboard players add @s mana 10
+tag @s remove aw.co.mage.charge
+
+==> data/aw/function/mage/charge.mcfunction <==
+# aw:mage/charge  { this: Mage }
+tag @s add aw.co.mage.charge
+scoreboard players operation @s aw.co.mage.charge.n = #mage.charge.n aw.seam
+scoreboard players set @s aw.co.mage.charge.k 0
+function aw:mage/charge.0
+
+==> data/aw/function/mage/charge.poll.mcfunction <==
+# aw:mage/charge.poll  {}
+execute store result score #$now aw.seam run time query gametime
+execute as @e[type=zombie,tag=aw.Mage,tag=aw.co.mage.charge] at @s if score @s aw.co.mage.charge.wake <= #$now aw.seam run function aw:mage/charge.resume
+
+==> data/aw/function/mage/charge.resume.mcfunction <==
+# aw:mage/charge.resume  { this: Mage, at: this }
+execute if score @s aw.co.mage.charge.pc matches 1 run return run function aw:mage/charge.0
+
+==> data/aw/function/mage/charge.wake.mcfunction <==
+# aw:mage/charge.wake  {}
+execute store result score #$now aw.seam run time query gametime
+execute as @e[type=zombie,tag=aw.Mage,tag=aw.co.mage.charge] at @s if score @s aw.co.mage.charge.wake <= #$now aw.seam run function aw:mage/charge.resume
+
+==> data/aw/function/mage/new.mcfunction <==
+# aw:mage/new  { this: Mage, at: this }
+tag @s add aw.Mage
+scoreboard players set @s hp 10
+scoreboard players set @s mana 0
+
+==> data/aw/function/spawn.mcfunction <==
+# aw:spawn  { at }
+execute summon zombie run function aw:mage/new
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "aw:load"
+  ]
+}
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "aw (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}
+
+######## debug
+
+==> data/aw/function/_dbg/beat.arith.mcfunction <==
+# aw:_dbg/beat.arith  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"beat.s1: steps + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/aw/function/_dbg/drum.arith.mcfunction <==
+# aw:_dbg/drum.arith  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"drum.s2: steps + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/aw/function/_dbg/mage.cast.arith.1.mcfunction <==
+# aw:_dbg/mage.cast.arith.1  { this: Mage }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"mage/cast.0.0: k + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/aw/function/_dbg/mage.cast.arith.mcfunction <==
+# aw:_dbg/mage.cast.arith  { this: Mage }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"mage/cast.0.0: mana + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/aw/function/_dbg/mage.charge.arith.1.mcfunction <==
+# aw:_dbg/mage.charge.arith.1  { this: Mage }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"mage/charge.0.0: k + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/aw/function/_dbg/mage.charge.arith.mcfunction <==
+# aw:_dbg/mage.charge.arith  { this: Mage }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"mage/charge.0.0: mana + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/aw/function/_dbg/mage.unset.mcfunction <==
+# aw:_dbg/mage.unset  { this: Mage }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"Mage: a score field of this entity is unset; `summon Mage` sets them"},{"text":": hp = "},{"score":{"name":"@s","objective":"hp"}},{"text":", mana = "},{"score":{"name":"@s","objective":"mana"}}]
+return fail
+
+==> data/aw/function/_rt/rebuild.mcfunction <==
+# aw:_rt/rebuild  {}
+tag @e[tag=aw.co.mage.charge] remove aw.co.mage.charge
+tag @e[tag=aw.co.mage.cast] remove aw.co.mage.cast
+scoreboard players set #beat.$running aw.seam 0
+scoreboard players set #drum.$running aw.seam 0
+
+==> data/aw/function/beat.mcfunction <==
+# aw:beat  {}
+scoreboard players set #beat.$running aw.seam 1
+execute store success score #beat.$ok aw.seam store result score #steps aw.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#steps"},score:"aw.seam"},1]}
+execute if score #beat.$ok aw.seam matches 0 run function aw:_dbg/beat.arith
+scoreboard players set #beat.$pc aw.seam 1
+execute store result score #beat.$wake aw.seam run time query gametime
+scoreboard players add #beat.$wake aw.seam 10
+schedule function aw:beat.wake 10t append
+
+==> data/aw/function/beat.poll.mcfunction <==
+# aw:beat.poll  {}
+execute store result score #$now aw.seam run time query gametime
+execute if score #beat.$running aw.seam matches 1 if score #beat.$wake aw.seam <= #$now aw.seam run function aw:beat.resume
+
+==> data/aw/function/beat.resume.mcfunction <==
+# aw:beat.resume  {}
+execute if score #beat.$pc aw.seam matches 1 run return run function aw:beat.s1
+
+==> data/aw/function/beat.s1.mcfunction <==
+# aw:beat.s1  {}
+execute store success score #beat.$ok aw.seam store result score #steps aw.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#steps"},score:"aw.seam"},1]}
+execute if score #beat.$ok aw.seam matches 0 run function aw:_dbg/beat.arith
+scoreboard players set #beat.$running aw.seam 0
+
+==> data/aw/function/beat.wake.mcfunction <==
+# aw:beat.wake  {}
+execute store result score #$now aw.seam run time query gametime
+execute if score #beat.$running aw.seam matches 1 if score #beat.$wake aw.seam <= #$now aw.seam run function aw:beat.resume
+
+==> data/aw/function/drum.k1.mcfunction <==
+# aw:drum.k1  {}
+execute store success score #drum.$ok aw.seam store result score #steps aw.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#steps"},score:"aw.seam"},1]}
+execute if score #drum.$ok aw.seam matches 0 run function aw:_dbg/drum.arith
+scoreboard players set #drum.$pc aw.seam 1
+execute store result score #drum.$wake aw.seam run time query gametime
+scoreboard players add #drum.$wake aw.seam 10
+schedule function aw:drum.wake 10t append
+
+==> data/aw/function/drum.k2.mcfunction <==
+# aw:drum.k2  {}
+scoreboard players operation #log aw.seam = #steps aw.seam
+scoreboard players set #drum.$running aw.seam 0
+
+==> data/aw/function/drum.mcfunction <==
+# aw:drum  {}
+scoreboard players set #drum.$running aw.seam 1
+scoreboard players set #steps aw.seam 0
+execute store success score #drum.$ok aw.seam store result score #steps aw.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#steps"},score:"aw.seam"},1]}
+execute if score #drum.$ok aw.seam matches 0 run function aw:_dbg/drum.arith
+scoreboard players set #drum.$pc aw.seam 2
+execute store result score #drum.$wake aw.seam run time query gametime
+scoreboard players add #drum.$wake aw.seam 10
+schedule function aw:drum.wake 10t append
+
+==> data/aw/function/drum.poll.mcfunction <==
+# aw:drum.poll  {}
+execute store result score #$now aw.seam run time query gametime
+execute if score #drum.$running aw.seam matches 1 if score #drum.$wake aw.seam <= #$now aw.seam run function aw:drum.resume
+
+==> data/aw/function/drum.resume.mcfunction <==
+# aw:drum.resume  {}
+execute if score #drum.$pc aw.seam matches 1 run return run function aw:drum.s1
+execute if score #drum.$pc aw.seam matches 2 run return run function aw:drum.s2
+
+==> data/aw/function/drum.s1.mcfunction <==
+# aw:drum.s1  {}
+execute store success score #drum.$ok aw.seam store result score #steps aw.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#steps"},score:"aw.seam"},1]}
+execute if score #drum.$ok aw.seam matches 0 run function aw:_dbg/drum.arith
+function aw:drum.k2
+
+==> data/aw/function/drum.s2.mcfunction <==
+# aw:drum.s2  {}
+execute store success score #drum.$ok aw.seam store result score #steps aw.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#steps"},score:"aw.seam"},1]}
+execute if score #drum.$ok aw.seam matches 0 run function aw:_dbg/drum.arith
+function aw:drum.k1
+
+==> data/aw/function/drum.wake.mcfunction <==
+# aw:drum.wake  {}
+execute store result score #$now aw.seam run time query gametime
+execute if score #drum.$running aw.seam matches 1 if score #drum.$wake aw.seam <= #$now aw.seam run function aw:drum.resume
+
+==> data/aw/function/load.mcfunction <==
+# aw:load  {}
+scoreboard objectives add aw.co.mage.cast.charge.k dummy
+scoreboard objectives add aw.co.mage.cast.charge.n dummy
+scoreboard objectives add aw.co.mage.cast.k dummy
+scoreboard objectives add aw.co.mage.cast.pc dummy
+scoreboard objectives add aw.co.mage.cast.wake dummy
+scoreboard objectives add aw.co.mage.charge.k dummy
+scoreboard objectives add aw.co.mage.charge.n dummy
+scoreboard objectives add aw.co.mage.charge.pc dummy
+scoreboard objectives add aw.co.mage.charge.wake dummy
+scoreboard objectives add aw.seam dummy
+scoreboard objectives add hp dummy
+scoreboard objectives add mana dummy
+execute unless data storage aw:seam {"$build":"f925dfc150ebe9f2"} run function aw:_rt/rebuild
+data modify storage aw:seam $build set value "f925dfc150ebe9f2"
+execute unless score #log aw.seam = #log aw.seam run scoreboard players set #log aw.seam 0
+execute unless score #steps aw.seam = #steps aw.seam run scoreboard players set #steps aw.seam 0
+
+==> data/aw/function/mage/attach.mcfunction <==
+# aw:mage/attach  { this: Mage }
+tag @s add aw.Mage
+execute unless score @s hp = @s hp run scoreboard players set @s hp 10
+execute unless score @s mana = @s mana run scoreboard players set @s mana 0
+
+==> data/aw/function/mage/cast.0.0.mcfunction <==
+# aw:mage/cast.0.0  { this: Mage }
+execute store success score #mage.cast.$ok aw.seam store result score @s mana run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:"this",score:"mana"},1]}
+execute if score #mage.cast.$ok aw.seam matches 0 run function aw:_dbg/mage.cast.arith
+execute store success score #mage.cast.$ok aw.seam store result score @s aw.co.mage.cast.charge.k run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:"this",score:"aw.co.mage.cast.charge.k"},1]}
+execute if score #mage.cast.$ok aw.seam matches 0 run function aw:_dbg/mage.cast.arith.1
+scoreboard players set @s aw.co.mage.cast.pc 3
+execute store result score @s aw.co.mage.cast.wake run time query gametime
+scoreboard players add @s aw.co.mage.cast.wake 1
+schedule function aw:mage/cast.wake 1t append
+
+==> data/aw/function/mage/cast.0.mcfunction <==
+# aw:mage/cast.0  { this: Mage }
+execute store success score #mage.cast.$t1 aw.seam if score @s aw.co.mage.cast.charge.k < @s aw.co.mage.cast.charge.n
+execute if score #mage.cast.$t1 aw.seam matches 1 run function aw:mage/cast.0.0
+execute if score #mage.cast.$t1 aw.seam matches 0 run function aw:mage/cast.k4
+
+==> data/aw/function/mage/cast.k1.mcfunction <==
+# aw:mage/cast.k1  { this: Mage }
+scoreboard players operation #log aw.seam = @s aw.co.mage.cast.k
+scoreboard players set @s aw.co.mage.cast.pc 1
+execute store result score @s aw.co.mage.cast.wake run time query gametime
+scoreboard players add @s aw.co.mage.cast.wake 2
+schedule function aw:mage/cast.wake 2t append
+
+==> data/aw/function/mage/cast.k2.mcfunction <==
+# aw:mage/cast.k2  { this: Mage }
+scoreboard players operation #steps aw.seam = @s mana
+tag @s remove aw.co.mage.cast
+
+==> data/aw/function/mage/cast.k3.0.mcfunction <==
+# aw:mage/cast.k3.0  { this: Mage }
+function aw:mage/cast.k2
+scoreboard players set #mage.cast.$returned aw.seam 1
+return 1
+
+==> data/aw/function/mage/cast.k3.mcfunction <==
+# aw:mage/cast.k3  { this: Mage }
+scoreboard players set #mage.cast.$returned aw.seam 0
+execute if score @s hp matches ..4 run function aw:mage/cast.k3.0
+execute if score #mage.cast.$returned aw.seam matches 1 run return 1
+execute store success score #mage.cast.$ok aw.seam store result score @s mana run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:"this",score:"mana"},10]}
+execute if score #mage.cast.$ok aw.seam matches 0 run function aw:_dbg/mage.cast.arith
+function aw:mage/cast.k2
+
+==> data/aw/function/mage/cast.k4.0.mcfunction <==
+# aw:mage/cast.k4.0  { this: Mage }
+function aw:mage/cast.k1
+scoreboard players set #mage.cast.$returned aw.seam 1
+return 1
+
+==> data/aw/function/mage/cast.k4.mcfunction <==
+# aw:mage/cast.k4  { this: Mage }
+scoreboard players set #mage.cast.$returned aw.seam 0
+execute if score @s hp matches ..4 run function aw:mage/cast.k4.0
+execute if score #mage.cast.$returned aw.seam matches 1 run return 1
+execute store success score #mage.cast.$ok aw.seam store result score @s mana run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:"this",score:"mana"},10]}
+execute if score #mage.cast.$ok aw.seam matches 0 run function aw:_dbg/mage.cast.arith
+function aw:mage/cast.k1
+
+==> data/aw/function/mage/cast.mcfunction <==
+# aw:mage/cast  { this: Mage }
+execute unless score @s hp = @s hp run return run function aw:_dbg/mage.unset
+execute unless score @s mana = @s mana run return run function aw:_dbg/mage.unset
+tag @s add aw.co.mage.cast
+scoreboard players set @s aw.co.mage.cast.k 100
+scoreboard players set @s aw.co.mage.cast.charge.n 3
+execute unless score @s hp = @s hp run return run function aw:_dbg/mage.unset
+execute unless score @s mana = @s mana run return run function aw:_dbg/mage.unset
+scoreboard players set @s aw.co.mage.cast.charge.k 0
+function aw:mage/cast.0
+
+==> data/aw/function/mage/cast.poll.mcfunction <==
+# aw:mage/cast.poll  {}
+execute store result score #$now aw.seam run time query gametime
+execute as @e[type=zombie,tag=aw.Mage,tag=aw.co.mage.cast] at @s if score @s aw.co.mage.cast.wake <= #$now aw.seam run function aw:mage/cast.resume
+
+==> data/aw/function/mage/cast.resume.mcfunction <==
+# aw:mage/cast.resume  { this: Mage, at: this }
+execute if score @s aw.co.mage.cast.pc matches 1 run return run function aw:mage/cast.s1
+execute if score @s aw.co.mage.cast.pc matches 2 run return run function aw:mage/cast.s2
+execute if score @s aw.co.mage.cast.pc matches 3 run return run function aw:mage/cast.s3
+
+==> data/aw/function/mage/cast.s1.0.0.mcfunction <==
+# aw:mage/cast.s1.0.0  { this: Mage }
+execute store success score #mage.cast.$ok aw.seam store result score @s mana run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:"this",score:"mana"},1]}
+execute if score #mage.cast.$ok aw.seam matches 0 run function aw:_dbg/mage.cast.arith
+execute store success score #mage.cast.$ok aw.seam store result score @s aw.co.mage.cast.charge.k run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:"this",score:"aw.co.mage.cast.charge.k"},1]}
+execute if score #mage.cast.$ok aw.seam matches 0 run function aw:_dbg/mage.cast.arith.1
+scoreboard players set @s aw.co.mage.cast.pc 2
+execute store result score @s aw.co.mage.cast.wake run time query gametime
+scoreboard players add @s aw.co.mage.cast.wake 1
+schedule function aw:mage/cast.wake 1t append
+
+==> data/aw/function/mage/cast.s1.0.mcfunction <==
+# aw:mage/cast.s1.0  { this: Mage }
+execute store success score #mage.cast.$t0 aw.seam if score @s aw.co.mage.cast.charge.k < @s aw.co.mage.cast.charge.n
+execute if score #mage.cast.$t0 aw.seam matches 1 run function aw:mage/cast.s1.0.0
+execute if score #mage.cast.$t0 aw.seam matches 0 run function aw:mage/cast.k3
+
+==> data/aw/function/mage/cast.s1.mcfunction <==
+# aw:mage/cast.s1  { this: Mage, at: this }
+scoreboard players set @s aw.co.mage.cast.charge.n 2
+execute unless score @s hp = @s hp run return run function aw:_dbg/mage.unset
+execute unless score @s mana = @s mana run return run function aw:_dbg/mage.unset
+scoreboard players set @s aw.co.mage.cast.charge.k 0
+function aw:mage/cast.s1.0
+
+==> data/aw/function/mage/cast.s2.mcfunction <==
+# aw:mage/cast.s2  { this: Mage, at: this }
+function aw:mage/cast.s1.0
+
+==> data/aw/function/mage/cast.s3.mcfunction <==
+# aw:mage/cast.s3  { this: Mage, at: this }
+function aw:mage/cast.0
+
+==> data/aw/function/mage/cast.wake.mcfunction <==
+# aw:mage/cast.wake  {}
+execute store result score #$now aw.seam run time query gametime
+execute as @e[type=zombie,tag=aw.Mage,tag=aw.co.mage.cast] at @s if score @s aw.co.mage.cast.wake <= #$now aw.seam run function aw:mage/cast.resume
+
+==> data/aw/function/mage/charge.0.0.mcfunction <==
+# aw:mage/charge.0.0  { this: Mage }
+execute store success score #mage.charge.$ok aw.seam store result score @s mana run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:"this",score:"mana"},1]}
+execute if score #mage.charge.$ok aw.seam matches 0 run function aw:_dbg/mage.charge.arith
+execute store success score #mage.charge.$ok aw.seam store result score @s aw.co.mage.charge.k run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:"this",score:"aw.co.mage.charge.k"},1]}
+execute if score #mage.charge.$ok aw.seam matches 0 run function aw:_dbg/mage.charge.arith.1
+scoreboard players set @s aw.co.mage.charge.pc 1
+execute store result score @s aw.co.mage.charge.wake run time query gametime
+scoreboard players add @s aw.co.mage.charge.wake 1
+schedule function aw:mage/charge.wake 1t append
+
+==> data/aw/function/mage/charge.0.mcfunction <==
+# aw:mage/charge.0  { this: Mage }
+execute store success score #mage.charge.$t0 aw.seam if score @s aw.co.mage.charge.k < @s aw.co.mage.charge.n
+execute if score #mage.charge.$t0 aw.seam matches 1 run function aw:mage/charge.0.0
+execute if score #mage.charge.$t0 aw.seam matches 0 run function aw:mage/charge.k1
+
+==> data/aw/function/mage/charge.k1.0.mcfunction <==
+# aw:mage/charge.k1.0  { this: Mage }
+tag @s remove aw.co.mage.charge
+scoreboard players set #mage.charge.$returned aw.seam 1
+return 1
+
+==> data/aw/function/mage/charge.k1.mcfunction <==
+# aw:mage/charge.k1  { this: Mage }
+scoreboard players set #mage.charge.$returned aw.seam 0
+execute if score @s hp matches ..4 run function aw:mage/charge.k1.0
+execute if score #mage.charge.$returned aw.seam matches 1 run return 1
+execute store success score #mage.charge.$ok aw.seam store result score @s mana run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:"this",score:"mana"},10]}
+execute if score #mage.charge.$ok aw.seam matches 0 run function aw:_dbg/mage.charge.arith
+tag @s remove aw.co.mage.charge
+
+==> data/aw/function/mage/charge.mcfunction <==
+# aw:mage/charge  { this: Mage }
+execute unless score @s hp = @s hp run return run function aw:_dbg/mage.unset
+execute unless score @s mana = @s mana run return run function aw:_dbg/mage.unset
+tag @s add aw.co.mage.charge
+scoreboard players operation @s aw.co.mage.charge.n = #mage.charge.n aw.seam
+scoreboard players set @s aw.co.mage.charge.k 0
+function aw:mage/charge.0
+
+==> data/aw/function/mage/charge.poll.mcfunction <==
+# aw:mage/charge.poll  {}
+execute store result score #$now aw.seam run time query gametime
+execute as @e[type=zombie,tag=aw.Mage,tag=aw.co.mage.charge] at @s if score @s aw.co.mage.charge.wake <= #$now aw.seam run function aw:mage/charge.resume
+
+==> data/aw/function/mage/charge.resume.mcfunction <==
+# aw:mage/charge.resume  { this: Mage, at: this }
+execute if score @s aw.co.mage.charge.pc matches 1 run return run function aw:mage/charge.s1
+
+==> data/aw/function/mage/charge.s1.mcfunction <==
+# aw:mage/charge.s1  { this: Mage, at: this }
+function aw:mage/charge.0
+
+==> data/aw/function/mage/charge.wake.mcfunction <==
+# aw:mage/charge.wake  {}
+execute store result score #$now aw.seam run time query gametime
+execute as @e[type=zombie,tag=aw.Mage,tag=aw.co.mage.charge] at @s if score @s aw.co.mage.charge.wake <= #$now aw.seam run function aw:mage/charge.resume
+
+==> data/aw/function/mage/new.mcfunction <==
+# aw:mage/new  { this: Mage, at: this }
+tag @s add aw.Mage
+scoreboard players set @s hp 10
+scoreboard players set @s mana 0
+
+==> data/aw/function/spawn.mcfunction <==
+# aw:spawn  { at }
+execute summon zombie run function aw:mage/new
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "aw:load"
+  ]
+}
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "aw (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}

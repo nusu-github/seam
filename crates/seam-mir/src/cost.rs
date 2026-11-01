@@ -1,0 +1,240 @@
+//! Chain cost (`docs/design.md` section 3.9): the operations the game
+//! counts against `max_command_sequence_length` for one call of a function,
+//! worst case, symbolic in the cardinalities of the selectors that fork it.
+//!
+//! Measured on a 26.3 server (`tools/scenarios/chain-limit.txt`): every
+//! `execute` modifier of a command line counts one, once per line however
+//! many contexts it is evaluated in, and a failing `if` still counts; the
+//! command after `run` counts one per context it runs in; a `function` call
+//! counts one plus the callee's operations; `return run <command>` counts
+//! as the command alone. The weighted time estimate is a separate metric.
+
+use std::collections::BTreeMap;
+use std::fmt;
+
+use crate::mir::{Body, Command, FnId, Modifier, Program};
+
+/// `constant + Σ coefficient · |selector| · |selector| …`
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Cost {
+    pub constant: u64,
+    /// Keyed by the sorted product of selector cardinalities.
+    pub terms: BTreeMap<Vec<String>, u64>,
+}
+
+impl Cost {
+    pub fn constant(n: u64) -> Self {
+        Cost {
+            constant: n,
+            terms: BTreeMap::new(),
+        }
+    }
+
+    pub fn is_constant(&self) -> bool {
+        self.terms.is_empty()
+    }
+
+    pub fn add(&mut self, other: &Cost) {
+        self.constant += other.constant;
+        for (key, value) in &other.terms {
+            *self.terms.entry(key.clone()).or_insert(0) += value;
+        }
+    }
+
+    /// The product of two costs: every term of one against every term of
+    /// the other.
+    pub fn mul(&self, other: &Cost) -> Cost {
+        let mut out = Cost::default();
+        let terms = |cost: &Cost| {
+            let mut all: Vec<(Vec<String>, u64)> = vec![(Vec::new(), cost.constant)];
+            all.extend(cost.terms.iter().map(|(k, v)| (k.clone(), *v)));
+            all
+        };
+        for (left_key, left) in terms(self) {
+            for (right_key, right) in terms(other) {
+                let product = left * right;
+                if product == 0 {
+                    continue;
+                }
+                let mut key = left_key.clone();
+                key.extend(right_key.iter().cloned());
+                key.sort();
+                if key.is_empty() {
+                    out.constant += product;
+                } else {
+                    *out.terms.entry(key).or_insert(0) += product;
+                }
+            }
+        }
+        out
+    }
+
+    /// The cost of running this once per entity matched by `selector`.
+    pub fn times(&self, selector: &str) -> Cost {
+        let mut out = Cost::default();
+        if self.constant > 0 {
+            out.terms.insert(vec![selector.to_owned()], self.constant);
+        }
+        for (key, value) in &self.terms {
+            let mut key = key.clone();
+            key.push(selector.to_owned());
+            key.sort();
+            *out.terms.entry(key).or_insert(0) += value;
+        }
+        out
+    }
+}
+
+impl fmt::Display for Cost {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut parts = Vec::new();
+        if self.constant > 0 || self.terms.is_empty() {
+            parts.push(self.constant.to_string());
+        }
+        for (key, value) in &self.terms {
+            let vars = key
+                .iter()
+                .map(|s| format!("|{s}|"))
+                .collect::<Vec<_>>()
+                .join("*");
+            parts.push(if *value == 1 {
+                vars
+            } else {
+                format!("{value}*{vars}")
+            });
+        }
+        write!(f, "{}", parts.join(" + "))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CostError {
+    /// The function calls itself, directly or not. Unbounded until loop
+    /// bounds (`@assume`) exist.
+    Recursive(FnId),
+}
+
+impl fmt::Display for CostError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            CostError::Recursive(id) => write!(f, "recursion through function #{}", id.0),
+        }
+    }
+}
+
+/// Worst-case chain cost of one call of a function: the call itself,
+/// its commands, and everything they call.
+pub fn chain_cost(program: &Program, id: FnId) -> Result<Cost, CostError> {
+    let mut total = Cost::constant(1);
+    total.add(&function_cost(program, id, &mut Vec::new())?);
+    Ok(total)
+}
+
+fn function_cost(program: &Program, id: FnId, stack: &mut Vec<FnId>) -> Result<Cost, CostError> {
+    if stack.contains(&id) {
+        return Err(CostError::Recursive(id));
+    }
+    stack.push(id);
+    let mut total = Cost::default();
+    for command in &program.function(id).commands {
+        total.add(&command_cost(program, command, stack)?);
+    }
+    stack.pop();
+    Ok(total)
+}
+
+/// One per modifier, whether or not its condition holds, plus the body
+/// once per context the forks produce: one for a command, one plus the
+/// callee for a call.
+fn command_cost(
+    program: &Program,
+    command: &Command,
+    stack: &mut Vec<FnId>,
+) -> Result<Cost, CostError> {
+    let mut total = Cost::constant(command.modifiers.len() as u64);
+    let mut contexts = Cost::constant(1);
+    for modifier in &command.modifiers {
+        if let Modifier::As(selector) = modifier {
+            contexts = contexts.times(selector);
+        }
+    }
+    let body = match &command.body {
+        Body::Call(id) | Body::CallWith(id, _) => {
+            let mut body = Cost::constant(1);
+            body.add(&function_cost(program, *id, stack)?);
+            body
+        }
+        Body::ReturnRun(inner) => command_cost(program, inner, stack)?,
+        Body::Raw(_) | Body::ScoreSet { .. } | Body::Return(_) | Body::ReturnFail => {
+            Cost::constant(1)
+        }
+    };
+    total.add(&contexts.mul(&body));
+    Ok(total)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::examples;
+    use crate::mir::Function;
+    use seam_base::ctx::{Classes, Row};
+
+    #[test]
+    fn boss_example_matches_the_design_document() {
+        let program = examples::boss();
+        let by_path = |path: &str| {
+            let id = FnId(
+                program
+                    .functions
+                    .iter()
+                    .position(|f| f.path == path)
+                    .unwrap(),
+            );
+            chain_cost(&program, id).unwrap().to_string()
+        };
+        // The call, then `store` + `compute` and `if` + `tag`.
+        assert_eq!(by_path("boss/hit"), "5");
+        // The call, the `set`, the `as`, and per boss the call of `hit`.
+        assert_eq!(
+            by_path("pulse"),
+            "3 + 5*|@e[type=zombie,tag=ns.Boss,distance=..10]|"
+        );
+        // The call, `as` and `at` once, and per player the call of `pulse`.
+        assert_eq!(
+            by_path("tick"),
+            "3 + 3*|@a| + 5*|@a|*|@e[type=zombie,tag=ns.Boss,distance=..10]|"
+        );
+    }
+
+    #[test]
+    fn costs_multiply_term_by_term() {
+        let mut a = Cost::constant(2);
+        a.terms.insert(vec!["@a".to_owned()], 3);
+        let mut b = Cost::constant(1);
+        b.terms.insert(vec!["@e".to_owned()], 4);
+        assert_eq!(a.mul(&b).to_string(), "2 + 3*|@a| + 12*|@a|*|@e| + 8*|@e|");
+        assert_eq!(Cost::default().mul(&b).to_string(), "0");
+    }
+
+    #[test]
+    fn recursion_is_reported() {
+        let mut program = Program::new("t", Classes::new());
+        let id = program.add_function(Function {
+            path: "loop".into(),
+            row: Row::EMPTY,
+            commands: Vec::new(),
+        });
+        program.functions[0]
+            .commands
+            .push(Command::new(Body::Call(id)));
+        assert_eq!(chain_cost(&program, id), Err(CostError::Recursive(id)));
+    }
+
+    #[test]
+    fn zero_prints_as_zero() {
+        assert_eq!(Cost::default().to_string(), "0");
+        assert_eq!(Cost::constant(0).times("@a").to_string(), "0");
+        assert_eq!(Cost::constant(1).times("@a").to_string(), "|@a|");
+    }
+}

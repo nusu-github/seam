@@ -1,0 +1,39 @@
+# tools/programs/hoist.seam: three units, each loses 14 per pass after the first
+forceload add -32 -32 32 32
+!wait 1
+kill @e[type=zombie]
+# no match: the sets inside the fork do not run
+function hoist:find
+scoreboard players get #found hoist.seam
+!expect has 0
+function hoist:tally
+scoreboard players get #count hoist.seam
+!expect has 0
+execute positioned 0 -60 0 run function hoist:spawn
+execute positioned 1 -60 0 run function hoist:spawn
+execute positioned 2 -60 0 run function hoist:spawn
+function hoist:find
+scoreboard players get #found hoist.seam
+!expect has 1
+function hoist:tally
+scoreboard players get #count hoist.seam
+!expect has 1
+# one call: the hoisted argument reaches every unit
+function hoist:hit
+execute if entity @e[type=zombie,tag=hoist.Unit,scores={hp=95}]
+!expect Test passed. Count: 3
+# a call that overwrites the argument, on either side of it
+function hoist:before
+execute if entity @e[type=zombie,tag=hoist.Unit,scores={hp=81}]
+!expect Test passed. Count: 3
+function hoist:after
+execute if entity @e[type=zombie,tag=hoist.Unit,scores={hp=67}]
+!expect Test passed. Count: 3
+function hoist:branch
+execute if entity @e[type=zombie,tag=hoist.Unit,scores={hp=53}]
+!expect Test passed. Count: 3
+# a global set in each iteration, then read by a call: 5 + 1 at the last unit
+function hoist:reset
+scoreboard players get #g hoist.seam
+!expect has 6
+kill @e[type=zombie]

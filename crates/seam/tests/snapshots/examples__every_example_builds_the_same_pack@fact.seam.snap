@@ -1,0 +1,207 @@
+---
+source: crates/seam/tests/examples.rs
+expression: packs(path)
+input_file: examples/fact.seam
+---
+######## release
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "recursion:load"
+  ]
+}
+
+==> data/recursion/function/even.0.mcfunction <==
+# recursion:even.0  {}
+scoreboard players set #even.$ret recursion.seam 1
+scoreboard players set #even.$returned recursion.seam 1
+return 1
+
+==> data/recursion/function/even.mcfunction <==
+# recursion:even  {}
+scoreboard players set #even.$returned recursion.seam 0
+execute if score #even.n recursion.seam matches 0 run function recursion:even.0
+execute if score #even.$returned recursion.seam matches 1 run return run scoreboard players get #even.$ret recursion.seam
+data modify storage recursion:seam/stack frames append value {}
+execute store result storage recursion:seam/stack frames[-1]."#even.n" int 1 run scoreboard players get #even.n recursion.seam
+execute store result score #odd.n recursion.seam run compute default integer {type:"minecraft:sub",left:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#even.n"},score:"recursion.seam"},right:1}
+execute store result score #even.$t0 recursion.seam run function recursion:odd
+execute store result score #even.n recursion.seam run data get storage recursion:seam/stack frames[-1]."#even.n"
+data remove storage recursion:seam/stack frames[-1]
+scoreboard players set #even.$returned recursion.seam 0
+return run scoreboard players get #even.$t0 recursion.seam
+
+==> data/recursion/function/fact.0.mcfunction <==
+# recursion:fact.0  {}
+scoreboard players set #fact.$ret recursion.seam 1
+scoreboard players set #fact.$returned recursion.seam 1
+return 1
+
+==> data/recursion/function/fact.mcfunction <==
+# recursion:fact  {}
+scoreboard players set #fact.$returned recursion.seam 0
+execute if score #fact.n recursion.seam matches ..1 run function recursion:fact.0
+execute if score #fact.$returned recursion.seam matches 1 run return run scoreboard players get #fact.$ret recursion.seam
+scoreboard players operation #fact.$t0 recursion.seam = #fact.n recursion.seam
+data modify storage recursion:seam/stack frames append value {}
+execute store result storage recursion:seam/stack frames[-1]."#fact.n" int 1 run scoreboard players get #fact.n recursion.seam
+execute store result storage recursion:seam/stack frames[-1]."#fact.$t0" int 1 run scoreboard players get #fact.$t0 recursion.seam
+scoreboard players remove #fact.n recursion.seam 1
+execute store result score #fact.$t1 recursion.seam run function recursion:fact
+execute store result score #fact.n recursion.seam run data get storage recursion:seam/stack frames[-1]."#fact.n"
+execute store result score #fact.$t0 recursion.seam run data get storage recursion:seam/stack frames[-1]."#fact.$t0"
+data remove storage recursion:seam/stack frames[-1]
+scoreboard players set #fact.$returned recursion.seam 0
+scoreboard players operation #fact.$t0 recursion.seam *= #fact.$t1 recursion.seam
+return run scoreboard players get #fact.$t0 recursion.seam
+
+==> data/recursion/function/load.mcfunction <==
+# recursion:load  {}
+scoreboard objectives add recursion.seam dummy
+
+==> data/recursion/function/odd.0.mcfunction <==
+# recursion:odd.0  {}
+scoreboard players set #odd.$ret recursion.seam 0
+scoreboard players set #odd.$returned recursion.seam 1
+return 1
+
+==> data/recursion/function/odd.mcfunction <==
+# recursion:odd  {}
+scoreboard players set #odd.$returned recursion.seam 0
+execute if score #odd.n recursion.seam matches 0 run function recursion:odd.0
+execute if score #odd.$returned recursion.seam matches 1 run return run scoreboard players get #odd.$ret recursion.seam
+data modify storage recursion:seam/stack frames append value {}
+execute store result storage recursion:seam/stack frames[-1]."#odd.n" int 1 run scoreboard players get #odd.n recursion.seam
+execute store result score #even.n recursion.seam run compute default integer {type:"minecraft:sub",left:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#odd.n"},score:"recursion.seam"},right:1}
+execute store result score #odd.$t0 recursion.seam run function recursion:even
+execute store result score #odd.n recursion.seam run data get storage recursion:seam/stack frames[-1]."#odd.n"
+data remove storage recursion:seam/stack frames[-1]
+scoreboard players set #odd.$returned recursion.seam 0
+return run scoreboard players get #odd.$t0 recursion.seam
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "recursion (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}
+
+######## debug
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "recursion:load"
+  ]
+}
+
+==> data/recursion/function/_dbg/even.arith.mcfunction <==
+# recursion:_dbg/even.arith  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"even: n - 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/recursion/function/_dbg/fact.arith.1.mcfunction <==
+# recursion:_dbg/fact.arith.1  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"fact: n * fact(n - 1) overflowed or divided by zero; the result is 0"}]
+
+==> data/recursion/function/_dbg/fact.arith.mcfunction <==
+# recursion:_dbg/fact.arith  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"fact: n - 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/recursion/function/_dbg/odd.arith.mcfunction <==
+# recursion:_dbg/odd.arith  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"odd: n - 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/recursion/function/even.0.mcfunction <==
+# recursion:even.0  {}
+scoreboard players set #even.$ret recursion.seam 1
+scoreboard players set #even.$returned recursion.seam 1
+return 1
+
+==> data/recursion/function/even.mcfunction <==
+# recursion:even  {}
+scoreboard players set #even.$returned recursion.seam 0
+execute if score #even.n recursion.seam matches 0 run function recursion:even.0
+execute if score #even.$returned recursion.seam matches 1 run return run scoreboard players get #even.$ret recursion.seam
+data modify storage recursion:seam/stack frames append value {}
+execute store result storage recursion:seam/stack frames[-1]."#even.n" int 1 run scoreboard players get #even.n recursion.seam
+execute store success score #even.$ok recursion.seam store result score #odd.n recursion.seam run compute default integer {type:"minecraft:sub",left:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#even.n"},score:"recursion.seam"},right:1}
+execute if score #even.$ok recursion.seam matches 0 run function recursion:_dbg/even.arith
+execute store result score #even.$t0 recursion.seam run function recursion:odd
+execute store result score #even.n recursion.seam run data get storage recursion:seam/stack frames[-1]."#even.n"
+data remove storage recursion:seam/stack frames[-1]
+scoreboard players set #even.$returned recursion.seam 0
+return run scoreboard players get #even.$t0 recursion.seam
+
+==> data/recursion/function/fact.0.mcfunction <==
+# recursion:fact.0  {}
+scoreboard players set #fact.$ret recursion.seam 1
+scoreboard players set #fact.$returned recursion.seam 1
+return 1
+
+==> data/recursion/function/fact.mcfunction <==
+# recursion:fact  {}
+scoreboard players set #fact.$returned recursion.seam 0
+execute if score #fact.n recursion.seam matches ..1 run function recursion:fact.0
+execute if score #fact.$returned recursion.seam matches 1 run return run scoreboard players get #fact.$ret recursion.seam
+data modify storage recursion:seam/stack frames append value {}
+execute store result storage recursion:seam/stack frames[-1]."#fact.n" int 1 run scoreboard players get #fact.n recursion.seam
+execute store result storage recursion:seam/stack frames[-1]."#fact.$t0" int 1 run scoreboard players get #fact.$t0 recursion.seam
+execute store success score #fact.$ok recursion.seam store result score #fact.n recursion.seam run compute default integer {type:"minecraft:sub",left:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#fact.n"},score:"recursion.seam"},right:1}
+execute if score #fact.$ok recursion.seam matches 0 run function recursion:_dbg/fact.arith
+execute store result score #fact.$t1 recursion.seam run function recursion:fact
+execute store result score #fact.n recursion.seam run data get storage recursion:seam/stack frames[-1]."#fact.n"
+execute store result score #fact.$t0 recursion.seam run data get storage recursion:seam/stack frames[-1]."#fact.$t0"
+data remove storage recursion:seam/stack frames[-1]
+scoreboard players set #fact.$returned recursion.seam 0
+execute store success score #fact.$ok recursion.seam store result score #fact.$t0 recursion.seam run compute default integer {type:"minecraft:mul",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#fact.n"},score:"recursion.seam"},{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#fact.$t1"},score:"recursion.seam"}]}
+execute if score #fact.$ok recursion.seam matches 0 run function recursion:_dbg/fact.arith.1
+return run scoreboard players get #fact.$t0 recursion.seam
+
+==> data/recursion/function/load.mcfunction <==
+# recursion:load  {}
+scoreboard objectives add recursion.seam dummy
+
+==> data/recursion/function/odd.0.mcfunction <==
+# recursion:odd.0  {}
+scoreboard players set #odd.$ret recursion.seam 0
+scoreboard players set #odd.$returned recursion.seam 1
+return 1
+
+==> data/recursion/function/odd.mcfunction <==
+# recursion:odd  {}
+scoreboard players set #odd.$returned recursion.seam 0
+execute if score #odd.n recursion.seam matches 0 run function recursion:odd.0
+execute if score #odd.$returned recursion.seam matches 1 run return run scoreboard players get #odd.$ret recursion.seam
+data modify storage recursion:seam/stack frames append value {}
+execute store result storage recursion:seam/stack frames[-1]."#odd.n" int 1 run scoreboard players get #odd.n recursion.seam
+execute store success score #odd.$ok recursion.seam store result score #even.n recursion.seam run compute default integer {type:"minecraft:sub",left:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#odd.n"},score:"recursion.seam"},right:1}
+execute if score #odd.$ok recursion.seam matches 0 run function recursion:_dbg/odd.arith
+execute store result score #odd.$t0 recursion.seam run function recursion:even
+execute store result score #odd.n recursion.seam run data get storage recursion:seam/stack frames[-1]."#odd.n"
+data remove storage recursion:seam/stack frames[-1]
+scoreboard players set #odd.$returned recursion.seam 0
+return run scoreboard players get #odd.$t0 recursion.seam
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "recursion (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}

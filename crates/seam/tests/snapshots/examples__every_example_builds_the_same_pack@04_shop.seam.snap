@@ -1,0 +1,156 @@
+---
+source: crates/seam/tests/examples.rs
+expression: packs(path)
+input_file: examples/04_shop.seam
+---
+######## release
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "shop:load"
+  ]
+}
+
+==> data/shop/function/buy.0.mcfunction <==
+# shop:buy.0  {}
+scoreboard players set #buy.$ret shop.seam 0
+scoreboard players set #buy.$returned shop.seam 1
+return 1
+
+==> data/shop/function/buy.mcfunction <==
+# shop:buy  {}
+scoreboard players set #buy.$returned shop.seam 0
+execute if score #gold shop.seam < #buy.price shop.seam run function shop:buy.0
+execute if score #buy.$returned shop.seam matches 1 run return run scoreboard players get #buy.$ret shop.seam
+scoreboard players operation #gold shop.seam -= #buy.price shop.seam
+scoreboard players add #sold shop.seam 1
+return 1
+
+==> data/shop/function/buy_sword.mcfunction <==
+# shop:buy_sword  { this: Entity }
+scoreboard players set #buy.price shop.seam 30
+execute store result score #buy_sword.$t0 shop.seam run function shop:buy
+execute store success score #buy_sword.$t1 shop.seam if score #buy_sword.$t0 shop.seam matches 1
+execute if score #buy_sword.$t1 shop.seam matches 1 run give @s minecraft:iron_sword
+execute if score #buy_sword.$t1 shop.seam matches 0 run tellraw @s "Not enough gold"
+
+==> data/shop/function/load.mcfunction <==
+# shop:load  {}
+scoreboard objectives add shop.seam dummy
+execute unless score #gold shop.seam = #gold shop.seam run scoreboard players set #gold shop.seam 0
+execute unless score #sold shop.seam = #sold shop.seam run scoreboard players set #sold shop.seam 0
+
+==> data/shop/function/open.mcfunction <==
+# shop:open  {}
+scoreboard players set #gold shop.seam 100
+scoreboard players set #sold shop.seam 0
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "shop (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}
+
+######## debug
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "shop:load"
+  ]
+}
+
+==> data/shop/function/_dbg/buy.arith.1.mcfunction <==
+# shop:_dbg/buy.arith.1  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"buy.body: sold + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/shop/function/_dbg/buy.arith.2.mcfunction <==
+# shop:_dbg/buy.arith.2  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"buy: old(gold) - price overflowed or divided by zero; the result is 0"}]
+
+==> data/shop/function/_dbg/buy.arith.mcfunction <==
+# shop:_dbg/buy.arith  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"buy.body: gold - price overflowed or divided by zero; the result is 0"}]
+
+==> data/shop/function/_dbg/buy.ensures.mcfunction <==
+# shop:_dbg/buy.ensures  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"buy: ensures result && gold == old(gold) - price || !result && gold == old(gold) failed"},{"text":": result = "},{"score":{"name":"#buy.$ret","objective":"shop.seam"}},{"text":", gold = "},{"score":{"name":"#gold","objective":"shop.seam"}},{"text":", old(gold) = "},{"score":{"name":"#buy.$old.gold","objective":"shop.seam"}},{"text":", price = "},{"score":{"name":"#buy.price","objective":"shop.seam"}}]
+return fail
+
+==> data/shop/function/_dbg/buy.requires.mcfunction <==
+# shop:_dbg/buy.requires  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"buy: requires price > 0 failed"},{"text":": price = "},{"score":{"name":"#buy.price","objective":"shop.seam"}}]
+return fail
+
+==> data/shop/function/buy.body.0.mcfunction <==
+# shop:buy.body.0  {}
+scoreboard players set #buy.$ret shop.seam 0
+scoreboard players set #buy.$returned shop.seam 1
+return 1
+
+==> data/shop/function/buy.body.mcfunction <==
+# shop:buy.body  {}
+scoreboard players set #buy.$returned shop.seam 0
+execute if score #gold shop.seam < #buy.price shop.seam run function shop:buy.body.0
+execute if score #buy.$returned shop.seam matches 1 run return run scoreboard players get #buy.$ret shop.seam
+execute store success score #buy.$ok shop.seam store result score #gold shop.seam run compute default integer {type:"minecraft:sub",left:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#gold"},score:"shop.seam"},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#buy.price"},score:"shop.seam"}}
+execute if score #buy.$ok shop.seam matches 0 run function shop:_dbg/buy.arith
+execute store success score #buy.$ok shop.seam store result score #sold shop.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#sold"},score:"shop.seam"},1]}
+execute if score #buy.$ok shop.seam matches 0 run function shop:_dbg/buy.arith.1
+return 1
+
+==> data/shop/function/buy.mcfunction <==
+# shop:buy  {}
+execute unless score #buy.price shop.seam matches 1.. run return run function shop:_dbg/buy.requires
+scoreboard players operation #buy.$old.gold shop.seam = #gold shop.seam
+execute store result score #buy.$ret shop.seam run function shop:buy.body
+execute store success score #buy.$ok shop.seam store result score #buy.$t0 shop.seam run compute default integer {type:"minecraft:sub",left:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#buy.$old.gold"},score:"shop.seam"},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#buy.price"},score:"shop.seam"}}
+execute if score #buy.$ok shop.seam matches 0 run function shop:_dbg/buy.arith.2
+execute store success score #buy.$t1 shop.seam if score #buy.$ret shop.seam matches 1 if score #gold shop.seam = #buy.$t0 shop.seam
+execute store success score #buy.$t2 shop.seam unless score #buy.$ret shop.seam matches 1 if score #gold shop.seam = #buy.$old.gold shop.seam
+execute unless score #buy.$t1 shop.seam matches 1 unless score #buy.$t2 shop.seam matches 1 run function shop:_dbg/buy.ensures
+return run scoreboard players get #buy.$ret shop.seam
+
+==> data/shop/function/buy_sword.mcfunction <==
+# shop:buy_sword  { this: Entity }
+scoreboard players set #buy.price shop.seam 30
+execute store result score #buy_sword.$t0 shop.seam run function shop:buy
+execute store success score #buy_sword.$t1 shop.seam if score #buy_sword.$t0 shop.seam matches 1
+execute if score #buy_sword.$t1 shop.seam matches 1 run give @s minecraft:iron_sword
+execute if score #buy_sword.$t1 shop.seam matches 0 run tellraw @s "Not enough gold"
+
+==> data/shop/function/load.mcfunction <==
+# shop:load  {}
+scoreboard objectives add shop.seam dummy
+execute unless score #gold shop.seam = #gold shop.seam run scoreboard players set #gold shop.seam 0
+execute unless score #sold shop.seam = #sold shop.seam run scoreboard players set #sold shop.seam 0
+
+==> data/shop/function/open.mcfunction <==
+# shop:open  {}
+scoreboard players set #gold shop.seam 100
+scoreboard players set #sold shop.seam 0
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "shop (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}

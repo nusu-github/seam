@@ -1,0 +1,358 @@
+---
+source: crates/seam/tests/examples.rs
+expression: packs(path)
+input_file: examples/06_bullets.seam
+---
+######## release
+
+==> data/bullets/function/_rt/rebuild.mcfunction <==
+# bullets:_rt/rebuild  {}
+tag @e[tag=bullets.co.emitter.fire] remove bullets.co.emitter.fire
+
+==> data/bullets/function/bullet/attach.mcfunction <==
+# bullets:bullet/attach  { this: Bullet }
+tag @s add bullets.Bullet
+execute unless score @s life = @s life run scoreboard players set @s life 100
+
+==> data/bullets/function/bullet/new.mcfunction <==
+# bullets:bullet/new  { this: Bullet, at: this }
+tag @s add bullets.Bullet
+scoreboard players set @s life 100
+
+==> data/bullets/function/bullet/step.mcfunction <==
+# bullets:bullet/step  { this: Bullet, at: this }
+particle minecraft:end_rod ~ ~1 ~ 0 0 0 0 1
+execute if entity @a[distance=..1] run damage @a[distance=..1,limit=1] 1 minecraft:magic
+tp @s ^ ^ ^0.4
+scoreboard players remove @s life 1
+execute if score @s life matches ..0 run kill @s
+
+==> data/bullets/function/emitter/attach.mcfunction <==
+# bullets:emitter/attach  { this: Emitter }
+tag @s add bullets.Emitter
+
+==> data/bullets/function/emitter/fire.0.0.mcfunction <==
+# bullets:emitter/fire.0.0  { this: Emitter }
+scoreboard players add @s bullets.co.emitter.fire.wave 1
+function bullets:emitter/fire.0
+
+==> data/bullets/function/emitter/fire.0.1.0.mcfunction <==
+# bullets:emitter/fire.0.1.0  { this: Bullet, at: this }
+function bullets:bullet/new
+data merge entity @s {NoGravity:1b,Invisible:1b,Marker:1b}
+execute store result storage bullets:seam/args emitter.fire.m0.a0 int 1 run scoreboard players get @s bullets.co.emitter.fire.yaw
+function bullets:emitter/fire.0.1.m0 with storage bullets:seam/args emitter.fire.m0
+
+==> data/bullets/function/emitter/fire.0.1.1.mcfunction <==
+# bullets:emitter/fire.0.1.1  { this: Emitter }
+execute store result score @s bullets.co.emitter.fire.yaw run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:mul",inputs:[{type:"minecraft:score",target:"this",score:"bullets.co.emitter.fire.i"},30]},{type:"minecraft:mul",inputs:[{type:"minecraft:score",target:"this",score:"bullets.co.emitter.fire.wave"},7]}]}
+execute summon armor_stand run function bullets:emitter/fire.0.1.0
+
+==> data/bullets/function/emitter/fire.0.1.2.mcfunction <==
+# bullets:emitter/fire.0.1.2  { this: Emitter }
+execute store result score #emitter.fire.$t0 bullets.seam if entity @e[type=armor_stand,tag=bullets.Bullet]
+execute if score #emitter.fire.$t0 bullets.seam matches ..99 run function bullets:emitter/fire.0.1.1
+scoreboard players add @s bullets.co.emitter.fire.i 1
+execute if score @s bullets.co.emitter.fire.i matches ..11 run function bullets:emitter/fire.0.1.2
+
+==> data/bullets/function/emitter/fire.0.1.3.mcfunction <==
+# bullets:emitter/fire.0.1.3  { this: Emitter, at: this }
+scoreboard players set @s bullets.co.emitter.fire.i 0
+execute if score @s bullets.co.emitter.fire.i matches ..11 run function bullets:emitter/fire.0.1.2
+
+==> data/bullets/function/emitter/fire.0.1.m0.mcfunction <==
+# bullets:emitter/fire.0.1.m0  { this: Bullet }
+$rotate @s $(a0) 0
+
+==> data/bullets/function/emitter/fire.0.1.mcfunction <==
+# bullets:emitter/fire.0.1  { this: Emitter }
+execute at @s run function bullets:emitter/fire.0.1.3
+scoreboard players set @s bullets.co.emitter.fire.pc 1
+execute store result score @s bullets.co.emitter.fire.wake run time query gametime
+scoreboard players add @s bullets.co.emitter.fire.wake 5
+schedule function bullets:emitter/fire.wake 5t append
+
+==> data/bullets/function/emitter/fire.0.mcfunction <==
+# bullets:emitter/fire.0  { this: Emitter }
+execute if score @s bullets.co.emitter.fire.wave matches ..19 run function bullets:emitter/fire.0.1
+execute unless score @s bullets.co.emitter.fire.wave matches ..19 run function bullets:emitter/fire.k1
+
+==> data/bullets/function/emitter/fire.k1.mcfunction <==
+# bullets:emitter/fire.k1  { this: Emitter }
+kill @s
+tag @s remove bullets.co.emitter.fire
+
+==> data/bullets/function/emitter/fire.mcfunction <==
+# bullets:emitter/fire  { this: Emitter }
+tag @s add bullets.co.emitter.fire
+scoreboard players set @s bullets.co.emitter.fire.wave 0
+function bullets:emitter/fire.0
+
+==> data/bullets/function/emitter/fire.poll.mcfunction <==
+# bullets:emitter/fire.poll  {}
+execute store result score #$now bullets.seam run time query gametime
+execute as @e[type=marker,tag=bullets.Emitter,tag=bullets.co.emitter.fire] at @s if score @s bullets.co.emitter.fire.wake <= #$now bullets.seam run function bullets:emitter/fire.resume
+
+==> data/bullets/function/emitter/fire.resume.mcfunction <==
+# bullets:emitter/fire.resume  { this: Emitter, at: this }
+execute if score @s bullets.co.emitter.fire.pc matches 1 run return run function bullets:emitter/fire.0.0
+
+==> data/bullets/function/emitter/fire.wake.mcfunction <==
+# bullets:emitter/fire.wake  {}
+execute store result score #$now bullets.seam run time query gametime
+execute as @e[type=marker,tag=bullets.Emitter,tag=bullets.co.emitter.fire] at @s if score @s bullets.co.emitter.fire.wake <= #$now bullets.seam run function bullets:emitter/fire.resume
+
+==> data/bullets/function/emitter/new.mcfunction <==
+# bullets:emitter/new  { this: Emitter, at: this }
+tag @s add bullets.Emitter
+
+==> data/bullets/function/fire.0.mcfunction <==
+# bullets:fire.0  { this: Emitter, at: this }
+function bullets:emitter/new
+function bullets:emitter/fire
+
+==> data/bullets/function/fire.mcfunction <==
+# bullets:fire  { at }
+execute summon marker run function bullets:fire.0
+
+==> data/bullets/function/load.mcfunction <==
+# bullets:load  {}
+scoreboard objectives add bullets.co.emitter.fire.i dummy
+scoreboard objectives add bullets.co.emitter.fire.pc dummy
+scoreboard objectives add bullets.co.emitter.fire.wake dummy
+scoreboard objectives add bullets.co.emitter.fire.wave dummy
+scoreboard objectives add bullets.co.emitter.fire.yaw dummy
+scoreboard objectives add bullets.seam dummy
+scoreboard objectives add life dummy
+scoreboard players set #$c7 bullets.seam 7
+scoreboard players set #$c30 bullets.seam 30
+execute unless data storage bullets:seam {"$build":"dd3a8261783b7322"} run function bullets:_rt/rebuild
+data modify storage bullets:seam $build set value "dd3a8261783b7322"
+
+==> data/bullets/function/tick.mcfunction <==
+# bullets:tick  {}
+function bullets:update_all
+
+==> data/bullets/function/update_all.mcfunction <==
+# bullets:update_all  {}
+execute as @e[type=armor_stand,tag=bullets.Bullet] at @s run function bullets:bullet/step
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "bullets:load"
+  ]
+}
+
+==> data/minecraft/tags/function/tick.json <==
+{
+  "values": [
+    "bullets:tick"
+  ]
+}
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "bullets (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}
+
+######## debug
+
+==> data/bullets/function/_dbg/bullet.step.arith.mcfunction <==
+# bullets:_dbg/bullet.step.arith  { this: Bullet }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"bullet/step: life - 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/bullets/function/_dbg/bullet.unset.mcfunction <==
+# bullets:_dbg/bullet.unset  { this: Bullet }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"Bullet: a score field of this entity is unset; `summon Bullet` sets them"},{"text":": life = "},{"score":{"name":"@s","objective":"life"}}]
+return fail
+
+==> data/bullets/function/_dbg/emitter.fire.arith.mcfunction <==
+# bullets:_dbg/emitter.fire.arith  { this: Emitter }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"emitter/fire.0.1: i * 30 + wave * 7 overflowed or divided by zero; the result is 0"}]
+
+==> data/bullets/function/_dbg/update_all.assume.mcfunction <==
+# bullets:_dbg/update_all.assume  {}
+execute store result score #_dbg.update_all.assume.$t0 bullets.seam if entity @e[type=armor_stand,tag=bullets.Bullet]
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"update_all: assume count(@e[Bullet]) <= 100 failed"},{"text":": count(@e[Bullet]) = "},{"score":{"name":"#_dbg.update_all.assume.$t0","objective":"bullets.seam"}}]
+return fail
+
+==> data/bullets/function/_rt/rebuild.mcfunction <==
+# bullets:_rt/rebuild  {}
+tag @e[tag=bullets.co.emitter.fire] remove bullets.co.emitter.fire
+
+==> data/bullets/function/bullet/attach.mcfunction <==
+# bullets:bullet/attach  { this: Bullet }
+tag @s add bullets.Bullet
+execute unless score @s life = @s life run scoreboard players set @s life 100
+
+==> data/bullets/function/bullet/new.mcfunction <==
+# bullets:bullet/new  { this: Bullet, at: this }
+tag @s add bullets.Bullet
+scoreboard players set @s life 100
+
+==> data/bullets/function/bullet/step.mcfunction <==
+# bullets:bullet/step  { this: Bullet, at: this }
+execute unless score @s life = @s life run return run function bullets:_dbg/bullet.unset
+particle minecraft:end_rod ~ ~1 ~ 0 0 0 0 1
+execute if entity @a[distance=..1] run damage @a[distance=..1,limit=1] 1 minecraft:magic
+tp @s ^ ^ ^0.4
+execute store success score #bullet.step.$ok bullets.seam store result score @s life run compute default integer {type:"minecraft:sub",left:{type:"minecraft:score",target:"this",score:"life"},right:1}
+execute if score #bullet.step.$ok bullets.seam matches 0 run function bullets:_dbg/bullet.step.arith
+execute if score @s life matches ..0 run kill @s
+
+==> data/bullets/function/emitter/attach.mcfunction <==
+# bullets:emitter/attach  { this: Emitter }
+tag @s add bullets.Emitter
+
+==> data/bullets/function/emitter/fire.0.0.mcfunction <==
+# bullets:emitter/fire.0.0  { this: Emitter }
+scoreboard players add @s bullets.co.emitter.fire.wave 1
+function bullets:emitter/fire.0
+
+==> data/bullets/function/emitter/fire.0.1.0.mcfunction <==
+# bullets:emitter/fire.0.1.0  { this: Bullet, at: this }
+function bullets:bullet/new
+data merge entity @s {NoGravity:1b,Invisible:1b,Marker:1b}
+execute store result storage bullets:seam/args emitter.fire.m0.a0 int 1 run scoreboard players get @s bullets.co.emitter.fire.yaw
+function bullets:emitter/fire.0.1.m0 with storage bullets:seam/args emitter.fire.m0
+
+==> data/bullets/function/emitter/fire.0.1.1.mcfunction <==
+# bullets:emitter/fire.0.1.1  { this: Emitter }
+execute store success score #emitter.fire.$ok bullets.seam store result score @s bullets.co.emitter.fire.yaw run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:mul",inputs:[{type:"minecraft:score",target:"this",score:"bullets.co.emitter.fire.i"},30]},{type:"minecraft:mul",inputs:[{type:"minecraft:score",target:"this",score:"bullets.co.emitter.fire.wave"},7]}]}
+execute if score #emitter.fire.$ok bullets.seam matches 0 run function bullets:_dbg/emitter.fire.arith
+execute summon armor_stand run function bullets:emitter/fire.0.1.0
+
+==> data/bullets/function/emitter/fire.0.1.2.mcfunction <==
+# bullets:emitter/fire.0.1.2  { this: Emitter }
+execute store result score #emitter.fire.$t0 bullets.seam if entity @e[type=armor_stand,tag=bullets.Bullet]
+execute if score #emitter.fire.$t0 bullets.seam matches ..99 run function bullets:emitter/fire.0.1.1
+scoreboard players add @s bullets.co.emitter.fire.i 1
+execute if score @s bullets.co.emitter.fire.i matches ..11 run function bullets:emitter/fire.0.1.2
+
+==> data/bullets/function/emitter/fire.0.1.3.mcfunction <==
+# bullets:emitter/fire.0.1.3  { this: Emitter, at: this }
+scoreboard players set @s bullets.co.emitter.fire.i 0
+execute if score @s bullets.co.emitter.fire.i matches ..11 run function bullets:emitter/fire.0.1.2
+
+==> data/bullets/function/emitter/fire.0.1.m0.mcfunction <==
+# bullets:emitter/fire.0.1.m0  { this: Bullet }
+$rotate @s $(a0) 0
+
+==> data/bullets/function/emitter/fire.0.1.mcfunction <==
+# bullets:emitter/fire.0.1  { this: Emitter }
+execute at @s run function bullets:emitter/fire.0.1.3
+scoreboard players set @s bullets.co.emitter.fire.pc 1
+execute store result score @s bullets.co.emitter.fire.wake run time query gametime
+scoreboard players add @s bullets.co.emitter.fire.wake 5
+schedule function bullets:emitter/fire.wake 5t append
+
+==> data/bullets/function/emitter/fire.0.mcfunction <==
+# bullets:emitter/fire.0  { this: Emitter }
+execute if score @s bullets.co.emitter.fire.wave matches ..19 run function bullets:emitter/fire.0.1
+execute unless score @s bullets.co.emitter.fire.wave matches ..19 run function bullets:emitter/fire.k1
+
+==> data/bullets/function/emitter/fire.k1.mcfunction <==
+# bullets:emitter/fire.k1  { this: Emitter }
+kill @s
+tag @s remove bullets.co.emitter.fire
+
+==> data/bullets/function/emitter/fire.mcfunction <==
+# bullets:emitter/fire  { this: Emitter }
+tag @s add bullets.co.emitter.fire
+scoreboard players set @s bullets.co.emitter.fire.wave 0
+function bullets:emitter/fire.0
+
+==> data/bullets/function/emitter/fire.poll.mcfunction <==
+# bullets:emitter/fire.poll  {}
+execute store result score #$now bullets.seam run time query gametime
+execute as @e[type=marker,tag=bullets.Emitter,tag=bullets.co.emitter.fire] at @s if score @s bullets.co.emitter.fire.wake <= #$now bullets.seam run function bullets:emitter/fire.resume
+
+==> data/bullets/function/emitter/fire.resume.mcfunction <==
+# bullets:emitter/fire.resume  { this: Emitter, at: this }
+execute if score @s bullets.co.emitter.fire.pc matches 1 run return run function bullets:emitter/fire.s1
+
+==> data/bullets/function/emitter/fire.s1.mcfunction <==
+# bullets:emitter/fire.s1  { this: Emitter, at: this }
+function bullets:emitter/fire.0.0
+
+==> data/bullets/function/emitter/fire.wake.mcfunction <==
+# bullets:emitter/fire.wake  {}
+execute store result score #$now bullets.seam run time query gametime
+execute as @e[type=marker,tag=bullets.Emitter,tag=bullets.co.emitter.fire] at @s if score @s bullets.co.emitter.fire.wake <= #$now bullets.seam run function bullets:emitter/fire.resume
+
+==> data/bullets/function/emitter/new.mcfunction <==
+# bullets:emitter/new  { this: Emitter, at: this }
+tag @s add bullets.Emitter
+
+==> data/bullets/function/fire.0.mcfunction <==
+# bullets:fire.0  { this: Emitter, at: this }
+function bullets:emitter/new
+function bullets:emitter/fire
+
+==> data/bullets/function/fire.mcfunction <==
+# bullets:fire  { at }
+execute summon marker run function bullets:fire.0
+
+==> data/bullets/function/load.mcfunction <==
+# bullets:load  {}
+scoreboard objectives add bullets.co.emitter.fire.i dummy
+scoreboard objectives add bullets.co.emitter.fire.pc dummy
+scoreboard objectives add bullets.co.emitter.fire.wake dummy
+scoreboard objectives add bullets.co.emitter.fire.wave dummy
+scoreboard objectives add bullets.co.emitter.fire.yaw dummy
+scoreboard objectives add bullets.seam dummy
+scoreboard objectives add life dummy
+execute unless data storage bullets:seam {"$build":"dd3a8261783b7322"} run function bullets:_rt/rebuild
+data modify storage bullets:seam $build set value "dd3a8261783b7322"
+
+==> data/bullets/function/tick.mcfunction <==
+# bullets:tick  {}
+function bullets:update_all
+
+==> data/bullets/function/update_all.mcfunction <==
+# bullets:update_all  {}
+execute store result score #update_all.$t0 bullets.seam if entity @e[type=armor_stand,tag=bullets.Bullet]
+execute unless score #update_all.$t0 bullets.seam matches ..100 run function bullets:_dbg/update_all.assume
+execute store result score #update_all.$t1 bullets.seam if entity @e[type=armor_stand,tag=bullets.Bullet]
+execute unless score #update_all.$t1 bullets.seam matches ..100 run function bullets:_dbg/update_all.assume
+execute as @e[type=armor_stand,tag=bullets.Bullet] at @s run function bullets:bullet/step
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "bullets:load"
+  ]
+}
+
+==> data/minecraft/tags/function/tick.json <==
+{
+  "values": [
+    "bullets:tick"
+  ]
+}
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "bullets (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}

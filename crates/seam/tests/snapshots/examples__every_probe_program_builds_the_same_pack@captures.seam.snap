@@ -1,0 +1,217 @@
+---
+source: crates/seam/tests/examples.rs
+expression: packs(path)
+input_file: tools/programs/captures.seam
+---
+######## release
+
+==> data/capt/function/_rt/id.mcfunction <==
+# capt:_rt/id  {}
+scoreboard players add #$id capt.seam 1
+scoreboard players operation @s capt.id = #$id capt.seam
+
+==> data/capt/function/boss/attach.mcfunction <==
+# capt:boss/attach  { this: Boss }
+tag @s add capt.Boss
+execute unless score @s hp = @s hp run scoreboard players set @s hp 10
+
+==> data/capt/function/boss/double.mcfunction <==
+# capt:boss/double  { this: Boss }
+execute store result score #boss.double.$t0 capt.seam run compute default integer {type:"minecraft:mul",inputs:[{type:"minecraft:score",target:"this",score:"hp"},2]}
+execute store result score #out capt.seam run scoreboard players get #boss.double.$t0 capt.seam
+
+==> data/capt/function/boss/new.mcfunction <==
+# capt:boss/new  { this: Boss, at: this }
+tag @s add capt.Boss
+scoreboard players set @s hp 10
+
+==> data/capt/function/boss/poke.0.mcfunction <==
+# capt:boss/poke.0  { this: Boss, at }
+execute as @e[type=zombie,tag=capt.Boss] if score @s capt.id = #boss.poke.$cap0 capt.seam run tag @s add capt.sel0
+scoreboard players add @e[tag=capt.sel0,limit=1] hp 1
+tag @e[tag=capt.sel0] remove capt.sel0
+
+==> data/capt/function/boss/poke.mcfunction <==
+# capt:boss/poke  { this: Boss }
+execute unless score @s capt.id = @s capt.id run function capt:_rt/id
+scoreboard players operation #boss.poke.$cap0 capt.seam = @s capt.id
+execute as @e[type=zombie,tag=capt.Boss] run function capt:boss/poke.0
+
+==> data/capt/function/boss/spread.0.mcfunction <==
+# capt:boss/spread.0  { this: Boss, at }
+execute store result score #boss.spread.$t0 capt.seam as @e[type=zombie,tag=capt.Boss] if score @s capt.id = #boss.spread.$cap0 capt.seam run scoreboard players get @s hp
+scoreboard players operation @s hp = #boss.spread.$t0 capt.seam
+
+==> data/capt/function/boss/spread.mcfunction <==
+# capt:boss/spread  { this: Boss }
+execute unless score @s capt.id = @s capt.id run function capt:_rt/id
+scoreboard players operation #boss.spread.$cap0 capt.seam = @s capt.id
+execute as @e[type=zombie,tag=capt.Boss] run function capt:boss/spread.0
+
+==> data/capt/function/load.mcfunction <==
+# capt:load  {}
+scoreboard objectives add capt.id dummy
+scoreboard objectives add capt.seam dummy
+scoreboard objectives add hp dummy
+scoreboard players set #$c2 capt.seam 2
+execute unless score #seen capt.seam = #seen capt.seam run scoreboard players set #seen capt.seam 0
+execute unless score #out capt.seam = #out capt.seam run scoreboard players set #out capt.seam 0
+
+==> data/capt/function/spawn.0.mcfunction <==
+# capt:spawn.0  { this: Boss, at: this }
+function capt:boss/new
+scoreboard players set @s hp 1
+
+==> data/capt/function/spawn.1.mcfunction <==
+# capt:spawn.1  { this: Boss, at: this }
+function capt:boss/new
+scoreboard players set @s hp 5
+
+==> data/capt/function/spawn.mcfunction <==
+# capt:spawn  { at }
+execute summon zombie run function capt:spawn.0
+execute summon zombie run function capt:spawn.1
+
+==> data/capt/function/sum.mcfunction <==
+# capt:sum  {}
+scoreboard players set #seen capt.seam 0
+execute as @e[type=zombie,tag=capt.Boss] run scoreboard players operation #seen capt.seam += @s hp
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "capt:load"
+  ]
+}
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "capt (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}
+
+######## debug
+
+==> data/capt/function/_dbg/boss.double.arith.mcfunction <==
+# capt:_dbg/boss.double.arith  { this: Boss }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"boss/double: hp * 2 overflowed or divided by zero; the result is 0"}]
+
+==> data/capt/function/_dbg/boss.unset.mcfunction <==
+# capt:_dbg/boss.unset  { this: Boss }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"Boss: a score field of this entity is unset; `summon Boss` sets them"},{"text":": hp = "},{"score":{"name":"@s","objective":"hp"}}]
+return fail
+
+==> data/capt/function/_dbg/sum.arith.mcfunction <==
+# capt:_dbg/sum.arith  { this: Boss }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"sum: seen + b.hp overflowed or divided by zero; the result is 0"}]
+
+==> data/capt/function/_rt/id.mcfunction <==
+# capt:_rt/id  {}
+scoreboard players add #$id capt.seam 1
+scoreboard players operation @s capt.id = #$id capt.seam
+
+==> data/capt/function/boss/attach.mcfunction <==
+# capt:boss/attach  { this: Boss }
+tag @s add capt.Boss
+execute unless score @s hp = @s hp run scoreboard players set @s hp 10
+
+==> data/capt/function/boss/double.mcfunction <==
+# capt:boss/double  { this: Boss }
+execute unless score @s hp = @s hp run return run function capt:_dbg/boss.unset
+execute store success score #boss.double.$ok capt.seam store result score #boss.double.$t0 capt.seam run compute default integer {type:"minecraft:mul",inputs:[{type:"minecraft:score",target:"this",score:"hp"},2]}
+execute if score #boss.double.$ok capt.seam matches 0 run function capt:_dbg/boss.double.arith
+execute store result score #out capt.seam run scoreboard players get #boss.double.$t0 capt.seam
+
+==> data/capt/function/boss/new.mcfunction <==
+# capt:boss/new  { this: Boss, at: this }
+tag @s add capt.Boss
+scoreboard players set @s hp 10
+
+==> data/capt/function/boss/poke.0.mcfunction <==
+# capt:boss/poke.0  { this: Boss, at }
+execute as @e[type=zombie,tag=capt.Boss] if score @s capt.id = #boss.poke.$cap0 capt.seam run tag @s add capt.sel0
+scoreboard players add @e[tag=capt.sel0,limit=1] hp 1
+tag @e[tag=capt.sel0] remove capt.sel0
+
+==> data/capt/function/boss/poke.mcfunction <==
+# capt:boss/poke  { this: Boss }
+execute unless score @s hp = @s hp run return run function capt:_dbg/boss.unset
+execute unless score @s capt.id = @s capt.id run function capt:_rt/id
+scoreboard players operation #boss.poke.$cap0 capt.seam = @s capt.id
+execute as @e[type=zombie,tag=capt.Boss] run function capt:boss/poke.0
+
+==> data/capt/function/boss/spread.0.mcfunction <==
+# capt:boss/spread.0  { this: Boss, at }
+execute store result score #boss.spread.$t0 capt.seam as @e[type=zombie,tag=capt.Boss] if score @s capt.id = #boss.spread.$cap0 capt.seam run scoreboard players get @s hp
+scoreboard players operation @s hp = #boss.spread.$t0 capt.seam
+
+==> data/capt/function/boss/spread.mcfunction <==
+# capt:boss/spread  { this: Boss }
+execute unless score @s hp = @s hp run return run function capt:_dbg/boss.unset
+execute unless score @s capt.id = @s capt.id run function capt:_rt/id
+scoreboard players operation #boss.spread.$cap0 capt.seam = @s capt.id
+execute as @e[type=zombie,tag=capt.Boss] run function capt:boss/spread.0
+
+==> data/capt/function/load.mcfunction <==
+# capt:load  {}
+scoreboard objectives add capt.id dummy
+scoreboard objectives add capt.seam dummy
+scoreboard objectives add hp dummy
+execute unless score #seen capt.seam = #seen capt.seam run scoreboard players set #seen capt.seam 0
+execute unless score #out capt.seam = #out capt.seam run scoreboard players set #out capt.seam 0
+
+==> data/capt/function/spawn.0.mcfunction <==
+# capt:spawn.0  { this: Boss, at: this }
+function capt:boss/new
+scoreboard players set @s hp 1
+
+==> data/capt/function/spawn.1.mcfunction <==
+# capt:spawn.1  { this: Boss, at: this }
+function capt:boss/new
+scoreboard players set @s hp 5
+
+==> data/capt/function/spawn.mcfunction <==
+# capt:spawn  { at }
+execute summon zombie run function capt:spawn.0
+execute summon zombie run function capt:spawn.1
+
+==> data/capt/function/sum.0.mcfunction <==
+# capt:sum.0  { this: Boss, at }
+execute store success score #sum.$ok capt.seam store result score #seen capt.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#seen"},score:"capt.seam"},{type:"minecraft:score",target:"this",score:"hp"}]}
+execute if score #sum.$ok capt.seam matches 0 run function capt:_dbg/sum.arith
+
+==> data/capt/function/sum.mcfunction <==
+# capt:sum  {}
+scoreboard players set #seen capt.seam 0
+execute as @e[type=zombie,tag=capt.Boss] run function capt:sum.0
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "capt:load"
+  ]
+}
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "capt (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}

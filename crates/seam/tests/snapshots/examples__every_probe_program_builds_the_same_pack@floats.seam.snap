@@ -1,0 +1,152 @@
+---
+source: crates/seam/tests/examples.rs
+expression: packs(path)
+input_file: tools/programs/floats.seam
+---
+######## release
+
+==> data/fl/function/g.mcfunction <==
+# fl:g  {}
+data modify storage fl:seam g.f set compute default float {type:"minecraft:add",inputs:[{type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"fl:seam",path:"g.f"},2.0]},{type:"minecraft:sqrt",input:16.0}]}
+data modify storage fl:seam f.g.h set compute default float {type:"minecraft:negate",input:{type:"minecraft:storage",storage:"fl:seam",path:"g.f"}}
+execute store result score #g.$t0 fl.seam run compute default integer {type:"minecraft:from_float",input:{type:"minecraft:storage",storage:"fl:seam",path:"f.g.h"}}
+scoreboard players operation #i fl.seam = #g.$t0 fl.seam
+data modify storage fl:seam f.g.k set compute default float {type:"minecraft:div",left:{type:"minecraft:from_int",input:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#i"},score:"fl.seam"}},right:2.0}
+scoreboard players set #ok fl.seam 0
+execute unless predicate {type:"minecraft:float_value_check",value:{type:"minecraft:storage",storage:"fl:seam",path:"g.f"},test:{max:2.0}} run scoreboard players add #ok fl.seam 1
+execute unless predicate {type:"minecraft:float_value_check",value:{type:"minecraft:storage",storage:"fl:seam",path:"f.g.k"},test:{min:{type:"minecraft:negate",input:3.0}}} run scoreboard players add #ok fl.seam 2
+execute if data storage fl:seam {g:{s:"abc"}} run scoreboard players add #ok fl.seam 4
+execute store result score #g.$t1 fl.seam run data get storage fl:seam g.s
+scoreboard players operation #l fl.seam = #g.$t1 fl.seam
+data modify storage fl:seam g.s set value "x\"y"
+data modify storage fl:seam f.g.t set from storage fl:seam g.s
+execute if data storage fl:seam {f:{g:{t:"x\"y"}}} run scoreboard players add #ok fl.seam 8
+data modify storage fl:seam g.n set value 5
+execute store result score #g.$t2 fl.seam run data get storage fl:seam g.n
+scoreboard players operation #g.$t2 fl.seam += #i fl.seam
+execute store result storage fl:seam g.n int 1 run scoreboard players get #g.$t2 fl.seam
+data modify storage fl:seam g.f set compute default float {type:"minecraft:add",inputs:[{type:"minecraft:storage",storage:"fl:seam",path:"g.f"},1.0]}
+
+==> data/fl/function/load.mcfunction <==
+# fl:load  {}
+scoreboard objectives add fl.seam dummy
+execute unless score #i fl.seam = #i fl.seam run scoreboard players set #i fl.seam 0
+execute unless score #l fl.seam = #l fl.seam run scoreboard players set #l fl.seam 0
+execute unless score #ok fl.seam = #ok fl.seam run scoreboard players set #ok fl.seam 0
+data modify storage fl:seam g.f set value 1.5f
+data modify storage fl:seam g.s set value "abc"
+execute unless data storage fl:seam g.n run data modify storage fl:seam g.n set value 0
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "fl:load"
+  ]
+}
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "fl (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}
+
+######## debug
+
+==> data/fl/function/_dbg/g.arith.1.mcfunction <==
+# fl:_dbg/g.arith.1  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"g: ok + 2 overflowed or divided by zero; the result is 0"}]
+
+==> data/fl/function/_dbg/g.arith.2.mcfunction <==
+# fl:_dbg/g.arith.2  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"g: ok + 4 overflowed or divided by zero; the result is 0"}]
+
+==> data/fl/function/_dbg/g.arith.3.mcfunction <==
+# fl:_dbg/g.arith.3  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"g: ok + 8 overflowed or divided by zero; the result is 0"}]
+
+==> data/fl/function/_dbg/g.arith.mcfunction <==
+# fl:_dbg/g.arith  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"g: ok + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/fl/function/g.0.mcfunction <==
+# fl:g.0  {}
+execute store success score #g.$ok fl.seam store result score #ok fl.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#ok"},score:"fl.seam"},1]}
+execute if score #g.$ok fl.seam matches 0 run function fl:_dbg/g.arith
+
+==> data/fl/function/g.1.mcfunction <==
+# fl:g.1  {}
+execute store success score #g.$ok fl.seam store result score #ok fl.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#ok"},score:"fl.seam"},2]}
+execute if score #g.$ok fl.seam matches 0 run function fl:_dbg/g.arith.1
+
+==> data/fl/function/g.2.mcfunction <==
+# fl:g.2  {}
+execute store success score #g.$ok fl.seam store result score #ok fl.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#ok"},score:"fl.seam"},4]}
+execute if score #g.$ok fl.seam matches 0 run function fl:_dbg/g.arith.2
+
+==> data/fl/function/g.3.mcfunction <==
+# fl:g.3  {}
+execute store success score #g.$ok fl.seam store result score #ok fl.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#ok"},score:"fl.seam"},8]}
+execute if score #g.$ok fl.seam matches 0 run function fl:_dbg/g.arith.3
+
+==> data/fl/function/g.mcfunction <==
+# fl:g  {}
+data modify storage fl:seam g.f set compute default float {type:"minecraft:add",inputs:[{type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"fl:seam",path:"g.f"},2.0]},{type:"minecraft:sqrt",input:16.0}]}
+data modify storage fl:seam f.g.h set compute default float {type:"minecraft:negate",input:{type:"minecraft:storage",storage:"fl:seam",path:"g.f"}}
+execute store result score #g.$t0 fl.seam run compute default integer {type:"minecraft:from_float",input:{type:"minecraft:storage",storage:"fl:seam",path:"f.g.h"}}
+scoreboard players operation #i fl.seam = #g.$t0 fl.seam
+data modify storage fl:seam f.g.k set compute default float {type:"minecraft:div",left:{type:"minecraft:from_int",input:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#i"},score:"fl.seam"}},right:2.0}
+scoreboard players set #ok fl.seam 0
+execute unless predicate {type:"minecraft:float_value_check",value:{type:"minecraft:storage",storage:"fl:seam",path:"g.f"},test:{max:2.0}} run function fl:g.0
+execute unless predicate {type:"minecraft:float_value_check",value:{type:"minecraft:storage",storage:"fl:seam",path:"f.g.k"},test:{min:{type:"minecraft:negate",input:3.0}}} run function fl:g.1
+execute if data storage fl:seam {g:{s:"abc"}} run function fl:g.2
+execute store result score #g.$t1 fl.seam run data get storage fl:seam g.s
+scoreboard players operation #l fl.seam = #g.$t1 fl.seam
+data modify storage fl:seam g.s set value "x\"y"
+data modify storage fl:seam f.g.t set from storage fl:seam g.s
+execute if data storage fl:seam {f:{g:{t:"x\"y"}}} run function fl:g.3
+data modify storage fl:seam g.n set value 5
+execute store result score #g.$t2 fl.seam run data get storage fl:seam g.n
+scoreboard players operation #g.$t2 fl.seam += #i fl.seam
+execute store result storage fl:seam g.n int 1 run scoreboard players get #g.$t2 fl.seam
+data modify storage fl:seam g.f set compute default float {type:"minecraft:add",inputs:[{type:"minecraft:storage",storage:"fl:seam",path:"g.f"},1.0]}
+
+==> data/fl/function/load.mcfunction <==
+# fl:load  {}
+scoreboard objectives add fl.seam dummy
+execute unless score #i fl.seam = #i fl.seam run scoreboard players set #i fl.seam 0
+execute unless score #l fl.seam = #l fl.seam run scoreboard players set #l fl.seam 0
+execute unless score #ok fl.seam = #ok fl.seam run scoreboard players set #ok fl.seam 0
+data modify storage fl:seam g.f set value 1.5f
+data modify storage fl:seam g.s set value "abc"
+execute unless data storage fl:seam g.n run data modify storage fl:seam g.n set value 0
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "fl:load"
+  ]
+}
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "fl (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}

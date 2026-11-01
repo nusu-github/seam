@@ -59,265 +59,237 @@ fn lowering_errors(body: &str) -> Vec<String> {
 
 #[test]
 fn arithmetic_is_destination_driven() {
-    assert_eq!(
-        function("fn f() as Boss { hp = hp - 3 }\n", "f"),
-        ["scoreboard players remove @s hp 3"]
-    );
-    assert_eq!(
-        function("fn f() as Boss { hp = max(hp - 3, 0) }\n", "f"),
-        [
-            r##"execute store result score @s hp run compute default integer {type:"minecraft:max",inputs:[{type:"minecraft:sub",left:{type:"minecraft:score",target:"this",score:"hp"},right:3},0]}"##
-        ]
-    );
-    assert_eq!(
-        function("fn f() as Boss { score x = 2; hp = x * hp }\n", "f"),
-        [
-            "scoreboard players set #f.x t.seam 2",
-            r##"execute store result score @s hp run compute default integer {type:"minecraft:mul",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#f.x"},score:"t.seam"},{type:"minecraft:score",target:"this",score:"hp"}]}"##,
-        ]
-    );
-    assert_eq!(
-        function("score g: int\nfn f() { g = g * 7 }\n", "f"),
-        ["scoreboard players operation #g t.seam *= #$c7 t.seam"]
-    );
-    assert_eq!(
-        without_build(function("score g: int\nfn f() { g = g * 7 }\n", "load")),
-        [
-            "scoreboard objectives add hp dummy",
-            "scoreboard objectives add t.co.boss.phase2.pc dummy",
-            "scoreboard objectives add t.co.boss.phase2.wake dummy",
-            "scoreboard objectives add t.seam dummy",
-            "scoreboard players set #$c7 t.seam 7",
-            "execute unless score #g t.seam = #g t.seam run scoreboard players set #g t.seam 0",
-        ]
-    );
+    insta::assert_snapshot!(function("fn f() as Boss { hp = hp - 3 }\n", "f").join("\n"), @"scoreboard players remove @s hp 3");
+    insta::assert_snapshot!(function("fn f() as Boss { hp = max(hp - 3, 0) }\n", "f").join("\n"), @r#"execute store result score @s hp run compute default integer {type:"minecraft:max",inputs:[{type:"minecraft:sub",left:{type:"minecraft:score",target:"this",score:"hp"},right:3},0]}"#);
+    insta::assert_snapshot!(function("fn f() as Boss { score x = 2; hp = x * hp }\n", "f").join("\n"), @r##"
+    scoreboard players set #f.x t.seam 2
+    execute store result score @s hp run compute default integer {type:"minecraft:mul",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#f.x"},score:"t.seam"},{type:"minecraft:score",target:"this",score:"hp"}]}
+    "##);
+    insta::assert_snapshot!(function("score g: int\nfn f() { g = g * 7 }\n", "f").join("\n"), @"scoreboard players operation #g t.seam *= #$c7 t.seam");
+    insta::assert_snapshot!(without_build(function("score g: int\nfn f() { g = g * 7 }\n", "load")).join("\n"), @"
+    scoreboard objectives add hp dummy
+    scoreboard objectives add t.co.boss.phase2.pc dummy
+    scoreboard objectives add t.co.boss.phase2.wake dummy
+    scoreboard objectives add t.seam dummy
+    scoreboard players set #$c7 t.seam 7
+    execute unless score #g t.seam = #g t.seam run scoreboard players set #g t.seam 0
+    ");
 }
 
 #[test]
 fn conditions_fold_into_execute() {
-    assert_eq!(
-        function(
+    insta::assert_snapshot!(function(
             "fn f() as Boss { if hp < 100 && !enraged { enraged = true } }\n",
             "f"
-        ),
-        [
-            "execute if score @s hp matches ..99 unless entity @s[tag=enraged] run tag @s add enraged"
-        ]
-    );
-    assert_eq!(
-        function("fn f() as Boss { if hp < 1 || hp > 9 { kill @s } }\n", "f"),
-        [
-            "scoreboard players set #f.$t0 t.seam 0",
-            "execute if score @s hp matches ..0 run scoreboard players set #f.$t0 t.seam 1",
-            "execute if score @s hp matches 10.. run scoreboard players set #f.$t0 t.seam 1",
-            "execute if score #f.$t0 t.seam matches 1 run kill @s",
-        ]
-    );
-    assert_eq!(
-        function(
+        ).join("\n"), @"execute if score @s hp matches ..99 unless entity @s[tag=enraged] run tag @s add enraged");
+    insta::assert_snapshot!(function("fn f() as Boss { if hp < 1 || hp > 9 { kill @s } }\n", "f").join("\n"), @"
+    scoreboard players set #f.$t0 t.seam 0
+    execute if score @s hp matches ..0 run scoreboard players set #f.$t0 t.seam 1
+    execute if score @s hp matches 10.. run scoreboard players set #f.$t0 t.seam 1
+    execute if score #f.$t0 t.seam matches 1 run kill @s
+    ");
+    insta::assert_snapshot!(function(
             "fn f() as Boss { if hp < 5 { hp = 5 } else { hp = 1 } }\n",
             "f"
-        ),
-        [
-            "execute store success score #f.$t0 t.seam if score @s hp matches ..4",
-            "execute if score #f.$t0 t.seam matches 1 run scoreboard players set @s hp 5",
-            "execute if score #f.$t0 t.seam matches 0 run scoreboard players set @s hp 1",
-        ]
-    );
+        ).join("\n"), @"
+    execute store success score #f.$t0 t.seam if score @s hp matches ..4
+    execute if score #f.$t0 t.seam matches 1 run scoreboard players set @s hp 5
+    execute if score #f.$t0 t.seam matches 0 run scoreboard players set @s hp 1
+    ");
 }
 
 #[test]
 fn forks_inline_one_command_and_hoist_constant_arguments() {
-    assert_eq!(
-        function(
+    insta::assert_snapshot!(function(
             "fn f() at { for b in @e[Boss, distance <= 4] { b.hit(2) } }\n",
             "f"
-        ),
-        [
-            "scoreboard players set #boss.hit.dmg t.seam 2",
-            "execute as @e[type=zombie,tag=t.Boss,distance=..4] run function t:boss/hit"
-        ]
-    );
-    assert_eq!(
-        function(
+        ).join("\n"), @"
+    scoreboard players set #boss.hit.dmg t.seam 2
+    execute as @e[type=zombie,tag=t.Boss,distance=..4] run function t:boss/hit
+    ");
+    insta::assert_snapshot!(function(
             "fn f() { for b in @e[Boss] at b { b.hp = 1; kill @s } }\n",
             "f"
-        ),
-        ["execute as @e[type=zombie,tag=t.Boss] at @s run function t:f.0"]
-    );
-    assert_eq!(
-        function(
+        ).join("\n"), @"execute as @e[type=zombie,tag=t.Boss] at @s run function t:f.0");
+    insta::assert_snapshot!(function(
             "fn f() { for b in @e[Boss] at b { b.hp = 1; kill @s } }\n",
             "f.0"
+        ).join("\n"), @"
+    scoreboard players set @s hp 1
+    kill @s
+    ");
+}
+
+const NESTED: &str = "entity Inner : minecraft:zombie {\n  score hp: int\n  fn leaf(x: int) { hp = hp - x }\n  fn mid() { this.leaf(9) }\n}\n";
+
+#[test]
+fn an_argument_stays_in_the_fork_when_another_call_can_overwrite_it() {
+    for (body, expected) in [
+        (
+            "b.leaf(5); b.mid()",
+            [
+                "scoreboard players set #inner.leaf.x t.seam 5",
+                "function t:inner/leaf",
+                "function t:inner/mid",
+            ],
         ),
-        ["scoreboard players set @s hp 1", "kill @s"]
-    );
+        (
+            "b.mid(); b.leaf(5)",
+            [
+                "function t:inner/mid",
+                "scoreboard players set #inner.leaf.x t.seam 5",
+                "function t:inner/leaf",
+            ],
+        ),
+    ] {
+        let source = format!("{NESTED}fn f() {{ for b in @e[Inner] {{ {body} }} }}\n");
+        assert_eq!(function(&source, "f.0"), expected, "{body}");
+        assert_eq!(
+            function(&source, "f"),
+            ["execute as @e[type=zombie,tag=t.Inner] run function t:f.0"],
+            "{body}"
+        );
+    }
+}
+
+#[test]
+fn a_set_that_is_not_an_argument_runs_only_when_the_fork_matches() {
+    insta::assert_snapshot!(function(
+            "score found: int\nfn f() { if let b = @e[Boss, limit = 1] { found = 1 } }\n",
+            "f"
+        ).join("\n"), @"execute as @e[type=zombie,tag=t.Boss,limit=1] run scoreboard players set #found t.seam 1");
+    insta::assert_snapshot!(function("fn f() { score n = 0; for b in @e[Boss] { n = 1 } }\n", "f").join("\n"), @"
+    scoreboard players set #f.n t.seam 0
+    execute as @e[type=zombie,tag=t.Boss] run scoreboard players set #f.n t.seam 1
+    ");
+    insta::assert_snapshot!(function(
+            "score g: int\nfn bump() { g = g + 1 }\nfn f() { for b in @e[Boss] { g = 5; bump() } }\n",
+            "f.0"
+        ).join("\n"), @"
+    scoreboard players set #g t.seam 5
+    function t:bump
+    ");
 }
 
 #[test]
 fn if_let_uses_a_flag_when_there_is_an_else() {
-    assert_eq!(
-        function(
+    insta::assert_snapshot!(function(
             "fn f() as Boss { if let a = this.attacker { kill @s } }\n",
             "f"
-        ),
-        ["execute on attacker run kill @s"]
-    );
-    assert_eq!(
-        function(
+        ).join("\n"), @"execute on attacker run kill @s");
+    insta::assert_snapshot!(function(
             "fn f() as Boss { if let a = this.attacker { kill @s } else { hp = 0 } }\n",
             "f"
-        ),
-        [
-            "scoreboard players set #f.$t0 t.seam 0",
-            "execute on attacker run function t:f.0",
-            "execute if score #f.$t0 t.seam matches 0 run scoreboard players set @s hp 0",
-        ]
-    );
-    assert_eq!(
-        function(
+        ).join("\n"), @"
+    scoreboard players set #f.$t0 t.seam 0
+    execute on attacker run function t:f.0
+    execute if score #f.$t0 t.seam matches 0 run scoreboard players set @s hp 0
+    ");
+    insta::assert_snapshot!(function(
             "fn f() as Boss { if let a = this.attacker { kill @s } else { hp = 0 } }\n",
             "f.0"
-        ),
-        ["scoreboard players set #f.$t0 t.seam 1", "kill @s"]
-    );
+        ).join("\n"), @"
+    scoreboard players set #f.$t0 t.seam 1
+    kill @s
+    ");
 }
 
 #[test]
 fn loops_become_recursive_functions() {
-    assert_eq!(
-        function(
+    insta::assert_snapshot!(function(
             "fn f() { score n = 0\n for i in 0..3 { n = n + i } }\n",
             "f"
-        ),
-        [
-            "scoreboard players set #f.n t.seam 0",
-            "scoreboard players set #f.i t.seam 0",
-            "execute if score #f.i t.seam matches ..2 run function t:f.0",
-        ]
-    );
-    assert_eq!(
-        function(
+        ).join("\n"), @"
+    scoreboard players set #f.n t.seam 0
+    scoreboard players set #f.i t.seam 0
+    execute if score #f.i t.seam matches ..2 run function t:f.0
+    ");
+    insta::assert_snapshot!(function(
             "fn f() { score n = 0\n for i in 0..3 { n = n + i } }\n",
             "f.0"
-        ),
-        [
-            "scoreboard players operation #f.n t.seam += #f.i t.seam",
-            "scoreboard players add #f.i t.seam 1",
-            "execute if score #f.i t.seam matches ..2 run function t:f.0",
-        ]
-    );
-    assert_eq!(
-        function("fn f() { score n = 5\n while n > 0 { n = n - 1 } }\n", "f"),
-        [
-            "scoreboard players set #f.n t.seam 5",
-            "execute if score #f.n t.seam matches 1.. run function t:f.0"
-        ]
-    );
+        ).join("\n"), @"
+    scoreboard players operation #f.n t.seam += #f.i t.seam
+    scoreboard players add #f.i t.seam 1
+    execute if score #f.i t.seam matches ..2 run function t:f.0
+    ");
+    insta::assert_snapshot!(function("fn f() { score n = 5\n while n > 0 { n = n - 1 } }\n", "f").join("\n"), @"
+    scoreboard players set #f.n t.seam 5
+    execute if score #f.n t.seam matches 1.. run function t:f.0
+    ");
 }
 
 #[test]
 fn summon_calls_the_constructor_then_the_body() {
-    assert_eq!(
-        function("fn f() at { summon Boss }\n", "f"),
-        ["execute summon zombie run function t:boss/new"]
-    );
-    assert_eq!(
-        function("fn f() at { summon Boss }\n", "boss/new"),
-        ["tag @s add t.Boss", "scoreboard players set @s hp 100"]
-    );
-    assert_eq!(
-        function(
+    insta::assert_snapshot!(function("fn f() at { summon Boss }\n", "f").join("\n"), @"execute summon zombie run function t:boss/new");
+    insta::assert_snapshot!(function("fn f() at { summon Boss }\n", "boss/new").join("\n"), @"
+    tag @s add t.Boss
+    scoreboard players set @s hp 100
+    ");
+    insta::assert_snapshot!(function(
             "fn f() at { summon Boss { hp = 7; enraged = true } }\n",
             "f"
-        ),
-        ["execute summon zombie run function t:f.0"]
-    );
-    assert_eq!(
-        function(
+        ).join("\n"), @"execute summon zombie run function t:f.0");
+    insta::assert_snapshot!(function(
             "fn f() at { summon Boss { hp = 7; enraged = true } }\n",
             "f.0"
-        ),
-        [
-            "function t:boss/new",
-            "scoreboard players set @s hp 7",
-            "tag @s add enraged"
-        ]
-    );
+        ).join("\n"), @"
+    function t:boss/new
+    scoreboard players set @s hp 7
+    tag @s add enraged
+    ");
 }
 
 #[test]
 fn coroutines_become_state_machines() {
     let body = "entity Elite : Boss {\n  async fn rage() {\n    hp = 1\n    await 20t\n    hp = 2\n    await until hp == 0\n    kill @s\n  }\n}\nfn f() as Elite { start rage(); cancel rage() }\n";
-    assert_eq!(
-        function(body, "f"),
-        ["function t:elite/rage", "tag @s remove t.co.elite.rage"]
-    );
-    assert_eq!(
-        function(body, "elite/rage"),
-        [
-            "tag @s add t.co.elite.rage",
-            "scoreboard players set @s hp 1",
-            "scoreboard players set @s t.co.elite.rage.pc 1",
-            "execute store result score @s t.co.elite.rage.wake run time query gametime",
-            "scoreboard players add @s t.co.elite.rage.wake 20",
-            "schedule function t:elite/rage.wake 20t append",
-        ]
-    );
-    assert_eq!(
-        function(body, "elite/rage.wake"),
-        [
-            "execute store result score #$now t.seam run time query gametime",
-            "execute as @e[type=zombie,tag=t.Elite,tag=t.co.elite.rage] at @s if score @s t.co.elite.rage.wake <= #$now t.seam run function t:elite/rage.resume"
-        ]
-    );
-    assert_eq!(
-        function(body, "elite/rage.resume"),
-        [
-            "execute if score @s t.co.elite.rage.pc matches 1 run return run function t:elite/rage.s1",
-            "execute if score @s t.co.elite.rage.pc matches 2 run return run function t:elite/rage.s2",
-        ]
-    );
-    assert_eq!(
-        function(body, "elite/rage.s1"),
-        [
-            "scoreboard players set @s hp 2",
-            "scoreboard players set @s t.co.elite.rage.pc 2",
-            "execute store result score @s t.co.elite.rage.wake run time query gametime",
-            "scoreboard players add @s t.co.elite.rage.wake 1",
-            "schedule function t:elite/rage.poll 1t replace",
-        ]
-    );
-    assert_eq!(
-        function(body, "elite/rage.s2"),
-        [
-            "execute unless score @s hp matches 0 run return run function t:elite/rage.s2_wait",
-            "kill @s",
-            "tag @s remove t.co.elite.rage"
-        ]
-    );
-    assert_eq!(
-        function(body, "elite/rage.s2_wait"),
-        [
-            "execute store result score @s t.co.elite.rage.wake run time query gametime",
-            "scoreboard players add @s t.co.elite.rage.wake 1",
-            "schedule function t:elite/rage.poll 1t replace",
-        ]
-    );
+    insta::assert_snapshot!(function(body, "f").join("\n"), @"
+    function t:elite/rage
+    tag @s remove t.co.elite.rage
+    ");
+    insta::assert_snapshot!(function(body, "elite/rage").join("\n"), @"
+    tag @s add t.co.elite.rage
+    scoreboard players set @s hp 1
+    scoreboard players set @s t.co.elite.rage.pc 1
+    execute store result score @s t.co.elite.rage.wake run time query gametime
+    scoreboard players add @s t.co.elite.rage.wake 20
+    schedule function t:elite/rage.wake 20t append
+    ");
+    insta::assert_snapshot!(function(body, "elite/rage.wake").join("\n"), @"
+    execute store result score #$now t.seam run time query gametime
+    execute as @e[type=zombie,tag=t.Elite,tag=t.co.elite.rage] at @s if score @s t.co.elite.rage.wake <= #$now t.seam run function t:elite/rage.resume
+    ");
+    insta::assert_snapshot!(function(body, "elite/rage.resume").join("\n"), @"
+    execute if score @s t.co.elite.rage.pc matches 1 run return run function t:elite/rage.s1
+    execute if score @s t.co.elite.rage.pc matches 2 run return run function t:elite/rage.s2
+    ");
+    insta::assert_snapshot!(function(body, "elite/rage.s1").join("\n"), @"
+    scoreboard players set @s hp 2
+    scoreboard players set @s t.co.elite.rage.pc 2
+    execute store result score @s t.co.elite.rage.wake run time query gametime
+    scoreboard players add @s t.co.elite.rage.wake 1
+    schedule function t:elite/rage.poll 1t replace
+    ");
+    insta::assert_snapshot!(function(body, "elite/rage.s2").join("\n"), @"
+    execute unless score @s hp matches 0 run return run function t:elite/rage.s2_wait
+    kill @s
+    tag @s remove t.co.elite.rage
+    ");
+    insta::assert_snapshot!(function(body, "elite/rage.s2_wait").join("\n"), @"
+    execute store result score @s t.co.elite.rage.wake run time query gametime
+    scoreboard players add @s t.co.elite.rage.wake 1
+    schedule function t:elite/rage.poll 1t replace
+    ");
 }
 
 #[test]
 fn command_results_and_splices() {
-    assert_eq!(
-        function(
+    insta::assert_snapshot!(function(
             "const N = 3\nfn f() { score t = result of time query gametime\n say ${N} }\n",
             "f"
-        ),
-        [
-            "execute store result score #f.t t.seam run time query gametime",
-            "say 3"
-        ]
-    );
+        ).join("\n"), @"
+    execute store result score #f.t t.seam run time query gametime
+    say 3
+    ");
 }
 
 #[test]
@@ -354,85 +326,61 @@ fn debug_builds_wrap_contracts() {
         ]
     );
     assert_eq!(debug(elite, "elite/hurt.body"), body_debug);
-    assert_eq!(
-        debug(elite, "_dbg/elite.hurt.requires"),
-        [
-            r##"tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"elite/hurt: requires dmg > 0 failed"},{"text":": dmg = "},{"score":{"name":"#elite.hurt.dmg","objective":"t.seam"}}]"##,
-            "return fail",
-        ]
-    );
-    assert_eq!(
-        debug(elite, "_dbg/elite.hurt.ensures"),
-        [
-            r##"tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"elite/hurt: ensures hp == old(hp) - dmg || hp == 0 failed"},{"text":": hp = "},{"score":{"name":"@s","objective":"hp"}},{"text":", old(hp) = "},{"score":{"name":"#elite.hurt.$old.hp","objective":"t.seam"}},{"text":", dmg = "},{"score":{"name":"#elite.hurt.dmg","objective":"t.seam"}}]"##,
-            "return fail",
-        ]
-    );
-    assert_eq!(
-        debug(elite, "_dbg/elite.invariant"),
-        [
-            r##"tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"Elite: invariant hp >= 0 failed"},{"text":": hp = "},{"score":{"name":"@s","objective":"hp"}}]"##,
-            "return fail",
-        ]
-    );
+    insta::assert_snapshot!(debug(elite, "_dbg/elite.hurt.requires").join("\n"), @r##"
+    tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"elite/hurt: requires dmg > 0 failed"},{"text":": dmg = "},{"score":{"name":"#elite.hurt.dmg","objective":"t.seam"}}]
+    return fail
+    "##);
+    insta::assert_snapshot!(debug(elite, "_dbg/elite.hurt.ensures").join("\n"), @r##"
+    tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"elite/hurt: ensures hp == old(hp) - dmg || hp == 0 failed"},{"text":": hp = "},{"score":{"name":"@s","objective":"hp"}},{"text":", old(hp) = "},{"score":{"name":"#elite.hurt.$old.hp","objective":"t.seam"}},{"text":", dmg = "},{"score":{"name":"#elite.hurt.dmg","objective":"t.seam"}}]
+    return fail
+    "##);
+    insta::assert_snapshot!(debug(elite, "_dbg/elite.invariant").join("\n"), @r#"
+    tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"Elite: invariant hp >= 0 failed"},{"text":": hp = "},{"score":{"name":"@s","objective":"hp"}}]
+    return fail
+    "#);
 }
 
 #[test]
 fn entry_checks_keep_the_body_in_place() {
     let source = "fn f() at assume count(@e[Boss]) <= 8 { say hi }\n";
-    assert_eq!(function(source, "f"), ["say hi"]);
-    assert_eq!(
-        debug(source, "f"),
-        [
-            "execute store result score #f.$t0 t.seam if entity @e[type=zombie,tag=t.Boss]",
-            "execute unless score #f.$t0 t.seam matches ..8 run function t:_dbg/f.assume",
-            "say hi",
-        ]
-    );
-    assert_eq!(
-        debug(source, "_dbg/f.assume"),
-        [
-            "execute store result score #_dbg.f.assume.$t0 t.seam if entity @e[type=zombie,tag=t.Boss]",
-            r##"tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"f: assume count(@e[Boss]) <= 8 failed"},{"text":": count(@e[Boss]) = "},{"score":{"name":"#_dbg.f.assume.$t0","objective":"t.seam"}}]"##,
-            "return fail",
-        ]
-    );
+    insta::assert_snapshot!(function(source, "f").join("\n"), @"say hi");
+    insta::assert_snapshot!(debug(source, "f").join("\n"), @"
+    execute store result score #f.$t0 t.seam if entity @e[type=zombie,tag=t.Boss]
+    execute unless score #f.$t0 t.seam matches ..8 run function t:_dbg/f.assume
+    say hi
+    ");
+    insta::assert_snapshot!(debug(source, "_dbg/f.assume").join("\n"), @r##"
+    execute store result score #_dbg.f.assume.$t0 t.seam if entity @e[type=zombie,tag=t.Boss]
+    tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"f: assume count(@e[Boss]) <= 8 failed"},{"text":": count(@e[Boss]) = "},{"score":{"name":"#_dbg.f.assume.$t0","objective":"t.seam"}}]
+    return fail
+    "##);
     let alive = "fn g() as Boss requires alive requires hp > 0 { kill @s }\n";
-    assert_eq!(
-        debug(alive, "g"),
-        [
-            "execute unless entity @s run return run function t:_dbg/g.requires.0",
-            "execute unless score @s hp matches 1.. run return run function t:_dbg/g.requires.1",
-            "kill @s",
-        ]
-    );
+    insta::assert_snapshot!(debug(alive, "g").join("\n"), @"
+    execute unless entity @s run return run function t:_dbg/g.requires.0
+    execute unless score @s hp matches 1.. run return run function t:_dbg/g.requires.1
+    kill @s
+    ");
 }
 
 #[test]
 fn coroutines_check_contracts_at_start_and_resume() {
     let source = "entity Elite : Boss {\n  invariant hp >= 0\n  async fn rage(n: int) requires n > 0 {\n    hp = n\n    await 20t\n    hp = 2\n  }\n}\n";
-    assert_eq!(
-        debug(source, "elite/rage"),
-        [
-            "execute unless score @s hp = @s hp run return run function t:_dbg/elite.unset",
-            "execute unless score #elite.rage.n t.seam matches 1.. run return run function t:_dbg/elite.rage.requires",
-            "execute unless score @s hp matches 0.. run return run function t:_dbg/elite.invariant",
-            "tag @s add t.co.elite.rage",
-            "scoreboard players operation @s hp = #elite.rage.n t.seam",
-            "scoreboard players set @s t.co.elite.rage.pc 1",
-            "execute store result score @s t.co.elite.rage.wake run time query gametime",
-            "scoreboard players add @s t.co.elite.rage.wake 20",
-            "schedule function t:elite/rage.wake 20t append",
-        ]
-    );
-    assert_eq!(
-        debug(source, "elite/rage.s1"),
-        [
-            "execute if score @s hp = @s hp unless score @s hp matches 0.. run function t:_dbg/elite.invariant",
-            "scoreboard players set @s hp 2",
-            "tag @s remove t.co.elite.rage",
-        ]
-    );
+    insta::assert_snapshot!(debug(source, "elite/rage").join("\n"), @"
+    execute unless score @s hp = @s hp run return run function t:_dbg/elite.unset
+    execute unless score #elite.rage.n t.seam matches 1.. run return run function t:_dbg/elite.rage.requires
+    execute unless score @s hp matches 0.. run return run function t:_dbg/elite.invariant
+    tag @s add t.co.elite.rage
+    scoreboard players operation @s hp = #elite.rage.n t.seam
+    scoreboard players set @s t.co.elite.rage.pc 1
+    execute store result score @s t.co.elite.rage.wake run time query gametime
+    scoreboard players add @s t.co.elite.rage.wake 20
+    schedule function t:elite/rage.wake 20t append
+    ");
+    insta::assert_snapshot!(debug(source, "elite/rage.s1").join("\n"), @"
+    execute if score @s hp = @s hp unless score @s hp matches 0.. run function t:_dbg/elite.invariant
+    scoreboard players set @s hp 2
+    tag @s remove t.co.elite.rage
+    ");
 }
 
 #[test]
@@ -470,246 +418,173 @@ fn cost_budgets_are_checked_against_the_chain_cost() {
 #[test]
 fn returns_inside_blocks_raise_a_flag_the_callers_check() {
     let early = "fn f(x: int) -> int { if x > 0 { return 1 }\n return 0 }\n";
-    assert_eq!(
-        function(early, "f"),
-        [
-            "scoreboard players set #f.$returned t.seam 0",
-            "execute if score #f.x t.seam matches 1.. run function t:f.0",
-            "execute if score #f.$returned t.seam matches 1 run return run scoreboard players get #f.$ret t.seam",
-            "return 0",
-        ]
-    );
-    assert_eq!(
-        function(early, "f.0"),
-        [
-            "scoreboard players set #f.$ret t.seam 1",
-            "scoreboard players set #f.$returned t.seam 1",
-            "return 1",
-        ]
-    );
+    insta::assert_snapshot!(function(early, "f").join("\n"), @"
+    scoreboard players set #f.$returned t.seam 0
+    execute if score #f.x t.seam matches 1.. run function t:f.0
+    execute if score #f.$returned t.seam matches 1 run return run scoreboard players get #f.$ret t.seam
+    return 0
+    ");
+    insta::assert_snapshot!(function(early, "f.0").join("\n"), @"
+    scoreboard players set #f.$ret t.seam 1
+    scoreboard players set #f.$returned t.seam 1
+    return 1
+    ");
     let search = "fn g() -> int { for i in 0..10 { if i == 3 { return i } }\n return -1 }\n";
-    assert_eq!(
-        function(search, "g"),
-        [
-            "scoreboard players set #g.$returned t.seam 0",
-            "scoreboard players set #g.i t.seam 0",
-            "execute if score #g.i t.seam matches ..9 run function t:g.1",
-            "execute if score #g.$returned t.seam matches 1 run return run scoreboard players get #g.$ret t.seam",
-            "return -1",
-        ]
-    );
-    assert_eq!(
-        function(search, "g.1"),
-        [
-            "execute if score #g.i t.seam matches 3 run function t:g.0",
-            "execute if score #g.$returned t.seam matches 1 run return run scoreboard players get #g.$ret t.seam",
-            "scoreboard players add #g.i t.seam 1",
-            "execute if score #g.i t.seam matches ..9 run function t:g.1",
-        ]
-    );
-    assert_eq!(
-        function(search, "g.0"),
-        [
-            "scoreboard players operation #g.$ret t.seam = #g.i t.seam",
-            "scoreboard players set #g.$returned t.seam 1",
-            "return 1",
-        ]
-    );
+    insta::assert_snapshot!(function(search, "g").join("\n"), @"
+    scoreboard players set #g.$returned t.seam 0
+    scoreboard players set #g.i t.seam 0
+    execute if score #g.i t.seam matches ..9 run function t:g.1
+    execute if score #g.$returned t.seam matches 1 run return run scoreboard players get #g.$ret t.seam
+    return -1
+    ");
+    insta::assert_snapshot!(function(search, "g.1").join("\n"), @"
+    execute if score #g.i t.seam matches 3 run function t:g.0
+    execute if score #g.$returned t.seam matches 1 run return run scoreboard players get #g.$ret t.seam
+    scoreboard players add #g.i t.seam 1
+    execute if score #g.i t.seam matches ..9 run function t:g.1
+    ");
+    insta::assert_snapshot!(function(search, "g.0").join("\n"), @"
+    scoreboard players operation #g.$ret t.seam = #g.i t.seam
+    scoreboard players set #g.$returned t.seam 1
+    return 1
+    ");
     let unit = "fn h(x: int) as Boss { at this { if x > 0 { return } }\n say after }\n";
-    assert_eq!(
-        function(unit, "h"),
-        [
-            "scoreboard players set #h.$returned t.seam 0",
-            "execute at @s run function t:h.1",
-            "execute if score #h.$returned t.seam matches 1 run return 1",
-            "say after",
-        ]
-    );
-    assert_eq!(
-        function(unit, "h.1"),
-        [
-            "execute if score #h.x t.seam matches 1.. run function t:h.0",
-            "execute if score #h.$returned t.seam matches 1 run return 1",
-        ]
-    );
-    assert_eq!(
-        function(unit, "h.0"),
-        ["scoreboard players set #h.$returned t.seam 1", "return 1"]
-    );
+    insta::assert_snapshot!(function(unit, "h").join("\n"), @"
+    scoreboard players set #h.$returned t.seam 0
+    execute at @s run function t:h.1
+    execute if score #h.$returned t.seam matches 1 run return 1
+    say after
+    ");
+    insta::assert_snapshot!(function(unit, "h.1").join("\n"), @"
+    execute if score #h.x t.seam matches 1.. run function t:h.0
+    execute if score #h.$returned t.seam matches 1 run return 1
+    ");
+    insta::assert_snapshot!(function(unit, "h.0").join("\n"), @"
+    scoreboard players set #h.$returned t.seam 1
+    return 1
+    ");
 }
 
 #[test]
 fn a_return_in_a_coroutine_ends_the_instance() {
     let body = "entity Elite : Boss {\n  async fn rage() {\n    hp = 1\n    await 20t\n    if hp == 0 { return }\n    hp = 2\n  }\n}\n";
-    assert_eq!(
-        function(body, "elite/rage.s1"),
-        [
-            "scoreboard players set #elite.rage.$returned t.seam 0",
-            "execute if score @s hp matches 0 run function t:elite/rage.s1.0",
-            "execute if score #elite.rage.$returned t.seam matches 1 run return 1",
-            "scoreboard players set @s hp 2",
-            "tag @s remove t.co.elite.rage",
-        ]
-    );
-    assert_eq!(
-        function(body, "elite/rage.s1.0"),
-        [
-            "tag @s remove t.co.elite.rage",
-            "scoreboard players set #elite.rage.$returned t.seam 1",
-            "return 1",
-        ]
-    );
+    insta::assert_snapshot!(function(body, "elite/rage.s1").join("\n"), @"
+    scoreboard players set #elite.rage.$returned t.seam 0
+    execute if score @s hp matches 0 run function t:elite/rage.s1.0
+    execute if score #elite.rage.$returned t.seam matches 1 run return 1
+    scoreboard players set @s hp 2
+    tag @s remove t.co.elite.rage
+    ");
+    insta::assert_snapshot!(function(body, "elite/rage.s1.0").join("\n"), @"
+    tag @s remove t.co.elite.rage
+    scoreboard players set #elite.rage.$returned t.seam 1
+    return 1
+    ");
 }
 
 #[test]
 fn awaits_inside_blocks_split_the_coroutine_into_continuations() {
     let body = "entity Elite : Boss {\n  async fn rage() {\n    hp = 1\n    if enraged {\n      await 10t\n      hp = 2\n    }\n    hp = 3\n  }\n}\n";
-    assert_eq!(
-        function(body, "elite/rage"),
-        [
-            "tag @s add t.co.elite.rage",
-            "scoreboard players set @s hp 1",
-            "execute store success score #elite.rage.$t0 t.seam if entity @s[tag=enraged]",
-            "execute if score #elite.rage.$t0 t.seam matches 1 run function t:elite/rage.0",
-            "execute if score #elite.rage.$t0 t.seam matches 0 run function t:elite/rage.k1",
-        ]
-    );
-    assert_eq!(
-        function(body, "elite/rage.0"),
-        [
-            "scoreboard players set @s t.co.elite.rage.pc 1",
-            "execute store result score @s t.co.elite.rage.wake run time query gametime",
-            "scoreboard players add @s t.co.elite.rage.wake 10",
-            "schedule function t:elite/rage.wake 10t append",
-        ]
-    );
-    assert_eq!(
-        function(body, "elite/rage.s1"),
-        ["scoreboard players set @s hp 2", "function t:elite/rage.k1"]
-    );
-    assert_eq!(
-        function(body, "elite/rage.k1"),
-        [
-            "scoreboard players set @s hp 3",
-            "tag @s remove t.co.elite.rage"
-        ]
-    );
-    assert_eq!(
-        function(body, "elite/rage.resume"),
-        [
-            "execute if score @s t.co.elite.rage.pc matches 1 run return run function t:elite/rage.s1"
-        ]
-    );
+    insta::assert_snapshot!(function(body, "elite/rage").join("\n"), @"
+    tag @s add t.co.elite.rage
+    scoreboard players set @s hp 1
+    execute store success score #elite.rage.$t0 t.seam if entity @s[tag=enraged]
+    execute if score #elite.rage.$t0 t.seam matches 1 run function t:elite/rage.0
+    execute if score #elite.rage.$t0 t.seam matches 0 run function t:elite/rage.k1
+    ");
+    insta::assert_snapshot!(function(body, "elite/rage.0").join("\n"), @"
+    scoreboard players set @s t.co.elite.rage.pc 1
+    execute store result score @s t.co.elite.rage.wake run time query gametime
+    scoreboard players add @s t.co.elite.rage.wake 10
+    schedule function t:elite/rage.wake 10t append
+    ");
+    insta::assert_snapshot!(function(body, "elite/rage.s1").join("\n"), @"
+    scoreboard players set @s hp 2
+    function t:elite/rage.k1
+    ");
+    insta::assert_snapshot!(function(body, "elite/rage.k1").join("\n"), @"
+    scoreboard players set @s hp 3
+    tag @s remove t.co.elite.rage
+    ");
+    insta::assert_snapshot!(function(body, "elite/rage.resume").join("\n"), @"execute if score @s t.co.elite.rage.pc matches 1 run return run function t:elite/rage.s1");
 }
 
 #[test]
 fn a_loop_that_awaits_resumes_into_its_head() {
     let pace = "entity Elite : Boss {\n  async fn pace() {\n    while hp > 0 {\n      hp = hp - 1\n      await 1t\n    }\n  }\n}\n";
-    assert_eq!(
-        function(pace, "elite/pace"),
-        ["tag @s add t.co.elite.pace", "function t:elite/pace.0"]
-    );
-    assert_eq!(
-        function(pace, "elite/pace.0"),
-        [
-            "execute store success score #elite.pace.$t0 t.seam if score @s hp matches 1..",
-            "execute if score #elite.pace.$t0 t.seam matches 1 run function t:elite/pace.0.0",
-            "execute if score #elite.pace.$t0 t.seam matches 0 run tag @s remove t.co.elite.pace",
-        ]
-    );
-    assert_eq!(
-        function(pace, "elite/pace.0.0"),
-        [
-            "scoreboard players remove @s hp 1",
-            "scoreboard players set @s t.co.elite.pace.pc 1",
-            "execute store result score @s t.co.elite.pace.wake run time query gametime",
-            "scoreboard players add @s t.co.elite.pace.wake 1",
-            "schedule function t:elite/pace.wake 1t append",
-        ]
-    );
-    assert_eq!(
-        function(pace, "elite/pace.resume"),
-        ["execute if score @s t.co.elite.pace.pc matches 1 run return run function t:elite/pace.0"]
-    );
+    insta::assert_snapshot!(function(pace, "elite/pace").join("\n"), @"
+    tag @s add t.co.elite.pace
+    function t:elite/pace.0
+    ");
+    insta::assert_snapshot!(function(pace, "elite/pace.0").join("\n"), @"
+    execute store success score #elite.pace.$t0 t.seam if score @s hp matches 1..
+    execute if score #elite.pace.$t0 t.seam matches 1 run function t:elite/pace.0.0
+    execute if score #elite.pace.$t0 t.seam matches 0 run tag @s remove t.co.elite.pace
+    ");
+    insta::assert_snapshot!(function(pace, "elite/pace.0.0").join("\n"), @"
+    scoreboard players remove @s hp 1
+    scoreboard players set @s t.co.elite.pace.pc 1
+    execute store result score @s t.co.elite.pace.wake run time query gametime
+    scoreboard players add @s t.co.elite.pace.wake 1
+    schedule function t:elite/pace.wake 1t append
+    ");
+    insta::assert_snapshot!(function(pace, "elite/pace.resume").join("\n"), @"execute if score @s t.co.elite.pace.pc matches 1 run return run function t:elite/pace.0");
     let count = "entity Elite : Boss {\n  async fn count(n: int) {\n    for i in 0..n { await 5t }\n    hp = 9\n  }\n}\n";
-    assert_eq!(
-        function(count, "elite/count"),
-        [
-            "tag @s add t.co.elite.count",
-            "scoreboard players operation @s t.co.elite.count.n = #elite.count.n t.seam",
-            "scoreboard players set @s t.co.elite.count.i 0",
-            "scoreboard players operation @s t.co.elite.count.i.bound = @s t.co.elite.count.n",
-            "function t:elite/count.0",
-        ]
-    );
-    assert_eq!(
-        function(count, "elite/count.0"),
-        [
-            "execute if score @s t.co.elite.count.i < @s t.co.elite.count.i.bound run function t:elite/count.0.1",
-            "execute unless score @s t.co.elite.count.i < @s t.co.elite.count.i.bound run function t:elite/count.k1",
-        ]
-    );
-    assert_eq!(
-        function(count, "elite/count.0.0"),
-        [
-            "scoreboard players add @s t.co.elite.count.i 1",
-            "function t:elite/count.0"
-        ]
-    );
-    assert_eq!(
-        function(count, "elite/count.0.1"),
-        [
-            "scoreboard players set @s t.co.elite.count.pc 1",
-            "execute store result score @s t.co.elite.count.wake run time query gametime",
-            "scoreboard players add @s t.co.elite.count.wake 5",
-            "schedule function t:elite/count.wake 5t append",
-        ]
-    );
-    assert_eq!(
-        function(count, "elite/count.resume"),
-        [
-            "execute if score @s t.co.elite.count.pc matches 1 run return run function t:elite/count.0.0"
-        ]
-    );
-    assert_eq!(
-        without_build(function(count, "load")),
-        [
-            "scoreboard objectives add hp dummy",
-            "scoreboard objectives add t.co.boss.phase2.pc dummy",
-            "scoreboard objectives add t.co.boss.phase2.wake dummy",
-            "scoreboard objectives add t.co.elite.count.i dummy",
-            "scoreboard objectives add t.co.elite.count.i.bound dummy",
-            "scoreboard objectives add t.co.elite.count.n dummy",
-            "scoreboard objectives add t.co.elite.count.pc dummy",
-            "scoreboard objectives add t.co.elite.count.wake dummy",
-            "scoreboard objectives add t.seam dummy",
-        ]
-    );
+    insta::assert_snapshot!(function(count, "elite/count").join("\n"), @"
+    tag @s add t.co.elite.count
+    scoreboard players operation @s t.co.elite.count.n = #elite.count.n t.seam
+    scoreboard players set @s t.co.elite.count.i 0
+    scoreboard players operation @s t.co.elite.count.i.bound = @s t.co.elite.count.n
+    function t:elite/count.0
+    ");
+    insta::assert_snapshot!(function(count, "elite/count.0").join("\n"), @"
+    execute if score @s t.co.elite.count.i < @s t.co.elite.count.i.bound run function t:elite/count.0.1
+    execute unless score @s t.co.elite.count.i < @s t.co.elite.count.i.bound run function t:elite/count.k1
+    ");
+    insta::assert_snapshot!(function(count, "elite/count.0.0").join("\n"), @"
+    scoreboard players add @s t.co.elite.count.i 1
+    function t:elite/count.0
+    ");
+    insta::assert_snapshot!(function(count, "elite/count.0.1").join("\n"), @"
+    scoreboard players set @s t.co.elite.count.pc 1
+    execute store result score @s t.co.elite.count.wake run time query gametime
+    scoreboard players add @s t.co.elite.count.wake 5
+    schedule function t:elite/count.wake 5t append
+    ");
+    insta::assert_snapshot!(function(count, "elite/count.resume").join("\n"), @"execute if score @s t.co.elite.count.pc matches 1 run return run function t:elite/count.0.0");
+    insta::assert_snapshot!(without_build(function(count, "load")).join("\n"), @"
+    scoreboard objectives add hp dummy
+    scoreboard objectives add t.co.boss.phase2.pc dummy
+    scoreboard objectives add t.co.boss.phase2.wake dummy
+    scoreboard objectives add t.co.elite.count.i dummy
+    scoreboard objectives add t.co.elite.count.i.bound dummy
+    scoreboard objectives add t.co.elite.count.n dummy
+    scoreboard objectives add t.co.elite.count.pc dummy
+    scoreboard objectives add t.co.elite.count.wake dummy
+    scoreboard objectives add t.seam dummy
+    ");
 }
 
 #[test]
 fn recursive_calls_save_the_callers_registers_on_the_nbt_stack() {
     let fact = "fn fact(n: int) -> int { if n <= 1 { return 1 }\n return n * fact(n - 1) }\n";
-    assert_eq!(
-        function(fact, "fact"),
-        [
-            "scoreboard players set #fact.$returned t.seam 0",
-            "execute if score #fact.n t.seam matches ..1 run function t:fact.0",
-            "execute if score #fact.$returned t.seam matches 1 run return run scoreboard players get #fact.$ret t.seam",
-            "scoreboard players operation #fact.$t0 t.seam = #fact.n t.seam",
-            "data modify storage t:seam/stack frames append value {}",
-            r##"execute store result storage t:seam/stack frames[-1]."#fact.n" int 1 run scoreboard players get #fact.n t.seam"##,
-            r##"execute store result storage t:seam/stack frames[-1]."#fact.$t0" int 1 run scoreboard players get #fact.$t0 t.seam"##,
-            "scoreboard players remove #fact.n t.seam 1",
-            "execute store result score #fact.$t1 t.seam run function t:fact",
-            r##"execute store result score #fact.n t.seam run data get storage t:seam/stack frames[-1]."#fact.n""##,
-            r##"execute store result score #fact.$t0 t.seam run data get storage t:seam/stack frames[-1]."#fact.$t0""##,
-            "data remove storage t:seam/stack frames[-1]",
-            "scoreboard players set #fact.$returned t.seam 0",
-            "scoreboard players operation #fact.$t0 t.seam *= #fact.$t1 t.seam",
-            "return run scoreboard players get #fact.$t0 t.seam",
-        ]
-    );
+    insta::assert_snapshot!(function(fact, "fact").join("\n"), @r##"
+    scoreboard players set #fact.$returned t.seam 0
+    execute if score #fact.n t.seam matches ..1 run function t:fact.0
+    execute if score #fact.$returned t.seam matches 1 run return run scoreboard players get #fact.$ret t.seam
+    scoreboard players operation #fact.$t0 t.seam = #fact.n t.seam
+    data modify storage t:seam/stack frames append value {}
+    execute store result storage t:seam/stack frames[-1]."#fact.n" int 1 run scoreboard players get #fact.n t.seam
+    execute store result storage t:seam/stack frames[-1]."#fact.$t0" int 1 run scoreboard players get #fact.$t0 t.seam
+    scoreboard players remove #fact.n t.seam 1
+    execute store result score #fact.$t1 t.seam run function t:fact
+    execute store result score #fact.n t.seam run data get storage t:seam/stack frames[-1]."#fact.n"
+    execute store result score #fact.$t0 t.seam run data get storage t:seam/stack frames[-1]."#fact.$t0"
+    data remove storage t:seam/stack frames[-1]
+    scoreboard players set #fact.$returned t.seam 0
+    scoreboard players operation #fact.$t0 t.seam *= #fact.$t1 t.seam
+    return run scoreboard players get #fact.$t0 t.seam
+    "##);
     // Mutual recursion frames both directions; a call out of the cycle does not.
     let pair = "fn even(n: int) -> bool { if n == 0 { return true }\n return odd(n - 1) }\nfn odd(n: int) -> bool { if n == 0 { return false }\n return even(n - 1) }\nfn f() -> bool { return even(4) }\n";
     assert!(
@@ -720,14 +595,11 @@ fn recursive_calls_save_the_callers_registers_on_the_nbt_stack() {
         function(pair, "odd")
             .contains(&"data modify storage t:seam/stack frames append value {}".to_owned())
     );
-    assert_eq!(
-        function(pair, "f"),
-        [
-            "scoreboard players set #even.n t.seam 4",
-            "execute store result score #f.$t0 t.seam run function t:even",
-            "return run scoreboard players get #f.$t0 t.seam",
-        ]
-    );
+    insta::assert_snapshot!(function(pair, "f").join("\n"), @"
+    scoreboard players set #even.n t.seam 4
+    execute store result score #f.$t0 t.seam run function t:even
+    return run scoreboard players get #f.$t0 t.seam
+    ");
 }
 
 #[test]
@@ -735,23 +607,12 @@ fn debug_builds_watch_every_arithmetic_operation() {
     // One scoreboard command in release; a watched `compute` in debug, so
     // that an overflow or a division by zero is reported instead of
     // wrapping or storing 0 silently.
-    assert_eq!(
-        function("fn f() as Boss { hp += 1 }\n", "f"),
-        ["scoreboard players add @s hp 1"]
-    );
-    assert_eq!(
-        debug("fn f() as Boss { hp += 1 }\n", "f"),
-        [
-            r##"execute store success score #f.$ok t.seam store result score @s hp run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:"this",score:"hp"},1]}"##,
-            "execute if score #f.$ok t.seam matches 0 run function t:_dbg/f.arith",
-        ]
-    );
-    assert_eq!(
-        debug("fn f() as Boss { hp += 1 }\n", "_dbg/f.arith"),
-        [
-            r##"tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"f: hp + 1 overflowed or divided by zero; the result is 0"}]"##
-        ]
-    );
+    insta::assert_snapshot!(function("fn f() as Boss { hp += 1 }\n", "f").join("\n"), @"scoreboard players add @s hp 1");
+    insta::assert_snapshot!(debug("fn f() as Boss { hp += 1 }\n", "f").join("\n"), @r#"
+    execute store success score #f.$ok t.seam store result score @s hp run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:"this",score:"hp"},1]}
+    execute if score #f.$ok t.seam matches 0 run function t:_dbg/f.arith
+    "#);
+    insta::assert_snapshot!(debug("fn f() as Boss { hp += 1 }\n", "_dbg/f.arith").join("\n"), @r#"tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"f: hp + 1 overflowed or divided by zero; the result is 0"}]"#);
     // A comparison with arithmetic: one predicate in release; in debug the
     // sides are evaluated first, because a leaf that fails inside a
     // predicate reads as false.
@@ -762,14 +623,11 @@ fn debug_builds_watch_every_arithmetic_operation() {
         release[0].starts_with("execute if predicate "),
         "{release:?}"
     );
-    assert_eq!(
-        debug(body, "f"),
-        [
-            r##"execute store success score #f.$ok t.seam store result score #f.$t0 t.seam run compute default integer {type:"minecraft:floor_div",left:{type:"minecraft:score",target:"this",score:"hp"},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#f.d"},score:"t.seam"}}"##,
-            "execute if score #f.$ok t.seam matches 0 run function t:_dbg/f.arith",
-            "execute if score #f.$t0 t.seam matches 3.. run tag @s add enraged",
-        ]
-    );
+    insta::assert_snapshot!(debug(body, "f").join("\n"), @r##"
+    execute store success score #f.$ok t.seam store result score #f.$t0 t.seam run compute default integer {type:"minecraft:floor_div",left:{type:"minecraft:score",target:"this",score:"hp"},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#f.d"},score:"t.seam"}}
+    execute if score #f.$ok t.seam matches 0 run function t:_dbg/f.arith
+    execute if score #f.$t0 t.seam matches 3.. run tag @s add enraged
+    "##);
     // A leaf without a provider, such as a call, is evaluated into a
     // temporary and the arithmetic around it is still one watched compute.
     let call = "fn g() -> int { return 7 }\nfn f() as Boss { hp = g() * 2 }\n";
@@ -814,38 +672,23 @@ fn assumed_bounds_are_rechecked_where_the_query_forks() {
 #[test]
 fn constructors_check_the_invariants_in_debug_builds() {
     let imp = "entity Imp : minecraft:zombie {\n  score hp: int\n  invariant hp > 0\n}\nfn f() at { summon Imp }\n";
-    assert_eq!(
-        function(imp, "f"),
-        ["execute summon zombie run function t:imp/new"]
-    );
-    assert_eq!(
-        debug(imp, "f"),
-        ["execute summon zombie run function t:f.0"]
-    );
-    assert_eq!(
-        debug(imp, "f.0"),
-        [
-            "function t:imp/new",
-            "execute unless score @s hp matches 1.. run function t:_dbg/imp.invariant",
-        ]
-    );
+    insta::assert_snapshot!(function(imp, "f").join("\n"), @"execute summon zombie run function t:imp/new");
+    insta::assert_snapshot!(debug(imp, "f").join("\n"), @"execute summon zombie run function t:f.0");
+    insta::assert_snapshot!(debug(imp, "f.0").join("\n"), @"
+    function t:imp/new
+    execute unless score @s hp matches 1.. run function t:_dbg/imp.invariant
+    ");
 }
 
 #[test]
 fn a_function_result_is_zero_when_the_function_returns_nothing() {
     // `execute store` is untouched by a function without a result (design
     // 2.2), so the target is zeroed first; a command always has a result.
-    assert_eq!(
-        function("fn f() { score x = result of function other:task }\n", "f"),
-        [
-            "scoreboard players set #f.x t.seam 0",
-            "execute store result score #f.x t.seam run function other:task",
-        ]
-    );
-    assert_eq!(
-        function("fn f() { score y = result of time query gametime }\n", "f"),
-        ["execute store result score #f.y t.seam run time query gametime"]
-    );
+    insta::assert_snapshot!(function("fn f() { score x = result of function other:task }\n", "f").join("\n"), @"
+    scoreboard players set #f.x t.seam 0
+    execute store result score #f.x t.seam run function other:task
+    ");
+    insta::assert_snapshot!(function("fn f() { score y = result of time query gametime }\n", "f").join("\n"), @"execute store result score #f.y t.seam run time query gametime");
 }
 
 #[test]
@@ -895,147 +738,100 @@ fn continue_and_break_leave_the_body_function() {
     // the exit leaves the body and the loop function goes on: it clears
     // the continue flag, consumes the break flag, then increments.
     let range = "score n: int\nfn f() { for i in 0..3 { if i == 1 { continue }\n n += i } }\n";
-    assert_eq!(
-        function(range, "f"),
-        [
-            "scoreboard players set #f.i t.seam 0",
-            "execute if score #f.i t.seam matches ..2 run function t:f.2",
-        ]
-    );
-    assert_eq!(
-        function(range, "f.2"),
-        [
-            "function t:f.1",
-            "scoreboard players set #f.$continued t.seam 0",
-            "scoreboard players add #f.i t.seam 1",
-            "execute if score #f.i t.seam matches ..2 run function t:f.2",
-        ]
-    );
-    assert_eq!(
-        function(range, "f.1"),
-        [
-            "execute if score #f.i t.seam matches 1 run function t:f.0",
-            "execute if score #f.$continued t.seam matches 1 run return 1",
-            "scoreboard players operation #n t.seam += #f.i t.seam",
-        ]
-    );
-    assert_eq!(
-        function(range, "f.0"),
-        ["scoreboard players set #f.$continued t.seam 1", "return 1"]
-    );
+    insta::assert_snapshot!(function(range, "f").join("\n"), @"
+    scoreboard players set #f.i t.seam 0
+    execute if score #f.i t.seam matches ..2 run function t:f.2
+    ");
+    insta::assert_snapshot!(function(range, "f.2").join("\n"), @"
+    function t:f.1
+    scoreboard players set #f.$continued t.seam 0
+    scoreboard players add #f.i t.seam 1
+    execute if score #f.i t.seam matches ..2 run function t:f.2
+    ");
+    insta::assert_snapshot!(function(range, "f.1").join("\n"), @"
+    execute if score #f.i t.seam matches 1 run function t:f.0
+    execute if score #f.$continued t.seam matches 1 run return 1
+    scoreboard players operation #n t.seam += #f.i t.seam
+    ");
+    insta::assert_snapshot!(function(range, "f.0").join("\n"), @"
+    scoreboard players set #f.$continued t.seam 1
+    return 1
+    ");
     let while_loop = "score n: int\nfn g() { while n > 0 { n -= 1\n if n == 2 { break } } }\n";
-    assert_eq!(
-        function(while_loop, "g.0"),
-        [
-            "function t:g.2",
-            "execute if score #g.$broke t.seam matches 1 run return run scoreboard players set #g.$broke t.seam 0",
-            "execute if score #n t.seam matches 1.. run function t:g.0",
-        ]
-    );
-    assert_eq!(
-        function(while_loop, "g.2"),
-        [
-            "scoreboard players remove #n t.seam 1",
-            "execute if score #n t.seam matches 2 run function t:g.1",
-            "execute if score #g.$broke t.seam matches 1 run return 1",
-        ]
-    );
+    insta::assert_snapshot!(function(while_loop, "g.0").join("\n"), @"
+    function t:g.2
+    execute if score #g.$broke t.seam matches 1 run return run scoreboard players set #g.$broke t.seam 0
+    execute if score #n t.seam matches 1.. run function t:g.0
+    ");
+    insta::assert_snapshot!(function(while_loop, "g.2").join("\n"), @"
+    scoreboard players remove #n t.seam 1
+    execute if score #n t.seam matches 2 run function t:g.1
+    execute if score #g.$broke t.seam matches 1 run return 1
+    ");
     // In a fork, each iteration starts with the flag cleared, and the fork
     // clears it when it is done, so that nothing stale leaks out.
     let fork = "fn h() { for b in @e[Boss] { if b.hp == 0 { continue }\n b.hit(1) } }\n";
-    assert_eq!(
-        function(fork, "h"),
-        [
-            "execute as @e[type=zombie,tag=t.Boss] run function t:h.1",
-            "scoreboard players set #h.$continued t.seam 0",
-        ]
-    );
-    assert_eq!(
-        function(fork, "h.1"),
-        [
-            "scoreboard players set #h.$continued t.seam 0",
-            "execute if score @s hp matches 0 run function t:h.0",
-            "execute if score #h.$continued t.seam matches 1 run return 1",
-            "scoreboard players set #boss.hit.dmg t.seam 1",
-            "function t:boss/hit",
-        ]
-    );
+    insta::assert_snapshot!(function(fork, "h").join("\n"), @"
+    execute as @e[type=zombie,tag=t.Boss] run function t:h.1
+    scoreboard players set #h.$continued t.seam 0
+    ");
+    insta::assert_snapshot!(function(fork, "h.1").join("\n"), @"
+    scoreboard players set #h.$continued t.seam 0
+    execute if score @s hp matches 0 run function t:h.0
+    execute if score #h.$continued t.seam matches 1 run return 1
+    scoreboard players set #boss.hit.dmg t.seam 1
+    function t:boss/hit
+    ");
 }
 
 #[test]
 fn attach_adds_the_class_to_an_existing_entity() {
     let program = "entity Adventurer : Player {\n  score mana: int = 100\n}\nfn f() { for p in @a { attach Adventurer { mana = 5 } } }\nfn g() { for p in @a { attach Adventurer\n detach Adventurer } }\n";
     // The guarded call is one command, so the fork inlines it.
-    assert_eq!(
-        function(program, "f"),
-        [
-            "execute as @a if entity @s[type=player] unless entity @s[tag=t.Adventurer] run function t:f.0"
-        ]
-    );
-    assert_eq!(
-        function(program, "f.0"),
-        [
-            "function t:adventurer/attach",
-            "scoreboard players set @s mana 5"
-        ]
-    );
-    assert_eq!(
-        function(program, "adventurer/attach"),
-        [
-            "tag @s add t.Adventurer",
-            "execute unless score @s mana = @s mana run scoreboard players set @s mana 100",
-        ]
-    );
-    assert_eq!(
-        function(program, "g.0"),
-        [
-            "execute if entity @s[type=player] unless entity @s[tag=t.Adventurer] run function t:adventurer/attach",
-            "tag @s remove t.Adventurer",
-        ]
-    );
+    insta::assert_snapshot!(function(program, "f").join("\n"), @"execute as @a if entity @s[type=player] unless entity @s[tag=t.Adventurer] run function t:f.0");
+    insta::assert_snapshot!(function(program, "f.0").join("\n"), @"
+    function t:adventurer/attach
+    scoreboard players set @s mana 5
+    ");
+    insta::assert_snapshot!(function(program, "adventurer/attach").join("\n"), @"
+    tag @s add t.Adventurer
+    execute unless score @s mana = @s mana run scoreboard players set @s mana 100
+    ");
+    insta::assert_snapshot!(function(program, "g.0").join("\n"), @"
+    execute if entity @s[type=player] unless entity @s[tag=t.Adventurer] run function t:adventurer/attach
+    tag @s remove t.Adventurer
+    ");
 }
 
 #[test]
 fn relations_narrow_with_a_class_filter() {
-    assert_eq!(
-        function(
+    insta::assert_snapshot!(function(
             "fn f() as Boss { if let p = this.attacker[Player] { kill @s } }\n",
             "f"
-        ),
-        ["execute on attacker if entity @s[type=player] run kill @s"]
-    );
-    assert_eq!(
-        function(
+        ).join("\n"), @"execute on attacker if entity @s[type=player] run kill @s");
+    insta::assert_snapshot!(function(
             "fn f() as Boss { if let b = this.attacker[Boss] { b.hit(1) } }\n",
             "f"
-        ),
-        [
-            "scoreboard players set #boss.hit.dmg t.seam 1",
-            "execute on attacker if entity @s[type=zombie,tag=t.Boss] run function t:boss/hit",
-        ]
-    );
+        ).join("\n"), @"
+    scoreboard players set #boss.hit.dmg t.seam 1
+    execute on attacker if entity @s[type=zombie,tag=t.Boss] run function t:boss/hit
+    ");
 }
 
 #[test]
 fn a_return_inside_an_if_let_body_leaves_the_function() {
     let body = "fn f() -> int as Boss { if let a = this.attacker { return 2 }\n return 1 }\n";
-    assert_eq!(
-        function(body, "f"),
-        [
-            "scoreboard players set #f.$returned t.seam 0",
-            "execute on attacker run function t:f.0",
-            "execute if score #f.$returned t.seam matches 1 run return run scoreboard players get #f.$ret t.seam",
-            "return 1",
-        ]
-    );
-    assert_eq!(
-        function(body, "f.0"),
-        [
-            "scoreboard players set #f.$ret t.seam 2",
-            "scoreboard players set #f.$returned t.seam 1",
-            "return 1",
-        ]
-    );
+    insta::assert_snapshot!(function(body, "f").join("\n"), @"
+    scoreboard players set #f.$returned t.seam 0
+    execute on attacker run function t:f.0
+    execute if score #f.$returned t.seam matches 1 run return run scoreboard players get #f.$ret t.seam
+    return 1
+    ");
+    insta::assert_snapshot!(function(body, "f.0").join("\n"), @"
+    scoreboard players set #f.$ret t.seam 2
+    scoreboard players set #f.$returned t.seam 1
+    return 1
+    ");
 }
 
 #[test]
@@ -1043,34 +839,25 @@ fn splices_fill_in_places_selectors_and_values() {
     // A constant is its text; a score variable, a field of `this` and a
     // global are their places; an expression is computed into a temporary.
     let body = "const K = 7\nscore g: int\nfn f(x: int) as Boss { scoreboard players set #a t.seam ${K}\n execute store result bossbar b value run scoreboard players get ${hp}\n scoreboard players operation #a t.seam += ${x}\n scoreboard players operation #a t.seam += ${g}\n execute store result bossbar b value run scoreboard players get ${hp * 100 / 500} }\n";
-    assert_eq!(
-        function(body, "f"),
-        [
-            "scoreboard players set #a t.seam 7",
-            "execute store result bossbar b value run scoreboard players get @s hp",
-            "scoreboard players operation #a t.seam += #f.x t.seam",
-            "scoreboard players operation #a t.seam += #g t.seam",
-            r##"execute store result score #f.$t0 t.seam run compute default integer {type:"minecraft:floor_div",left:{type:"minecraft:mul",inputs:[{type:"minecraft:score",target:"this",score:"hp"},100]},right:500}"##,
-            "execute store result bossbar b value run scoreboard players get #f.$t0 t.seam",
-        ]
-    );
+    insta::assert_snapshot!(function(body, "f").join("\n"), @r#"
+    scoreboard players set #a t.seam 7
+    execute store result bossbar b value run scoreboard players get @s hp
+    scoreboard players operation #a t.seam += #f.x t.seam
+    scoreboard players operation #a t.seam += #g t.seam
+    execute store result score #f.$t0 t.seam run compute default integer {type:"minecraft:floor_div",left:{type:"minecraft:mul",inputs:[{type:"minecraft:score",target:"this",score:"hp"},100]},right:500}
+    execute store result bossbar b value run scoreboard players get #f.$t0 t.seam
+    "#);
     // An entity splice is its selector: `this`, a bound name, a query.
     let entities = "fn f() as Boss at this { let q = @e[Boss, distance <= 4]\n tp ${this} ~ ~1 ~\n for b in q { tp ${b} ${q} } }\n";
-    assert_eq!(
-        function(entities, "f"),
-        [
-            "tp @s ~ ~1 ~",
-            "execute as @e[type=zombie,tag=t.Boss,distance=..4] run tp @s @e[type=zombie,tag=t.Boss,distance=..4]",
-        ]
-    );
+    insta::assert_snapshot!(function(entities, "f").join("\n"), @"
+    tp @s ~ ~1 ~
+    execute as @e[type=zombie,tag=t.Boss,distance=..4] run tp @s @e[type=zombie,tag=t.Boss,distance=..4]
+    ");
     // `result of` splices too.
-    assert_eq!(
-        function(
+    insta::assert_snapshot!(function(
             "fn f(x: int) { score y = result of scoreboard players get ${x} }\n",
             "f"
-        ),
-        ["execute store result score #f.y t.seam run scoreboard players get #f.x t.seam"]
-    );
+        ).join("\n"), @"execute store result score #f.y t.seam run scoreboard players get #f.x t.seam");
 }
 
 #[test]
@@ -1079,89 +866,68 @@ fn an_outer_executor_used_in_a_fork_is_captured_by_its_id() {
     // is copied into a register. Inside: every use of `me` is a fork over
     // the class filtered by the id.
     let body = "fn f() as Boss { let me = this\n for b in @e[Boss] { me.hp = b.hp\n me.hit(1)\n if me.enraged { me.hp += 2 } } }\n";
-    assert_eq!(
-        function(body, "f"),
-        [
-            "execute unless score @s t.id = @s t.id run function t:_rt/id",
-            "scoreboard players operation #f.$cap0 t.seam = @s t.id",
-            "execute as @e[type=zombie,tag=t.Boss] run function t:f.0",
-        ]
-    );
+    insta::assert_snapshot!(function(body, "f").join("\n"), @"
+    execute unless score @s t.id = @s t.id run function t:_rt/id
+    scoreboard players operation #f.$cap0 t.seam = @s t.id
+    execute as @e[type=zombie,tag=t.Boss] run function t:f.0
+    ");
     // `b.hp` moves into a register first, since `@s` is `me` inside the
     // forked write; a compound assignment is one forked `add`.
-    assert_eq!(
-        function(body, "f.0"),
-        [
-            "scoreboard players operation #f.$t0 t.seam = @s hp",
-            "execute as @e[type=zombie,tag=t.Boss] if score @s t.id = #f.$cap0 t.seam run scoreboard players operation @s hp = #f.$t0 t.seam",
-            "scoreboard players set #boss.hit.dmg t.seam 1",
-            "execute as @e[type=zombie,tag=t.Boss] if score @s t.id = #f.$cap0 t.seam run function t:boss/hit",
-            "execute store success score #f.$t1 t.seam as @e[type=zombie,tag=t.Boss] if score @s t.id = #f.$cap0 t.seam if entity @s[tag=enraged]",
-            "execute if score #f.$t1 t.seam matches 1 as @e[type=zombie,tag=t.Boss] if score @s t.id = #f.$cap0 t.seam run scoreboard players add @s hp 2",
-        ]
-    );
-    assert_eq!(
-        function(body, "_rt/id"),
-        [
-            "scoreboard players add #$id t.seam 1",
-            "scoreboard players operation @s t.id = #$id t.seam",
-        ]
-    );
+    insta::assert_snapshot!(function(body, "f.0").join("\n"), @"
+    scoreboard players operation #f.$t0 t.seam = @s hp
+    execute as @e[type=zombie,tag=t.Boss] if score @s t.id = #f.$cap0 t.seam run scoreboard players operation @s hp = #f.$t0 t.seam
+    scoreboard players set #boss.hit.dmg t.seam 1
+    execute as @e[type=zombie,tag=t.Boss] if score @s t.id = #f.$cap0 t.seam run function t:boss/hit
+    execute store success score #f.$t1 t.seam as @e[type=zombie,tag=t.Boss] if score @s t.id = #f.$cap0 t.seam if entity @s[tag=enraged]
+    execute if score #f.$t1 t.seam matches 1 as @e[type=zombie,tag=t.Boss] if score @s t.id = #f.$cap0 t.seam run scoreboard players add @s hp 2
+    ");
+    insta::assert_snapshot!(function(body, "_rt/id").join("\n"), @"
+    scoreboard players add #$id t.seam 1
+    scoreboard players operation @s t.id = #$id t.seam
+    ");
     assert!(function(body, "load").contains(&"scoreboard objectives add t.id dummy".to_owned()));
     // A captured entity as a command target: a scoped tag around the command.
     let target = "fn f() as Boss { let me = this\n for p in @a { tp ${p} ${me} } }\n";
-    assert_eq!(
-        function(target, "f.0"),
-        [
-            "execute as @e[type=zombie,tag=t.Boss] if score @s t.id = #f.$cap0 t.seam run tag @s add t.sel1",
-            "tp @s @e[tag=t.sel1,limit=1]",
-            "tag @e[tag=t.sel1] remove t.sel1",
-        ]
-    );
+    insta::assert_snapshot!(function(target, "f.0").join("\n"), @"
+    execute as @e[type=zombie,tag=t.Boss] if score @s t.id = #f.$cap0 t.seam run tag @s add t.sel1
+    tp @s @e[tag=t.sel1,limit=1]
+    tag @e[tag=t.sel1] remove t.sel1
+    ");
     // A player captured from a player fork: the class query is `@a`.
     let player = "fn f() { for p in @a { let me = this\n for b in @e[Boss] { tp ${b} ${me} } } }\n";
     // Sub-functions are numbered as they are created: the inner body first.
-    assert_eq!(
-        function(player, "f.1"),
-        [
-            "execute unless score @s t.id = @s t.id run function t:_rt/id",
-            "scoreboard players operation #f.$cap0 t.seam = @s t.id",
-            "execute as @e[type=zombie,tag=t.Boss] run function t:f.0",
-        ]
-    );
-    assert_eq!(
-        function(player, "f.0"),
-        [
-            "execute as @a if score @s t.id = #f.$cap0 t.seam run tag @s add t.sel1",
-            "tp @s @e[tag=t.sel1,limit=1]",
-            "tag @e[tag=t.sel1] remove t.sel1",
-        ]
-    );
+    insta::assert_snapshot!(function(player, "f.1").join("\n"), @"
+    execute unless score @s t.id = @s t.id run function t:_rt/id
+    scoreboard players operation #f.$cap0 t.seam = @s t.id
+    execute as @e[type=zombie,tag=t.Boss] run function t:f.0
+    ");
+    insta::assert_snapshot!(function(player, "f.0").join("\n"), @"
+    execute as @a if score @s t.id = #f.$cap0 t.seam run tag @s add t.sel1
+    tp @s @e[tag=t.sel1,limit=1]
+    tag @e[tag=t.sel1] remove t.sel1
+    ");
 }
 
 #[test]
 fn nbt_values_live_in_storage_and_floats_are_providers() {
     let body = "nbt f: float = 1.5\nnbt s: string = \"abc\"\nnbt n: int\nfn g() {\n f = f * 2.0 + sqrt(16.0)\n nbt h: float = -f\n score i = int(f)\n nbt k: float = float(i) / 3.0\n if f > 2.0 { n = 1 }\n if s == \"abc\" { n = 2 }\n score l = len(s)\n s = \"x\\\"y\"\n nbt t: string = s\n n += i\n f += 1.0\n}\n";
-    assert_eq!(
-        function(body, "g"),
-        [
-            r##"data modify storage t:seam g.f set compute default float {type:"minecraft:add",inputs:[{type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"t:seam",path:"g.f"},2.0]},{type:"minecraft:sqrt",input:16.0}]}"##,
-            r##"data modify storage t:seam f.g.h set compute default float {type:"minecraft:negate",input:{type:"minecraft:storage",storage:"t:seam",path:"g.f"}}"##,
-            r##"execute store result score #g.$t0 t.seam run compute default integer {type:"minecraft:from_float",input:{type:"minecraft:storage",storage:"t:seam",path:"g.f"}}"##,
-            "scoreboard players operation #g.i t.seam = #g.$t0 t.seam",
-            r##"data modify storage t:seam f.g.k set compute default float {type:"minecraft:div",left:{type:"minecraft:from_int",input:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#g.i"},score:"t.seam"}},right:3.0}"##,
-            r##"execute unless predicate {type:"minecraft:float_value_check",value:{type:"minecraft:storage",storage:"t:seam",path:"g.f"},test:{max:2.0}} run data modify storage t:seam g.n set value 1"##,
-            r##"execute if data storage t:seam {g:{s:"abc"}} run data modify storage t:seam g.n set value 2"##,
-            "execute store result score #g.$t1 t.seam run data get storage t:seam g.s",
-            "scoreboard players operation #g.l t.seam = #g.$t1 t.seam",
-            r##"data modify storage t:seam g.s set value "x\"y""##,
-            "data modify storage t:seam f.g.t set from storage t:seam g.s",
-            "execute store result score #g.$t2 t.seam run data get storage t:seam g.n",
-            "scoreboard players operation #g.$t2 t.seam += #g.i t.seam",
-            "execute store result storage t:seam g.n int 1 run scoreboard players get #g.$t2 t.seam",
-            r##"data modify storage t:seam g.f set compute default float {type:"minecraft:add",inputs:[{type:"minecraft:storage",storage:"t:seam",path:"g.f"},1.0]}"##,
-        ]
-    );
+    insta::assert_snapshot!(function(body, "g").join("\n"), @r##"
+    data modify storage t:seam g.f set compute default float {type:"minecraft:add",inputs:[{type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"t:seam",path:"g.f"},2.0]},{type:"minecraft:sqrt",input:16.0}]}
+    data modify storage t:seam f.g.h set compute default float {type:"minecraft:negate",input:{type:"minecraft:storage",storage:"t:seam",path:"g.f"}}
+    execute store result score #g.$t0 t.seam run compute default integer {type:"minecraft:from_float",input:{type:"minecraft:storage",storage:"t:seam",path:"g.f"}}
+    scoreboard players operation #g.i t.seam = #g.$t0 t.seam
+    data modify storage t:seam f.g.k set compute default float {type:"minecraft:div",left:{type:"minecraft:from_int",input:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#g.i"},score:"t.seam"}},right:3.0}
+    execute unless predicate {type:"minecraft:float_value_check",value:{type:"minecraft:storage",storage:"t:seam",path:"g.f"},test:{max:2.0}} run data modify storage t:seam g.n set value 1
+    execute if data storage t:seam {g:{s:"abc"}} run data modify storage t:seam g.n set value 2
+    execute store result score #g.$t1 t.seam run data get storage t:seam g.s
+    scoreboard players operation #g.l t.seam = #g.$t1 t.seam
+    data modify storage t:seam g.s set value "x\"y"
+    data modify storage t:seam f.g.t set from storage t:seam g.s
+    execute store result score #g.$t2 t.seam run data get storage t:seam g.n
+    scoreboard players operation #g.$t2 t.seam += #g.i t.seam
+    execute store result storage t:seam g.n int 1 run scoreboard players get #g.$t2 t.seam
+    data modify storage t:seam g.f set compute default float {type:"minecraft:add",inputs:[{type:"minecraft:storage",storage:"t:seam",path:"g.f"},1.0]}
+    "##);
     // Globals on load: a value with an initializer, the type's zero once
     // without one.
     let load = function(body, "load");
@@ -1180,23 +946,17 @@ fn nbt_values_live_in_storage_and_floats_are_providers() {
     // An `nbt` int is a storage leaf inside a provider, and an `nbt` place
     // splices as `storage <id> <path>`.
     let ints = "nbt n: int\nfn g() as Boss { hp = n * 2 + 1\n execute store result score #a t.seam run data get ${n} }\n";
-    assert_eq!(
-        function(ints, "g"),
-        [
-            r##"execute store result score @s hp run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"t:seam",path:"g.n"},2]},1]}"##,
-            "execute store result score #a t.seam run data get storage t:seam g.n",
-        ]
-    );
+    insta::assert_snapshot!(function(ints, "g").join("\n"), @r#"
+    execute store result score @s hp run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"t:seam",path:"g.n"},2]},1]}
+    execute store result score #a t.seam run data get storage t:seam g.n
+    "#);
     // Float and string constants.
     let consts = "const PI = 3.5\nconst NAME = \"boss\"\nnbt f: float\nnbt s: string\nfn g() { f = PI * 2.0\n s = NAME\n if s != NAME { f = 0.0 } }\n";
-    assert_eq!(
-        function(consts, "g"),
-        [
-            r##"data modify storage t:seam g.f set compute default float {type:"minecraft:mul",inputs:[3.5,2.0]}"##,
-            r##"data modify storage t:seam g.s set value "boss""##,
-            r##"execute unless data storage t:seam {g:{s:"boss"}} run data modify storage t:seam g.f set value 0.0f"##,
-        ]
-    );
+    insta::assert_snapshot!(function(consts, "g").join("\n"), @r#"
+    data modify storage t:seam g.f set compute default float {type:"minecraft:mul",inputs:[3.5,2.0]}
+    data modify storage t:seam g.s set value "boss"
+    execute unless data storage t:seam {g:{s:"boss"}} run data modify storage t:seam g.f set value 0.0f
+    "#);
 }
 
 #[test]
@@ -1204,94 +964,55 @@ fn entity_nbt_fields_live_in_records_behind_one_macro_per_statement() {
     let program = "entity Mage : minecraft:zombie {\n  nbt mana: float = 1.0\n  nbt title: string = \"apprentice\"\n  nbt uses: int\n  fn cast() {\n    mana -= 0.5\n    uses += 1\n    if mana < 0.25 { title = \"spent\" }\n  }\n}\nfn f() as Mage { if mana > 0.25 { cast() } }\nfn g() as Mage {\n  let me = this\n  for b in @e[Mage] { b.mana = me.mana }\n}\n";
     // The constructor gives the entity an id and writes the defaults into
     // its record through a macro; `attach` keeps what is set.
-    assert_eq!(
-        function(program, "mage/new"),
-        [
-            "tag @s add t.Mage",
-            "function t:_rt/id",
-            "execute store result storage t:seam/args mage.new.m0.id0 int 1 run scoreboard players get @s t.id",
-            "function t:mage/new.m0 with storage t:seam/args mage.new.m0",
-        ]
-    );
-    assert_eq!(
-        function(program, "mage/new.m0"),
-        [
-            "$data modify storage t:seam/e/$(id0) mana set value 1.0f",
-            r##"$data modify storage t:seam/e/$(id0) title set value "apprentice""##,
-            "$data modify storage t:seam/e/$(id0) uses set value 0",
-        ]
-    );
-    assert_eq!(
-        function(program, "mage/attach.m0"),
-        [
-            "$execute unless data storage t:seam/e/$(id0) mana run data modify storage t:seam/e/$(id0) mana set value 1.0f",
-            r##"$execute unless data storage t:seam/e/$(id0) title run data modify storage t:seam/e/$(id0) title set value "apprentice""##,
-            "$execute unless data storage t:seam/e/$(id0) uses run data modify storage t:seam/e/$(id0) uses set value 0",
-        ]
-    );
+    insta::assert_snapshot!(function(program, "mage/new").join("\n"), @"
+    tag @s add t.Mage
+    function t:_rt/id
+    execute store result storage t:seam/args mage.new.m0.id0 int 1 run scoreboard players get @s t.id
+    function t:mage/new.m0 with storage t:seam/args mage.new.m0
+    ");
+    insta::assert_snapshot!(function(program, "mage/new.m0").join("\n"), @r#"
+    $data modify storage t:seam/e/$(id0) mana set value 1.0f
+    $data modify storage t:seam/e/$(id0) title set value "apprentice"
+    $data modify storage t:seam/e/$(id0) uses set value 0
+    "#);
+    insta::assert_snapshot!(function(program, "mage/attach.m0").join("\n"), @r#"
+    $execute unless data storage t:seam/e/$(id0) mana run data modify storage t:seam/e/$(id0) mana set value 1.0f
+    $execute unless data storage t:seam/e/$(id0) title run data modify storage t:seam/e/$(id0) title set value "apprentice"
+    $execute unless data storage t:seam/e/$(id0) uses run data modify storage t:seam/e/$(id0) uses set value 0
+    "#);
     // Each statement that touches a field becomes a macro: the id is
     // given if missing, written into the macro's compound, and the macro
     // names the record as `$(id0)`.
-    assert_eq!(
-        function(program, "mage/cast"),
-        [
-            "execute unless score @s t.id = @s t.id run function t:_rt/id",
-            "execute store result storage t:seam/args mage.cast.m0.id0 int 1 run scoreboard players get @s t.id",
-            "function t:mage/cast.m0 with storage t:seam/args mage.cast.m0",
-            "execute unless score @s t.id = @s t.id run function t:_rt/id",
-            "execute store result storage t:seam/args mage.cast.m1.id0 int 1 run scoreboard players get @s t.id",
-            "function t:mage/cast.m1 with storage t:seam/args mage.cast.m1",
-            "execute unless score @s t.id = @s t.id run function t:_rt/id",
-            "execute store result storage t:seam/args mage.cast.m3.id0 int 1 run scoreboard players get @s t.id",
-            "function t:mage/cast.m3 with storage t:seam/args mage.cast.m3",
-        ]
-    );
-    assert_eq!(
-        function(program, "mage/cast.m0"),
-        [
-            r##"$data modify storage t:seam/e/$(id0) mana set compute default float {type:"minecraft:sub",left:{type:"minecraft:storage",storage:"t:seam/e/$(id0)",path:"mana"},right:0.5}"##
-        ]
-    );
-    assert_eq!(
-        function(program, "mage/cast.m1"),
-        [
-            "$execute store result score #mage.cast.$t0 t.seam run data get storage t:seam/e/$(id0) uses",
-            "scoreboard players add #mage.cast.$t0 t.seam 1",
-            "$execute store result storage t:seam/e/$(id0) uses int 1 run scoreboard players get #mage.cast.$t0 t.seam",
-        ]
-    );
+    insta::assert_snapshot!(function(program, "mage/cast").join("\n"), @"
+    execute unless score @s t.id = @s t.id run function t:_rt/id
+    execute store result storage t:seam/args mage.cast.m0.id0 int 1 run scoreboard players get @s t.id
+    function t:mage/cast.m0 with storage t:seam/args mage.cast.m0
+    execute unless score @s t.id = @s t.id run function t:_rt/id
+    execute store result storage t:seam/args mage.cast.m1.id0 int 1 run scoreboard players get @s t.id
+    function t:mage/cast.m1 with storage t:seam/args mage.cast.m1
+    execute unless score @s t.id = @s t.id run function t:_rt/id
+    execute store result storage t:seam/args mage.cast.m3.id0 int 1 run scoreboard players get @s t.id
+    function t:mage/cast.m3 with storage t:seam/args mage.cast.m3
+    ");
+    insta::assert_snapshot!(function(program, "mage/cast.m0").join("\n"), @r#"$data modify storage t:seam/e/$(id0) mana set compute default float {type:"minecraft:sub",left:{type:"minecraft:storage",storage:"t:seam/e/$(id0)",path:"mana"},right:0.5}"#);
+    insta::assert_snapshot!(function(program, "mage/cast.m1").join("\n"), @"
+    $execute store result score #mage.cast.$t0 t.seam run data get storage t:seam/e/$(id0) uses
+    scoreboard players add #mage.cast.$t0 t.seam 1
+    $execute store result storage t:seam/e/$(id0) uses int 1 run scoreboard players get #mage.cast.$t0 t.seam
+    ");
     // The `if` is a macro whose body is lowered first and is a macro too.
-    assert_eq!(
-        function(program, "mage/cast.m3"),
-        [
-            r##"$execute unless predicate {type:"minecraft:float_value_check",value:{type:"minecraft:storage",storage:"t:seam/e/$(id0)",path:"mana"},test:{min:0.25}} run function t:mage/cast.0"##
-        ]
-    );
-    assert_eq!(
-        function(program, "mage/cast.m2"),
-        [r##"$data modify storage t:seam/e/$(id0) title set value "spent""##]
-    );
-    assert_eq!(
-        function(program, "f.m0"),
-        [
-            r##"$execute unless predicate {type:"minecraft:float_value_check",value:{type:"minecraft:storage",storage:"t:seam/e/$(id0)",path:"mana"},test:{max:0.25}} run function t:mage/cast"##
-        ]
-    );
+    insta::assert_snapshot!(function(program, "mage/cast.m3").join("\n"), @r#"$execute unless predicate {type:"minecraft:float_value_check",value:{type:"minecraft:storage",storage:"t:seam/e/$(id0)",path:"mana"},test:{min:0.25}} run function t:mage/cast.0"#);
+    insta::assert_snapshot!(function(program, "mage/cast.m2").join("\n"), @r#"$data modify storage t:seam/e/$(id0) title set value "spent""#);
+    insta::assert_snapshot!(function(program, "f.m0").join("\n"), @r#"$execute unless predicate {type:"minecraft:float_value_check",value:{type:"minecraft:storage",storage:"t:seam/e/$(id0)",path:"mana"},test:{max:0.25}} run function t:mage/cast"#);
     // A captured entity's record is named by its register, an argument
     // of its own.
-    assert_eq!(
-        function(program, "g.0"),
-        [
-            "execute unless score @s t.id = @s t.id run function t:_rt/id",
-            "execute store result storage t:seam/args g.m0.id0 int 1 run scoreboard players get @s t.id",
-            "execute store result storage t:seam/args g.m0.cap0 int 1 run scoreboard players get #g.$cap0 t.seam",
-            "function t:g.m0 with storage t:seam/args g.m0",
-        ]
-    );
-    assert_eq!(
-        function(program, "g.m0"),
-        ["$data modify storage t:seam/e/$(id0) mana set from storage t:seam/e/$(cap0) mana"]
-    );
+    insta::assert_snapshot!(function(program, "g.0").join("\n"), @"
+    execute unless score @s t.id = @s t.id run function t:_rt/id
+    execute store result storage t:seam/args g.m0.id0 int 1 run scoreboard players get @s t.id
+    execute store result storage t:seam/args g.m0.cap0 int 1 run scoreboard players get #g.$cap0 t.seam
+    function t:g.m0 with storage t:seam/args g.m0
+    ");
+    insta::assert_snapshot!(function(program, "g.m0").join("\n"), @"$data modify storage t:seam/e/$(id0) mana set from storage t:seam/e/$(cap0) mana");
     // No objective for an `nbt` field; the id objective exists.
     let load = function(program, "load");
     assert!(
@@ -1311,77 +1032,56 @@ fn dyn_splices_pass_values_through_a_macro() {
     // The command becomes a macro function with `$(a<n>)` for each `dyn`
     // splice; the call site writes the values into the macro's compound.
     let program = "const K = 7\nnbt s: string = \"abc\"\nfn f(x: int) { tellraw @a \"x is dyn ${x}, k is dyn ${K}, s is dyn ${s}\" ${x} }\n";
-    assert_eq!(
-        function(program, "f"),
-        [
-            "execute store result storage t:seam/args f.m0.a0 int 1 run scoreboard players get #f.x t.seam",
-            "data modify storage t:seam/args f.m0.a1 set value 7",
-            "data modify storage t:seam/args f.m0.a2 set from storage t:seam g.s",
-            "function t:f.m0 with storage t:seam/args f.m0",
-        ]
-    );
-    assert_eq!(
-        function(program, "f.m0"),
-        [r##"$tellraw @a "x is $(a0), k is $(a1), s is $(a2)" #f.x t.seam"##]
-    );
+    insta::assert_snapshot!(function(program, "f").join("\n"), @"
+    execute store result storage t:seam/args f.m0.a0 int 1 run scoreboard players get #f.x t.seam
+    data modify storage t:seam/args f.m0.a1 set value 7
+    data modify storage t:seam/args f.m0.a2 set from storage t:seam g.s
+    function t:f.m0 with storage t:seam/args f.m0
+    ");
+    insta::assert_snapshot!(function(program, "f.m0").join("\n"), @r#"$tellraw @a "x is $(a0), k is $(a1), s is $(a2)" #f.x t.seam"#);
     // `result of` with a `dyn` splice is a macro too.
     let result = "fn g(x: int) { score y = result of scoreboard players get #a t.seam ${x}\n score z = result of data get storage t:other dyn ${x} }\n";
-    assert_eq!(
-        function(result, "g"),
-        [
-            "execute store result score #g.y t.seam run scoreboard players get #a t.seam #g.x t.seam",
-            "execute store result storage t:seam/args g.m0.a0 int 1 run scoreboard players get #g.x t.seam",
-            "function t:g.m0 with storage t:seam/args g.m0",
-        ]
-    );
-    assert_eq!(
-        function(result, "g.m0"),
-        ["$execute store result score #g.z t.seam run data get storage t:other $(a0)"]
-    );
+    insta::assert_snapshot!(function(result, "g").join("\n"), @"
+    execute store result score #g.y t.seam run scoreboard players get #a t.seam #g.x t.seam
+    execute store result storage t:seam/args g.m0.a0 int 1 run scoreboard players get #g.x t.seam
+    function t:g.m0 with storage t:seam/args g.m0
+    ");
+    insta::assert_snapshot!(function(result, "g.m0").join("\n"), @"$execute store result score #g.z t.seam run data get storage t:other $(a0)");
 }
 
 #[test]
 fn float_and_string_parameters_and_results_pass_through_storage() {
     let program = "fn scale(x: float, k: float) -> float { return x * k }\nfn name(s: string) -> string { return s }\nfn use() {\n nbt a: float = 1.5\n nbt b: float = scale(a, 2.0)\n nbt c: float = scale(scale(a, 2.0), 3.0)\n nbt t: string = name(\"boss\")\n}\n";
     // A `float` result is written to `f.<function>.$ret`, then `return 1`.
-    assert_eq!(
-        function(program, "scale"),
-        [
-            r##"data modify storage t:seam f.scale.$ret set compute default float {type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"t:seam",path:"f.scale.x"},{type:"minecraft:storage",storage:"t:seam",path:"f.scale.k"}]}"##,
-            "return 1",
-        ]
-    );
-    assert_eq!(
-        function(program, "name"),
-        [
-            "data modify storage t:seam f.name.$ret set from storage t:seam f.name.s",
-            "return 1",
-        ]
-    );
+    insta::assert_snapshot!(function(program, "scale").join("\n"), @r#"
+    data modify storage t:seam f.scale.$ret set compute default float {type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"t:seam",path:"f.scale.x"},{type:"minecraft:storage",storage:"t:seam",path:"f.scale.k"}]}
+    return 1
+    "#);
+    insta::assert_snapshot!(function(program, "name").join("\n"), @"
+    data modify storage t:seam f.name.$ret set from storage t:seam f.name.s
+    return 1
+    ");
     // Arguments go to `f.<callee>.<param>`; with a call among them, into
     // temporaries first; the caller copies the result place.
-    assert_eq!(
-        function(program, "use"),
-        [
-            "data modify storage t:seam f.use.a set value 1.5f",
-            "data modify storage t:seam f.scale.x set from storage t:seam f.use.a",
-            "data modify storage t:seam f.scale.k set value 2.0f",
-            "function t:scale",
-            "data modify storage t:seam f.use.b set from storage t:seam f.scale.$ret",
-            "data modify storage t:seam f.scale.x set from storage t:seam f.use.a",
-            "data modify storage t:seam f.scale.k set value 2.0f",
-            "function t:scale",
-            "data modify storage t:seam f.use.$f0 set from storage t:seam f.scale.$ret",
-            "data modify storage t:seam f.use.$f1 set value 3.0f",
-            "data modify storage t:seam f.scale.x set from storage t:seam f.use.$f0",
-            "data modify storage t:seam f.scale.k set from storage t:seam f.use.$f1",
-            "function t:scale",
-            "data modify storage t:seam f.use.c set from storage t:seam f.scale.$ret",
-            r##"data modify storage t:seam f.name.s set value "boss""##,
-            "function t:name",
-            "data modify storage t:seam f.use.t set from storage t:seam f.name.$ret",
-        ]
-    );
+    insta::assert_snapshot!(function(program, "use").join("\n"), @r#"
+    data modify storage t:seam f.use.a set value 1.5f
+    data modify storage t:seam f.scale.x set from storage t:seam f.use.a
+    data modify storage t:seam f.scale.k set value 2.0f
+    function t:scale
+    data modify storage t:seam f.use.b set from storage t:seam f.scale.$ret
+    data modify storage t:seam f.scale.x set from storage t:seam f.use.a
+    data modify storage t:seam f.scale.k set value 2.0f
+    function t:scale
+    data modify storage t:seam f.use.$f0 set from storage t:seam f.scale.$ret
+    data modify storage t:seam f.use.$f1 set value 3.0f
+    data modify storage t:seam f.scale.x set from storage t:seam f.use.$f0
+    data modify storage t:seam f.scale.k set from storage t:seam f.use.$f1
+    function t:scale
+    data modify storage t:seam f.use.c set from storage t:seam f.scale.$ret
+    data modify storage t:seam f.name.s set value "boss"
+    function t:name
+    data modify storage t:seam f.use.t set from storage t:seam f.name.$ret
+    "#);
     // A recursive call saves the `float` parameters in the frame too.
     let rec =
         "fn pw(x: float, n: int) -> float { if n == 0 { return 1.0 }\n return x * pw(x, n - 1) }\n";
@@ -1415,41 +1115,29 @@ fn float_and_string_parameters_and_results_pass_through_storage() {
 fn a_global_coroutine_is_a_singleton_in_registers() {
     let program = "score ticks: int\nasync fn pulse() {\n  ticks = 1\n  await 20t\n  ticks = 2\n  await until ticks == 5\n  ticks = 3\n}\nfn go() {\n  start pulse()\n  cancel pulse()\n}\n";
     // The start sets the running flag; the state is `$pc` and `$wake`.
-    assert_eq!(
-        function(program, "pulse"),
-        [
-            "scoreboard players set #pulse.$running t.seam 1",
-            "scoreboard players set #ticks t.seam 1",
-            "scoreboard players set #pulse.$pc t.seam 1",
-            "execute store result score #pulse.$wake t.seam run time query gametime",
-            "scoreboard players add #pulse.$wake t.seam 20",
-            "schedule function t:pulse.wake 20t append",
-        ]
-    );
+    insta::assert_snapshot!(function(program, "pulse").join("\n"), @"
+    scoreboard players set #pulse.$running t.seam 1
+    scoreboard players set #ticks t.seam 1
+    scoreboard players set #pulse.$pc t.seam 1
+    execute store result score #pulse.$wake t.seam run time query gametime
+    scoreboard players add #pulse.$wake t.seam 20
+    schedule function t:pulse.wake 20t append
+    ");
     // The wake tests the flag and the time, without a fork.
-    assert_eq!(
-        function(program, "pulse.wake"),
-        [
-            "execute store result score #$now t.seam run time query gametime",
-            "execute if score #pulse.$running t.seam matches 1 if score #pulse.$wake t.seam <= #$now t.seam run function t:pulse.resume",
-        ]
-    );
-    assert_eq!(
-        function(program, "pulse.s2"),
-        [
-            "execute unless score #ticks t.seam matches 5 run return run function t:pulse.s2_wait",
-            "scoreboard players set #ticks t.seam 3",
-            "scoreboard players set #pulse.$running t.seam 0",
-        ]
-    );
+    insta::assert_snapshot!(function(program, "pulse.wake").join("\n"), @"
+    execute store result score #$now t.seam run time query gametime
+    execute if score #pulse.$running t.seam matches 1 if score #pulse.$wake t.seam <= #$now t.seam run function t:pulse.resume
+    ");
+    insta::assert_snapshot!(function(program, "pulse.s2").join("\n"), @"
+    execute unless score #ticks t.seam matches 5 run return run function t:pulse.s2_wait
+    scoreboard players set #ticks t.seam 3
+    scoreboard players set #pulse.$running t.seam 0
+    ");
     // `cancel` clears the flag.
-    assert_eq!(
-        function(program, "go"),
-        [
-            "function t:pulse",
-            "scoreboard players set #pulse.$running t.seam 0"
-        ]
-    );
+    insta::assert_snapshot!(function(program, "go").join("\n"), @"
+    function t:pulse
+    scoreboard players set #pulse.$running t.seam 0
+    ");
     // A changed program cancels every instance on load: the build id is a
     // hash of the program, kept in storage.
     let load = function(program, "load");
@@ -1465,13 +1153,10 @@ fn a_global_coroutine_is_a_singleton_in_registers() {
             .any(|c| c.starts_with("data modify storage t:seam $build set value \"")),
         "{load:?}"
     );
-    assert_eq!(
-        function(program, "_rt/rebuild"),
-        [
-            "tag @e[tag=t.co.boss.phase2] remove t.co.boss.phase2",
-            "scoreboard players set #pulse.$running t.seam 0",
-        ]
-    );
+    insta::assert_snapshot!(function(program, "_rt/rebuild").join("\n"), @"
+    tag @e[tag=t.co.boss.phase2] remove t.co.boss.phase2
+    scoreboard players set #pulse.$running t.seam 0
+    ");
 }
 
 #[test]
@@ -1479,73 +1164,52 @@ fn an_awaited_coroutine_is_inlined_with_its_locals_under_the_caller() {
     let body = "entity Elite : Boss {\n  async fn charge(n: int) requires n > 0 {\n    score k = 0\n    while k < n {\n      hp += 1\n      k += 1\n      await 1t\n    }\n    if hp < 5 { return }\n    hp += 10\n  }\n  async fn cast() {\n    score k = 100\n    await charge(3)\n    hp = k\n  }\n}\n";
     // The arguments go to the callee's places, namespaced under the caller;
     // the caller's own `k` is untouched.
-    assert_eq!(
-        function(body, "elite/cast"),
-        [
-            "tag @s add t.co.elite.cast",
-            "scoreboard players set @s t.co.elite.cast.k 100",
-            "scoreboard players set @s t.co.elite.cast.charge.n 3",
-            "scoreboard players set @s t.co.elite.cast.charge.k 0",
-            "function t:elite/cast.0",
-        ]
-    );
+    insta::assert_snapshot!(function(body, "elite/cast").join("\n"), @"
+    tag @s add t.co.elite.cast
+    scoreboard players set @s t.co.elite.cast.k 100
+    scoreboard players set @s t.co.elite.cast.charge.n 3
+    scoreboard players set @s t.co.elite.cast.charge.k 0
+    function t:elite/cast.0
+    ");
     // The callee's loop is cut into the caller's automaton.
-    assert_eq!(
-        function(body, "elite/cast.0"),
-        [
-            "execute store success score #elite.cast.$t0 t.seam if score @s t.co.elite.cast.charge.k < @s t.co.elite.cast.charge.n",
-            "execute if score #elite.cast.$t0 t.seam matches 1 run function t:elite/cast.0.0",
-            "execute if score #elite.cast.$t0 t.seam matches 0 run function t:elite/cast.k2",
-        ]
-    );
-    assert_eq!(
-        function(body, "elite/cast.0.0"),
-        [
-            "scoreboard players add @s hp 1",
-            "scoreboard players add @s t.co.elite.cast.charge.k 1",
-            "scoreboard players set @s t.co.elite.cast.pc 1",
-            "execute store result score @s t.co.elite.cast.wake run time query gametime",
-            "scoreboard players add @s t.co.elite.cast.wake 1",
-            "schedule function t:elite/cast.wake 1t append",
-        ]
-    );
+    insta::assert_snapshot!(function(body, "elite/cast.0").join("\n"), @"
+    execute store success score #elite.cast.$t0 t.seam if score @s t.co.elite.cast.charge.k < @s t.co.elite.cast.charge.n
+    execute if score #elite.cast.$t0 t.seam matches 1 run function t:elite/cast.0.0
+    execute if score #elite.cast.$t0 t.seam matches 0 run function t:elite/cast.k2
+    ");
+    insta::assert_snapshot!(function(body, "elite/cast.0.0").join("\n"), @"
+    scoreboard players add @s hp 1
+    scoreboard players add @s t.co.elite.cast.charge.k 1
+    scoreboard players set @s t.co.elite.cast.pc 1
+    execute store result score @s t.co.elite.cast.wake run time query gametime
+    scoreboard players add @s t.co.elite.cast.wake 1
+    schedule function t:elite/cast.wake 1t append
+    ");
     // A `return` in the callee runs the caller's continuation; the end of
     // the callee falls into it.
-    assert_eq!(
-        function(body, "elite/cast.k2"),
-        [
-            "scoreboard players set #elite.cast.$returned t.seam 0",
-            "execute if score @s hp matches ..4 run function t:elite/cast.k2.0",
-            "execute if score #elite.cast.$returned t.seam matches 1 run return 1",
-            "scoreboard players add @s hp 10",
-            "function t:elite/cast.k1",
-        ]
-    );
-    assert_eq!(
-        function(body, "elite/cast.k2.0"),
-        [
-            "function t:elite/cast.k1",
-            "scoreboard players set #elite.cast.$returned t.seam 1",
-            "return 1",
-        ]
-    );
-    assert_eq!(
-        function(body, "elite/cast.k1"),
-        [
-            "scoreboard players operation @s hp = @s t.co.elite.cast.k",
-            "tag @s remove t.co.elite.cast",
-        ]
-    );
+    insta::assert_snapshot!(function(body, "elite/cast.k2").join("\n"), @"
+    scoreboard players set #elite.cast.$returned t.seam 0
+    execute if score @s hp matches ..4 run function t:elite/cast.k2.0
+    execute if score #elite.cast.$returned t.seam matches 1 run return 1
+    scoreboard players add @s hp 10
+    function t:elite/cast.k1
+    ");
+    insta::assert_snapshot!(function(body, "elite/cast.k2.0").join("\n"), @"
+    function t:elite/cast.k1
+    scoreboard players set #elite.cast.$returned t.seam 1
+    return 1
+    ");
+    insta::assert_snapshot!(function(body, "elite/cast.k1").join("\n"), @"
+    scoreboard players operation @s hp = @s t.co.elite.cast.k
+    tag @s remove t.co.elite.cast
+    ");
     // The same callee started on its own keeps its own places.
-    assert_eq!(
-        function(body, "elite/charge"),
-        [
-            "tag @s add t.co.elite.charge",
-            "scoreboard players operation @s t.co.elite.charge.n = #elite.charge.n t.seam",
-            "scoreboard players set @s t.co.elite.charge.k 0",
-            "function t:elite/charge.0",
-        ]
-    );
+    insta::assert_snapshot!(function(body, "elite/charge").join("\n"), @"
+    tag @s add t.co.elite.charge
+    scoreboard players operation @s t.co.elite.charge.n = #elite.charge.n t.seam
+    scoreboard players set @s t.co.elite.charge.k 0
+    function t:elite/charge.0
+    ");
     // In a debug build the callee's `requires` is checked at the inline
     // point, with a report named after the inlined copy.
     let cast = debug(body, "elite/cast");
@@ -1555,31 +1219,22 @@ fn an_awaited_coroutine_is_inlined_with_its_locals_under_the_caller() {
     );
     // A global coroutine awaiting a global one: registers only.
     let global = "score ticks: int\nasync fn beat() {\n  ticks += 1\n  await 1t\n  ticks += 1\n}\nasync fn drum() {\n  await beat()\n  ticks = 0\n}\n";
-    assert_eq!(
-        function(global, "drum"),
-        [
-            "scoreboard players set #drum.$running t.seam 1",
-            "scoreboard players add #ticks t.seam 1",
-            "scoreboard players set #drum.$pc t.seam 1",
-            "execute store result score #drum.$wake t.seam run time query gametime",
-            "scoreboard players add #drum.$wake t.seam 1",
-            "schedule function t:drum.wake 1t append",
-        ]
-    );
-    assert_eq!(
-        function(global, "drum.s1"),
-        [
-            "scoreboard players add #ticks t.seam 1",
-            "function t:drum.k1"
-        ]
-    );
-    assert_eq!(
-        function(global, "drum.k1"),
-        [
-            "scoreboard players set #ticks t.seam 0",
-            "scoreboard players set #drum.$running t.seam 0",
-        ]
-    );
+    insta::assert_snapshot!(function(global, "drum").join("\n"), @"
+    scoreboard players set #drum.$running t.seam 1
+    scoreboard players add #ticks t.seam 1
+    scoreboard players set #drum.$pc t.seam 1
+    execute store result score #drum.$wake t.seam run time query gametime
+    scoreboard players add #drum.$wake t.seam 1
+    schedule function t:drum.wake 1t append
+    ");
+    insta::assert_snapshot!(function(global, "drum.s1").join("\n"), @"
+    scoreboard players add #ticks t.seam 1
+    function t:drum.k1
+    ");
+    insta::assert_snapshot!(function(global, "drum.k1").join("\n"), @"
+    scoreboard players set #ticks t.seam 0
+    scoreboard players set #drum.$running t.seam 0
+    ");
 }
 
 #[test]

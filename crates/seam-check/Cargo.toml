@@ -1,0 +1,13 @@
+[package]
+name = "seam-check"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "The Seam checker: names, context rows, types, multiplicities, contracts, async rules"
+publish = false
+
+[dependencies]
+petgraph.workspace = true
+seam-base.workspace = true
+seam-mc.workspace = true
+seam-syntax.workspace = true
