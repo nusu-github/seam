@@ -1050,7 +1050,9 @@ teams, the data-driven registries. A `${...}` splice stands in as a
 placeholder shaped like what it lowers to (a selector, a `holder
 objective` pair, a `storage id path` triple, a constant's text, one
 unread word for `dyn`), so that the arity and the multiplicity are
-checked and the splice's own content is not, and a diagnostic names the
+checked and the splice's own content is not (the other words of a
+partly spliced argument are read as written, so `^ ^ ^${D}` needs a
+position), and a diagnostic names the
 splice as written (D24). Other namespaces, `#tags` and undeclared names
 pass, so that a library pack's objectives and functions can be named.
 From the parsed arguments it also infers a row requirement, by their
