@@ -1,9 +1,9 @@
 //! The vanilla commands of Java Edition 26.3: their names, the roots of
-//! the command tree published in `misode/mcmeta` (branch `26.3-summary`,
-//! `commands/data.json`), and what a command line needs from its context
-//! (design 3.11), inferred from its text until the command tree is parsed
-//! (#13). A statement that starts with one of these names is a vanilla
-//! command (`docs/syntax.md` section 6.1).
+//! the embedded command tree ([`crate::tree`]), and what a command line
+//! needs from its context (design 3.11), inferred from its text until the
+//! arguments are parsed against the tree (#13). A statement that starts
+//! with one of these names is a vanilla command (`docs/syntax.md` section
+//! 6.1).
 //!
 //! The inference walks the line from the left. An `execute` prefix provides
 //! context to what follows it (`as` an executor, `at` and `positioned` a
@@ -16,107 +16,15 @@
 
 use std::ops::Range;
 
-/// Sorted, so that [`is_vanilla_command`] can binary-search it.
-pub const VANILLA_COMMANDS: &[&str] = &[
-    "advancement",
-    "attribute",
-    "ban",
-    "ban-ip",
-    "banlist",
-    "bossbar",
-    "clear",
-    "clone",
-    "compute",
-    "damage",
-    "data",
-    "datapack",
-    "debug",
-    "defaultgamemode",
-    "deop",
-    "dialog",
-    "difficulty",
-    "effect",
-    "enchant",
-    "execute",
-    "experience",
-    "fetchprofile",
-    "fill",
-    "fillbiome",
-    "forceload",
-    "function",
-    "gamemode",
-    "gamerule",
-    "give",
-    "help",
-    "item",
-    "jfr",
-    "kick",
-    "kill",
-    "list",
-    "locate",
-    "loot",
-    "me",
-    "msg",
-    "op",
-    "pardon",
-    "pardon-ip",
-    "particle",
-    "perf",
-    "place",
-    "playsound",
-    "posteffect",
-    "publish",
-    "random",
-    "recipe",
-    "reload",
-    "return",
-    "ride",
-    "rotate",
-    "save-all",
-    "save-off",
-    "save-on",
-    "say",
-    "schedule",
-    "scoreboard",
-    "seed",
-    "setblock",
-    "setidletimeout",
-    "setworldspawn",
-    "spawnpoint",
-    "spectate",
-    "spreadplayers",
-    "stop",
-    "stopsound",
-    "stopwatch",
-    "summon",
-    "swing",
-    "tag",
-    "team",
-    "teammsg",
-    "teleport",
-    "tell",
-    "tellraw",
-    "test",
-    "tick",
-    "time",
-    "title",
-    "tm",
-    "tp",
-    "transfer",
-    "trigger",
-    "unpublish",
-    "version",
-    "w",
-    "waypoint",
-    "weather",
-    "whitelist",
-    "worldborder",
-    "xp",
-];
-
-/// Whether `name` is the first word of a vanilla command.
+/// Whether `name` is the first word of a vanilla command: a child of the
+/// command tree's root.
 pub fn is_vanilla_command(name: &str) -> bool {
-    VANILLA_COMMANDS.binary_search(&name).is_ok()
+    crate::tree::tree().root.child(name).is_some()
+}
+
+/// The names of the vanilla commands, in order.
+pub fn commands() -> impl Iterator<Item = &'static str> {
+    crate::tree::tree().root.children.keys().map(String::as_str)
 }
 
 /// What a command line needs from its context, and the first word that
@@ -190,25 +98,17 @@ const POSITION_DEFAULTS: &[(&str, &[usize])] = &[
 const EXECUTOR_DEFAULT_PAIRS: &[(&str, &str, usize)] =
     &[("effect", "clear", 2), ("team", "join", 3)];
 
-/// The subcommands of `execute`. Inside an `execute` line, a word equal to
-/// one of these starts a subcommand; the words between two of them are the
-/// arguments of the first.
-const EXECUTE_SUBCOMMANDS: &[&str] = &[
-    "align",
-    "anchored",
-    "as",
-    "at",
-    "facing",
-    "if",
-    "in",
-    "on",
-    "positioned",
-    "rotated",
-    "run",
-    "store",
-    "summon",
-    "unless",
-];
+/// Whether `word` starts a subcommand of `execute`: a literal child of the
+/// tree's `execute` node (`as`, `at`, `if`, `run`, ...). Inside an
+/// `execute` line, the words between two subcommands are the arguments of
+/// the first.
+fn is_execute_subcommand(word: &str) -> bool {
+    crate::tree::tree()
+        .root
+        .child("execute")
+        .and_then(|execute| execute.child(word))
+        .is_some_and(|node| node.kind == crate::tree::NodeKind::Literal)
+}
 
 /// The component keys whose string values the game resolves against the
 /// executor: a selector, or a position.
@@ -493,7 +393,7 @@ fn walk(words: &[Word], provided: Provided, needs: &mut Needs) {
             // `if`, `unless`, `store`: their arguments run to the next
             // subcommand, and so do the words of anything unknown.
             _ => {
-                while i < words.len() && !EXECUTE_SUBCOMMANDS.contains(&words[i].text) {
+                while i < words.len() && !is_execute_subcommand(words[i].text) {
                     scan(&words[i], provided, needs);
                     i += 1;
                 }
@@ -573,11 +473,6 @@ mod tests {
 
     fn at(command: &str) -> bool {
         needs(command).at.is_some()
-    }
-
-    #[test]
-    fn the_table_is_sorted() {
-        assert!(VANILLA_COMMANDS.windows(2).all(|pair| pair[0] < pair[1]));
     }
 
     #[test]

@@ -475,6 +475,9 @@ dependencies = [
 [[package]]
 name = "seam-mc"
 version = "0.1.2"
+dependencies = [
+ "serde_json",
+]
 
 [[package]]
 name = "seam-mir"

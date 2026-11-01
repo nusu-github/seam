@@ -1,10 +1,10 @@
-Seam embeds the names of the commands of Minecraft: Java Edition 26.3
-(crates/seam/src/syntax/commands.rs), taken from the command tree published
-by the misode/mcmeta project (branch `26.3-summary`,
-https://github.com/misode/mcmeta). That tree is data of the game Minecraft,
-which belongs to Mojang AB / Microsoft; it is not covered by the LICENSE
-file of this repository and is used here only to recognise the game's
-commands.
+Seam embeds the command tree and parts of the registries of Minecraft:
+Java Edition 26.3 (crates/seam-mc/data/26.3/commands.json and
+registries.json), written by tools/gamedata.py from the data generator of
+the game's own server jar (`--reports`). They are data of the game
+Minecraft, which belongs to Mojang AB / Microsoft; they are not covered by
+the LICENSE file of this repository and are used here only to recognise and
+check the game's commands.
 
 Minecraft is a trademark of Mojang AB. This project is not affiliated with
 or endorsed by Mojang or Microsoft.

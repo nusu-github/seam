@@ -301,7 +301,7 @@ fn spelling(token: &Token) -> &'static str {
 /// The command table is sorted, so a tie goes to the alphabetically first.
 fn closest_command(name: &str) -> Option<&'static str> {
     let mut best: Option<(usize, &'static str)> = None;
-    for candidate in seam_mc::command::VANILLA_COMMANDS {
+    for candidate in seam_mc::command::commands() {
         let distance = edit_distance(name, candidate);
         if distance <= 2 && best.is_none_or(|(nearest, _)| distance < nearest) {
             best = Some((distance, candidate));
