@@ -997,3 +997,18 @@ fn a_position_used_after_the_executor_moved_is_a_warning() {
         "{output}"
     );
 }
+
+#[test]
+fn return_takes_a_command_result() {
+    // D33: `return result of` is an `int`, `return success of` a `bool`.
+    accepts("fn f() -> int { return result of time query gametime }\n");
+    accepts("fn g() -> bool { return success of execute if entity @e[type=zombie] }\n");
+    rejects(
+        "fn f() -> bool { return result of time query gametime }\n",
+        "the return value needs `bool`, but this is `int`",
+    );
+    rejects(
+        "fn f() { return result of time query gametime }\n",
+        "`f` returns nothing",
+    );
+}

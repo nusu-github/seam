@@ -133,6 +133,8 @@ Where to read next:
   your gaze to a ray tracer, each with what to try in its header comment.
   [examples/boss.seam](examples/boss.seam) is the complete example of the
   syntax document.
+- [docs/migration.md](docs/migration.md): how to bring an existing data
+  pack over, one function at a time, and how the two call each other.
 - [docs/syntax.md](docs/syntax.md): the surface syntax, with a grammar. The
   reference when you write.
 - [docs/design.md](docs/design.md): what each construct means, why it is

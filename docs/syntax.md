@@ -195,7 +195,7 @@ distinct. `enum` names share the namespace of classes.
 | integer loop | `for i in a..b { }` (half-open, `b` excluded) |
 | while loop | `while expr { }` |
 | context block | `at this { }`, `positioned ~ ~1 ~ { }`, `in minecraft:the_nether { }`, `anchored eyes { }` |
-| return | `return`, `return expr` |
+| return | `return`, `return expr`, `return result of <command>`, `return success of <command>` |
 | loop exit | `break` (range and `while` loops), `continue` (loops and `for b in q`) |
 | wait | `await 40t`, `await 2s`, `await until expr` |
 | coroutine | `start b.phase2()`, `cancel b.phase2()`, `await phase3()` |
@@ -265,8 +265,12 @@ distinct. `enum` names share the namespace of classes.
   vanilla command and take its result, or its success as 1 or 0, into a
   score. The command runs to the end of the line as in 6.1. The form is
   allowed only as the right side of an assignment or of a `score`
-  declaration, and lowers to `execute store result score` or
-  `execute store success score`.
+  declaration, and after `return`, and lowers to `execute store result
+  score` or `execute store success score`. `return result of <command>`
+  at the top of a function is the game's `return run <command>`, one
+  line; `return success of <command>`, a `function` command, or a return
+  inside a block go through a register, as `return expr` does (design
+  3.5, D33).
 - `await 40t` suspends for 40 ticks. `await until expr` polls `expr` every
   tick; the word `until` is there so that the polling cost is visible.
 - `await f(args)` runs another async function inside this coroutine, as
@@ -410,7 +414,9 @@ Edition 26.3, the game's own description of its command syntax:
   command after `run` (a nested `execute` included) is read the same way.
 - A statement that starts with a language keyword is a language statement
   even when the word is also a command: `return` is the language's keyword,
-  so `return run` and `return fail` are not available. `tag` and `tick` at
+  so `return run <command>` is written `return result of <command>` (the
+  same one line) and `return fail`, a function that ends with no result,
+  has no spelling. `tag` and `tick` at
   the start of a statement are commands, because their language uses never
   appear inside a body. `summon` followed by the name of an entity class
   declared in the file is the constructor; any other `summon` is the vanilla

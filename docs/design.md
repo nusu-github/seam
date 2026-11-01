@@ -614,7 +614,13 @@ and strings (limited, see 3.6). Every variable declares where it lives.
   global must not run when the fork matches nothing
   (`tools/scenarios/hoist.txt`).
 - Return values use `return <int>`; callers read them with
-  `execute store result score ... run function ...`.
+  `execute store result score ... run function ...`. `return result of
+  <command>` at the top of a function is the game's own `return run
+  <command>`, one line with the command's cost (D33, #30); `return
+  success of <command>`, a `function` command (whose missing `return`
+  would leave the result unset where `result of` presets 0) and a return
+  inside a block store the result in a register first, as `return expr`
+  does.
 - What crosses a function boundary (D18): `int` and `bool` parameters
   and results through the registers above; `float` and `string`
   parameters and results through storage at static paths,

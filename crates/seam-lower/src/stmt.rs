@@ -878,6 +878,30 @@ impl Lowerer<'_> {
                     fx.emit(Command::new(Body::Return(1)));
                     return Ok(());
                 }
+                if let Some(Expr::CommandResult {
+                    success: false,
+                    command,
+                    span,
+                }) = value
+                {
+                    // `return result of <command>` at the top of the function
+                    // is the game's `return run <command>` (D33), unless the
+                    // command needs commands after it (a capture's untagging)
+                    // or calls a `function`, whose missing `return` would
+                    // leave the result unset where `result of` presets 0.
+                    let (text, after) = self.splice(fx, command, *span)?;
+                    if after.is_empty() && !text.split_whitespace().any(|word| word == "function") {
+                        let line = self.vanilla_line(text);
+                        fx.emit(Command::new(Body::ReturnRun(Box::new(line))));
+                        return Ok(());
+                    }
+                    let temp = fx.temp();
+                    self.command_result_into(fx, &temp, false, command, *span)?;
+                    fx.emit(Command::new(Body::ReturnRun(Box::new(Command::raw(
+                        format!("scoreboard players get {}", temp.render()),
+                    )))));
+                    return Ok(());
+                }
                 match value {
                     None => fx.emit(Command::new(Body::Return(0))),
                     Some(expr) => match self.value(fx, expr)? {
