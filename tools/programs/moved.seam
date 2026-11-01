@@ -1,0 +1,32 @@
+// A move under `at this` (#20, D28): `at this` takes the position when
+// its block is entered, so a `~` after `tp @s` measures from where the
+// entity was, and the checker warns about it. This program writes both
+// intentions without a warning: `positioned ~ ~ ~` pins the old position
+// on purpose, and `at this { }` after the move takes the new one.
+// `moved.txt` checks that the game agrees.
+namespace mv
+
+entity Probe : minecraft:marker {
+    fn jump() at this {
+        // The block below where the probe stood: the position is pinned,
+        // so the move inside does not make it stale.
+        positioned ~ ~ ~ {
+            tp @s ~ ~5 ~
+            setblock ~ ~-1 ~ minecraft:stone
+        }
+        // The block below where the probe is now.
+        at this {
+            setblock ~ ~-1 ~ minecraft:glass
+        }
+    }
+}
+
+fn spawn() at {
+    summon Probe
+}
+
+fn run() {
+    for p in @e[Probe] at p {
+        p.jump()
+    }
+}

@@ -628,6 +628,16 @@ impl Checker {
         }
         let mismatches = check_call(&self.symbols.classes, &effective_row, &info.row);
         self.report_mismatches(&info, &mismatches, span, &cx.name, receiver_name);
+        if info.row.at != At::None && mismatches.is_empty() {
+            self.stale_position(
+                cx,
+                span,
+                &format!(
+                    "`{}` runs at the position taken when `at this` was entered",
+                    info.name
+                ),
+            );
+        }
         Some(info.ret.clone().unwrap_or(Ty::Unit))
     }
 
@@ -1015,15 +1025,21 @@ impl Checker {
                 },
             }
         }
-        if let Some(reason) = needs_at
-            && row.at < At::Some
-        {
-            self.error(
-                Diagnostic::error(format!("this selector needs a position, but `{}` has none", cx.name))
-                    .with_label(span, "selector")
-                    .with_note(reason)
-                    .with_help("use it inside `for p in @a at p { ... }`, `at this { ... }` or a function that declares `at`"),
-            );
+        if let Some(reason) = needs_at {
+            if row.at < At::Some {
+                self.error(
+                    Diagnostic::error(format!("this selector needs a position, but `{}` has none", cx.name))
+                        .with_label(span, "selector")
+                        .with_note(reason)
+                        .with_help("use it inside `for p in @a at p { ... }`, `at this { ... }` or a function that declares `at`"),
+                );
+            } else {
+                self.stale_position(
+                    cx,
+                    span,
+                    "measured from the position taken when `at this` was entered",
+                );
+            }
         }
         let multiplicity = match var {
             's' if args.is_empty() => Multiplicity::One,
@@ -1210,7 +1226,7 @@ impl Checker {
     /// functions of this program it names.
     fn command_syntax(
         &mut self,
-        cx: &FnCtx,
+        cx: &mut FnCtx,
         row: &Row,
         command: &CommandText,
         types: &[Option<Ty>],
@@ -1245,6 +1261,16 @@ impl Checker {
                 self.command_needs(cx, row, &command.text, &needs, span_of);
                 self.command_calls(cx, row, &text, &needs.calls, span_of);
                 self.text_forms(cx, command, &text, &parsed, &placed, span_of);
+                // The line moved the executor (#20): the statements after
+                // it, in every enclosing block whose position is the
+                // executor's own, still run at the position taken before
+                // the move.
+                if let Some(moved) = &needs.moves {
+                    cx.record_move(Moved {
+                        span: span_of(&moved.range),
+                        command: moved.command,
+                    });
+                }
                 return;
             }
             Err(error) => error,
@@ -1351,7 +1377,7 @@ impl Checker {
     /// maps a range of the parsed text to the source.
     fn command_needs(
         &mut self,
-        cx: &FnCtx,
+        cx: &mut FnCtx,
         row: &Row,
         command: &str,
         needs: &seam_mc::command::Needs,
@@ -1372,15 +1398,21 @@ impl Checker {
                 ),
             );
         }
-        if let Some(need) = &needs.at
-            && row.at == At::None
-        {
-            self.error(
-                Diagnostic::error(format!("`{shown}` needs a position, but `{}` has none", cx.name))
-                    .with_label(span_of(&need.range), "needs a position")
-                    .with_note(need.reason)
-                    .with_help("run it inside `for p in @a at p { ... }`, `at this { ... }` or a function that declares `at`"),
-            );
+        if let Some(need) = &needs.at {
+            if row.at == At::None {
+                self.error(
+                    Diagnostic::error(format!("`{shown}` needs a position, but `{}` has none", cx.name))
+                        .with_label(span_of(&need.range), "needs a position")
+                        .with_note(need.reason)
+                        .with_help("run it inside `for p in @a at p { ... }`, `at this { ... }` or a function that declares `at`"),
+                );
+            } else {
+                self.stale_position(
+                    cx,
+                    span_of(&need.range),
+                    "measured from the position taken when `at this` was entered",
+                );
+            }
         }
     }
 
@@ -1392,7 +1424,7 @@ impl Checker {
     /// pass.
     fn command_calls(
         &mut self,
-        cx: &FnCtx,
+        cx: &mut FnCtx,
         row: &Row,
         text: &str,
         calls: &[seam_mc::command::Call],
@@ -1469,6 +1501,12 @@ impl Checker {
                     .with_help(
                         "run it under `execute at <selector>` or `positioned`, or inside `at this { ... }`",
                     ),
+                );
+            } else if callee_row.at != At::None && !call.at && !call.detached {
+                self.stale_position(
+                    cx,
+                    span,
+                    &format!("`{shown}` runs at the position taken when `at this` was entered"),
                 );
             }
         }

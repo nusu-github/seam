@@ -835,3 +835,165 @@ fn await_inlines_an_async_callee_of_the_owner() {
         "`break` is not supported in a loop that awaits",
     );
 }
+
+#[test]
+fn a_position_used_after_the_executor_moved_is_a_warning() {
+    // #20 (D28): `at this` takes the position when its block is entered;
+    // a `tp @s` after that moves the entity, not the position.
+    fn warnings(body: &str) -> Vec<String> {
+        let source = format!("{BOSS}{body}");
+        let file = SourceFile::new("t.seam", source);
+        let module = parse(&file).unwrap();
+        let checked =
+            check(&module).unwrap_or_else(|d| panic!("errors: {}", diag::render(&file, &d)));
+        checked.warnings.into_iter().map(|d| d.message).collect()
+    }
+    let moved = |command: &str| {
+        vec![format!(
+            "`@s` was moved by `{command}`, so the position is no longer the executor's"
+        )]
+    };
+    let none: Vec<String> = Vec::new();
+    // A relative coordinate, a call of a function declared `at`, a selector
+    // with `distance`, a `summon`, a `function` line and a relative
+    // `positioned` after the move warn, once per move.
+    assert_eq!(
+        warnings(
+            "fn f() as Boss at this { tp @s ~ ~5 ~\n particle minecraft:flame ~ ~1 ~ 0 0 0 0 5\n particle minecraft:flame ~ ~2 ~ 0 0 0 0 5 }\n"
+        ),
+        moved("tp")
+    );
+    assert_eq!(
+        warnings("fn f() as Boss at this { tp @s ~ ~5 ~\n burst() }\n"),
+        moved("tp")
+    );
+    assert_eq!(
+        warnings("fn f() as Boss at this { tp @s ~ ~5 ~\n for p in @a[distance <= 10] { } }\n"),
+        moved("tp")
+    );
+    assert_eq!(
+        warnings("fn f() as Boss at this { tp @s ~ ~5 ~\n summon Boss }\n"),
+        moved("tp")
+    );
+    assert_eq!(
+        warnings("fn f() as Boss at this { tp @s ~ ~5 ~\n function t:boss/burst }\n"),
+        moved("tp")
+    );
+    assert_eq!(
+        warnings("fn f() as Boss at this { tp @s ~ ~5 ~\n positioned ~ ~1 ~ { say hi } }\n"),
+        moved("tp")
+    );
+    // `teleport`, `tp <location>` and `ride @s mount` move too.
+    assert_eq!(
+        warnings(
+            "fn f() as Boss at this { teleport 0 64 0\n particle minecraft:flame ~ ~1 ~ 0 0 0 0 5 }\n"
+        ),
+        moved("teleport")
+    );
+    assert_eq!(
+        warnings(
+            "fn f() as Boss at this { ride @s mount @e[type=oak_boat,limit=1]\n particle minecraft:flame ~ ~1 ~ 0 0 0 0 5 }\n"
+        ),
+        moved("ride")
+    );
+    // A move inside `if`, `at this` or `positioned` reaches the statements
+    // after the block; inside `for b in q at b` the position is `b`'s own
+    // and `tp @s` moves `b`.
+    assert_eq!(
+        warnings(
+            "fn f() as Boss at this { if enraged { tp @s ~ ~5 ~ }\n particle minecraft:flame ~ ~1 ~ 0 0 0 0 5 }\n"
+        ),
+        moved("tp")
+    );
+    assert_eq!(
+        warnings(
+            "fn f() as Boss at this { at this { tp @s ~ ~5 ~ }\n particle minecraft:flame ~ ~1 ~ 0 0 0 0 5 }\n"
+        ),
+        moved("tp")
+    );
+    assert_eq!(
+        warnings(
+            "fn f() as Boss at this { positioned 0 64 0 { tp @s ~ ~5 ~ }\n particle minecraft:flame ~ ~1 ~ 0 0 0 0 5 }\n"
+        ),
+        moved("tp")
+    );
+    assert_eq!(
+        warnings(
+            "fn f() { for b in @e[Boss] at b { tp @s ~ ~5 ~\n particle minecraft:flame ~ ~1 ~ 0 0 0 0 5 } }\n"
+        ),
+        moved("tp")
+    );
+    // After an `await` the continuation takes the owner's position afresh.
+    assert_eq!(
+        warnings(
+            "async fn f() as Boss { await 1t\n tp @s 0 64 0\n particle minecraft:flame ~ ~1 ~ 0 0 0 0 5 }\n"
+        ),
+        moved("tp")
+    );
+    assert_eq!(
+        warnings(
+            "async fn f() as Boss { await 1t\n tp @s 0 64 0\n await 1t\n particle minecraft:flame ~ ~1 ~ 0 0 0 0 5 }\n"
+        ),
+        none
+    );
+    // No warning: `at this` re-enters the position; the line's own prefix
+    // provides one; the position was not the executor's; another entity
+    // moves; a `tp @s` in `for b in q` moves `b`, whose position this is
+    // not; a `positioned` block takes its own position.
+    assert_eq!(
+        warnings(
+            "fn f() as Boss at this { tp @s ~ ~5 ~\n at this { particle minecraft:flame ~ ~1 ~ 0 0 0 0 5 } }\n"
+        ),
+        none
+    );
+    assert_eq!(
+        warnings(
+            "fn f() as Boss at this { tp @s ~ ~5 ~\n execute at @s run particle minecraft:flame ~ ~1 ~ 0 0 0 0 5 }\n"
+        ),
+        none
+    );
+    assert_eq!(
+        warnings(
+            "fn f() as Boss at { tp @s 0 64 0\n particle minecraft:flame ~ ~1 ~ 0 0 0 0 5 }\n"
+        ),
+        none
+    );
+    assert_eq!(
+        warnings(
+            "fn f() as Boss at this { tp @e[tag=x] ~ ~5 ~\n particle minecraft:flame ~ ~1 ~ 0 0 0 0 5 }\n"
+        ),
+        none
+    );
+    assert_eq!(
+        warnings(
+            "fn f() as Boss at this { for b in @e[Boss] { tp @s ~ ~5 ~ }\n particle minecraft:flame ~ ~1 ~ 0 0 0 0 5 }\n"
+        ),
+        none
+    );
+    assert_eq!(
+        warnings(
+            "fn f() as Boss at this { tp @s ~ ~5 ~\n positioned 0 64 0 { particle minecraft:flame ~ ~1 ~ 0 0 0 0 5 } }\n"
+        ),
+        none
+    );
+    assert_eq!(
+        warnings("fn f() as Boss at this { tp @s ~ ~5 ~\n say done }\n"),
+        none
+    );
+    // Both lines are labelled, and the help says what to do.
+    let source = format!(
+        "{BOSS}fn f() as Boss at this {{ tp @s ~ ~5 ~\n particle minecraft:flame ~ ~1 ~ 0 0 0 0 5 }}\n"
+    );
+    let file = SourceFile::new("t.seam", source);
+    let module = parse(&file).unwrap();
+    let checked = check(&module).unwrap();
+    let output = diag::render(&file, &checked.warnings);
+    assert!(
+        output.contains(
+            "warning: `@s` was moved by `tp`, so the position is no longer the executor's"
+        ) && output.contains("the executor moved here")
+            && output.contains("measured from the position taken when `at this` was entered")
+            && output.contains("help: wrap the statements after the `tp` in `at this { ... }`"),
+        "{output}"
+    );
+}

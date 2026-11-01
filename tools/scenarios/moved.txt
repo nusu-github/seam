@@ -1,0 +1,27 @@
+# A move under `at this` (#20, D28): `~` after `tp @s` measures from the position taken on entry; `positioned ~ ~ ~` pins it on purpose; `at this { }` takes the new one
+forceload add -32 -32 32 32
+!wait 1
+datapack list
+!expect seam-moved
+kill @e[type=marker,tag=mv.Probe]
+kill @e[type=marker,tag=mvfact]
+fill 8 -45 8 8 -30 8 minecraft:air
+fill 0 -45 0 0 -30 0 minecraft:air
+# The game's own rule, in plain mcfunction: the stone lands under the old position
+summon marker 8 -40 8 {Tags:["mvfact"]}
+execute as @e[type=marker,tag=mvfact,limit=1] at @s run function seam_facts:moved
+execute if block 8 -41 8 minecraft:stone
+!expect Test passed
+execute if block 8 -36 8 minecraft:stone
+!expect Test failed
+data get entity @e[type=marker,tag=mvfact,limit=1] Pos[1]
+!expect -35.0d
+# The Seam program: the pinned old position gets stone, the new one glass
+execute positioned 0 -40 0 run function mv:spawn
+function mv:run
+execute if block 0 -41 0 minecraft:stone
+!expect Test passed
+execute if block 0 -36 0 minecraft:glass
+!expect Test passed
+data get entity @e[type=marker,tag=mv.Probe,limit=1] Pos[1]
+!expect -35.0d

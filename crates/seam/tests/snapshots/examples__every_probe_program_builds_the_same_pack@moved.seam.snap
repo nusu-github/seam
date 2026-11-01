@@ -1,0 +1,112 @@
+---
+source: crates/seam/tests/examples.rs
+expression: packs(path)
+input_file: tools/programs/moved.seam
+---
+######## release
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "mv:load"
+  ]
+}
+
+==> data/mv/function/load.mcfunction <==
+# mv:load  {}
+scoreboard objectives add mv.seam dummy
+
+==> data/mv/function/probe/attach.mcfunction <==
+# mv:probe/attach  { this: Probe }
+tag @s add mv.Probe
+
+==> data/mv/function/probe/jump.0.mcfunction <==
+# mv:probe/jump.0  { this: Probe, at }
+tp @s ~ ~5 ~
+setblock ~ ~-1 ~ minecraft:stone
+
+==> data/mv/function/probe/jump.mcfunction <==
+# mv:probe/jump  { this: Probe, at: this }
+execute positioned ~ ~ ~ run function mv:probe/jump.0
+execute at @s run setblock ~ ~-1 ~ minecraft:glass
+
+==> data/mv/function/probe/new.mcfunction <==
+# mv:probe/new  { this: Probe, at: this }
+tag @s add mv.Probe
+
+==> data/mv/function/run.mcfunction <==
+# mv:run  {}
+execute as @e[type=marker,tag=mv.Probe] at @s run function mv:probe/jump
+
+==> data/mv/function/spawn.mcfunction <==
+# mv:spawn  { at }
+execute summon marker run function mv:probe/new
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "mv (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}
+
+######## debug
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "mv:load"
+  ]
+}
+
+==> data/mv/function/load.mcfunction <==
+# mv:load  {}
+scoreboard objectives add mv.seam dummy
+
+==> data/mv/function/probe/attach.mcfunction <==
+# mv:probe/attach  { this: Probe }
+tag @s add mv.Probe
+
+==> data/mv/function/probe/jump.0.mcfunction <==
+# mv:probe/jump.0  { this: Probe, at }
+tp @s ~ ~5 ~
+setblock ~ ~-1 ~ minecraft:stone
+
+==> data/mv/function/probe/jump.mcfunction <==
+# mv:probe/jump  { this: Probe, at: this }
+execute positioned ~ ~ ~ run function mv:probe/jump.0
+execute at @s run setblock ~ ~-1 ~ minecraft:glass
+
+==> data/mv/function/probe/new.mcfunction <==
+# mv:probe/new  { this: Probe, at: this }
+tag @s add mv.Probe
+
+==> data/mv/function/run.mcfunction <==
+# mv:run  {}
+execute as @e[type=marker,tag=mv.Probe] at @s run function mv:probe/jump
+
+==> data/mv/function/spawn.mcfunction <==
+# mv:spawn  { at }
+execute summon marker run function mv:probe/new
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "mv (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}
