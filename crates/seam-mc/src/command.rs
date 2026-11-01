@@ -1,9 +1,9 @@
 //! The vanilla commands of Java Edition 26.3: their names, the roots of
 //! the embedded command tree ([`crate::tree`]), and what a command line
-//! needs from its context (design 3.11), inferred from its text until the
-//! arguments are parsed against the tree (#13). A statement that starts
-//! with one of these names is a vanilla command (`docs/syntax.md` section
-//! 6.1).
+//! needs from its context (design 3.11), inferred from its text; the
+//! arguments themselves are read against the tree by [`crate::parse`]. A
+//! statement that starts with one of these names is a vanilla command
+//! (`docs/syntax.md` section 6.1).
 //!
 //! The inference walks the line from the left. An `execute` prefix provides
 //! context to what follows it (`as` an executor, `at` and `positioned` a
@@ -123,13 +123,13 @@ struct Provided {
 
 /// A word of a command line: its text and where it starts in the line.
 #[derive(Clone, Copy, Debug)]
-struct Word<'a> {
-    text: &'a str,
-    start: usize,
+pub(crate) struct Word<'a> {
+    pub(crate) text: &'a str,
+    pub(crate) start: usize,
 }
 
 impl Word<'_> {
-    fn range(&self) -> Range<usize> {
+    pub(crate) fn range(&self) -> Range<usize> {
         self.start..self.start + self.text.len()
     }
 }
@@ -137,7 +137,7 @@ impl Word<'_> {
 /// The words of a line: separated by whitespace outside double quotes and
 /// outside `{ }` and `[ ]`, so that a selector with a quoted name, an SNBT
 /// compound or a text component is one word.
-fn words(line: &str) -> Vec<Word<'_>> {
+pub(crate) fn words(line: &str) -> Vec<Word<'_>> {
     let bytes = line.as_bytes();
     let mut words = Vec::new();
     let mut start: Option<usize> = None;

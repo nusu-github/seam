@@ -492,7 +492,13 @@ fn relations_narrow_to_a_class() {
 #[test]
 fn command_splices_are_expressions() {
     accepts(
-        "const K = 7\nfn f(x: int) as Boss { scoreboard players set #a t.seam ${K}\n scoreboard players set #a t.seam ${x + hp} }\n",
+        "const K = 7\nfn f(x: int) as Boss { scoreboard players set #a t.seam ${K}\n scoreboard players operation #a t.seam = ${x + hp} }\n",
+    );
+    // A place where the command wants a value is what the game would reject
+    // (#13): the splice is named, not its placeholder.
+    rejects(
+        "fn f(x: int) as Boss { scoreboard players set #a t.seam ${x + hp} }\n",
+        "`${x + hp}` is not an integer, which <score> takes",
     );
     rejects(
         "fn f() { scoreboard players set #a t.seam ${nothing} }\n",
@@ -541,7 +547,73 @@ fn a_run_time_value_cannot_be_spliced_inside_quoted_text() {
         "fn f() as Boss { tellraw @a {\"score\":{\"name\":\"${this}\",\"objective\":\"hp\"}} }\n",
     );
     accepts("fn f() as Boss { tellraw @a {\"selector\":\"${@e[Boss]}\"} }\n");
-    accepts("fn f() as Boss { tellraw @a {\"text\":\"\\\"quoted\\\" \",\"bold\":true} ${hp} }\n");
+    accepts("fn f() as Boss { tellraw @a {\"text\":\"\\\"quoted\\\" \",\"bold\":true} }\n");
+    accepts(
+        "fn f() as Boss { execute store result bossbar t:bar value run scoreboard players get ${hp} }\n",
+    );
+}
+
+#[test]
+fn commands_are_read_against_the_command_tree() {
+    // The acceptance list of #13's first phase.
+    rejects(
+        "fn f() { tp @a @a }\n",
+        "takes one entity, but `@a` may match several",
+    );
+    rejects(
+        "fn f() { effect give @a notaneffect banana }\n",
+        "`notaneffect` is not a mob effect of 26.3",
+    );
+    rejects("fn f() { give @a[limit=] diamond -3 }\n", "is not a limit");
+    let output = rendered("fn f() at { summon minecraft:zombi ~ ~ ~ }\n");
+    assert!(
+        output.contains("error: `minecraft:zombi` is not an entity type of 26.3"),
+        "{output}"
+    );
+    assert!(
+        output.contains("help: did you mean `minecraft:zombie`?"),
+        "{output}"
+    );
+    rejects(
+        "fn f() at { particle minecraft:flme ~ ~ ~ }\n",
+        "`minecraft:flme` is not a particle",
+    );
+    rejects(
+        "fn f() { kill @e[nosuchkey=1] }\n",
+        "`nosuchkey` is not a selector argument",
+    );
+    rejects(
+        "fn f() as Boss { give @s minecraft:not_an_item 1 2 3 4 5 }\n",
+        "is not an item of 26.3",
+    );
+    let output = rendered("fn f() { scoreboard players giv @a hp }\n");
+    assert!(
+        output.contains("`giv` is not a subcommand of `scoreboard players`")
+            && output.contains("help: did you mean `get`?"),
+        "{output}"
+    );
+    rejects("fn f() as Boss { tp @s ~ ~1 }\n", "needs 3 words");
+    rejects("fn f() { execute as @e run }\n", "needs a command after it");
+    // Other packs' names, other namespaces, tags and the data-driven
+    // registries pass; so does what the tree cannot read.
+    accepts("fn f() { scoreboard players add @a nosuchobj 1 }\n");
+    accepts("fn f() { function nosuch:thing }\n");
+    accepts("fn f() as Boss { enchant @s mypack:fire 1 }\n");
+    accepts("fn f() as Boss { loot give @s loot minecraft:anything }\n");
+    accepts("fn f() at { summon mypack:golem ~ ~ ~ }\n");
+    accepts("fn f() { tellraw @a {\"text\":\"anything\",\"bogus\":1} }\n");
+    // A `dyn` splice is consumed by shape only; an entity splice keeps its
+    // multiplicity; a constant is read as its text.
+    accepts("score n: int\nfn f() as Boss { tp @s dyn ${n} 0 0 }\n");
+    rejects(
+        "fn f() as Boss { tp @s ${@e[Boss]} }\n",
+        "may match several",
+    );
+    accepts("fn f() as Boss { tp @s ${@e[Boss, limit = 1]} }\n");
+    rejects(
+        "const N = 0\nfn f() as Boss { give @s diamond ${N} }\n",
+        "`${N}` is below the minimum 1",
+    );
 }
 
 /// The parser rejects the program with a message containing `expected`.

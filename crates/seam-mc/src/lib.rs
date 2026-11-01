@@ -13,11 +13,16 @@
 //!   from the server jar's data generator (design 3.11, #13).
 //! - [`command`]: the vanilla command names and what a command line needs
 //!   from its context (design 3.11).
+//! - [`parse`]: a command line read against the tree: the shape of every
+//!   argument, and the content of the kinds the compiler checks (#13).
+//! - [`distance`]: the edit distance behind the suggestions.
 //!
 //! Every renderer here is pinned by the golden tests of the lowering: a
 //! change in spacing or quoting is a change in the data packs.
 
 pub mod command;
+pub mod distance;
+pub mod parse;
 pub mod place;
 pub mod provider;
 pub mod range;

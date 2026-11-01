@@ -69,15 +69,20 @@ fn midas() as Entity at this {
 hand-written `execute as @a run particle ...` would run at the world spawn
 without a word.
 
-What this check is, precisely: the compiler recognises a vanilla command by
-its first word and scans the arguments for the things that need a context:
-`~` and `^` coordinates, `@s`, `@p` and `@n`, distance-based selector keys,
-and the commands that act on the executor or at its position when their
-target is left out, such as `kill` or `particle`. It does not parse the
-arguments against the game's command tree
-([#13](https://github.com/nusu-github/seam/issues/13)): an unknown
-subcommand or a misspelled argument is passed to the game unchanged and
-fails there.
+What this check is, precisely: the compiler reads a vanilla command
+against the game's own command tree (embedded from the server jar's data
+generator), so an unknown subcommand, a missing or extra argument, a
+number out of its bounds, a misspelled item, block, entity type, effect or
+particle id, an unknown selector key or a selector that may match several
+entities where one is wanted is an error with a suggestion. It also scans
+the line for what needs a context: `~` and `^` coordinates, `@s`, `@p` and
+`@n`, distance-based selector keys, and the commands that act on the
+executor or at its position when their target is left out, such as `kill`
+or `particle`. Text components, NBT, item components and the ids of
+data-driven registries (enchantments, biomes, ...) are read for their
+shape only, and ids in other namespaces always pass
+([#13](https://github.com/nusu-github/seam/issues/13) lists what is
+checked and what is not yet).
 
 Build the example into a world:
 

@@ -1069,3 +1069,70 @@ the command tree: that is #13, and the scan has to be right before it
 lands. Treating every quoted string as opaque: `tellraw @a
 {"selector":"@s"}` would then pass without an executor and fail in the
 game.
+
+## D24. Command arguments are read against the embedded tree, by shape and by kind (2026-11-01)
+
+Context. D8 promised a parse against the command tree, and the compiler
+knew only the root names; every misspelled subcommand, wrong argument
+count, bad number, unknown registry id or multi-entity selector in a
+single-entity slot passed `seam check` and failed in the game. The survey
+of D22 put this first among the checks a free editor already does. The
+tree and the registries are now embedded from the server jar's data
+generator (2.2), so the parse can be written against first-party data.
+
+Decisions.
+
+- The line is split into words outside quotes and balanced `{}`/`[]`,
+  and walked from the root: literals by exact match, arguments by the
+  shape of their parser (one word; two for a rotation or a column; three
+  for a position; the rest of the line for a message or a greedy
+  string), with backtracking over a node's argument children, since
+  Brigadier allows several. The error that got furthest is reported, and
+  a position's words are read before a shortage is declared, so that
+  `tp @a @a` reports the second `@a` and `tp @s ~ ~1` the missing
+  coordinate. `execute run` and `return run` continue with a whole
+  command, since Brigadier records their redirect to the root as nothing.
+- The content of these kinds is checked: Brigadier numbers and bools
+  with their bounds, `int_range`, `float_range`, `time`, selectors (the
+  variable, the keys with the nearest suggested, `limit`, `sort`,
+  `gamemode`, the ranges, `type` against the entity types, and the
+  `single` and `players` demands of the argument), resource locations,
+  the ids of `resource` and `resource_or_tag` arguments whose registry is
+  code-defined, the id part of an item stack, an item predicate, a block
+  state, a block predicate and a particle, objective names, scoreboard
+  operations, anchors, game modes, heightmaps, template rotations and
+  mirrors, swizzles, hex colours, and coordinates (world and local not
+  mixed in one position). Everything else is consumed by shape and not
+  read.
+- False positives are kept out by rule: a registry is checked only when
+  it is code-defined (in the generator's `registries.json`) and the id's
+  namespace is `minecraft`; other namespaces, `#tags`, the data-driven
+  registries, undeclared objectives and foreign functions pass.
+- A `${...}` splice stands in as a placeholder shaped like what it lowers
+  to: a constant's text, `@s` for one entity and `@e` for a query, a
+  `holder objective` pair for a score place or a computed value, a
+  `storage id path` triple for an `nbt` place, one unread word for `dyn`.
+  Arity and multiplicity are thereby checked and the placeholder's own
+  content is not; a diagnostic names the splice as the source writes it.
+  Three existing tests had spliced a place where the game wants a value
+  (`scoreboard players set ... ${x + hp}`, `tellraw @a ... ${x}`,
+  `tp ${b} ${q}`) and are now rejected, which is what the game did.
+- Not in this phase: resolving a `function` argument to a function of
+  the program, the rows of `execute` modifiers from the parsed tree, and
+  the cost of a vanilla `execute` line's forks (#13, second phase).
+
+Consequences. Design 3.11 and syntax 6.1 list the checked kinds and the
+pass-through rule; `seam_mc::parse` holds the walk and is tested against
+the acceptance list of #13; the row inference still reads the text (D23)
+until it moves onto the parsed arguments. Every example and probe program
+parses unchanged. A new game version is a regeneration of the data and a
+run of the scenarios (D1), not a rewrite of parsers, except where Mojang
+adds a parser kind, which then comes in as "consumed by shape".
+
+Alternatives. A hand-written parser per command, as the first version of
+D8 planned: the tree has 2,475 nodes and 59 kinds, and Mojang's data
+report keeps them current for free. Checking data-driven registries
+against the vanilla data pack as well: a pack may legitimately add to
+them, so a miss there is not an error. Reporting the first failed
+alternative rather than the furthest: `tp @a @a` would then complain
+about coordinates.
