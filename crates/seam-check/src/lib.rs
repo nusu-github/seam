@@ -156,6 +156,7 @@ pub fn check(module: &Module) -> Result<Checked, Vec<Diagnostic>> {
     let (symbols, errors) = symbols::collect(module);
     let mut checker = Checker {
         symbols,
+        namespace: module.namespace.name.clone(),
         types: HashMap::new(),
         calls: HashMap::new(),
         consts: HashMap::new(),
@@ -182,6 +183,9 @@ pub fn check(module: &Module) -> Result<Checked, Vec<Diagnostic>> {
 
 struct Checker {
     symbols: Symbols,
+    /// The program's namespace, which a `function` argument of a vanilla
+    /// command names its functions in.
+    namespace: String,
     types: HashMap<Span, Ty>,
     calls: HashMap<Span, CallTarget>,
     consts: HashMap<Span, Const>,

@@ -65,9 +65,10 @@ pub struct Command {
     /// substituted from the arguments of `function ... with` (3.6).
     pub macro_line: bool,
     /// A command whose cost the compiler cannot count (design 3.11): a
-    /// `function` of another pack, whose lines it does not see, or a
-    /// vanilla `execute` whose forks it does not follow. The cost model
-    /// counts the line itself and marks the total unknown (#47).
+    /// `function` of another pack, whose lines it does not see, or a line
+    /// it does not take apart (an unchecked line, a macro line the tree
+    /// rejects). The cost model counts the line itself and marks the
+    /// total unknown (#47).
     pub opaque: bool,
 }
 
@@ -133,9 +134,32 @@ pub enum Modifier {
         holder: String,
         objective: String,
     },
+    /// A subcommand of a vanilla `execute` line with no variant of its
+    /// own, kept as written, keyword included: `align xyz`,
+    /// `facing entity @p eyes`, `rotated as @a`, `positioned as @e`,
+    /// `positioned over world_surface`, `store result bossbar b value`.
+    /// `fork` is the selector it runs the rest once per match of
+    /// (`positioned as`, `rotated as`, `facing entity`), when it forks.
+    Vanilla {
+        text: String,
+        fork: Option<String>,
+    },
 }
 
 impl Modifier {
+    /// The selector this modifier runs the rest of the line once per
+    /// match of, when it forks: `as`, `at`, the vanilla forks, and
+    /// `on passengers`, whose key is the text `on passengers`. The cost
+    /// model multiplies the rest by its cardinality (design 3.9).
+    pub fn fork(&self) -> Option<&str> {
+        match self {
+            Modifier::As(selector) | Modifier::At(selector) => Some(selector),
+            Modifier::On(relation) if relation == "passengers" => Some("on passengers"),
+            Modifier::Vanilla { fork, .. } => fork.as_deref(),
+            _ => None,
+        }
+    }
+
     /// `store result score <score>`
     pub fn store_result(score: &Score) -> Self {
         Modifier::StoreResultScore {
@@ -169,7 +193,11 @@ pub enum Cond {
     },
     Entity(String),
     Predicate(String),
+    /// `function <id>` of another pack, or a tag.
     Function(String),
+    /// `function <id>` naming a function of this program; the cost model
+    /// follows it, once per context the modifiers before it produce.
+    Call(FnId),
     Raw(String),
 }
 
@@ -226,6 +254,15 @@ pub enum Body {
     /// `function <id> with storage <id> <path>`: a macro call with its
     /// arguments from that compound.
     CallWith(FnId, String),
+    /// `function <id> <arguments>` as a vanilla line writes it: a function
+    /// of this program with what follows the id kept as written (`with
+    /// entity @s`, a compound). Costs as a call.
+    CallArgs(FnId, String),
+    /// A vanilla `execute` chain after `run`, a command of its own with
+    /// its modifiers: `execute as @a run execute at @s run say hi` keeps
+    /// its inner chain as written. Costs as the inner command, once per
+    /// context.
+    Execute(Box<Command>),
     /// `return <value>`
     Return(i32),
     /// `return fail`

@@ -727,7 +727,15 @@ impl Lowerer<'_> {
         } else {
             Modifier::store_result(target)
         };
-        fx.emit(super::stmt::vanilla_line(text).with(modifier));
+        let line = self.vanilla_line(text);
+        // A chain is wrapped, not extended: the `store` goes before the
+        // whole `execute`, as the line was written.
+        let line = if line.modifiers.is_empty() {
+            line
+        } else {
+            Command::new(Body::Execute(Box::new(line)))
+        };
+        fx.emit(line.with(modifier));
         for command in after {
             fx.emit(command);
         }

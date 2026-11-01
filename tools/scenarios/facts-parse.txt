@@ -1,0 +1,60 @@
+# What 26.3 says to what the compiler now rejects or counts (D24, D25)
+scoreboard objectives add seam dummy
+forceload add -32 -32 32 32
+!wait 1
+kill @e[type=marker,tag=chain]
+kill @e[type=marker,tag=pf]
+# A block position with a decimal: rejected, or truncated?
+setblock 1.5 -60 0 minecraft:stone
+!expect Invalid integer
+setblock 1 -60 0.5 minecraft:stone
+!expect Invalid integer
+setblock 1 -60 0 minecraft:air
+setblock ~1.5 -60 0 minecraft:stone
+!expect Changed the block
+setblock 0 -60 1 minecraft:air
+setblock ^ ^ ^1.5 minecraft:stone
+!expect Changed the block
+# A single-entity slot given a selector that may match several
+summon marker 0 -60 0 {Tags:["pf"]}
+summon marker 1 -60 0 {Tags:["pf"]}
+tp @e[tag=pf] @e[tag=pf]
+!expect Incorrect argument for command
+tp @e[tag=pf] @e[tag=pf,limit=1]
+!expect Teleported 2 entities
+# A players slot given a selector that matches other entities too
+gamemode creative @e[tag=pf]
+!expect Only players may be affected by this command
+# The chain cost of `if function` and of `return`
+summon marker 0 -60 0 {Tags:["chain","c1"]}
+summon marker 1 -60 0 {Tags:["chain","c2"]}
+summon marker 2 -60 0 {Tags:["chain","c3"]}
+summon marker 3 -60 0 {Tags:["chain","c4"]}
+summon marker 4 -60 0 {Tags:["chain","c5"]}
+gamerule max_command_sequence_length 20
+!expect is now set to 20
+# Fifteen pairs of an add and a call of `return 1`: does `return` count?
+scoreboard players set #n seam 0
+function seam_chain:rets
+scoreboard players get #n seam
+# Thirty `execute if function add1 run add #k`, add1 being an add and `return 1`
+scoreboard players set #n seam 0
+scoreboard players set #k seam 0
+function seam_chain:fnrun
+scoreboard players get #n seam
+scoreboard players get #k seam
+# The same with add2r: two adds and `return 1`
+scoreboard players set #n seam 0
+scoreboard players set #k seam 0
+function seam_chain:fnrun2
+scoreboard players get #n seam
+scoreboard players get #k seam
+# The same under a fork over five markers: does the callee run per context?
+scoreboard players set #n seam 0
+scoreboard players set #k seam 0
+function seam_chain:forkfnrun
+scoreboard players get #n seam
+scoreboard players get #k seam
+gamerule max_command_sequence_length 65536
+kill @e[type=marker,tag=chain]
+kill @e[type=marker,tag=pf]

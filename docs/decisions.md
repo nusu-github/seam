@@ -1136,3 +1136,107 @@ against the vanilla data pack as well: a pack may legitimately add to
 them, so a miss there is not an error. Reporting the first failed
 alternative rather than the furthest: `tp @a @a` would then complain
 about coordinates.
+
+## D25. A vanilla line is taken apart: its `function` resolved, its `execute` structured, its row read from the arguments (2026-11-01)
+
+Context. After D24 a vanilla line parsed, but the compiler still read
+its row requirement from the raw words (D23), treated every `execute`
+that forks as a cost it could not count (`+ ?`, #47), and let
+`function <ns>:<path>` name anything: a misspelled function of the
+program, or a method whose `as Boss` row the line did not provide,
+passed `seam check` and failed in the game. The parse now carries the
+literals and the arguments of the line in order, which is enough to do
+all three.
+
+Decisions.
+
+- The parsed line is a sequence of parts, literals and arguments, each
+  literal marked when it is a direct child of the `execute` node, so
+  that `seam_mc::execute` can take a chain apart into its subcommands
+  without mistaking the `as` of `positioned as` for a fork, and can take
+  apart a nested `execute` after `run` the same way.
+- The row inference reads the arguments by kind instead of scanning
+  words: selectors (`entity`, `score_holder`, `game_profile`), positions
+  and rotations, messages, and components and NBT. The table of commands
+  that act on the executor or at its position when an argument is left
+  out is keyed by the absent argument's name in the tree (`kill` without
+  `targets`, `summon` without `pos`), not by a word count. Quoted text
+  is read where the game reads it: a `message` resolves its selectors
+  wherever they stand, since its parser has no quoting, so
+  `say "@s"` needs the executor where D23 said it did not; a component
+  resolves only the strings of its `selector`, `name`, `entity` and
+  `block` keys, as before. A placeholder that stands for a `${...}`
+  splice raises nothing, but an `as` whose argument is a placeholder
+  still provides the executor.
+- A `function` argument in the program's own namespace is a function of
+  the program. It must be declared: the compiler owns
+  `data/<ns>/function/` (D22), and its generated names (`boss/new`,
+  `f.1`, `g.x`) are not for calling, so an unknown path is an error with
+  the nearest declared path suggested. A method is `<class>/<method>`
+  with the class in lower case, as the pack names it. The callee's row
+  must be provided where it runs, by the calling function's row or by
+  the line's `execute` prefix (the walk records what the prefix had
+  provided at every `function` argument, `if function` included); the
+  class of a raw selector is not checked, since vanilla is outside the
+  type guarantees, and a splice provides what its type says.
+  `schedule function` and `debug function` provide nothing, since they
+  run the function as the server. Other namespaces and `#tags` pass.
+- The lowering parses the line again after its splices and gives it the
+  shape of every other command: the subcommands of an `execute` are
+  modifiers (`as`, `at`, `on`, `in`, `anchored`, `summon`, `positioned
+  x y z`, `if`, `unless`, `store ... score` as their variants, the rest
+  as a `Vanilla` modifier kept as written with its fork, if any), a
+  nested `execute` after `run` is a command of its own
+  (`Body::Execute`), a `function` of the program is a call (`Body::Call`,
+  `Body::CallArgs` with what follows the id, `Cond::Call` under `if`),
+  and a `function` of another pack is the one line that stays opaque. A
+  `result of` over a chain wraps the chain in a `store` rather than
+  appending to it, so that the output is unchanged. The call graph sees
+  the vanilla calls too, so that a recursion through one gets its
+  frames. A line the tree rejects, which is a macro line whose `$(...)`
+  stands where a number goes, is kept whole and marked opaque by the
+  old word rule, as an unchecked line is.
+- The cost model counts what the game counts (2.2): every fork
+  multiplies what follows it, `at` and `positioned as` and `rotated as`
+  and `facing entity` as much as `as`, and `on passengers` by a variable
+  written `|on passengers|`; a selector that matches at most one entity
+  (`@s`, `@p`, `@n`, `@r`, `limit=1`) forks nothing; an `if function` is
+  a call per context, one plus the callee's lines, and counts nothing
+  per line; a `return <value>` counts nothing. The last two were
+  measured for this decision (`tools/scenarios/facts-parse.txt`, with
+  `tools/packs/seam-test-chain`): fifteen pairs of an add and a call of
+  `return 1` gave 10 adds under a limit of 20, and thirty lines of
+  `execute if function add1 run add` gave 6 and 6, 10 and 4 with a
+  two-add callee, 6 and 5 under a fork over five markers, which only the
+  per-context call fits. `+ ?` and the `cost` clause error are now for a
+  `function` of another pack and for an unchecked line that calls or
+  forks.
+- Measured on the same run: an absolute coordinate of a `block_pos`
+  with a fraction is rejected by the game ("Invalid integer '1.5'"),
+  while `~1.5` and `^1.5` are read, so the parser rejects it too; a
+  selector that may match several entities in a single-entity slot
+  fails in the game as "Incorrect argument for command", and non-players
+  in a players slot as "Only players may be affected by this command",
+  so the compiler's messages, which name the slot and the fix, are the
+  better ones to keep.
+
+Consequences. Design 3.9, 3.11 and 4, syntax 6.1 and the README describe
+the structure, the resolution and the counting; `seam cost` prints a
+selector variable where it printed `+ ?` for a forking vanilla line, and
+a vanilla `execute if` line costs one more than before, as the game
+counts it; a `cost` clause over a forking vanilla line now needs an
+`assume count(...)` bound like any fork. Every example and probe program
+checks and builds the same pack. Left for later: the content of text
+components (#16), NBT, item components and block states, and the class
+of the executor a raw selector provides.
+
+Alternatives. Keeping the row inference on the words: it could not tell
+a message from a component or a selector from a coordinate, and had to
+count words to know that a target was left out. Flattening a nested
+`execute` into the outer modifiers: the game accepts it, but the line
+would no longer be emitted as written. Resolving `function` in the
+lowering only: the checker is where the row is known and where the
+unknown path is an error worth a suggestion. Checking the class of a raw
+`execute as` selector against the callee's `as Class`: a selector names
+no class, and guessing from `tag=ns.Boss` would hold one spelling of a
+query to a rule the language does not state.

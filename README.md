@@ -74,14 +74,17 @@ against the game's own command tree (embedded from the server jar's data
 generator), so an unknown subcommand, a missing or extra argument, a
 number out of its bounds, a misspelled item, block, entity type, effect or
 particle id, an unknown selector key or a selector that may match several
-entities where one is wanted is an error with a suggestion. It also scans
-the line for what needs a context: `~` and `^` coordinates, `@s`, `@p` and
-`@n`, distance-based selector keys, and the commands that act on the
-executor or at its position when their target is left out, such as `kill`
-or `particle`. Text components, NBT, item components and the ids of
-data-driven registries (enchantments, biomes, ...) are read for their
-shape only, and ids in other namespaces always pass
-([#13](https://github.com/nusu-github/seam/issues/13) lists what is
+entities where one is wanted is an error with a suggestion. It also reads
+the arguments for what needs a context: `~` and `^` coordinates, `@s`,
+`@p` and `@n`, distance-based selector keys, and the commands that act on
+the executor or at its position when their target is left out, such as
+`kill` or `particle`; an `execute` prefix provides to the rest of its
+line what it establishes. A `function` argument in the program's own
+namespace must name a function the program declares, and that function's
+context must be provided where it runs. Text components, NBT, item
+components and the ids of data-driven registries (enchantments, biomes,
+...) are read for their shape only, and ids in other namespaces always
+pass ([#13](https://github.com/nusu-github/seam/issues/13) lists what is
 checked and what is not yet).
 
 Build the example into a world:
@@ -94,9 +97,9 @@ The compiler writes the pack and prints the chain cost of every function.
 This is the number of commands the game counts against its
 `max_command_sequence_length` limit when the function runs, as measured on
 a server; `|@a|` stands for the number of players the selector matches,
-and `+ ?` marks a cost the compiler cannot count: a `function` of another
-pack, whose lines it does not see, or a vanilla `execute` whose forks it
-does not follow (a `cost <= n` clause over such a function is an error).
+forks of a vanilla `execute` included, and `+ ?` marks a cost the
+compiler cannot count: a `function` of another pack, whose lines it does
+not see (a `cost <= n` clause over such a function is an error).
 
 ```
 cost gaze:midas = 3
@@ -228,13 +231,15 @@ and that `store success` on the call reads 0. The chat report that a debug
 build also prints for such a violation goes to `tellraw @a`, which only a
 player receives; join the server at `localhost:25599` during a run to see
 it. The scenarios passed on 2026-10-31 (`facts-width.txt`,
-`facts-dimension.txt`, `hoist.txt`, `frames-reload.txt` and
-`bookshelf.txt` on 2026-11-01). `boss-player.txt`
+`facts-dimension.txt`, `hoist.txt`, `frames-reload.txt`, `bookshelf.txt`
+and `facts-parse.txt` on 2026-11-01). `boss-player.txt`
 needs `tools/packs/seam-test-tick` installed as well, a tick function that
-pulses the boss every tick as a player standing next to it would, and
-`bookshelf.txt` needs the Bookshelf suite (v4.2.1 for 26.3) as a second
-`--pack`, as its header says. The
-driver stops the server at the end.
+pulses the boss every tick as a player standing next to it would;
+`chain-limit.txt`, `chain-limit-2.txt` and `facts-parse.txt` need
+`tools/packs/seam-test-chain`, whose functions are the probes they count;
+and `bookshelf.txt` needs the Bookshelf suite (v4.2.1 for 26.3) as a
+second `--pack`, as its header says. The driver stops the server at the
+end.
 
 [tools/programs/](tools/programs/) holds the probe programs that verified
 the facts of section 2.2, and [tools/packs/](tools/packs/) the hand-written

@@ -1048,12 +1048,11 @@ impl Checker {
         );
     }
 
-    /// A vanilla command: its row requirement, then each `${...}` splice,
-    /// which names an entity (its selector) or a value (its place, or a
-    /// temporary that holds it), then the line against the command tree;
-    /// see design 3.11.
+    /// A vanilla command: each `${...}` splice, which names an entity (its
+    /// selector) or a value (its place, or a temporary that holds it), then
+    /// the line against the command tree, which gives its row requirement
+    /// and the functions it calls; see design 3.11.
     pub(super) fn command(&mut self, cx: &mut FnCtx, row: &Row, command: &CommandText, span: Span) {
-        self.command_needs(cx, row, &command.text, span);
         let mut types = Vec::with_capacity(command.splices.len());
         for splice in &command.splices {
             let ty = self.expr(cx, row, &splice.expr);
@@ -1109,7 +1108,9 @@ impl Checker {
     /// to (a selector, a `holder objective` pair, a `storage id path`
     /// triple, a constant's text, or one unread word for `dyn`), so that the
     /// arity and the multiplicity are checked while the placeholder's own
-    /// content is not; the error's range is mapped back to the source.
+    /// content is not; the error's range is mapped back to the source. A
+    /// line that parses is then read for its row requirement and for the
+    /// functions of this program it names.
     fn command_syntax(
         &mut self,
         cx: &FnCtx,
@@ -1134,8 +1135,21 @@ impl Checker {
             from = splice.end;
         }
         text.push_str(&command.text[from..]);
-        let Err(error) = seam_mc::parse::parse(&text, &unchecked) else {
-            return;
+        let text_start = (span.end as usize).saturating_sub(command.text.len());
+        let error = match seam_mc::parse::parse(&text, &unchecked) {
+            Ok(parsed) => {
+                let spliced: Vec<std::ops::Range<usize>> =
+                    placed.iter().map(|(new, _)| new.clone()).collect();
+                let needs = seam_mc::command::needs_in(&text, &parsed, &spliced);
+                let span_of = |range: &std::ops::Range<usize>| {
+                    let range = source_range(&placed, range.clone());
+                    Span::new(text_start + range.start, text_start + range.end)
+                };
+                self.command_needs(cx, row, &command.text, &needs, span_of);
+                self.command_calls(cx, row, &text, &needs.calls, span_of);
+                return;
+            }
+            Err(error) => error,
         };
         // Inside a placeholder the message names the splice as written.
         let message = match placed
@@ -1150,7 +1164,6 @@ impl Checker {
             None => error.message,
         };
         let range = source_range(&placed, error.range);
-        let text_start = (span.end as usize).saturating_sub(command.text.len());
         let mut diagnostic = Diagnostic::error(message).with_label(
             Span::new(text_start + range.start, text_start + range.end),
             "here",
@@ -1235,20 +1248,18 @@ impl Checker {
     }
 
     /// The row requirement of a vanilla command line (design 3.11): what
-    /// its text needs beyond what its own `execute` prefix provides. The
-    /// label points at the word that raised the requirement; `span` ends
-    /// with the command's text, whatever precedes it (`result of`).
-    fn command_needs(&mut self, cx: &FnCtx, row: &Row, command: &str, span: Span) {
-        let needs = seam_mc::command::needs(command);
-        let shown: String = if command.chars().count() > 40 {
-            format!("{}…", command.chars().take(39).collect::<String>())
-        } else {
-            command.to_owned()
-        };
-        let text_start = (span.end as usize).saturating_sub(command.len());
-        let word = |range: &std::ops::Range<usize>| {
-            Span::new(text_start + range.start, text_start + range.end)
-        };
+    /// its arguments need beyond what its own `execute` prefix provides.
+    /// The label points at the word that raised the requirement; `span_of`
+    /// maps a range of the parsed text to the source.
+    fn command_needs(
+        &mut self,
+        cx: &FnCtx,
+        row: &Row,
+        command: &str,
+        needs: &seam_mc::command::Needs,
+        span_of: impl Fn(&std::ops::Range<usize>) -> Span,
+    ) {
+        let shown = shorten(command);
         if let Some(need) = &needs.this
             && row.this == This::None
         {
@@ -1257,7 +1268,7 @@ impl Checker {
                     "`{shown}` needs an executor, but `{}` has none",
                     cx.name
                 ))
-                .with_label(word(&need.range), need.reason)
+                .with_label(span_of(&need.range), need.reason)
                 .with_help(
                     "declare `as Class` on the function, or run it inside `for b in q { ... }`",
                 ),
@@ -1268,10 +1279,100 @@ impl Checker {
         {
             self.error(
                 Diagnostic::error(format!("`{shown}` needs a position, but `{}` has none", cx.name))
-                    .with_label(word(&need.range), "needs a position")
+                    .with_label(span_of(&need.range), "needs a position")
                     .with_note(need.reason)
                     .with_help("run it inside `for p in @a at p { ... }`, `at this { ... }` or a function that declares `at`"),
             );
+        }
+    }
+
+    /// The `function` arguments of a vanilla command that name a function
+    /// of this program (design 3.11): each must be declared, since the
+    /// compiler owns the program's function directory, and its row must be
+    /// provided where it runs, by the function's own row or by the line's
+    /// `execute` prefix. Other namespaces and `#tags` are other packs' and
+    /// pass.
+    fn command_calls(
+        &mut self,
+        cx: &FnCtx,
+        row: &Row,
+        text: &str,
+        calls: &[seam_mc::command::Call],
+        span_of: impl Fn(&std::ops::Range<usize>) -> Span,
+    ) {
+        for call in calls {
+            let id = &text[call.range.clone()];
+            let Some(path) = id
+                .strip_prefix(self.namespace.as_str())
+                .and_then(|rest| rest.strip_prefix(':'))
+            else {
+                continue;
+            };
+            let span = span_of(&call.range);
+            let Some(reference) = self.symbols.function_at_path(path) else {
+                let paths = self.symbols.function_paths();
+                let mut diagnostic =
+                    Diagnostic::error(format!("`{id}` names no function of this program"))
+                        .with_label(span, "unknown function")
+                        .with_note(format!(
+                            "the compiler owns `data/{}/function/`, so a function there is one the program declares",
+                            self.namespace
+                        ));
+                if let Some(candidate) =
+                    seam_mc::distance::nearest(path, paths.iter().map(String::as_str), 3)
+                {
+                    diagnostic = diagnostic
+                        .with_help(format!("did you mean `{}:{candidate}`?", self.namespace));
+                }
+                self.error(diagnostic);
+                continue;
+            };
+            let callee = self.symbols.function(reference);
+            let callee_row = callee.row.clone();
+            let shown = match callee.class {
+                Some(class) => format!("{}.{}", self.class_name(class), callee.name),
+                None => callee.name.clone(),
+            };
+            // What the function runs with: what the prefix provides, or the
+            // function's own row; nothing when `schedule` runs it apart.
+            let (has_this, has_at) = if call.detached {
+                (false, false)
+            } else {
+                (
+                    call.this || row.this != This::None,
+                    call.at || row.at != At::None,
+                )
+            };
+            let apart = if call.detached {
+                "it runs apart from this line, as the server, with neither".to_owned()
+            } else {
+                format!("`{}` has none", cx.name)
+            };
+            if let This::Entity(class) = callee_row.this
+                && !has_this
+            {
+                let class_name = self.class_name(class);
+                self.error(
+                    Diagnostic::error(format!(
+                        "`function {id}` needs an executor: `{shown}` is declared `as {class_name}`, but {apart}"
+                    ))
+                    .with_label(span, format!("runs as a {class_name}"))
+                    .with_help(format!(
+                        "run it under `execute as <selector>`, or call `{shown}()` from a function that declares `as {class_name}`"
+                    )),
+                );
+            }
+            if callee_row.at != At::None && !has_at {
+                self.error(
+                    Diagnostic::error(format!(
+                        "`function {id}` needs a position: `{shown}` is declared `at`, but {apart}"
+                    ))
+                    .with_label(span, "runs at a position")
+                    .with_help(
+                        "run it under `execute at <selector>` or `positioned`, or inside `at this { ... }`",
+                    ),
+                );
+            }
         }
     }
 
@@ -1295,6 +1396,15 @@ impl Checker {
             }
             _ => false,
         }
+    }
+}
+
+/// A command's text for a message: cut after 39 characters.
+fn shorten(command: &str) -> String {
+    if command.chars().count() > 40 {
+        format!("{}…", command.chars().take(39).collect::<String>())
+    } else {
+        command.to_owned()
     }
 }
 

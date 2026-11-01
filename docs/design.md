@@ -177,8 +177,11 @@ items are collected in section 7.
   command after `run` per context it runs in; a `function` call counts
   one plus the callee's lines, an empty function included; `return run
   <command>` counts as the command alone and, over a forking command,
-  runs one context only; the top-level call counts too. A fork that
-  exceeds `max_command_forks` fails entirely: no context runs.
+  runs one context only; a `return <value>` counts nothing; an
+  `if function` is a call per context, one plus the callee's lines, and
+  counts nothing per line (`facts-parse.txt`, 2026-11-01); the top-level
+  call counts too. A fork that exceeds `max_command_forks` fails
+  entirely: no context runs.
   `execute store result` over a forking command keeps the last context's
   result (1..5 stored 5), and `store success` stores 1. Score holder
   names and NBT path keys accept `$`; objective names and tags do not
@@ -854,12 +857,22 @@ Two metrics.
 Costs are symbolic: `cost(pulse) = 3 + 5*n` with
 `n = |@e[Boss, distance <= 10]|` for the worked example of section 5.
 Variables are selector cardinalities and loop bounds; `assume` clauses
-bind them. A vanilla command that calls a `function` or forks through
-`execute` has an unknown cost: the line itself counts as one, the total
-of every function that reaches it is printed with `+ ?` (`6 + ?`), and a
-`cost` clause over such a function is an error (3.7). Async segments are
-costed separately (3.8). The compiler prints the cost of every entry
-point together with the lowering it chose.
+bind them. A fork is any modifier that runs the rest of the line once per
+entity: `as`, `at`, `positioned as`, `rotated as`, `facing entity`, and
+`on passengers`, whose variable is written `|on passengers|`; a selector
+that matches at most one entity (`@s`, `@p`, `@n`, `@r`, `limit=1`) forks
+nothing and adds no variable. A vanilla `execute` line is taken apart the
+same way (3.11), so its forks are counted, its `function` of this program
+is followed, and an `if function` or `unless function` of this program
+is a call per context the modifiers before it produce, one plus the
+callee's lines, counting nothing per line; a `return` counts nothing
+(both measured, 2.2). What the compiler cannot
+count is a `function` of another pack, whose lines it does not see, and
+an unchecked line (syntax 6.2) that calls or forks: the line itself
+counts as one, the total of every function that reaches it is printed
+with `+ ?` (`6 + ?`), and a `cost` clause over such a function is an
+error (3.7). Async segments are costed separately (3.8). The compiler
+prints the cost of every entry point together with the lowering it chose.
 
 ### 3.10 Compiler-owned runtime
 
@@ -931,58 +944,76 @@ unread word for `dyn`), so that the arity and the multiplicity are
 checked and the splice's own content is not, and a diagnostic names the
 splice as written (D24). Other namespaces, `#tags` and undeclared names
 pass, so that a library pack's objectives and functions can be named.
-From the text it also infers a row requirement:
-`@s` means `this`; relative or local coordinates, `@p`, `@n` and the
-distance-based selector arguments (`distance`, `dx`, `dy`, `dz`,
-`sort=nearest`, `sort=furthest`) mean `at`; and so do the commands that
-act on the executor or at its position when their target or position is
-left out, which the tree only marks optional: `kill`, `clear`,
-`gamemode <mode>`, `tp <destination>`, `effect clear`, `team join <team>`,
-`trigger`, `spectate` and `transfer` need `this`, and `summon <type>`,
-`particle <effect>`, `setworldspawn`, `spawnpoint`, `locate` and `place`
-need `at` (the compiler keeps that table, because what an omitted
-argument defaults to is the game's meaning, not the tree's). The scan
-walks the line from the left and keeps what an `execute` prefix has
-provided so far: `as` provides the executor, `at` and `positioned` a
-position, `on` the executor of the relation, `summon` the new entity; a
-word raises a requirement on the row only when nothing before it has
-provided what it needs, so `execute as @e run kill @s` needs nothing and
+From the parsed arguments it also infers a row requirement, by their
+kind (D25): a selector argument that names `@s` means `this`; a relative
+or local coordinate, a `@p` or `@n`, and the distance-based selector
+arguments (`distance`, `dx`, `dy`, `dz`, `sort=nearest`,
+`sort=furthest`) mean `at`; and so do the commands that act on the
+executor or at its position when the argument that names their target or
+position is left out, which the tree only marks optional: `kill`,
+`clear`, `gamemode <mode>`, `tp <destination>`, `effect clear`,
+`team join <team>`, `trigger`, `spectate` and `transfer` need `this`, and
+`summon <type>`, `particle <effect>`, `setworldspawn`, `spawnpoint`,
+`locate` and `place` need `at` (the compiler keeps that table, keyed by
+the absent argument's name, because what an omitted argument defaults to
+is the game's meaning, not the tree's). An `execute` line is taken apart
+into its subcommands, and the walk keeps what the prefix has provided so
+far: `as` provides the executor, `at` and `positioned` a position, `on`
+the executor of the relation, `summon` the new entity; an argument raises
+a requirement on the row only when nothing before it has provided what
+it needs, so `execute as @e run kill @s` needs nothing and
 `execute as @e[distance=..5] run say hi` still needs a position for its
 own selector. The arguments of `if`, `unless`, `store`, `facing` and
-`rotated` are scanned and provide nothing; `align` and `positioned over`
-use the position and need it. Quoted text is not read, except the strings
-a text component resolves against the executor: the values of its
-`selector`, `name` (of a `score`), `entity` and `block` keys, so
-`tellraw @a "~ @s"` needs nothing and `tellraw @a {"selector":"@s"}`
-needs the executor. The diagnostic points at the word that raised the
-requirement (D23). Names
-the program declares need no translation: a field's objective and a
-`tag` field's tag are the bare names (3.10), so
+`rotated` are read and provide nothing; `align`, `summon` and
+`positioned over` use the position and need it; the command after `run`
+is walked the same way, nested `execute` included. Quoted text is read
+where the game reads it: a message (`say`, `me`, `tellraw`'s is a
+component, not a message) resolves its selectors wherever they stand, so
+`say "@s"` needs the executor and `say ~hi` nothing; a text component
+or an NBT argument resolves only the strings of its `selector`, `name`
+(of a `score`), `entity` and `block` keys, so `tellraw @a "~ @s"` needs
+nothing and `tellraw @a {"selector":"@s"}` needs the executor; other
+quoted text is text. The diagnostic points at the word that raised the
+requirement (D23). Names the program declares need no translation: a
+field's objective and a `tag` field's tag are the bare names (3.10), so
 `scoreboard players set @s hp 0` and `tag @s add enraged` name them as
-written, and a name the program does not declare passes through. A
-`function` argument that names a function of this program is not yet
-resolved to it ([#13](https://github.com/nusu-github/seam/issues/13),
-second phase), so its row and cost are unknown. The `${...}` splices are
-described below. A
-vanilla command counts as the game counts it (3.9): one per `execute`
-modifier and one for the command. An `execute` prefix is read for what it
-provides to its own line and for nothing else: the command after `run`
-is not checked against a row of its own, a `function` it names is not
-followed, and the modifiers are not counted as forks ([#13](https://github.com/nusu-github/seam/issues/13),
-[#47](https://github.com/nusu-github/seam/issues/47)).
+written, and a name the program does not declare passes through.
+
+A `function` argument in the program's own namespace names a function of
+this program (D25): it must be one the program declares, since the
+compiler owns `data/<ns>/function/` (D22) and the generated names
+(`boss/new`, `f.1`, `g.x`) are not for calling, so an unknown path is an
+error with the nearest declared path suggested; a method is named
+`<class>/<method>` with the class in lower case, as the pack names it.
+The callee's row must be provided where it runs: by the function's own
+row or by the line's `execute` prefix, so `function ns:boss/hit` from a
+function without an executor is an error (`Boss.hit` is declared
+`as Boss`) and `execute as @e[tag=ns.Boss] run function ns:boss/hit` is
+not; the class of a raw selector is not checked (vanilla is outside the
+type guarantees), while a splice provides what its type says.
+`schedule function` and `debug function` run the function apart from the
+line, as the server, so they provide nothing whatever the prefix or the
+row. Another namespace and a `#tag` name another pack's function, which
+passes unread. The lowering resolves the same name to the function: the
+line becomes a call the cost model follows and the call graph sees (a
+recursion through it gets its frames, 3.5), and an `execute` line
+becomes a command whose subcommands are modifiers, so that its forks are
+counted (3.9); the line is emitted as written. The `${...}` splices are
+described below.
 
 What a checked command guarantees: that it parses against the tree of
-26.3 with the kinds listed above checked, and that the row requirement
-read from its text, less what its own prefix provides, is
-counted. It does not
-keep the language's other guarantees: a command may add or remove a class
-tag, reset a field the program owns, call a function of the program
-through `function`, or change the executor inside `execute`; those are
-outside the type and cost guarantees, and a `cost` clause over a command
-that calls a `function` or forks through `execute as`, `at`, `on` or
-`facing` is an error, because the compiler cannot count what it does not
-see. `result of function ...` sets its target to 0 before the call,
-because a function that returns nothing leaves the store untouched (2.2).
+26.3 with the kinds listed above checked, that the row requirement read
+from its arguments, less what its own prefix provides, is counted, that
+a function of this program it names exists and gets its row, and that
+its cost is counted as the game counts it (3.9), forks included. It does
+not keep the language's other guarantees: a command may add or remove a
+class tag, reset a field the program owns, or run a function of the
+program as the wrong class through `execute as`; those are outside the
+type guarantees. A `cost` clause over a function that reaches a
+`function` of another pack, or an unchecked line that calls or forks, is
+an error, because the compiler cannot count what it does not see.
+`result of function ...` sets its target to 0 before the call, because a
+function that returns nothing leaves the store untouched (2.2).
 `result of` over a forking `execute` yields one context's result, the
 last on 26.3, which the game does not promise; `success of` yields 1 when
 any context succeeded.
@@ -1037,7 +1068,11 @@ is [#16](https://github.com/nusu-github/seam/issues/16).
    its destination (`hp = max(hp - dmg, 0)` is one `compute` into `@s hp`),
    conditions fold into `execute if` chains, and the constant argument sets
    of a fork body that is one call are hoisted, so that the body stays one
-   command (3.5).
+   command (3.5). A vanilla command line is parsed again after its splices
+   and takes the same shape: the subcommands of its `execute` are the
+   command's modifiers, a `function` of this program is a call, a nested
+   `execute` after `run` is a command of its own, and the rest is text
+   (3.11); the line renders back as written.
 4. Lowering selection, by the weights of 6.1: an integer expression whose
    scoreboard lowering takes two or more commands becomes one inline
    `compute`; a comparison with arithmetic on either side becomes one
@@ -1204,12 +1239,13 @@ issue.
    ([#11](https://github.com/nusu-github/seam/issues/11)).
 8. **Handles (`ref T`).** Deferred from v1 (D2):
    [#8](https://github.com/nusu-github/seam/issues/8).
-9. **Command argument parsers.** Decided in D24 and implemented (3.11):
-   the arguments are read against the embedded tree by shape and, for
-   the listed kinds, by content. Resolving `function` targets to the
-   program's functions and modelling `execute` modifiers from the parsed
-   arguments is the second phase of
-   [#13](https://github.com/nusu-github/seam/issues/13).
+9. **Command argument parsers.** Decided in D24 and D25 and implemented
+   (3.11): the arguments are read against the embedded tree by shape
+   and, for the listed kinds, by content; a `function` of the program is
+   resolved, and an `execute` is taken apart for its row and its cost.
+   Left of [#13](https://github.com/nusu-github/seam/issues/13): the
+   content of text components (#16), NBT, item components and block
+   states.
 10. **Resolved by D10.** Constructors with field defaults, `result of` and
     `success of`, `if let ... at`, `result` in `ensures`, and `anchored`
     blocks are in the syntax.
@@ -1282,7 +1318,13 @@ a library pack initialised only when that pack is listed first (3.10,
 `tools/scenarios/bookshelf.txt`, with Bookshelf v4.2.1, which also showed
 a Seam method calling `#bs.raycast:run` with macro arguments and a
 `bs.schedule` callback running as the scheduling entity at the position
-it had when it scheduled).
+it had when it scheduled); the same day, for the command parser
+(`tools/scenarios/facts-parse.txt`), that an absolute block coordinate
+with a fraction is rejected ("Invalid integer") while `~1.5` and `^1.5`
+are read, that a selector that may match several entities in a
+single-entity slot fails as "Incorrect argument for command" and
+non-players in a players slot as "Only players may be affected by this
+command", and the chain cost of `return` and of `if function` (2.2).
 
 An external review on 2026-10-31 settled the other items that used to be
 listed here from the game's sources: the `schedule` context, the floor
