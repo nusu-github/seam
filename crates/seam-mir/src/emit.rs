@@ -107,11 +107,14 @@ pub fn render_function(program: &Program, id: FnId, function: &Function) -> Stri
 
 pub fn render_command(program: &Program, command: &Command) -> String {
     let prefix = if command.macro_line { "$" } else { "" };
+    let modifiers: Vec<String> = command.modifiers.iter().map(render_modifier).collect();
+    if let Body::None = command.body {
+        return format!("{prefix}execute {}", modifiers.join(" "));
+    }
     let body = render_body(program, &command.body);
     if command.modifiers.is_empty() {
         return format!("{prefix}{body}");
     }
-    let modifiers: Vec<String> = command.modifiers.iter().map(render_modifier).collect();
     format!("{prefix}execute {} run {body}", modifiers.join(" "))
 }
 
@@ -166,6 +169,7 @@ pub fn render_cond(cond: &Cond) -> String {
 fn render_body(program: &Program, body: &Body) -> String {
     match body {
         Body::Raw(text) => text.clone(),
+        Body::None => String::new(),
         Body::ScoreSet {
             holder,
             objective,
@@ -210,6 +214,17 @@ mod tests {
         assert_eq!(
             render_command(&program, &plain),
             "return run scoreboard players get #x seam"
+        );
+        let no_run = Command::modifiers_only(vec![
+            Modifier::StoreSuccessScore {
+                holder: "#t0".to_owned(),
+                objective: "seam".to_owned(),
+            },
+            Modifier::If(Cond::Entity("@s[tag=alive]".to_owned())),
+        ]);
+        assert_eq!(
+            render_command(&program, &no_run),
+            "execute store success score #t0 seam if entity @s[tag=alive]"
         );
     }
 }

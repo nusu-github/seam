@@ -145,7 +145,7 @@ fn function_cost(program: &Program, id: FnId, stack: &mut Vec<FnId>) -> Result<C
 
 /// One per modifier, whether or not its condition holds, plus the body
 /// once per context the forks produce: one for a command, one plus the
-/// callee for a call.
+/// callee for a call, nothing for a chain with no `run` part.
 fn command_cost(
     program: &Program,
     command: &Command,
@@ -165,6 +165,7 @@ fn command_cost(
             body
         }
         Body::ReturnRun(inner) => command_cost(program, inner, stack)?,
+        Body::None => Cost::default(),
         Body::Raw(_) | Body::ScoreSet { .. } | Body::Return(_) | Body::ReturnFail => {
             Cost::constant(1)
         }
@@ -229,6 +230,26 @@ mod tests {
             .commands
             .push(Command::new(Body::Call(id)));
         assert_eq!(chain_cost(&program, id), Err(CostError::Recursive(id)));
+    }
+
+    #[test]
+    fn a_chain_without_run_costs_its_modifiers() {
+        use crate::mir::{Cond, Modifier};
+        let mut program = Program::new("t", Classes::new());
+        let id = program.add_function(Function {
+            path: "f".into(),
+            row: Row::EMPTY,
+            commands: vec![Command::modifiers_only(vec![
+                Modifier::StoreSuccessScore {
+                    holder: "#t0".into(),
+                    objective: "seam".into(),
+                },
+                Modifier::As("@a".into()),
+                Modifier::If(Cond::Entity("@s[tag=x]".into())),
+            ])],
+        });
+        // The call, then one per modifier; the `as` multiplies nothing.
+        assert_eq!(chain_cost(&program, id).unwrap().to_string(), "4");
     }
 
     #[test]

@@ -260,12 +260,7 @@ impl Lowerer<'_> {
                             modifiers.insert(0, Modifier::store_success(&temp));
                             modifiers
                                 .push(Modifier::If(Cond::Entity(format!("@s[tag={}]", name.name))));
-                            let text = modifiers
-                                .iter()
-                                .map(seam_mir::emit::render_modifier)
-                                .collect::<Vec<_>>()
-                                .join(" ");
-                            fx.emit(Command::raw(format!("execute {text}")));
+                            fx.emit(Command::modifiers_only(modifiers));
                             Value::Test(Test::single(matches(&temp, "1")))
                         }
                         _ => {
@@ -574,13 +569,7 @@ impl Lowerer<'_> {
         }
         let mut modifiers = vec![Modifier::store_success(target)];
         modifiers.extend(test.modifiers());
-        // `execute store ... if ...` has no `run` part, so it is rendered as text.
-        let text = modifiers
-            .iter()
-            .map(seam_mir::emit::render_modifier)
-            .collect::<Vec<_>>()
-            .join(" ");
-        fx.emit(Command::raw(format!("execute {text}")));
+        fx.emit(Command::modifiers_only(modifiers));
     }
 
     /// Lower an expression straight into `target`: a constant as one `set`,
@@ -1010,12 +999,7 @@ impl Lowerer<'_> {
                         let mut modifiers = vec![Modifier::store_success(&temp)];
                         modifiers.extend(chain.iter().map(Hop::modifier));
                         modifiers.push(Modifier::If(Cond::Entity("@s".to_owned())));
-                        let text = modifiers
-                            .iter()
-                            .map(seam_mir::emit::render_modifier)
-                            .collect::<Vec<_>>()
-                            .join(" ");
-                        fx.emit(Command::raw(format!("execute {text}")));
+                        fx.emit(Command::modifiers_only(modifiers));
                         Ok(Test::single(matches(&temp, "1")))
                     }
                     World::Executor => Ok(Test::single(Cond::Entity("@s".to_owned()))),
@@ -1024,12 +1008,7 @@ impl Lowerer<'_> {
                         let mut all = vec![Modifier::store_success(&temp)];
                         all.extend(modifiers);
                         all.push(Modifier::If(Cond::Entity("@s".to_owned())));
-                        let text = all
-                            .iter()
-                            .map(seam_mir::emit::render_modifier)
-                            .collect::<Vec<_>>()
-                            .join(" ");
-                        fx.emit(Command::raw(format!("execute {text}")));
+                        fx.emit(Command::modifiers_only(all));
                         Ok(Test::single(matches(&temp, "1")))
                     }
                 }
