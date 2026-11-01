@@ -1,6 +1,7 @@
-//! Diagnostics. Producers build [`Diagnostic`] values; [`render`] turns them
-//! into plain text. A richer renderer (ariadne or miette) can replace
-//! [`render`] later without touching the producers.
+//! Diagnostics. Producers build [`Diagnostic`] values, which know nothing
+//! of how they are shown; [`render`] draws them as plain text through
+//! `codespan-reporting`. A language server would map them to its own
+//! diagnostic type instead and never render.
 
 use crate::source::{SourceFile, Span};
 
@@ -67,7 +68,7 @@ impl Diagnostic {
     }
 }
 
-/// Render diagnostics for one file as plain text:
+/// Render diagnostics for one file as plain text, without colour:
 ///
 /// ```text
 /// error: `pulse` requires a position, but `tick` has none
@@ -75,40 +76,63 @@ impl Diagnostic {
 ///   |
 /// 2 |     pulse()
 ///   |     ^^^^^^^ called here
-///   note: `@e[Boss, distance <= 10]` measures from the executor position
-///   help: `for p in @a at p { pulse() }`
+///   |
+///   = note: `@e[Boss, distance <= 10]` measures from the executor position
+///   = help: `for p in @a at p { pulse() }`
+///
 /// ```
+///
+/// The first label is the primary one, underlined with `^`; the others
+/// are drawn with `-`.
 pub fn render(file: &SourceFile, diagnostics: &[Diagnostic]) -> String {
+    use codespan_reporting::diagnostic as cs;
+    use codespan_reporting::files::SimpleFile;
+    use codespan_reporting::term::{self, Chars, Config};
+
+    let files = SimpleFile::new(file.name.as_str(), file.text.as_str());
+    let config = Config {
+        chars: Chars::ascii(),
+        ..Config::default()
+    };
     let mut out = String::new();
     for diagnostic in diagnostics {
-        let kind = match diagnostic.severity {
-            Severity::Error => "error",
-            Severity::Warning => "warning",
+        let severity = match diagnostic.severity {
+            Severity::Error => cs::Severity::Error,
+            Severity::Warning => cs::Severity::Warning,
         };
-        out.push_str(&format!("{kind}: {}\n", diagnostic.message));
-        for label in &diagnostic.labels {
-            let (line, col) = file.line_col(label.span.start as usize);
-            let text = file.line_text(line);
-            let width = line.to_string().len();
-            let available = text.chars().count().saturating_sub(col - 1).max(1);
-            let carets =
-                ((label.span.end.saturating_sub(label.span.start)) as usize).clamp(1, available);
-            out.push_str(&format!("  --> {}:{line}:{col}\n", file.name));
-            out.push_str(&format!("{:>width$} |\n", ""));
-            out.push_str(&format!("{line:>width$} | {text}\n"));
-            out.push_str(&format!(
-                "{:>width$} | {}{} {}\n",
-                "",
-                " ".repeat(col - 1),
-                "^".repeat(carets),
-                label.message
-            ));
-        }
-        for note in &diagnostic.notes {
-            out.push_str(&format!("  note: {note}\n"));
-        }
+        let labels = diagnostic
+            .labels
+            .iter()
+            .enumerate()
+            .map(|(index, label)| {
+                let style = if index == 0 {
+                    cs::LabelStyle::Primary
+                } else {
+                    cs::LabelStyle::Secondary
+                };
+                cs::Label::new(style, (), label.span.range()).with_message(&label.message)
+            })
+            .collect();
+        let mut notes: Vec<String> = diagnostic
+            .notes
+            .iter()
+            .map(|note| format!("note: {note}"))
+            .collect();
         if let Some(help) = &diagnostic.help {
-            out.push_str(&format!("  help: {help}\n"));
+            notes.push(format!("help: {help}"));
+        }
+        let drawn = cs::Diagnostic::new(severity)
+            .with_message(&diagnostic.message)
+            .with_labels(labels)
+            .with_notes(notes);
+        if term::emit_to_string(&mut out, &config, &files, &drawn).is_err() {
+            // A span outside the file: a bug in a producer, not a reason
+            // to lose the message.
+            let kind = match diagnostic.severity {
+                Severity::Error => "error",
+                Severity::Warning => "warning",
+            };
+            out.push_str(&format!("{kind}: {}\n", diagnostic.message));
         }
     }
     out
@@ -123,16 +147,21 @@ mod tests {
         let file = SourceFile::new("main.seam", "tick {\n    pulse()\n}\n");
         let diagnostic = Diagnostic::error("`pulse` requires a position, but `tick` has none")
             .with_label(Span::new(11, 18), "called here")
+            .with_label(Span::new(0, 4), "in `tick`")
             .with_note("`@e[Boss, distance <= 10]` measures from the executor position")
             .with_help("`for p in @a at p { pulse() }`");
         let expected = "\
 error: `pulse` requires a position, but `tick` has none
   --> main.seam:2:5
   |
+1 | tick {
+  | ---- in `tick`
 2 |     pulse()
   |     ^^^^^^^ called here
-  note: `@e[Boss, distance <= 10]` measures from the executor position
-  help: `for p in @a at p { pulse() }`
+  |
+  = note: `@e[Boss, distance <= 10]` measures from the executor position
+  = help: `for p in @a at p { pulse() }`
+
 ";
         assert_eq!(render(&file, &[diagnostic]), expected);
     }
@@ -141,6 +170,6 @@ error: `pulse` requires a position, but `tick` has none
     fn renders_without_a_label() {
         let file = SourceFile::new("main.seam", "");
         let diagnostic = Diagnostic::warning("nothing to do");
-        assert_eq!(render(&file, &[diagnostic]), "warning: nothing to do\n");
+        assert_eq!(render(&file, &[diagnostic]), "warning: nothing to do\n\n");
     }
 }

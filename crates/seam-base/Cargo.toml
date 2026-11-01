@@ -7,3 +7,4 @@ description = "Shared ground of the Seam compiler: source spans, diagnostics, co
 publish = false
 
 [dependencies]
+codespan-reporting.workspace = true

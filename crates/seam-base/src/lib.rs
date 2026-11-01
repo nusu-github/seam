@@ -6,7 +6,7 @@
 //! - [`ctx`]: context requirement rows (`docs/design.md` 3.2).
 //! - [`types`]: value types, locations and multiplicities (3.3, 3.4).
 //!
-//! The crate has no dependencies.
+//! The only dependency is `codespan-reporting`, which draws [`diag::render`].
 
 pub mod ctx;
 pub mod diag;
