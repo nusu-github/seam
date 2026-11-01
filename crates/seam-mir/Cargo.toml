@@ -1,0 +1,14 @@
+[package]
+name = "seam-mir"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Back end of the Seam compiler: command graph, chain cost, data pack emitter"
+publish = false
+
+[dependencies]
+seam-base.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+insta.workspace = true

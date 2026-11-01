@@ -1,6 +1,14 @@
 [workspace]
 resolver = "3"
-members = ["crates/seam", "crates/seam-cli"]
+members = [
+    "crates/seam-base",
+    "crates/seam-syntax",
+    "crates/seam-check",
+    "crates/seam-mir",
+    "crates/seam-lower",
+    "crates/seam",
+    "crates/seam-cli",
+]
 
 [workspace.package]
 version = "0.1.0"
@@ -8,8 +16,13 @@ edition = "2024"
 rust-version = "1.85"
 
 [workspace.dependencies]
+seam-base = { path = "crates/seam-base" }
+seam-syntax = { path = "crates/seam-syntax" }
+seam-check = { path = "crates/seam-check" }
+seam-mir = { path = "crates/seam-mir" }
+seam-lower = { path = "crates/seam-lower" }
+seam = { path = "crates/seam" }
 logos = "0.16"
-serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 clap = { version = "4", features = ["derive"] }
 insta = "1"

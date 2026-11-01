@@ -1,0 +1,9 @@
+[package]
+name = "seam-base"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Shared ground of the Seam compiler: source spans, diagnostics, context rows, value types"
+publish = false
+
+[dependencies]

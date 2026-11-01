@@ -31,13 +31,20 @@ Edition 26.3 and later.
 
 ## Compiler
 
-A Cargo workspace. The core is a library without I/O, so that a language
-server can reuse it; the binary is a thin front end.
+A Cargo workspace, one crate per stage of the pipeline, so that each crate
+depends only on the stages before it and a change stays inside the crate
+it concerns. None of the libraries does I/O except the data pack writer, so
+a language server can reuse all of them; the binary is a thin front end.
 
-| Crate | Contents |
-|---|---|
-| `crates/seam` | `syntax` (tokens, AST, parser, the vanilla command names), `check` (the checker: names, rows, types, multiplicities, contracts), `lower` (the checked program to the command graph; `lower/contract` adds the checks of a debug build, `lower/coroutine` the state machines, `lower/provider` the `compute` and predicate forms), `ctx` (context rows and the call check of design 3.2), `types` (locations, multiplicities), `mir` (the command graph), `cost` (chain cost, symbolic in selector cardinalities), `emit` (the data pack), `examples` (hand-built programs) |
-| `crates/seam-cli` | the `seam` binary: `check`, `build`, `cost`, `example` |
+| Crate | Contents | Depends on |
+|---|---|---|
+| `crates/seam-base` | `source` (files, spans), `diag` (diagnostics and their rendering), `ctx` (context rows and the call check of design 3.2), `types` (locations, multiplicities) | nothing |
+| `crates/seam-syntax` | tokens, the AST, the parser of `docs/syntax.md`, the vanilla command names | `seam-base`, `logos` |
+| `crates/seam-check` | the checker: names, rows, types, multiplicities, contracts, the async rules; its result records the target of every call and the value of every constant for the lowering | `seam-base`, `seam-syntax` |
+| `crates/seam-mir` | `mir` (the command graph), `cost` (chain cost, symbolic in selector cardinalities), `emit` (the data pack), `examples` (hand-built programs) | `seam-base`, `serde_json` |
+| `crates/seam-lower` | the checked program to the command graph; `contract` adds the checks of a debug build, `coroutine` the state machines, `provider` the `compute` and predicate forms | all of the above |
+| `crates/seam` | the facade: every stage re-exported under its design-document name (`seam::syntax`, `seam::check`, `seam::lower`, `seam::emit`, ...), and the end-to-end tests | all of the above |
+| `crates/seam-cli` | the `seam` binary: `check`, `build`, `cost`, `example` | `seam`, `clap` |
 
 The pipeline runs end to end: the parser builds the AST of `docs/syntax.md`,
 the checker verifies names, context rows, types, multiplicities, contracts

@@ -320,9 +320,23 @@ name = "seam"
 version = "0.1.0"
 dependencies = [
  "insta",
- "logos",
- "serde",
- "serde_json",
+ "seam-base",
+ "seam-check",
+ "seam-lower",
+ "seam-mir",
+ "seam-syntax",
+]
+
+[[package]]
+name = "seam-base"
+version = "0.1.0"
+
+[[package]]
+name = "seam-check"
+version = "0.1.0"
+dependencies = [
+ "seam-base",
+ "seam-syntax",
 ]
 
 [[package]]
@@ -334,13 +348,41 @@ dependencies = [
 ]
 
 [[package]]
+name = "seam-lower"
+version = "0.1.0"
+dependencies = [
+ "seam-base",
+ "seam-check",
+ "seam-mir",
+ "seam-syntax",
+ "serde_json",
+]
+
+[[package]]
+name = "seam-mir"
+version = "0.1.0"
+dependencies = [
+ "insta",
+ "seam-base",
+ "serde_json",
+]
+
+[[package]]
+name = "seam-syntax"
+version = "0.1.0"
+dependencies = [
+ "insta",
+ "logos",
+ "seam-base",
+]
+
+[[package]]
 name = "serde"
 version = "1.0.229"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba"
 dependencies = [
  "serde_core",
- "serde_derive",
 ]
 
 [[package]]

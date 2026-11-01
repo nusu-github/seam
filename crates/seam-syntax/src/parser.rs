@@ -1,0 +1,2272 @@
+//! Recursive-descent parser for `docs/syntax.md`.
+//!
+//! Statements end at line breaks or at `;`. There are no newline tokens: at
+//! the points where the grammar allows a statement to end, the parser asks
+//! whether the next token starts a new line. Inside `(` and `[` line breaks
+//! are ignored. A vanilla command statement (syntax 6.1) is taken from the
+//! source text rather than from the tokens, and an unchecked command
+//! (syntax 6.2) is a single token.
+//!
+//! Errors are collected, not fatal: after a bad statement the parser skips
+//! to the next line, after a bad item header to the next item.
+
+use crate::ast::*;
+use crate::commands::is_vanilla_command;
+use crate::lexer::{self, Token};
+use seam_base::diag::Diagnostic;
+use seam_base::source::{SourceFile, Span};
+use seam_base::types::Location;
+
+/// Parse one file. Every error found is reported; the module is returned
+/// only when there was none.
+pub fn parse(file: &SourceFile) -> Result<Module, Vec<Diagnostic>> {
+    let lexed = lexer::lex(&file.text);
+    let mut parser = Parser::new(&file.text, lexed.tokens);
+    let module = parser.module();
+    let commands = parser.command_spans;
+    let mut diagnostics: Vec<(u32, Diagnostic)> = lexed
+        .errors
+        .into_iter()
+        .filter(|span| {
+            !commands
+                .iter()
+                .any(|c| c.start <= span.start && span.end <= c.end)
+        })
+        .map(|span| {
+            let mut diagnostic =
+                Diagnostic::error("unexpected character").with_label(span, "no token starts here");
+            // A `#` comment line of an mcfunction, pasted in (syntax 1, #30).
+            if file.text[span.start as usize..].starts_with('#')
+                && file.text[..span.start as usize]
+                    .rsplit('\n')
+                    .next()
+                    .is_some_and(|line| line.trim().is_empty())
+            {
+                diagnostic = diagnostic
+                    .with_note("`#` starts a score holder name, not a comment")
+                    .with_help("a comment is `//` to the end of the line");
+            }
+            (span.start, diagnostic)
+        })
+        .collect();
+    diagnostics.extend(parser.diagnostics);
+    if diagnostics.is_empty() {
+        Ok(module)
+    } else {
+        diagnostics.sort_by_key(|(at, _)| *at);
+        Err(diagnostics.into_iter().map(|(_, d)| d).collect())
+    }
+}
+
+/// An error that has already been recorded in `Parser::diagnostics`.
+#[derive(Debug)]
+struct Failed;
+
+type Parsed<T> = Result<T, Failed>;
+
+const PREC_OR: u8 = 1;
+const PREC_AND: u8 = 2;
+const PREC_CMP: u8 = 3;
+const PREC_ADD: u8 = 4;
+const PREC_MUL: u8 = 5;
+
+fn binary_op(token: &Token) -> Option<(BinaryOp, u8)> {
+    Some(match token {
+        Token::OrOr => (BinaryOp::Or, PREC_OR),
+        Token::AndAnd => (BinaryOp::And, PREC_AND),
+        Token::EqEq => (BinaryOp::Eq, PREC_CMP),
+        Token::Ne => (BinaryOp::Ne, PREC_CMP),
+        Token::Lt => (BinaryOp::Lt, PREC_CMP),
+        Token::Le => (BinaryOp::Le, PREC_CMP),
+        Token::Gt => (BinaryOp::Gt, PREC_CMP),
+        Token::Ge => (BinaryOp::Ge, PREC_CMP),
+        Token::Plus => (BinaryOp::Add, PREC_ADD),
+        Token::Minus => (BinaryOp::Sub, PREC_ADD),
+        Token::Star => (BinaryOp::Mul, PREC_MUL),
+        Token::Slash => (BinaryOp::Div, PREC_MUL),
+        Token::Percent => (BinaryOp::Rem, PREC_MUL),
+        _ => return None,
+    })
+}
+
+fn comparison(token: &Token) -> Option<BinaryOp> {
+    match binary_op(token) {
+        Some((op, PREC_CMP)) => Some(op),
+        _ => None,
+    }
+}
+
+fn assign_op(token: &Token) -> Option<AssignOp> {
+    Some(match token {
+        Token::Assign => AssignOp::Set,
+        Token::PlusAssign => AssignOp::Add,
+        Token::MinusAssign => AssignOp::Sub,
+        Token::StarAssign => AssignOp::Mul,
+        Token::SlashAssign => AssignOp::Div,
+        Token::PercentAssign => AssignOp::Rem,
+        _ => return None,
+    })
+}
+
+fn is_place(expr: &Expr) -> bool {
+    match expr {
+        Expr::Name(_) => true,
+        Expr::Field { base, .. } => matches!(**base, Expr::This(_) | Expr::Name(_)),
+        _ => false,
+    }
+}
+
+/// Where a vanilla command that starts at `start` ends: at the line break,
+/// or at a `;` or an unmatched `}` outside double quotes and outside any
+/// `{ }` or `[ ]`, so that SNBT arrays such as `[I; 1, 2]` survive.
+fn command_end(text: &str, start: usize) -> usize {
+    let bytes = text.as_bytes();
+    let mut i = start;
+    let mut braces: i32 = 0;
+    let mut brackets: i32 = 0;
+    let mut quoted = false;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'\n' {
+            return i;
+        }
+        if quoted {
+            if b == b'\\' {
+                i += 2;
+                continue;
+            }
+            if b == b'"' {
+                quoted = false;
+            }
+        } else {
+            match b {
+                b'"' => quoted = true,
+                b'{' => braces += 1,
+                b'[' => brackets += 1,
+                b']' => brackets -= 1,
+                b'}' if braces == 0 && brackets == 0 => return i,
+                b'}' => braces -= 1,
+                b';' if braces == 0 && brackets == 0 => return i,
+                _ => {}
+            }
+        }
+        i += 1;
+    }
+    bytes.len()
+}
+
+/// The end (exclusive) of the `{ ... }` that starts at `start`, honouring
+/// quotes, or `None` when it is not closed.
+fn balanced_end(text: &str, start: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let mut i = start;
+    let mut depth: i32 = 0;
+    let mut quote: Option<u8> = None;
+    while i < bytes.len() {
+        let b = bytes[i];
+        match quote {
+            Some(q) => {
+                if b == b'\\' {
+                    i += 2;
+                    continue;
+                }
+                if b == q {
+                    quote = None;
+                }
+            }
+            None => match b {
+                b'"' | b'\'' => quote = Some(b),
+                b'{' | b'[' => depth += 1,
+                b'}' | b']' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some(i + 1);
+                    }
+                }
+                _ => {}
+            },
+        }
+        i += 1;
+    }
+    None
+}
+
+/// The lines of an unchecked block, without their common indentation and
+/// without blank lines.
+fn unchecked_lines(text: &str) -> Vec<String> {
+    let lines: Vec<&str> = text.lines().map(|l| l.trim_end()).collect();
+    let indent = lines
+        .iter()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| l.len() - l.trim_start().len())
+        .min()
+        .unwrap_or(0);
+    lines
+        .iter()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| l[indent.min(l.len() - l.trim_start().len())..].to_owned())
+        .collect()
+}
+
+fn spelling(token: &Token) -> &'static str {
+    match token {
+        Token::Namespace => "namespace",
+        Token::Entity => "entity",
+        Token::Fn => "fn",
+        Token::Async => "async",
+        Token::Tick => "tick",
+        Token::Load => "load",
+        Token::Score => "score",
+        Token::Nbt => "nbt",
+        Token::Tag => "tag",
+        Token::Const => "const",
+        Token::Let => "let",
+        Token::Dyn => "dyn",
+        Token::This => "this",
+        Token::As => "as",
+        Token::At => "at",
+        Token::In => "in",
+        Token::Positioned => "positioned",
+        Token::Summon => "summon",
+        Token::Anchored => "anchored",
+        Token::Requires => "requires",
+        Token::Ensures => "ensures",
+        Token::Invariant => "invariant",
+        Token::Assume => "assume",
+        Token::Cost => "cost",
+        Token::Old => "old",
+        Token::If => "if",
+        Token::Else => "else",
+        Token::For => "for",
+        Token::While => "while",
+        Token::Return => "return",
+        Token::Await => "await",
+        Token::Until => "until",
+        Token::Start => "start",
+        Token::Cancel => "cancel",
+        Token::Break => "break",
+        Token::Continue => "continue",
+        Token::Attach => "attach",
+        Token::Detach => "detach",
+        Token::True => "true",
+        Token::False => "false",
+        Token::LParen => "(",
+        Token::RParen => ")",
+        Token::LBrace => "{",
+        Token::RBrace => "}",
+        Token::LBracket => "[",
+        Token::RBracket => "]",
+        Token::Comma => ",",
+        Token::Colon => ":",
+        Token::Semi => ";",
+        Token::Dot => ".",
+        Token::DotDot => "..",
+        Token::Arrow => "->",
+        Token::Question => "?",
+        Token::Bang => "!",
+        Token::Assign => "=",
+        Token::PlusAssign => "+=",
+        Token::MinusAssign => "-=",
+        Token::StarAssign => "*=",
+        Token::SlashAssign => "/=",
+        Token::PercentAssign => "%=",
+        Token::EqEq => "==",
+        Token::Ne => "!=",
+        Token::Lt => "<",
+        Token::Le => "<=",
+        Token::Gt => ">",
+        Token::Ge => ">=",
+        Token::Plus => "+",
+        Token::Minus => "-",
+        Token::Star => "*",
+        Token::Slash => "/",
+        Token::Percent => "%",
+        Token::AndAnd => "&&",
+        Token::OrOr => "||",
+        Token::Ident(_)
+        | Token::Int(_)
+        | Token::Float(_)
+        | Token::Time(_)
+        | Token::Str(_)
+        | Token::Selector(_)
+        | Token::Relative(_)
+        | Token::Local(_)
+        | Token::Raw(_)
+        | Token::RawBlock(_) => "?",
+    }
+}
+
+fn describe(token: &Token) -> String {
+    match token {
+        Token::Ident(name) => format!("`{name}`"),
+        Token::Int(value) => format!("`{value}`"),
+        Token::Float(value) => format!("`{value}`"),
+        Token::Time(ticks) => format!("a time of {ticks} ticks"),
+        Token::Str(_) => "a string".to_owned(),
+        Token::Selector(var) => format!("`@{var}`"),
+        Token::Relative(_) | Token::Local(_) => "a coordinate".to_owned(),
+        Token::Raw(_) => "an unchecked command".to_owned(),
+        Token::RawBlock(_) => "an unchecked block".to_owned(),
+        other => format!("`{}`", spelling(other)),
+    }
+}
+
+struct Parser<'a> {
+    text: &'a str,
+    tokens: Vec<(Token, Span)>,
+    pos: usize,
+    /// Depth of `(` and `[` nesting; line breaks are ignored inside.
+    depth: u32,
+    line_starts: Vec<usize>,
+    diagnostics: Vec<(u32, Diagnostic)>,
+    /// Source ranges of vanilla commands; lexer errors inside them are not
+    /// errors.
+    command_spans: Vec<Span>,
+    /// Names of the entity classes declared in the file, which tell the
+    /// `summon` constructor from the vanilla command.
+    classes: Vec<String>,
+}
+
+impl<'a> Parser<'a> {
+    fn new(text: &'a str, tokens: Vec<(Token, Span)>) -> Self {
+        let mut line_starts = vec![0];
+        for (index, byte) in text.bytes().enumerate() {
+            if byte == b'\n' {
+                line_starts.push(index + 1);
+            }
+        }
+        let classes = tokens
+            .windows(2)
+            .filter_map(|pair| match pair {
+                [(Token::Entity, _), (Token::Ident(name), _)] => Some(name.clone()),
+                _ => None,
+            })
+            .collect();
+        Self {
+            text,
+            tokens,
+            pos: 0,
+            depth: 0,
+            line_starts,
+            diagnostics: Vec::new(),
+            command_spans: Vec::new(),
+            classes,
+        }
+    }
+
+    // Token access.
+
+    fn line_of(&self, offset: usize) -> usize {
+        match self.line_starts.binary_search(&offset) {
+            Ok(line) => line,
+            Err(line) => line - 1,
+        }
+    }
+
+    fn at_end(&self) -> bool {
+        self.pos >= self.tokens.len()
+    }
+
+    fn peek(&self) -> Option<&Token> {
+        self.tokens.get(self.pos).map(|(token, _)| token)
+    }
+
+    fn peek_at(&self, offset: usize) -> Option<&Token> {
+        self.tokens.get(self.pos + offset).map(|(token, _)| token)
+    }
+
+    /// The span of the next token, or an empty span at the end of the file.
+    fn span(&self) -> Span {
+        match self.tokens.get(self.pos) {
+            Some((_, span)) => *span,
+            None => Span::new(self.text.len(), self.text.len()),
+        }
+    }
+
+    fn prev_span(&self) -> Span {
+        match self.pos.checked_sub(1).and_then(|i| self.tokens.get(i)) {
+            Some((_, span)) => *span,
+            None => Span::new(0, 0),
+        }
+    }
+
+    fn at(&self, token: &Token) -> bool {
+        self.peek() == Some(token)
+    }
+
+    fn eat(&mut self, token: &Token) -> Option<Span> {
+        if self.at(token) {
+            let span = self.span();
+            self.pos += 1;
+            Some(span)
+        } else {
+            None
+        }
+    }
+
+    fn advance(&mut self) -> Option<(Token, Span)> {
+        let item = self.tokens.get(self.pos).cloned();
+        if item.is_some() {
+            self.pos += 1;
+        }
+        item
+    }
+
+    /// Whether the token at `index` is the first on its line. The end of the
+    /// file counts as a new line.
+    fn starts_line(&self, index: usize) -> bool {
+        if index == 0 {
+            return true;
+        }
+        match (self.tokens.get(index - 1), self.tokens.get(index)) {
+            (Some((_, prev)), Some((_, next))) => {
+                let prev_last = (prev.end as usize)
+                    .saturating_sub(1)
+                    .max(prev.start as usize);
+                self.line_of(next.start as usize) > self.line_of(prev_last)
+            }
+            _ => true,
+        }
+    }
+
+    /// Whether the next token starts a new line outside any brackets.
+    fn at_line_break(&self) -> bool {
+        self.depth == 0 && self.starts_line(self.pos)
+    }
+
+    /// Whether the token at `index` starts exactly where the previous one ends.
+    fn adjacent(&self, index: usize) -> bool {
+        match (
+            index.checked_sub(1).and_then(|i| self.tokens.get(i)),
+            self.tokens.get(index),
+        ) {
+            (Some((_, prev)), Some((_, next))) => prev.end == next.start,
+            _ => false,
+        }
+    }
+
+    // Errors and recovery.
+
+    fn error(
+        &mut self,
+        span: Span,
+        message: impl Into<String>,
+        label: impl Into<String>,
+    ) -> Failed {
+        self.diagnostics.push((
+            span.start,
+            Diagnostic::error(message).with_label(span, label),
+        ));
+        Failed
+    }
+
+    fn error_here(&mut self, expected: &str) -> Failed {
+        let found = match self.peek() {
+            Some(token) => describe(token),
+            None => "the end of the file".to_owned(),
+        };
+        let span = self.span();
+        self.error(
+            span,
+            format!("expected {expected}, found {found}"),
+            format!("expected {expected} here"),
+        )
+    }
+
+    fn expect(&mut self, token: &Token, expected: &str) -> Parsed<Span> {
+        match self.eat(token) {
+            Some(span) => Ok(span),
+            None => Err(self.error_here(expected)),
+        }
+    }
+
+    fn expect_ident(&mut self, expected: &str) -> Parsed<Ident> {
+        match self.peek() {
+            Some(Token::Ident(_)) => {
+                let Some((Token::Ident(name), span)) = self.advance() else {
+                    unreachable!("peeked an identifier")
+                };
+                Ok(Ident { name, span })
+            }
+            _ => Err(self.error_here(expected)),
+        }
+    }
+
+    fn expect_int(&mut self, expected: &str) -> Parsed<(i64, Span)> {
+        match self.peek() {
+            Some(Token::Int(value)) => {
+                let value = *value;
+                let span = self.span();
+                self.pos += 1;
+                Ok((value, span))
+            }
+            _ => Err(self.error_here(expected)),
+        }
+    }
+
+    fn at_statement_end(&self) -> bool {
+        self.at_end()
+            || self.at(&Token::Semi)
+            || self.at(&Token::RBrace)
+            || self.starts_line(self.pos)
+    }
+
+    fn end_statement(&mut self) -> Parsed<()> {
+        if self.eat(&Token::Semi).is_some() || self.at_statement_end() {
+            return Ok(());
+        }
+        Err(self.error_here("a line break or `;`"))
+    }
+
+    /// After an error inside a block: skip to the next line, `}` or the end,
+    /// stepping over whole `{ ... }` groups on the way.
+    fn recover_statement(&mut self) {
+        self.depth = 0;
+        if !self.at_end() && !self.at(&Token::RBrace) {
+            self.skip_token_or_group();
+        }
+        while !self.at_end() && !self.at(&Token::RBrace) && !self.starts_line(self.pos) {
+            self.skip_token_or_group();
+        }
+    }
+
+    /// Skip one token, or a whole `{ ... }` group when the token opens one.
+    fn skip_token_or_group(&mut self) {
+        if !self.at(&Token::LBrace) {
+            self.pos += 1;
+            return;
+        }
+        let mut depth: i32 = 0;
+        while !self.at_end() {
+            match self.peek() {
+                Some(Token::LBrace) => depth += 1,
+                Some(Token::RBrace) => {
+                    depth -= 1;
+                    if depth == 0 {
+                        self.pos += 1;
+                        return;
+                    }
+                }
+                _ => {}
+            }
+            self.pos += 1;
+        }
+    }
+
+    /// After an error in an item header: skip to the next line that starts
+    /// an item, outside any braces.
+    fn recover_item(&mut self) {
+        self.depth = 0;
+        let mut braces: i32 = 0;
+        if !self.at_end() {
+            self.pos += 1;
+        }
+        while !self.at_end() {
+            match self.peek() {
+                Some(Token::LBrace) => braces += 1,
+                Some(Token::RBrace) => braces -= 1,
+                _ => {}
+            }
+            let item_start = matches!(
+                self.peek(),
+                Some(
+                    Token::Entity
+                        | Token::Fn
+                        | Token::Async
+                        | Token::Score
+                        | Token::Nbt
+                        | Token::Const
+                        | Token::Tick
+                        | Token::Load
+                )
+            );
+            if braces <= 0 && item_start && self.starts_line(self.pos) {
+                return;
+            }
+            self.pos += 1;
+        }
+    }
+
+    // Items.
+
+    fn module(&mut self) -> Module {
+        let namespace = match self.namespace_decl() {
+            Ok(namespace) => namespace,
+            Err(Failed) => {
+                self.recover_item();
+                Ident {
+                    name: String::new(),
+                    span: Span::new(0, 0),
+                }
+            }
+        };
+        let mut items = Vec::new();
+        while !self.at_end() {
+            if self.eat(&Token::Semi).is_some() {
+                continue;
+            }
+            match self.item() {
+                Ok(item) => items.push(item),
+                Err(Failed) => self.recover_item(),
+            }
+        }
+        Module { namespace, items }
+    }
+
+    fn namespace_decl(&mut self) -> Parsed<Ident> {
+        self.expect(&Token::Namespace, "`namespace` at the start of the file")?;
+        let name = self.expect_ident("the namespace name")?;
+        self.end_statement()?;
+        Ok(name)
+    }
+
+    fn item(&mut self) -> Parsed<Item> {
+        match self.peek() {
+            Some(Token::Entity) => self.entity_decl().map(Item::Entity),
+            Some(Token::Fn | Token::Async) => self.fn_decl().map(Item::Fn),
+            Some(Token::Score) => self.global(Location::Score).map(Item::Global),
+            Some(Token::Nbt) => self.global(Location::Nbt).map(Item::Global),
+            Some(Token::Const) => self.const_decl().map(Item::Const),
+            Some(Token::Tick) => {
+                self.pos += 1;
+                self.block().map(Item::Tick)
+            }
+            Some(Token::Load) => {
+                self.pos += 1;
+                self.block().map(Item::Load)
+            }
+            _ => Err(self
+                .error_here("an item: `entity`, `fn`, `score`, `nbt`, `const`, `tick` or `load`")),
+        }
+    }
+
+    fn entity_decl(&mut self) -> Parsed<EntityDecl> {
+        let start = self.expect(&Token::Entity, "`entity`")?;
+        let name = self.expect_ident("the entity name")?;
+        let parent = if self.eat(&Token::Colon).is_some() {
+            Some(self.parent()?)
+        } else {
+            None
+        };
+        self.expect(&Token::LBrace, "`{`")?;
+        let mut fields = Vec::new();
+        let mut invariants = Vec::new();
+        let mut methods = Vec::new();
+        while !self.at_end() && !self.at(&Token::RBrace) {
+            if self.eat(&Token::Semi).is_some() {
+                continue;
+            }
+            if self
+                .member(&mut fields, &mut invariants, &mut methods)
+                .is_err()
+            {
+                self.recover_statement();
+            }
+        }
+        let end = self.expect(&Token::RBrace, "`}`")?;
+        Ok(EntityDecl {
+            name,
+            parent,
+            fields,
+            invariants,
+            methods,
+            span: start.merge(end),
+        })
+    }
+
+    fn parent(&mut self) -> Parsed<Parent> {
+        let resource = self.resource("the parent class or entity type")?;
+        Ok(match resource.namespace {
+            Some(_) => Parent::Vanilla(resource),
+            None => Parent::Class(Ident {
+                name: resource.path,
+                span: resource.span,
+            }),
+        })
+    }
+
+    fn member(
+        &mut self,
+        fields: &mut Vec<FieldDecl>,
+        invariants: &mut Vec<Expr>,
+        methods: &mut Vec<FnDecl>,
+    ) -> Parsed<()> {
+        let start = self.span();
+        match self.peek() {
+            Some(Token::Score) => {
+                self.pos += 1;
+                let name = self.expect_ident("the field name")?;
+                let ty = if self.eat(&Token::Colon).is_some() {
+                    Some(self.type_expr()?)
+                } else {
+                    None
+                };
+                let default = self.field_default()?;
+                let span = start.merge(self.prev_span());
+                self.end_statement()?;
+                fields.push(FieldDecl {
+                    kind: FieldKind::Score,
+                    name,
+                    ty,
+                    default,
+                    span,
+                });
+            }
+            Some(Token::Tag) => {
+                self.pos += 1;
+                let name = self.expect_ident("the tag name")?;
+                let span = start.merge(self.prev_span());
+                self.end_statement()?;
+                fields.push(FieldDecl {
+                    kind: FieldKind::Tag,
+                    name,
+                    ty: None,
+                    default: None,
+                    span,
+                });
+            }
+            Some(Token::Nbt) => {
+                self.pos += 1;
+                let name = self.expect_ident("the field name")?;
+                self.expect(&Token::Colon, "`:` and the field's type")?;
+                let ty = Some(self.type_expr()?);
+                let default = self.field_default()?;
+                let span = start.merge(self.prev_span());
+                self.end_statement()?;
+                fields.push(FieldDecl {
+                    kind: FieldKind::Nbt,
+                    name,
+                    ty,
+                    default,
+                    span,
+                });
+            }
+            Some(Token::Invariant) => {
+                self.pos += 1;
+                let condition = self.expr()?;
+                self.end_statement()?;
+                invariants.push(condition);
+            }
+            Some(Token::Fn | Token::Async) => methods.push(self.fn_decl()?),
+            _ => {
+                return Err(
+                    self.error_here("a field (`score`, `tag`, `nbt`), an `invariant` or a method")
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// `= expr` after a field's type.
+    fn field_default(&mut self) -> Parsed<Option<Expr>> {
+        if self.eat(&Token::Assign).is_none() {
+            return Ok(None);
+        }
+        Ok(Some(self.expr()?))
+    }
+
+    fn fn_decl(&mut self) -> Parsed<FnDecl> {
+        let start = self.span();
+        let is_async = self.eat(&Token::Async).is_some();
+        self.expect(&Token::Fn, "`fn`")?;
+        let name = self.expect_ident("the function name")?;
+        self.expect(&Token::LParen, "`(`")?;
+        self.depth += 1;
+        let mut params = Vec::new();
+        while !self.at(&Token::RParen) {
+            let param = self.expect_ident("a parameter name")?;
+            self.expect(&Token::Colon, "`:` and the parameter's type")?;
+            let ty = self.type_expr()?;
+            params.push(Param { name: param, ty });
+            if self.eat(&Token::Comma).is_none() {
+                break;
+            }
+        }
+        self.depth -= 1;
+        self.expect(&Token::RParen, "`)`")?;
+        let ret = if self.eat(&Token::Arrow).is_some() {
+            Some(self.type_expr()?)
+        } else {
+            None
+        };
+        let mut row = RowSyntax::default();
+        if self.eat(&Token::As).is_some() {
+            row.this = Some(self.expect_ident("a class name after `as`")?);
+        }
+        if self.eat(&Token::At).is_some() {
+            row.at = Some(if self.eat(&Token::This).is_some() {
+                AtSyntax::This
+            } else {
+                AtSyntax::Some
+            });
+        }
+        if self.eat(&Token::In).is_some() {
+            row.dim = Some(self.resource("a dimension")?);
+        }
+        let mut requires = Vec::new();
+        let mut ensures = Vec::new();
+        let mut assumes = Vec::new();
+        let mut cost = None;
+        loop {
+            match self.peek() {
+                Some(Token::Requires) => {
+                    self.pos += 1;
+                    requires.push(self.expr()?);
+                }
+                Some(Token::Ensures) => {
+                    self.pos += 1;
+                    ensures.push(self.expr()?);
+                }
+                Some(Token::Assume) => {
+                    self.pos += 1;
+                    assumes.push(self.expr()?);
+                }
+                Some(Token::Cost) => {
+                    self.pos += 1;
+                    self.expect(&Token::Le, "`<=` after `cost`")?;
+                    cost = Some(self.expect_int("the command budget")?);
+                }
+                _ => break,
+            }
+        }
+        let body = self.block()?;
+        let span = start.merge(body.span);
+        Ok(FnDecl {
+            name,
+            is_async,
+            params,
+            ret,
+            row,
+            requires,
+            ensures,
+            assumes,
+            cost,
+            body,
+            span,
+        })
+    }
+
+    fn global(&mut self, location: Location) -> Parsed<GlobalDecl> {
+        let start = self.span();
+        self.pos += 1;
+        let name = self.expect_ident("the variable name")?;
+        let ty = if self.eat(&Token::Colon).is_some() {
+            Some(self.type_expr()?)
+        } else {
+            None
+        };
+        let init = if self.eat(&Token::Assign).is_some() {
+            Some(self.rhs()?)
+        } else {
+            None
+        };
+        let span = start.merge(self.prev_span());
+        self.end_statement()?;
+        Ok(GlobalDecl {
+            location,
+            name,
+            ty,
+            init,
+            span,
+        })
+    }
+
+    fn const_decl(&mut self) -> Parsed<ConstDecl> {
+        let start = self.span();
+        self.pos += 1;
+        let name = self.expect_ident("the constant's name")?;
+        let ty = if self.eat(&Token::Colon).is_some() {
+            Some(self.type_expr()?)
+        } else {
+            None
+        };
+        self.expect(&Token::Assign, "`=`")?;
+        let init = self.expr()?;
+        let span = start.merge(self.prev_span());
+        self.end_statement()?;
+        Ok(ConstDecl {
+            name,
+            ty,
+            init,
+            span,
+        })
+    }
+
+    fn type_expr(&mut self) -> Parsed<TypeExpr> {
+        let name = self.expect_ident("a type")?;
+        if name.name == "Query" && self.at(&Token::Lt) {
+            self.pos += 1;
+            let inner = self.expect_ident("a class name inside `Query<...>`")?;
+            self.expect(&Token::Gt, "`>`")?;
+            return Ok(TypeExpr::Query(inner));
+        }
+        if self.eat(&Token::Question).is_some() {
+            return Ok(TypeExpr::Optional(name));
+        }
+        Ok(TypeExpr::Named(name))
+    }
+
+    /// `ident`, or `ident:path/segments` written without spaces.
+    fn resource(&mut self, expected: &str) -> Parsed<Resource> {
+        let first = self.expect_ident(expected)?;
+        if !(self.at(&Token::Colon) && self.adjacent(self.pos)) {
+            return Ok(Resource {
+                namespace: None,
+                path: first.name,
+                span: first.span,
+            });
+        }
+        self.pos += 1;
+        if !self.adjacent(self.pos) {
+            return Err(self.error_here("a path right after `:`"));
+        }
+        let head = self.expect_ident("a path after `:`")?;
+        let mut path = head.name;
+        let mut end = head.span;
+        while self.at(&Token::Slash) && self.adjacent(self.pos) {
+            self.pos += 1;
+            if !self.adjacent(self.pos) {
+                return Err(self.error_here("a path segment right after `/`"));
+            }
+            let segment = self.expect_ident("a path segment")?;
+            path.push('/');
+            path.push_str(&segment.name);
+            end = segment.span;
+        }
+        Ok(Resource {
+            namespace: Some(first.name),
+            path,
+            span: first.span.merge(end),
+        })
+    }
+
+    // Statements.
+
+    fn block(&mut self) -> Parsed<Block> {
+        let start = self.expect(&Token::LBrace, "`{`")?;
+        let mut stmts = Vec::new();
+        while !self.at_end() && !self.at(&Token::RBrace) {
+            if self.eat(&Token::Semi).is_some() {
+                continue;
+            }
+            match self.statement() {
+                Ok(stmt) => stmts.push(stmt),
+                Err(Failed) => self.recover_statement(),
+            }
+        }
+        let end = self.expect(&Token::RBrace, "`}`")?;
+        Ok(Block {
+            stmts,
+            span: start.merge(end),
+        })
+    }
+
+    fn statement(&mut self) -> Parsed<Stmt> {
+        let Some(token) = self.peek().cloned() else {
+            return Err(self.error_here("a statement"));
+        };
+        match token {
+            Token::Score => self.local(Location::Score),
+            Token::Nbt => self.local(Location::Nbt),
+            Token::Const => self.local(Location::Const),
+            Token::Let => {
+                self.pos += 1;
+                let name = self.expect_ident("a name")?;
+                self.expect(&Token::Assign, "`=`")?;
+                let init = self.expr()?;
+                if matches!(
+                    init,
+                    Expr::Int(..) | Expr::Float(..) | Expr::Str(..) | Expr::Bool(..)
+                ) {
+                    let span = init.span();
+                    self.diagnostics.push((
+                        span.start,
+                        Diagnostic::error("`let` names a world-side value, not data")
+                            .with_label(span, "a literal")
+                            .with_help(format!(
+                                "write `score {0} = ...` or `const {0} = ...`; `let` is for queries, relations and `this`",
+                                name.name
+                            )),
+                    ));
+                    return Err(Failed);
+                }
+                self.end_statement()?;
+                Ok(Stmt::Let { name, init })
+            }
+            Token::If => self.if_statement(),
+            Token::For => self.for_statement(),
+            Token::While => {
+                self.pos += 1;
+                let cond = self.expr()?;
+                let body = self.block()?;
+                Ok(Stmt::While { cond, body })
+            }
+            Token::At => {
+                self.pos += 1;
+                if self.eat(&Token::This).is_none() {
+                    return Err(
+                        self.error_here("`this`: only `at this { ... }` exists in this version")
+                    );
+                }
+                let body = self.block()?;
+                Ok(Stmt::AtThis(body))
+            }
+            Token::Positioned => {
+                self.pos += 1;
+                let coords = [self.coord()?, self.coord()?, self.coord()?];
+                let body = self.block()?;
+                Ok(Stmt::Positioned(coords, body))
+            }
+            Token::In => {
+                self.pos += 1;
+                let dim = self.resource("a dimension")?;
+                let body = self.block()?;
+                Ok(Stmt::In(dim, body))
+            }
+            Token::Return => {
+                let span = self.span();
+                self.pos += 1;
+                let value = if self.at_statement_end() {
+                    None
+                } else {
+                    Some(self.expr()?)
+                };
+                self.end_statement()?;
+                Ok(Stmt::Return(value, span))
+            }
+            Token::Await => self.await_statement(),
+            Token::Start => {
+                self.pos += 1;
+                let call = self.call_expr("`start`")?;
+                self.end_statement()?;
+                Ok(Stmt::Start(call))
+            }
+            Token::Cancel => {
+                self.pos += 1;
+                let call = self.call_expr("`cancel`")?;
+                self.end_statement()?;
+                Ok(Stmt::Cancel(call))
+            }
+            Token::Break => {
+                let span = self.span();
+                self.pos += 1;
+                self.end_statement()?;
+                Ok(Stmt::Break(span))
+            }
+            Token::Continue => {
+                let span = self.span();
+                self.pos += 1;
+                self.end_statement()?;
+                Ok(Stmt::Continue(span))
+            }
+            Token::Attach => {
+                let start = self.span();
+                self.pos += 1;
+                let class = self.expect_ident("an entity class")?;
+                let body = if self.at(&Token::LBrace) {
+                    Some(self.block()?)
+                } else {
+                    None
+                };
+                let span = start.merge(self.prev_span());
+                if body.is_none() {
+                    self.end_statement()?;
+                }
+                Ok(Stmt::Attach { class, body, span })
+            }
+            Token::Detach => {
+                let start = self.span();
+                self.pos += 1;
+                let class = self.expect_ident("an entity class")?;
+                let span = start.merge(self.prev_span());
+                self.end_statement()?;
+                Ok(Stmt::Detach { class, span })
+            }
+            Token::Raw(line) => {
+                let span = self.span();
+                self.pos += 1;
+                self.end_statement()?;
+                Ok(Stmt::Unchecked(vec![line], span))
+            }
+            Token::RawBlock(text) => {
+                let span = self.span();
+                self.pos += 1;
+                self.end_statement()?;
+                Ok(Stmt::Unchecked(unchecked_lines(&text), span))
+            }
+            Token::Summon => {
+                let constructor = matches!(
+                    self.peek_at(1),
+                    Some(Token::Ident(name)) if self.classes.contains(name)
+                );
+                if constructor {
+                    self.summon_statement()
+                } else {
+                    self.command_statement()
+                }
+            }
+            Token::Anchored => self.anchored_statement(),
+            Token::Tag | Token::Tick => self.command_statement(),
+            Token::Ident(name) if is_vanilla_command(&name) && !self.operator_follows() => {
+                self.command_statement()
+            }
+            _ => self.expression_statement(),
+        }
+    }
+
+    /// Whether the token after the current one, on the same line, makes the
+    /// statement a language statement rather than a vanilla command.
+    /// `(`, `.` and `[` count only when written directly after the name.
+    fn operator_follows(&self) -> bool {
+        if self.starts_line(self.pos + 1) {
+            return false;
+        }
+        match self.peek_at(1) {
+            Some(
+                Token::Assign
+                | Token::PlusAssign
+                | Token::MinusAssign
+                | Token::StarAssign
+                | Token::SlashAssign
+                | Token::PercentAssign,
+            ) => true,
+            Some(Token::LParen | Token::Dot | Token::LBracket) => self.adjacent(self.pos + 1),
+            _ => false,
+        }
+    }
+
+    fn command_statement(&mut self) -> Parsed<Stmt> {
+        let start = self.span().start as usize;
+        let end = command_end(self.text, start);
+        let text = self.text[start..end].trim_end().to_owned();
+        let span = Span::new(start, start + text.len());
+        while !self.at_end() && (self.tokens[self.pos].1.start as usize) < end {
+            self.pos += 1;
+        }
+        self.command_spans.push(Span::new(start, end));
+        let splices = self.splices(&text, start)?;
+        self.end_statement()?;
+        Ok(Stmt::Command(CommandText { text, splices }, span))
+    }
+
+    /// The `${...}` splices of a command, each parsed as an expression
+    /// whose spans point into the file (syntax 6.1).
+    fn splices(&mut self, text: &str, start: usize) -> Parsed<Vec<Splice>> {
+        let mut splices = Vec::new();
+        let mut from = 0;
+        while let Some(open) = text[from..].find("${") {
+            let open = from + open;
+            let Some(close) = text[open..].find('}') else {
+                self.diagnostics.push((
+                    (start + open) as u32,
+                    Diagnostic::error("unclosed `${` in a command")
+                        .with_label(Span::new(start + open, start + open + 2), "opened here"),
+                ));
+                return Err(Failed);
+            };
+            let close = open + close;
+            let inner_start = start + open + 2;
+            let inner = &text[open + 2..close];
+            let lexed = lexer::lex(inner);
+            if let Some(span) = lexed.errors.first() {
+                let at = Span::new(
+                    inner_start + span.start as usize,
+                    inner_start + span.end as usize,
+                );
+                self.diagnostics.push((
+                    at.start,
+                    Diagnostic::error("unexpected character in `${...}`").with_label(at, "here"),
+                ));
+                return Err(Failed);
+            }
+            let tokens: Vec<(Token, Span)> = lexed
+                .tokens
+                .into_iter()
+                .map(|(token, span)| {
+                    (
+                        token,
+                        Span::new(
+                            inner_start + span.start as usize,
+                            inner_start + span.end as usize,
+                        ),
+                    )
+                })
+                .collect();
+            if tokens.is_empty() {
+                let at = Span::new(start + open, start + close + 1);
+                self.diagnostics.push((
+                    at.start,
+                    Diagnostic::error("empty `${}` in a command").with_label(at, "here"),
+                ));
+                return Err(Failed);
+            }
+            let mut sub = Parser::new(self.text, tokens);
+            let expr = sub.expr();
+            let complete = sub.at_end();
+            let rest = sub.span();
+            self.diagnostics.append(&mut sub.diagnostics);
+            let expr = expr?;
+            if !complete {
+                self.diagnostics.push((
+                    rest.start,
+                    Diagnostic::error("`${...}` holds one expression")
+                        .with_label(rest, "unexpected here"),
+                ));
+                return Err(Failed);
+            }
+            // `dyn ${...}`: the word before the splice makes it dynamic.
+            let dynamic = open >= 4
+                && &text[open - 4..open] == "dyn "
+                && (open == 4 || !text.as_bytes()[open - 5].is_ascii_alphanumeric());
+            splices.push(Splice {
+                start: if dynamic { open - 4 } else { open },
+                end: close + 1,
+                expr,
+                dynamic,
+            });
+            from = close + 1;
+        }
+        Ok(splices)
+    }
+
+    fn local(&mut self, location: Location) -> Parsed<Stmt> {
+        self.pos += 1;
+        let name = self.expect_ident("a variable name")?;
+        let ty = if self.eat(&Token::Colon).is_some() {
+            Some(self.type_expr()?)
+        } else {
+            None
+        };
+        self.expect(&Token::Assign, "`=`")?;
+        let init = self.rhs()?;
+        self.end_statement()?;
+        Ok(Stmt::Local {
+            location,
+            name,
+            ty,
+            init,
+        })
+    }
+
+    /// `summon Boss { ... }`: the constructor of a class declared in this file.
+    fn summon_statement(&mut self) -> Parsed<Stmt> {
+        let start = self.span();
+        self.pos += 1;
+        let class = self.expect_ident("an entity class")?;
+        let body = if self.at(&Token::LBrace) {
+            Some(self.block()?)
+        } else {
+            None
+        };
+        let span = start.merge(self.prev_span());
+        if body.is_none() {
+            self.end_statement()?;
+        }
+        Ok(Stmt::Summon { class, body, span })
+    }
+
+    /// `anchored eyes { ... }`
+    fn anchored_statement(&mut self) -> Parsed<Stmt> {
+        self.pos += 1;
+        let anchor = match self.peek() {
+            Some(Token::Ident(name)) if name == "eyes" => Anchor::Eyes,
+            Some(Token::Ident(name)) if name == "feet" => Anchor::Feet,
+            _ => return Err(self.error_here("`eyes` or `feet`")),
+        };
+        self.pos += 1;
+        let body = self.block()?;
+        Ok(Stmt::Anchored(anchor, body))
+    }
+
+    /// The optional `at b` after a binding of `b`.
+    fn at_suffix(&mut self, name: &Ident) -> Parsed<bool> {
+        if self.eat(&Token::At).is_none() {
+            return Ok(false);
+        }
+        let again = self.expect_ident("the bound name after `at`")?;
+        if again.name != name.name {
+            return Err(self.error(
+                again.span,
+                format!(
+                    "expected `at {}`: only the bound entity's position can be taken",
+                    name.name
+                ),
+                "not the bound name",
+            ));
+        }
+        Ok(true)
+    }
+
+    /// The right side of `=`: an expression, or `result of <command>` and
+    /// `success of <command>`, which run to the end of the line.
+    fn rhs(&mut self) -> Parsed<Expr> {
+        let kind = match (self.peek(), self.peek_at(1)) {
+            (Some(Token::Ident(first)), Some(Token::Ident(second)))
+                if second == "of"
+                    && (first == "result" || first == "success")
+                    && !self.starts_line(self.pos + 1) =>
+            {
+                Some(first == "success")
+            }
+            _ => None,
+        };
+        let Some(success) = kind else {
+            return self.expr();
+        };
+        let start = self.span();
+        self.pos += 2;
+        if self.at_end() || self.starts_line(self.pos) {
+            return Err(self.error_here("a vanilla command after `of`"));
+        }
+        let from = self.span().start as usize;
+        let end = command_end(self.text, from);
+        let command = self.text[from..end].trim_end().to_owned();
+        while !self.at_end() && (self.tokens[self.pos].1.start as usize) < end {
+            self.pos += 1;
+        }
+        self.command_spans.push(Span::new(from, end));
+        let span = start.merge(Span::new(from, from + command.len()));
+        let splices = self.splices(&command, from)?;
+        Ok(Expr::CommandResult {
+            success,
+            command: CommandText {
+                text: command,
+                splices,
+            },
+            span,
+        })
+    }
+
+    fn if_statement(&mut self) -> Parsed<Stmt> {
+        self.pos += 1;
+        if self.eat(&Token::Let).is_some() {
+            let name = self.expect_ident("a name to bind")?;
+            self.expect(&Token::Assign, "`=`")?;
+            let value = self.expr()?;
+            let at = self.at_suffix(&name)?;
+            let then = self.block()?;
+            let otherwise = self.else_branch()?;
+            return Ok(Stmt::IfLet {
+                name,
+                value,
+                at,
+                then,
+                otherwise,
+            });
+        }
+        let cond = self.expr()?;
+        let then = self.block()?;
+        let otherwise = self.else_branch()?;
+        Ok(Stmt::If {
+            cond,
+            then,
+            otherwise,
+        })
+    }
+
+    fn else_branch(&mut self) -> Parsed<Option<Block>> {
+        if self.eat(&Token::Else).is_none() {
+            return Ok(None);
+        }
+        if self.at(&Token::If) {
+            let start = self.span();
+            let nested = self.if_statement()?;
+            let span = start.merge(self.prev_span());
+            return Ok(Some(Block {
+                stmts: vec![nested],
+                span,
+            }));
+        }
+        Ok(Some(self.block()?))
+    }
+
+    fn for_statement(&mut self) -> Parsed<Stmt> {
+        self.pos += 1;
+        let name = self.expect_ident("the loop variable")?;
+        self.expect(&Token::In, "`in`")?;
+        let first = self.expr()?;
+        if self.eat(&Token::DotDot).is_some() {
+            let to = self.expr()?;
+            let body = self.block()?;
+            return Ok(Stmt::ForRange {
+                name,
+                from: first,
+                to,
+                body,
+            });
+        }
+        let at = self.at_suffix(&name)?;
+        let body = self.block()?;
+        Ok(Stmt::ForQuery {
+            name,
+            query: first,
+            at,
+            body,
+        })
+    }
+
+    fn await_statement(&mut self) -> Parsed<Stmt> {
+        let start = self.span();
+        self.pos += 1;
+        if self.eat(&Token::Until).is_some() {
+            let cond = self.expr()?;
+            self.end_statement()?;
+            return Ok(Stmt::AwaitUntil(cond));
+        }
+        match self.peek().cloned() {
+            Some(Token::Time(ticks)) => {
+                let span = start.merge(self.span());
+                self.pos += 1;
+                self.end_statement()?;
+                Ok(Stmt::AwaitTime(ticks, span))
+            }
+            _ => {
+                let call = self.call_expr("`await`")?;
+                self.end_statement()?;
+                Ok(Stmt::AwaitCall(call))
+            }
+        }
+    }
+
+    fn call_expr(&mut self, after: &str) -> Parsed<Expr> {
+        let expr = self.expr()?;
+        if matches!(expr, Expr::Call { .. }) {
+            Ok(expr)
+        } else {
+            Err(self.error(
+                expr.span(),
+                format!("{after} needs a call such as `phase2()`"),
+                "not a call",
+            ))
+        }
+    }
+
+    fn expression_statement(&mut self) -> Parsed<Stmt> {
+        let expr = self.expr()?;
+        if let Some(op) = self.peek().and_then(assign_op)
+            && !self.starts_line(self.pos)
+        {
+            self.pos += 1;
+            if !is_place(&expr) {
+                return Err(self.error(
+                    expr.span(),
+                    "cannot assign to this expression",
+                    "only a variable, a field, or `name.field` can be assigned",
+                ));
+            }
+            let value = self.rhs()?;
+            self.end_statement()?;
+            return Ok(Stmt::Assign {
+                place: expr,
+                op,
+                value,
+            });
+        }
+        self.end_statement()?;
+        Ok(Stmt::Expr(expr))
+    }
+
+    // Expressions.
+
+    fn expr(&mut self) -> Parsed<Expr> {
+        // `dyn` covers the whole expression after it: `dyn a + b` is
+        // `dyn (a + b)` (syntax 7).
+        if let Some(Token::Dyn) = self.peek() {
+            let start = self.span();
+            self.pos += 1;
+            let expr = self.expr_prec(PREC_OR)?;
+            let span = start.merge(expr.span());
+            return Ok(Expr::Dyn(Box::new(expr), span));
+        }
+        self.expr_prec(PREC_OR)
+    }
+
+    fn expr_prec(&mut self, min: u8) -> Parsed<Expr> {
+        let mut lhs = self.unary()?;
+        loop {
+            if self.at_line_break() {
+                break;
+            }
+            let Some((op, prec)) = self.peek().and_then(binary_op) else {
+                break;
+            };
+            if prec < min {
+                break;
+            }
+            self.pos += 1;
+            let rhs = self.expr_prec(prec + 1)?;
+            if prec == PREC_CMP
+                && !self.at_line_break()
+                && self.peek().and_then(comparison).is_some()
+            {
+                return Err(self.error_here("`&&` or `||`: comparisons cannot be chained"));
+            }
+            let span = lhs.span().merge(rhs.span());
+            lhs = Expr::Binary {
+                op,
+                lhs: Box::new(lhs),
+                rhs: Box::new(rhs),
+                span,
+            };
+        }
+        Ok(lhs)
+    }
+
+    fn unary(&mut self) -> Parsed<Expr> {
+        let start = self.span();
+        match self.peek() {
+            Some(Token::Minus) => {
+                self.pos += 1;
+                let expr = self.unary()?;
+                let span = start.merge(expr.span());
+                Ok(Expr::Unary {
+                    op: UnaryOp::Neg,
+                    expr: Box::new(expr),
+                    span,
+                })
+            }
+            Some(Token::Bang) => {
+                self.pos += 1;
+                let expr = self.unary()?;
+                let span = start.merge(expr.span());
+                Ok(Expr::Unary {
+                    op: UnaryOp::Not,
+                    expr: Box::new(expr),
+                    span,
+                })
+            }
+            _ => self.postfix(),
+        }
+    }
+
+    fn postfix(&mut self) -> Parsed<Expr> {
+        let mut expr = self.primary()?;
+        loop {
+            if self.at_line_break() {
+                break;
+            }
+            match self.peek() {
+                Some(Token::Dot) => {
+                    self.pos += 1;
+                    let name = self.expect_ident("a field or method name")?;
+                    if self.at(&Token::LParen) && !self.at_line_break() {
+                        let (args, end) = self.arguments()?;
+                        let span = expr.span().merge(end);
+                        let callee = Expr::Field {
+                            base: Box::new(expr),
+                            name,
+                        };
+                        expr = Expr::Call {
+                            callee: Box::new(callee),
+                            args,
+                            span,
+                        };
+                    } else {
+                        expr = Expr::Field {
+                            base: Box::new(expr),
+                            name,
+                        };
+                    }
+                }
+                Some(Token::LParen) => {
+                    let (args, end) = self.arguments()?;
+                    let span = expr.span().merge(end);
+                    expr = Expr::Call {
+                        callee: Box::new(expr),
+                        args,
+                        span,
+                    };
+                }
+                Some(Token::LBracket) => {
+                    self.pos += 1;
+                    self.depth += 1;
+                    let index = self.expr()?;
+                    self.depth -= 1;
+                    let end = self.expect(&Token::RBracket, "`]`")?;
+                    let span = expr.span().merge(end);
+                    expr = Expr::Index {
+                        base: Box::new(expr),
+                        index: Box::new(index),
+                        span,
+                    };
+                }
+                _ => break,
+            }
+        }
+        Ok(expr)
+    }
+
+    fn arguments(&mut self) -> Parsed<(Vec<Expr>, Span)> {
+        self.expect(&Token::LParen, "`(`")?;
+        self.depth += 1;
+        let mut args = Vec::new();
+        while !self.at(&Token::RParen) {
+            args.push(self.expr()?);
+            if self.eat(&Token::Comma).is_none() {
+                break;
+            }
+        }
+        self.depth -= 1;
+        let end = self.expect(&Token::RParen, "`)` or `,`")?;
+        Ok((args, end))
+    }
+
+    fn primary(&mut self) -> Parsed<Expr> {
+        let span = self.span();
+        let Some(token) = self.peek().cloned() else {
+            return Err(self.error_here("an expression"));
+        };
+        match token {
+            Token::Int(value) => {
+                self.pos += 1;
+                Ok(Expr::Int(value, span))
+            }
+            Token::Float(value) => {
+                self.pos += 1;
+                Ok(Expr::Float(value, span))
+            }
+            Token::Str(value) => {
+                self.pos += 1;
+                Ok(Expr::Str(value, span))
+            }
+            Token::True => {
+                self.pos += 1;
+                Ok(Expr::Bool(true, span))
+            }
+            Token::False => {
+                self.pos += 1;
+                Ok(Expr::Bool(false, span))
+            }
+            Token::This => {
+                self.pos += 1;
+                Ok(Expr::This(span))
+            }
+            Token::Ident(name) => {
+                self.pos += 1;
+                Ok(Expr::Name(Ident { name, span }))
+            }
+            Token::Selector(var) => {
+                self.pos += 1;
+                self.selector(var, span)
+            }
+            Token::Old => {
+                self.pos += 1;
+                let (mut args, end) = self.arguments()?;
+                if args.len() != 1 {
+                    return Err(self.error(
+                        span.merge(end),
+                        "`old` takes exactly one expression",
+                        "here",
+                    ));
+                }
+                let inner = args.remove(0);
+                Ok(Expr::Old(Box::new(inner), span.merge(end)))
+            }
+            Token::LParen => {
+                self.pos += 1;
+                self.depth += 1;
+                let inner = self.expr()?;
+                self.depth -= 1;
+                self.expect(&Token::RParen, "`)`")?;
+                Ok(inner)
+            }
+            Token::Relative(_) | Token::Local(_) => Err(self.error(
+                span,
+                "a coordinate is not an expression",
+                "coordinates belong to `positioned` and to vanilla commands",
+            )),
+            Token::Time(_) => Err(self.error(
+                span,
+                "a time literal is not an expression",
+                "times belong to `await`",
+            )),
+            _ => Err(self.error_here("an expression")),
+        }
+    }
+
+    fn selector(&mut self, var: char, start: Span) -> Parsed<Expr> {
+        let mut args = Vec::new();
+        let mut end = start;
+        if self.at(&Token::LBracket) && self.adjacent(self.pos) {
+            self.pos += 1;
+            self.depth += 1;
+            while !self.at(&Token::RBracket) {
+                args.push(self.selector_arg()?);
+                if self.eat(&Token::Comma).is_none() {
+                    break;
+                }
+            }
+            self.depth -= 1;
+            end = self.expect(&Token::RBracket, "`]` or `,`")?;
+        }
+        Ok(Expr::Selector {
+            var,
+            args,
+            span: start.merge(end),
+        })
+    }
+
+    fn selector_arg(&mut self) -> Parsed<SelectorArg> {
+        if self.eat(&Token::Bang).is_some() {
+            return Ok(SelectorArg::Not(
+                self.expect_ident("a tag field after `!`")?,
+            ));
+        }
+        // `nbt` and `tag` are keywords, but also vanilla selector keys.
+        let ident_first = matches!(self.peek(), Some(Token::Ident(_) | Token::Nbt | Token::Tag));
+        let double_comparison = self.peek_at(1).and_then(comparison).is_some()
+            && matches!(self.peek_at(2), Some(Token::Ident(_)))
+            && self.peek_at(3).and_then(comparison).is_some();
+        if ident_first && !double_comparison {
+            let key = match self.peek() {
+                Some(token @ (Token::Nbt | Token::Tag)) => {
+                    let key = Ident {
+                        name: spelling(token).to_owned(),
+                        span: self.span(),
+                    };
+                    self.pos += 1;
+                    key
+                }
+                _ => self.expect_ident("a selector argument")?,
+            };
+            if self.eat(&Token::Assign).is_some() {
+                let value = self.sel_value()?;
+                return Ok(SelectorArg::Vanilla { key, value });
+            }
+            if let Some(op) = self.peek().and_then(comparison) {
+                self.pos += 1;
+                let value = self.expr_prec(PREC_ADD)?;
+                return Ok(SelectorArg::Compare {
+                    key,
+                    op,
+                    value: Box::new(value),
+                });
+            }
+            return Ok(SelectorArg::Name(key));
+        }
+        let low = self.expr_prec(PREC_ADD)?;
+        let low_op = self.comparison_op("a comparison")?;
+        let key = self.expect_ident("the key of the double comparison")?;
+        let high_op = self.comparison_op("a second comparison")?;
+        let high = self.expr_prec(PREC_ADD)?;
+        Ok(SelectorArg::Between {
+            low: Box::new(low),
+            low_op,
+            key,
+            high_op,
+            high: Box::new(high),
+        })
+    }
+
+    fn comparison_op(&mut self, expected: &str) -> Parsed<BinaryOp> {
+        match self.peek().and_then(comparison) {
+            Some(op) => {
+                self.pos += 1;
+                Ok(op)
+            }
+            None => Err(self.error_here(expected)),
+        }
+    }
+
+    fn sel_value(&mut self) -> Parsed<SelValue> {
+        let span = self.span();
+        match self.peek().cloned() {
+            Some(Token::Bang) => {
+                self.pos += 1;
+                Ok(SelValue::Not(Box::new(self.sel_value()?)))
+            }
+            Some(Token::Ident(_)) => {
+                let resource = self.resource("a value")?;
+                Ok(if resource.namespace.is_some() {
+                    SelValue::Resource(resource)
+                } else {
+                    SelValue::Name(Ident {
+                        name: resource.path,
+                        span: resource.span,
+                    })
+                })
+            }
+            Some(Token::Int(value)) => {
+                self.pos += 1;
+                Ok(SelValue::Int(value))
+            }
+            Some(Token::Float(value)) => {
+                self.pos += 1;
+                Ok(SelValue::Float(value))
+            }
+            Some(Token::Str(value)) => {
+                self.pos += 1;
+                Ok(SelValue::Str(value))
+            }
+            Some(Token::Minus) => {
+                self.pos += 1;
+                match self.peek().cloned() {
+                    Some(Token::Int(value)) => {
+                        self.pos += 1;
+                        Ok(SelValue::Int(-value))
+                    }
+                    Some(Token::Float(value)) => {
+                        self.pos += 1;
+                        Ok(SelValue::Float(-value))
+                    }
+                    _ => Err(self.error_here("a number after `-`")),
+                }
+            }
+            Some(Token::LBrace) => {
+                let start = span.start as usize;
+                let Some(end) = balanced_end(self.text, start) else {
+                    return Err(self.error(
+                        span,
+                        "unclosed `{` in a selector value",
+                        "opened here",
+                    ));
+                };
+                while !self.at_end() && (self.tokens[self.pos].1.start as usize) < end {
+                    self.pos += 1;
+                }
+                Ok(SelValue::Nbt(self.text[start..end].to_owned()))
+            }
+            _ => Err(self.error_here("a selector value")),
+        }
+    }
+
+    fn coord(&mut self) -> Parsed<Coord> {
+        match self.peek().cloned() {
+            Some(Token::Relative(offset)) => {
+                self.pos += 1;
+                Ok(Coord::Relative(offset.unwrap_or(0.0)))
+            }
+            Some(Token::Local(offset)) => {
+                self.pos += 1;
+                Ok(Coord::Local(offset.unwrap_or(0.0)))
+            }
+            Some(Token::Int(value)) => {
+                self.pos += 1;
+                Ok(Coord::Absolute(value as f64))
+            }
+            Some(Token::Float(value)) => {
+                self.pos += 1;
+                Ok(Coord::Absolute(value))
+            }
+            Some(Token::Minus) => {
+                self.pos += 1;
+                match self.peek().cloned() {
+                    Some(Token::Int(value)) => {
+                        self.pos += 1;
+                        Ok(Coord::Absolute(-(value as f64)))
+                    }
+                    Some(Token::Float(value)) => {
+                        self.pos += 1;
+                        Ok(Coord::Absolute(-value))
+                    }
+                    _ => Err(self.error_here("a number after `-`")),
+                }
+            }
+            _ => Err(self.error_here("a coordinate such as `~`, `~1` or `3`")),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use seam_base::diag;
+
+    fn parse_text(text: &str) -> Result<Module, Vec<Diagnostic>> {
+        parse(&SourceFile::new("t.seam", text))
+    }
+
+    /// The statements of `fn f() { <text> }`.
+    fn body(text: &str) -> Vec<Stmt> {
+        let source = format!("namespace t\nfn f() {{\n{text}\n}}\n");
+        let file = SourceFile::new("t.seam", source);
+        let module = match parse(&file) {
+            Ok(module) => module,
+            Err(diagnostics) => panic!("{}", diag::render(&file, &diagnostics)),
+        };
+        match module.items.into_iter().next() {
+            Some(Item::Fn(function)) => function.body.stmts,
+            other => panic!("expected a function, got {other:?}"),
+        }
+    }
+
+    fn errors(text: &str) -> Vec<String> {
+        let source = format!("namespace t\nfn f() {{\n{text}\n}}\n");
+        match parse_text(&source) {
+            Ok(_) => Vec::new(),
+            Err(diagnostics) => diagnostics.into_iter().map(|d| d.message).collect(),
+        }
+    }
+
+    fn command(stmt: &Stmt) -> &str {
+        match stmt {
+            Stmt::Command(text, _) => &text.text,
+            other => panic!("expected a command, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn commands_and_language_statements_are_told_apart() {
+        let stmts = body("kill @s\nkill(this)\ntime = 5\ntime set day\ntag @s add x\nreload");
+        assert_eq!(stmts.len(), 6);
+        assert_eq!(command(&stmts[0]), "kill @s");
+        assert!(matches!(&stmts[1], Stmt::Expr(Expr::Call { .. })));
+        assert!(matches!(
+            &stmts[2],
+            Stmt::Assign {
+                op: AssignOp::Set,
+                ..
+            }
+        ));
+        assert_eq!(command(&stmts[3]), "time set day");
+        assert_eq!(command(&stmts[4]), "tag @s add x");
+        assert_eq!(command(&stmts[5]), "reload");
+    }
+
+    #[test]
+    fn a_command_stops_at_a_brace_or_a_semicolon() {
+        let stmts = body("for b in @e[Boss] { kill @s }\nsay a; say {\"b\":1}");
+        let Stmt::ForQuery {
+            body, at: false, ..
+        } = &stmts[0]
+        else {
+            panic!("expected a for loop, got {:?}", stmts[0]);
+        };
+        assert_eq!(command(&body.stmts[0]), "kill @s");
+        assert_eq!(command(&stmts[1]), "say a");
+        assert_eq!(command(&stmts[2]), "say {\"b\":1}");
+    }
+
+    #[test]
+    fn a_command_keeps_snbt_arrays_and_nested_brackets() {
+        let stmts = body("data modify storage s:x u set value [I; 1, 2]; say [{a:1}]");
+        assert_eq!(
+            command(&stmts[0]),
+            "data modify storage s:x u set value [I; 1, 2]"
+        );
+        assert_eq!(command(&stmts[1]), "say [{a:1}]");
+    }
+
+    #[test]
+    fn let_with_a_literal_gets_help() {
+        let source = "namespace t\nfn f() {\nlet x = 5\n}\n";
+        let Err(diagnostics) = parse_text(source) else {
+            panic!()
+        };
+        assert_eq!(diagnostics.len(), 1);
+        assert!(
+            diagnostics[0]
+                .help
+                .as_deref()
+                .unwrap_or("")
+                .contains("score x = ..."),
+            "{diagnostics:?}"
+        );
+    }
+    #[test]
+    fn a_hash_comment_line_gets_a_help() {
+        let source = "namespace t\nfn f() {\n    # old comment\n    say hi\n}\n";
+        let diagnostics = parse_text(source).unwrap_err();
+        let first = &diagnostics[0];
+        assert_eq!(first.message, "unexpected character", "{diagnostics:?}");
+        assert_eq!(
+            first.help.as_deref(),
+            Some("a comment is `//` to the end of the line")
+        );
+        // `#` inside a line is a holder name gone wrong, not a comment.
+        let diagnostics = parse_text("namespace t\nfn f() {\n    x = # 1\n}\n").unwrap_err();
+        assert!(
+            diagnostics.iter().all(|d| d.help.is_none()),
+            "{diagnostics:?}"
+        );
+    }
+
+    #[test]
+    fn lexer_errors_inside_commands_are_not_reported() {
+        let stmts = body("say it's #1 $x");
+        assert_eq!(command(&stmts[0]), "say it's #1 $x");
+        assert_eq!(
+            errors("x = $"),
+            vec![
+                "unexpected character".to_owned(),
+                "expected an expression, found `}`".to_owned()
+            ]
+        );
+    }
+
+    #[test]
+    fn line_breaks_end_statements_unless_incomplete() {
+        assert_eq!(body("x = 1 +\n 2\ny = 3").len(), 2);
+        assert_eq!(body("f(\n 1,\n 2)\n").len(), 1);
+        assert_eq!(body("a\n(b)").len(), 2);
+        assert_eq!(body("x = 1; y = 2").len(), 2);
+        assert_eq!(
+            errors("foo bar"),
+            vec!["expected a line break or `;`, found `bar`".to_owned()]
+        );
+    }
+
+    #[test]
+    fn comparisons_do_not_chain() {
+        let messages = errors("if a < b < c { }");
+        assert_eq!(messages.len(), 1);
+        assert!(
+            messages[0].contains("comparisons cannot be chained"),
+            "{messages:?}"
+        );
+    }
+
+    #[test]
+    fn precedence_is_the_usual_one() {
+        let stmts = body("x = a + b * c == d || !e && f");
+        let Stmt::Assign { value, .. } = &stmts[0] else {
+            panic!()
+        };
+        let Expr::Binary {
+            op: BinaryOp::Or,
+            lhs,
+            rhs,
+            ..
+        } = value
+        else {
+            panic!("{value:?}")
+        };
+        let Expr::Binary {
+            op: BinaryOp::Eq,
+            lhs: sum,
+            ..
+        } = &**lhs
+        else {
+            panic!()
+        };
+        assert!(matches!(
+            &**sum,
+            Expr::Binary {
+                op: BinaryOp::Add,
+                ..
+            }
+        ));
+        assert!(matches!(
+            &**rhs,
+            Expr::Binary {
+                op: BinaryOp::And,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn selector_arguments_take_every_form() {
+        let stmts = body(
+            "let q = @e[Boss, !enraged, hp <= 100, 5 <= distance <= 10, MIN <= level <= MAX, limit = 1, sort = nearest, type = minecraft:zombie, nbt = {a:[1,2],b:\"}\"}]",
+        );
+        let Stmt::Let {
+            init: Expr::Selector { var: 'e', args, .. },
+            ..
+        } = &stmts[0]
+        else {
+            panic!("{:?}", stmts[0]);
+        };
+        assert_eq!(args.len(), 9);
+        assert!(matches!(&args[0], SelectorArg::Name(name) if name.name == "Boss"));
+        assert!(matches!(&args[1], SelectorArg::Not(name) if name.name == "enraged"));
+        assert!(
+            matches!(&args[2], SelectorArg::Compare { key, op: BinaryOp::Le, .. } if key.name == "hp")
+        );
+        assert!(matches!(&args[3], SelectorArg::Between { key, .. } if key.name == "distance"));
+        assert!(matches!(&args[4], SelectorArg::Between { key, .. } if key.name == "level"));
+        assert!(matches!(
+            &args[5],
+            SelectorArg::Vanilla {
+                value: SelValue::Int(1),
+                ..
+            }
+        ));
+        assert!(
+            matches!(&args[6], SelectorArg::Vanilla { value: SelValue::Name(name), .. } if name.name == "nearest")
+        );
+        assert!(
+            matches!(&args[7], SelectorArg::Vanilla { value: SelValue::Resource(r), .. } if r.path == "zombie")
+        );
+        assert!(
+            matches!(&args[8], SelectorArg::Vanilla { value: SelValue::Nbt(text), .. } if text == "{a:[1,2],b:\"}\"}")
+        );
+    }
+
+    #[test]
+    fn unchecked_blocks_lose_their_common_indentation() {
+        let stmts = body("```\n    a b\n      c d\n\n    e\n```\n`f g`");
+        assert!(matches!(&stmts[0], Stmt::Unchecked(lines, _) if lines == &["a b", "  c d", "e"]));
+        assert!(matches!(&stmts[1], Stmt::Unchecked(lines, _) if lines == &["f g"]));
+    }
+
+    #[test]
+    fn context_blocks_and_loops() {
+        let stmts = body(
+            "at this { }\npositioned ~ ~1.5 -3 { }\nin minecraft:the_nether { }\nfor i in 0..10 { }\nfor p in @a at p { }\nwhile x { }\nawait 2s\nawait until x == 0\nstart f()\ncancel b.f()\nreturn\nreturn 1\nawait g(1)",
+        );
+        assert!(matches!(&stmts[0], Stmt::AtThis(_)));
+        assert!(matches!(
+            &stmts[1],
+            Stmt::Positioned(
+                [
+                    Coord::Relative(0.0),
+                    Coord::Relative(1.5),
+                    Coord::Absolute(-3.0)
+                ],
+                _
+            )
+        ));
+        assert!(
+            matches!(&stmts[2], Stmt::In(dim, _) if dim.namespace.as_deref() == Some("minecraft") && dim.path == "the_nether")
+        );
+        assert!(matches!(&stmts[3], Stmt::ForRange { .. }));
+        assert!(matches!(&stmts[4], Stmt::ForQuery { at: true, .. }));
+        assert!(matches!(&stmts[5], Stmt::While { .. }));
+        assert!(matches!(&stmts[6], Stmt::AwaitTime(40, _)));
+        assert!(matches!(&stmts[7], Stmt::AwaitUntil(_)));
+        assert!(matches!(&stmts[8], Stmt::Start(Expr::Call { .. })));
+        assert!(matches!(&stmts[9], Stmt::Cancel(Expr::Call { .. })));
+        assert!(matches!(&stmts[10], Stmt::Return(None, _)));
+        assert!(matches!(&stmts[11], Stmt::Return(Some(_), _)));
+        assert!(matches!(&stmts[12], Stmt::AwaitCall(Expr::Call { .. })));
+    }
+
+    #[test]
+    fn else_if_nests_into_the_else_block() {
+        let stmts = body("if a { } else if b { } else { }");
+        let Stmt::If {
+            otherwise: Some(block),
+            ..
+        } = &stmts[0]
+        else {
+            panic!()
+        };
+        assert!(matches!(
+            &block.stmts[0],
+            Stmt::If {
+                otherwise: Some(_),
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn items_and_signatures() {
+        let module = parse_text(
+            "namespace t\nscore kills: int = 0\nnbt log: string\nconst MAX = 5\nentity Boss : minecraft:zombie {\n  score hp\n  tag enraged\n  nbt data: float\n  invariant hp >= 0\n  async fn go(n: int) -> int at this\n    requires n > 0\n    cost <= 3\n  { return n }\n}\nfn f() as Player at in minecraft:the_end { }\ntick { }\nload { }\n",
+        )
+        .unwrap_or_else(|d| panic!("{d:?}"));
+        assert_eq!(module.items.len(), 7);
+        let Item::Entity(entity) = &module.items[3] else {
+            panic!()
+        };
+        assert!(matches!(&entity.parent, Some(Parent::Vanilla(r)) if r.path == "zombie"));
+        assert_eq!(entity.fields.len(), 3);
+        assert_eq!(entity.invariants.len(), 1);
+        let method = &entity.methods[0];
+        assert!(method.is_async);
+        assert!(matches!(method.ret, Some(TypeExpr::Named(ref t)) if t.name == "int"));
+        assert_eq!(method.row.at, Some(AtSyntax::This));
+        assert_eq!(method.requires.len(), 1);
+        assert_eq!(method.cost.map(|(n, _)| n), Some(3));
+        let Item::Fn(free) = &module.items[4] else {
+            panic!()
+        };
+        assert_eq!(
+            free.row.this.as_ref().map(|i| i.name.as_str()),
+            Some("Player")
+        );
+        assert_eq!(free.row.at, Some(AtSyntax::Some));
+        assert_eq!(
+            free.row.dim.as_ref().map(|d| d.path.as_str()),
+            Some("the_end")
+        );
+    }
+
+    #[test]
+    fn summon_is_a_constructor_only_for_declared_classes() {
+        let source = "namespace t\nentity Boss : minecraft:zombie { }\nfn f() at {\nsummon Boss { kill @s }\nsummon Boss\nsummon zombie ~ ~ ~\n}\n";
+        let module = parse_text(source).unwrap_or_else(|d| panic!("{d:?}"));
+        let Item::Fn(function) = &module.items[1] else {
+            panic!()
+        };
+        let stmts = &function.body.stmts;
+        assert!(
+            matches!(&stmts[0], Stmt::Summon { class, body: Some(_), .. } if class.name == "Boss")
+        );
+        assert!(matches!(&stmts[1], Stmt::Summon { body: None, .. }));
+        assert_eq!(command(&stmts[2]), "summon zombie ~ ~ ~");
+    }
+
+    #[test]
+    fn field_defaults_bindings_with_at_and_anchors() {
+        let source = "namespace t\nentity Boss : minecraft:zombie {\n  score hp: int = 500\n  nbt data: float = 1.5\n  tag enraged\n}\nfn f() at {\nif let a = this.attacker at a { } else { }\nanchored eyes { }\n}\n";
+        let module = parse_text(source).unwrap_or_else(|d| panic!("{d:?}"));
+        let Item::Entity(entity) = &module.items[0] else {
+            panic!()
+        };
+        assert!(matches!(&entity.fields[0].default, Some(Expr::Int(500, _))));
+        assert!(matches!(&entity.fields[1].default, Some(Expr::Float(_, _))));
+        assert!(entity.fields[2].default.is_none());
+        let Item::Fn(function) = &module.items[1] else {
+            panic!()
+        };
+        assert!(matches!(
+            &function.body.stmts[0],
+            Stmt::IfLet {
+                at: true,
+                otherwise: Some(_),
+                ..
+            }
+        ));
+        assert!(matches!(
+            &function.body.stmts[1],
+            Stmt::Anchored(Anchor::Eyes, _)
+        ));
+    }
+
+    #[test]
+    fn command_results_are_the_right_side_of_an_assignment() {
+        let stmts = body(
+            "score t = result of time query gametime\nok = success of execute if entity @s[tag=x]; y = 1",
+        );
+        assert!(
+            matches!(&stmts[0], Stmt::Local { init: Expr::CommandResult { success: false, command, .. }, .. } if command.text == "time query gametime")
+        );
+        assert!(
+            matches!(&stmts[1], Stmt::Assign { value: Expr::CommandResult { success: true, command, .. }, .. } if command.text == "execute if entity @s[tag=x]")
+        );
+        assert!(matches!(&stmts[2], Stmt::Assign { .. }));
+    }
+
+    #[test]
+    fn a_missing_namespace_is_reported_first() {
+        let messages = match parse_text("fn f() { }") {
+            Err(diagnostics) => diagnostics
+                .into_iter()
+                .map(|d| d.message)
+                .collect::<Vec<_>>(),
+            Ok(_) => panic!(),
+        };
+        assert!(
+            messages[0].starts_with("expected `namespace`"),
+            "{messages:?}"
+        );
+    }
+
+    #[test]
+    fn errors_recover_at_the_next_line() {
+        let messages = errors("x = \ny = 2\nz = (\nw = 3");
+        assert_eq!(messages.len(), 2, "{messages:?}");
+    }
+
+    #[test]
+    fn bad_assignment_targets_are_rejected() {
+        let messages = errors("f() = 1");
+        assert_eq!(
+            messages,
+            vec!["cannot assign to this expression".to_owned()]
+        );
+    }
+}

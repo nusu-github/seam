@@ -3,13 +3,15 @@ name = "seam"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Core of the Seam compiler: syntax, context rows, command graph, cost model, data pack emitter"
+description = "The Seam compiler, assembled: every stage re-exported, and the end-to-end tests"
 publish = false
 
 [dependencies]
-logos.workspace = true
-serde.workspace = true
-serde_json.workspace = true
+seam-base.workspace = true
+seam-syntax.workspace = true
+seam-check.workspace = true
+seam-mir.workspace = true
+seam-lower.workspace = true
 
 [dev-dependencies]
 insta.workspace = true

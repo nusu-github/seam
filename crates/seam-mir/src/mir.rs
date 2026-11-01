@@ -1,0 +1,167 @@
+//! The command graph (`docs/design.md` section 4, step 3).
+//!
+//! A [`Program`] is a set of functions. Each [`Function`] is a list of
+//! [`Command`]s, and each command carries its `execute` prefix as structured
+//! [`Modifier`]s, so that the context a command runs in is explicit and the
+//! cost model can see every fork. Bodies that the compiler does not need to
+//! understand yet are kept as text ([`Body::Raw`]).
+
+use seam_base::ctx::{Classes, Row};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct FnId(pub usize);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Program {
+    pub namespace: String,
+    pub classes: Classes,
+    pub functions: Vec<Function>,
+    /// Functions listed in `#minecraft:tick`.
+    pub tick: Vec<FnId>,
+    /// Functions listed in `#minecraft:load`.
+    pub load: Vec<FnId>,
+}
+
+impl Program {
+    pub fn new(namespace: impl Into<String>, classes: Classes) -> Self {
+        Self {
+            namespace: namespace.into(),
+            classes,
+            functions: Vec::new(),
+            tick: Vec::new(),
+            load: Vec::new(),
+        }
+    }
+
+    pub fn add_function(&mut self, function: Function) -> FnId {
+        self.functions.push(function);
+        FnId(self.functions.len() - 1)
+    }
+
+    pub fn function(&self, id: FnId) -> &Function {
+        &self.functions[id.0]
+    }
+
+    /// `ns:path`, as a `function` command names it.
+    pub fn resource(&self, id: FnId) -> String {
+        format!("{}:{}", self.namespace, self.function(id).path)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Function {
+    /// Path below `data/<ns>/function/`, without the extension.
+    pub path: String,
+    pub row: Row,
+    pub commands: Vec<Command>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Command {
+    pub modifiers: Vec<Modifier>,
+    pub body: Body,
+    /// A macro line: written with a leading `$`, its `$(name)` parts
+    /// substituted from the arguments of `function ... with` (3.6).
+    pub macro_line: bool,
+}
+
+impl Command {
+    pub fn new(body: Body) -> Self {
+        Self {
+            modifiers: Vec::new(),
+            body,
+            macro_line: false,
+        }
+    }
+
+    pub fn raw(text: impl Into<String>) -> Self {
+        Self::new(Body::Raw(text.into()))
+    }
+
+    pub fn with(mut self, modifier: Modifier) -> Self {
+        self.modifiers.push(modifier);
+        self
+    }
+}
+
+/// One `execute` subcommand. Selectors, positions and relations are kept as
+/// text until the checker produces them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Modifier {
+    As(String),
+    At(String),
+    On(String),
+    Positioned(String),
+    In(String),
+    Anchored(String),
+    /// `execute summon <type>`: the new entity is the executor of the rest.
+    Summon(String),
+    If(Cond),
+    Unless(Cond),
+    StoreResultScore {
+        holder: String,
+        objective: String,
+    },
+    StoreSuccessScore {
+        holder: String,
+        objective: String,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Cond {
+    ScoreMatches {
+        holder: String,
+        objective: String,
+        range: String,
+    },
+    ScoreCmp {
+        holder: String,
+        objective: String,
+        op: CmpOp,
+        other_holder: String,
+        other_objective: String,
+    },
+    Entity(String),
+    Predicate(String),
+    Function(String),
+    Raw(String),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CmpOp {
+    Lt,
+    Le,
+    Eq,
+    Ge,
+    Gt,
+}
+
+impl CmpOp {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            CmpOp::Lt => "<",
+            CmpOp::Le => "<=",
+            CmpOp::Eq => "=",
+            CmpOp::Ge => ">=",
+            CmpOp::Gt => ">",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Body {
+    /// A complete command as text.
+    Raw(String),
+    /// `function <id>`; the cost model follows it.
+    Call(FnId),
+    /// `function <id> with storage <id> <path>`: a macro call with its
+    /// arguments from that compound.
+    CallWith(FnId, String),
+    /// `return <value>`
+    Return(i32),
+    /// `return fail`
+    ReturnFail,
+    /// `return run <command>`
+    ReturnRun(Box<Command>),
+}
