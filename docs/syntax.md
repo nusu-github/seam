@@ -328,6 +328,22 @@ Edition 26.3, the game's own description of its command syntax:
   requires `this`), and the strings a text component resolves against
   the executor, the values of `selector`, of the `name` of a `score`, of
   `entity` and of `block`; other quoted text is text.
+- A command that moves the executor (`tp` or `teleport` with `@s` or no
+  target, `ride @s mount`, `spreadplayers` on `@s`) does not move the
+  position of an `at this` block, which was taken when the block was
+  entered. A statement after it in the same block, or in a nested `if`,
+  loop or context block of the same executor, that uses the position (a
+  `~` or `^`, `@p`, a selector with `distance`, a `summon`, a call of a
+  function declared `at`) gets a warning, once per move:
+  `` `@s` was moved by `tp`, so the position is no longer the executor's ``,
+  with the help to wrap the statements after the move in `at this { }`,
+  which takes the new position. To act at the old position on purpose,
+  pin it first: `positioned ~ ~ ~ { tp @s ~ ~5 ~  particle ~ ~ ~ }`. A
+  `for b in q at b`, an `if let ... at b`, a `summon` block and the
+  statements after an `await` take their position afresh, and a line
+  whose own `execute at` provides it is not affected. A selector other
+  than `@s` that may include the executor (`tp @e[...]`) is not read
+  (design 3.2).
 - Names the program declares are their own objective and tag names
   (design 3.10), so `hp` in `scoreboard players set @s hp 0` and `enraged`
   in `tag @s add enraged` work as written, and so do the objectives and

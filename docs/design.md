@@ -186,6 +186,12 @@ items are collected in section 7.
   result (1..5 stored 5), and `store success` stores 1. Score holder
   names and NBT path keys accept `$`; objective names and tags do not
   (`[0-9A-Za-z_.+-]`); dots are accepted in both.
+- The execution position is a value, not a reference to the executor:
+  `tp @s ~ ~5 ~` inside a function moves the entity and leaves the
+  position where `execute at` took it, so a `~` on the next line measures
+  from the old place, and only another `execute at @s` reads the new one
+  (verified on a 26.3 server, 2026-11-01, `tools/scenarios/moved.txt`;
+  the warning of 3.2, D28, rests on it).
 
 ## 3. Core model
 
@@ -234,8 +240,31 @@ Rules:
 - `at: this` means the position is the executor's own, as after
   `execute at @s`, taken when the block was entered: a command that moves
   the executor afterwards (`tp @s`) does not move the execution position,
-  and the row does not pretend it does (a warning for a `~` that follows
-  such a move is [#20](https://github.com/nusu-github/seam/issues/20)). `execute as` does not move the
+  and the row does not pretend it does (verified, 2.2). The checker warns
+  when a statement after such a move uses the position (D28, #20): under
+  `at: this`, a vanilla line that moves the executor (`tp` or `teleport`
+  with `@s` or with no target, `ride @s mount`, `spreadplayers` on `@s`,
+  under its own `execute` prefix too unless `as` made `@s` another
+  entity) marks the position stale for the rest of the block and of the
+  enclosing blocks of the same executor, through `if`, `while`, `for`
+  over a range, `match`, `anchored`, `in`, `at this` and `positioned`
+  (a move inside those reaches the statements after them), not past
+  `for b in q`, `if let` or `summon`, whose executor is another entity.
+  The first statement that then needs the position, a `~`/`^`, `@p`,
+  `@n` or a distance selector, a `summon`, a relative `positioned`, a
+  call of a function declared `at`, or a `function` line whose callee
+  declares `at`, gets `warning: `@s` was moved by `tp`, so the position
+  is no longer the executor's`, with the move and the use labelled and
+  the help `wrap the statements after the `tp` in `at this { ... }``,
+  once per move. `at this { }`, `positioned`, `for b in q at b`,
+  `if let b = r at b`, `summon { }` and the continuation after an
+  `await` take their position afresh, so nothing before them is stale
+  inside; a line whose own prefix provides the position (`execute at @s
+  run ...`) is not stale either. To act at the old position on purpose,
+  pin it: `positioned ~ ~ ~ { tp @s ~ ~5 ~  particle ~ ~ ~ }` has
+  `at: some`, a position that is not the executor's. A target that may
+  include the executor without naming it (`tp @e[...]`) is not read: a
+  selector's membership is not known statically. `execute as` does not move the
   position, so inside `for b in @e[Boss] { ... }` the row is
   `{ this: Boss, at: some }` when the outer row had any position: still a
   position, but no longer the executor's. A method that uses `~` relative
@@ -1008,7 +1037,10 @@ or an NBT argument resolves only the strings of its `selector`, `name`
 (of a `score`), `entity` and `block` keys, so `tellraw @a "~ @s"` needs
 nothing and `tellraw @a {"selector":"@s"}` needs the executor; other
 quoted text is text. The diagnostic points at the word that raised the
-requirement (D23). Names the program declares need no translation: a
+requirement (D23). The same walk records whether the line moves the
+executor (`tp`, `teleport`, `ride @s mount`, `spreadplayers`, with `@s`
+or no target, when the prefix has not made `@s` another entity), which
+the warning of 3.2 reads (D28). Names the program declares need no translation: a
 field's objective and a `tag` field's tag are the bare names (3.10), so
 `scoreboard players set @s hp 0` and `tag @s add enraged` name them as
 written, and a name the program does not declare passes through.
@@ -1329,9 +1361,11 @@ issue.
     exist is [#22](https://github.com/nusu-github/seam/issues/22).
 17. **Library.** Fixed-point, random providers and interpolation as a
     standard library are [#27](https://github.com/nusu-github/seam/issues/27).
-18. **Checker refinements.** A warning for a `~` after `tp` has moved the
-    executor under `at: this` is [#20](https://github.com/nusu-github/seam/issues/20). The dimension is kept across
-    `at b` when the query is bounded (3.2, settled 2026-11-01).
+18. **Checker refinements.** The warning for a `~` after `tp` has moved
+    the executor under `at: this` is in (3.2, D28, settled 2026-11-01);
+    a `tp @e[...]` that may include the executor is not read. The
+    dimension is kept across `at b` when the query is bounded (3.2,
+    settled 2026-11-01).
 19. **Tools.** An in-game inspector for debug builds is [#28](https://github.com/nusu-github/seam/issues/28), a
     language server [#29](https://github.com/nusu-github/seam/issues/29), and the migration path from an existing
     data pack [#30](https://github.com/nusu-github/seam/issues/30).
@@ -1378,7 +1412,11 @@ a library pack initialised only when that pack is listed first (3.10,
 `tools/scenarios/bookshelf.txt`, with Bookshelf v4.2.1, which also showed
 a Seam method calling `#bs.raycast:run` with macro arguments and a
 `bs.schedule` callback running as the scheduling entity at the position
-it had when it scheduled); the same day, for the command parser
+it had when it scheduled); the same day, that `tp @s` inside a function
+does not move its execution position, so a `~` after it measures from
+where the executor was when `execute at` ran, while `execute at @s` after
+the move takes the new position (3.2, `tools/scenarios/moved.txt`); and,
+for the command parser
 (`tools/scenarios/facts-parse.txt`), that an absolute block coordinate
 with a fraction is rejected ("Invalid integer") while `~1.5` and `^1.5`
 are read, that a selector that may match several entities in a

@@ -1386,3 +1386,60 @@ threshold (#1) has not run, and the chain is right for the small enums
 a state machine has. Allowing `phase = Idle` by inference from the left
 side: the language has no bidirectional inference anywhere else, and
 one spelling keeps the diagnostics simple.
+## D28. A position used after the executor moved is a warning, not a fourth `at` state (2026-11-01)
+
+Context. `at: this` takes the executor's position when its block is
+entered (3.2), and the game agrees: `tp @s ~ ~5 ~` inside a function
+moves the entity and leaves the execution position where `execute at`
+took it, so the `~` on the next line measures from the old place
+(`tools/scenarios/moved.txt`). Experienced authors still write the
+`particle ~ ~1 ~` after the `tp` meaning the new place (#20).
+
+Decisions.
+
+- A warning, once per move, on the first statement that uses the
+  position after a vanilla line moved the executor under `at: this`:
+  `` `@s` was moved by `tp`, so the position is no longer the
+  executor's ``, with the move and the use labelled and the help to wrap
+  the statements after the move in `at this { ... }`. Not an error and
+  not a fourth `at` state: the program is valid mcfunction and acting at
+  the old position may be meant, which `positioned ~ ~ ~ { ... }` now
+  says explicitly (its row has `at: some`, a position that is not the
+  executor's, so nothing in it is stale).
+- What moves: `tp` and `teleport` whose target is `@s` or left out
+  (`tp <destination>`, `tp <x> <y> <z>`), `ride @s mount`, and
+  `spreadplayers` on `@s`, read by the walk of D25 under the line's own
+  `execute` prefix, so `execute at @s run tp @s ~ ~5 ~` moves and
+  `execute as @e[tag=x] run tp @s ...` does not. A selector that may
+  include the executor without naming it (`tp @e[...]`) and a spliced
+  target are not read: membership is not known statically, and a
+  placeholder says nothing about which entity it is.
+- What is stale: the position of every enclosing block of the same
+  executor whose row is `at: this`, through `if`, `while`, `for` over a
+  range, `match`, `anchored`, `in`, `at this` and `positioned` (a move
+  inside those reaches the statements after them), not past `for b in
+  q`, `if let` or `summon`, which run as another entity. What uses it: a
+  `~`/`^`, `@p`, `@n` or a distance selector, in a vanilla line or a
+  Seam selector, a `summon`, a relative `positioned`, a call of a
+  function declared `at`, a `function` line whose callee declares `at`.
+  Not stale: the statements of `at this { }`, `positioned`, `for b in q
+  at b`, `if let b = r at b`, `summon { }` and the continuation after an
+  `await`, which take their position afresh, and a line whose own
+  prefix provides the position.
+- The checker keeps the move per scope (`Scope.moved`, set by the line
+  and cleared when reported or when a position is taken afresh), with
+  the scope's own `at: this` recorded at entry so that a move inside a
+  `positioned` block still reaches the `at: this` block around it.
+
+Consequences. Design 2.2, 3.2, 3.11 and 6, syntax 6.1 describe it;
+`Needs` gains `moves`. No lowering changes: every existing snapshot is
+unchanged, and the new probe `tools/programs/moved.seam` adds one. The
+examples and probe programs raise no warning.
+
+Alternatives. A fourth `at` state (`stale`) that makes the later `~` an
+error until `at this` is re-entered: stronger, but it would reject
+intentional code, and the language has no way to silence an error.
+Following the move in the row (`tp @s` makes `at: this` mean the new
+position): the game does not, and the row would lie about the emitted
+`execute`. Reading `tp @e[...]` for membership: undecidable in general;
+the common case is `@s` and the omitted target.

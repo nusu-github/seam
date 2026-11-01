@@ -232,13 +232,14 @@ build also prints for such a violation goes to `tellraw @a`, which only a
 player receives; join the server at `localhost:25599` during a run to see
 it. The scenarios passed on 2026-10-31 (`facts-width.txt`,
 `facts-dimension.txt`, `hoist.txt`, `frames-reload.txt`, `bookshelf.txt`,
-`facts-parse.txt`, `text.txt` and `enums.txt` on 2026-11-01; `enums.txt`
-runs on a debug build, `seam build --debug tools/programs/enums.seam -o
-target/seam-enums`). `boss-player.txt`
+`facts-parse.txt`, `text.txt`, `enums.txt` and `moved.txt` on 2026-11-01;
+`enums.txt` runs on a debug build, `seam build --debug
+tools/programs/enums.seam -o target/seam-enums`). `boss-player.txt`
 needs `tools/packs/seam-test-tick` installed as well, a tick function that
 pulses the boss every tick as a player standing next to it would;
 `chain-limit.txt`, `chain-limit-2.txt` and `facts-parse.txt` need
 `tools/packs/seam-test-chain`, whose functions are the probes they count;
+`moved.txt` and `facts-removed.txt` need `tools/packs/seam-test-facts`;
 and `bookshelf.txt` needs the Bookshelf suite (v4.2.1 for 26.3) as a
 second `--pack`, as its header says. The driver stops the server at the
 end.

@@ -45,6 +45,18 @@ pub struct Needs {
     pub at: Option<Need>,
     /// Every `function` argument of the line, in order.
     pub calls: Vec<Call>,
+    /// The command that moves the executor itself, when the line has one
+    /// and its `execute` prefix has not made `@s` another entity (#20).
+    pub moves: Option<Move>,
+}
+
+/// A command that moves the executor: `tp` and `teleport` with `@s` or no
+/// target, `ride @s mount`, `spreadplayers` on `@s`. The range is the
+/// command word's; `command` is that word.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Move {
+    pub range: Range<usize>,
+    pub command: &'static str,
 }
 
 /// One requirement: the byte range, in the line, of the word that raises
@@ -125,6 +137,9 @@ const POSITION_DEFAULTS: &[(&str, Option<&str>)] = &[
 
 /// Commands that run a `function` argument apart from the line's context.
 const DETACHED: &[&str] = &["schedule", "debug"];
+
+/// Commands that can move the executor itself (#20).
+const MOVERS: &[&str] = &["tp", "teleport", "ride", "spreadplayers"];
 
 /// The selector arguments that measure from the executor's position.
 const DISTANCE_KEYS: &[&str] = &[
@@ -363,6 +378,15 @@ impl Scan<'_> {
         {
             self.needs.at(first.range(), POSITION_DEFAULT);
         }
+        if !provided.this
+            && self.needs.moves.is_none()
+            && let Some(command) = self.moves_executor(parts)
+        {
+            self.needs.moves = Some(Move {
+                range: first.range(),
+                command,
+            });
+        }
         for arg in parts.iter().filter_map(Part::arg) {
             self.arg(arg, provided, detached);
         }
@@ -425,6 +449,40 @@ impl Scan<'_> {
 
     /// What one piece of text that the game reads as a target or a
     /// position needs, against what the prefix has provided.
+    /// Whether a command moves the executor itself (#20): `tp` and
+    /// `teleport` whose target is `@s` or left out (`tp <destination>`,
+    /// `tp <x> <y> <z>`), `ride @s mount`, and `spreadplayers` on `@s`.
+    /// A target that may include the executor without naming it
+    /// (`tp @e[...]`) is not read, nor is a spliced one: its placeholder
+    /// says nothing about which entity it is.
+    fn moves_executor(&self, parts: &[Part]) -> Option<&'static str> {
+        let command = parts.first()?.literal()?;
+        let target = |name: &str| {
+            parts
+                .iter()
+                .filter_map(Part::arg)
+                .find(|arg| arg.name == name)
+        };
+        let names_executor = |arg: &Arg| {
+            let spliced = self
+                .spliced
+                .iter()
+                .any(|s| s.start < arg.range.end && arg.range.start < s.end);
+            let text = &self.line[arg.range.clone()];
+            !spliced && (text == "@s" || text.starts_with("@s["))
+        };
+        let command = MOVERS.iter().find(|mover| **mover == command)?;
+        let moves = match *command {
+            "tp" | "teleport" => target("targets").is_none_or(names_executor),
+            "ride" => {
+                target("target").is_some_and(names_executor)
+                    && parts.iter().any(|part| part.literal() == Some("mount"))
+            }
+            _ => target("targets").is_some_and(names_executor),
+        };
+        moves.then_some(command)
+    }
+
     fn piece(&mut self, start: usize, piece: &str, provided: Provided) {
         let range = start..start + piece.len();
         if !provided.at {
@@ -685,6 +743,43 @@ mod tests {
         assert_eq!(
             own_function_calls("tellraw @a \"function t:x\"", "t"),
             Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn commands_that_move_the_executor_are_recorded() {
+        let moved = |line: &str| needs(line).moves.map(|m| (m.command, m.range));
+        assert_eq!(moved("tp @s ~ ~5 ~"), Some(("tp", 0..2)));
+        assert_eq!(moved("tp ~ ~5 ~"), Some(("tp", 0..2)));
+        assert_eq!(moved("tp @p"), Some(("tp", 0..2)));
+        assert_eq!(moved("teleport @s[tag=x] 0 64 0"), Some(("teleport", 0..8)));
+        assert_eq!(
+            moved("ride @s mount @e[type=oak_boat,limit=1]"),
+            Some(("ride", 0..4))
+        );
+        assert_eq!(
+            moved("spreadplayers 0 0 1 5 false @s"),
+            Some(("spreadplayers", 0..13))
+        );
+        // The prefix moves it too: `at` keeps `@s` the executor.
+        assert_eq!(
+            moved("execute at @s run tp @s ~ ~5 ~"),
+            Some(("tp", 18..20))
+        );
+        // Another target, another executor, a dismount, or a line that
+        // moves nothing.
+        assert_eq!(moved("tp @e[tag=x] ~ ~5 ~"), None);
+        assert_eq!(moved("tp @s @e[tag=x,limit=1]"), Some(("tp", 0..2)));
+        assert_eq!(moved("execute as @e[tag=x] run tp @s ~ ~5 ~"), None);
+        assert_eq!(moved("ride @s dismount"), None);
+        assert_eq!(moved("spreadplayers 0 0 1 5 false @a"), None);
+        assert_eq!(moved("particle minecraft:flame ~ ~1 ~"), None);
+        // A spliced target is not read.
+        let line = "tp @s ~ ~5 ~";
+        let parsed = crate::parse::parse(line, &[]).unwrap();
+        assert_eq!(
+            needs_in(line, &parsed, std::slice::from_ref(&(3..5))).moves,
+            None
         );
     }
 

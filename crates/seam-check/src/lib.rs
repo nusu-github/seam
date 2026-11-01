@@ -247,6 +247,25 @@ enum Binding {
 #[derive(Default)]
 struct Scope {
     names: HashMap<String, Binding>,
+    /// A command before the current statement that moved the executor
+    /// while the position was the executor's (#20): the statements of this
+    /// scope still run at the position taken before the move.
+    moved: Option<Moved>,
+    /// Whether this scope's row has `at: this`, so that a move in it or in
+    /// a nested block of the same executor makes its position stale.
+    at_this: bool,
+    /// Whether a move inside this scope reaches the scope around it: true
+    /// for a block of the same executor (`if`, `while`, `at this`,
+    /// `positioned`, ...), false where the executor changes (`for b in q`,
+    /// `if let`, `summon`, `attach`) and for the scope of the parameters.
+    passes: bool,
+}
+
+/// The command that moved the executor: where it stands, and its word.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Moved {
+    span: Span,
+    command: &'static str,
 }
 
 /// Which contract clause an expression is in, for `old`, `result` and
@@ -328,12 +347,58 @@ impl FnCtx {
         }
     }
 
+    /// A scope for a body that runs as another entity, or that re-enters
+    /// a position (`fresh`): a move before it does not reach its
+    /// statements, and a move inside it does not reach the scope around.
     fn push(&mut self) {
-        self.scopes.push(Scope::default());
+        self.push_scope(false, false, false);
+    }
+
+    fn push_scope(&mut self, at_this: bool, passes: bool, fresh: bool) {
+        let moved = if fresh {
+            None
+        } else {
+            self.scopes.last().and_then(|scope| scope.moved)
+        };
+        self.scopes.push(Scope {
+            names: HashMap::new(),
+            moved,
+            at_this,
+            passes,
+        });
     }
 
     fn pop(&mut self) {
         self.scopes.pop();
+    }
+
+    /// A command moved the executor (#20): every scope of the same
+    /// executor whose position is the executor's own, from the innermost
+    /// outwards, now runs at a position taken before the move.
+    fn record_move(&mut self, moved: Moved) {
+        for scope in self.scopes.iter_mut().rev() {
+            if scope.at_this {
+                scope.moved = Some(moved);
+            }
+            if !scope.passes {
+                break;
+            }
+        }
+    }
+
+    /// The move that makes the current position stale, if any.
+    fn moved(&self) -> Option<Moved> {
+        self.scopes.last().and_then(|scope| scope.moved)
+    }
+
+    /// Forget one move once it has been reported, so that it is reported
+    /// once; or every move, after an `await` rebuilds the row.
+    fn forget_move(&mut self, moved: Option<Moved>) {
+        for scope in &mut self.scopes {
+            if moved.is_none() || scope.moved == moved {
+                scope.moved = None;
+            }
+        }
     }
 
     fn lookup(&self, name: &str) -> Option<&Binding> {
@@ -361,6 +426,17 @@ impl FnCtx {
         self.next_executor += 1;
         self.executor = id;
         id
+    }
+
+    /// After an `await` the continuation runs as the owner at its own
+    /// position: no earlier move applies, and the scope's position is the
+    /// executor's from here on.
+    fn restart_position(&mut self) {
+        self.forget_move(None);
+        let at_this = self.row_after_await().at == At::This;
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.at_this = at_this;
+        }
     }
 
     /// The row after an `await`: the owner, at its own position.
@@ -402,6 +478,27 @@ impl Checker {
 
     fn warn(&mut self, diagnostic: Diagnostic) {
         self.warnings.push(diagnostic);
+    }
+
+    /// The warning of #20 (design 3.2): a statement that needs the
+    /// position after a command moved the executor under `at: this`.
+    /// `label` says how the statement uses the position; the move is
+    /// reported once.
+    fn stale_position(&mut self, cx: &mut FnCtx, span: Span, label: &str) {
+        let Some(moved) = cx.moved() else {
+            return;
+        };
+        let command = moved.command;
+        self.warn(
+            Diagnostic::warning(format!(
+                "`@s` was moved by `{command}`, so the position is no longer the executor's"
+            ))
+            .with_label(span, label)
+            .with_label(moved.span, "the executor moved here")
+            .with_note("`at this` takes the executor's position when its block is entered; a later move does not follow")
+            .with_help(format!("wrap the statements after the `{command}` in `at this {{ ... }}`")),
+        );
+        cx.forget_move(Some(moved));
     }
 
     fn class_name(&self, class: ClassId) -> String {

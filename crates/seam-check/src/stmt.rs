@@ -9,13 +9,22 @@ use seam_base::types::Multiplicity;
 impl Checker {
     /// Check a block in a new scope; returns the row that holds after it.
     pub(super) fn block(&mut self, cx: &mut FnCtx, row: Row, block: &Block) -> Row {
-        cx.push();
+        cx.push_scope(row.at == At::This, true, false);
         let mut row = row;
         for stmt in &block.stmts {
             row = self.stmt(cx, row, stmt);
         }
         cx.pop();
         row
+    }
+
+    /// A context block that takes its position afresh (`at this`,
+    /// `positioned`): a move before it does not reach its statements, while
+    /// a move inside it still reaches the statements after it (#20).
+    fn fresh_block(&mut self, cx: &mut FnCtx, row: Row, block: &Block) {
+        cx.push_scope(false, true, true);
+        self.block(cx, row, block);
+        cx.pop();
     }
 
     fn stmt(&mut self, cx: &mut FnCtx, row: Row, stmt: &Stmt) -> Row {
@@ -145,7 +154,7 @@ impl Checker {
                 match row.enter_at_this() {
                     Some(inner) => {
                         cx.block_depth += 1;
-                        self.block(cx, inner, body);
+                        self.fresh_block(cx, inner, body);
                         cx.block_depth -= 1;
                     }
                     None => self.error_at(
@@ -169,9 +178,15 @@ impl Checker {
                         .with_label(body.span, "block")
                         .with_help("use absolute coordinates, or a function that declares `at`"),
                     );
+                } else if relative {
+                    self.stale_position(
+                        cx,
+                        body.span,
+                        "measured from the position taken when `at this` was entered",
+                    );
                 }
                 cx.block_depth += 1;
-                self.block(cx, row.enter_at(), body);
+                self.fresh_block(cx, row.enter_at(), body);
                 cx.block_depth -= 1;
                 row
             }
@@ -768,7 +783,7 @@ impl Checker {
         } else {
             row.enter_as(class)
         };
-        cx.push();
+        cx.push_scope(false, false, at);
         let saved = cx.executor;
         let id = cx.enter_executor();
         cx.declare(
@@ -957,6 +972,12 @@ impl Checker {
                     .with_label(span, "here")
                     .with_help("declare `at` on the function, or summon inside `at this { ... }` or `positioned ... { ... }`"),
             );
+        } else {
+            self.stale_position(
+                cx,
+                span,
+                "summoned at the position taken when `at this` was entered",
+            );
         }
         let Some(body) = body else { return };
         let inner = Row {
@@ -964,7 +985,7 @@ impl Checker {
             at: At::This,
             dim: row.dim.clone(),
         };
-        cx.push();
+        cx.push_scope(false, false, true);
         let saved = cx.executor;
         cx.enter_executor();
         cx.fork_depth += 1;
@@ -1038,6 +1059,9 @@ impl Checker {
         if let Some(cond) = cond {
             self.expect_type(cx, &row, cond, &Ty::Bool, "`await until`");
         }
+        // The continuation runs `as <owner> at @s`: its position is taken
+        // afresh, after any move.
+        cx.restart_position();
         cx.row_after_await()
     }
 
