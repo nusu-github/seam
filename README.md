@@ -9,27 +9,98 @@ explicit in the source.
 
 Status: version 1 of the design is implemented and verified on a 26.3
 dedicated server; the language is still changing (0.x). Target: Java
-Edition 26.3 and later.
+Edition 26.3 and later. There is no binary release yet: the compiler is
+built from this repository with Cargo (Rust 1.85 or later).
 
-- [docs/design.md](docs/design.md): the language as designed so far.
-- [docs/syntax.md](docs/syntax.md): the surface syntax, with a grammar.
-- [docs/decisions.md](docs/decisions.md): the decision log, with alternatives.
-- [Issues](https://github.com/nusu-github/seam/issues): the work after
-  version 1, the features deferred from it, the proposals of the reviews
-  (D19 to D21) and the facts still to verify on the server; the documents
-  point at them.
-- [bench/](bench/README.md): a data pack that measures the cost of each
-  lowering, to fill the compiler's weight table; `bench/results.md` holds
-  the measurements of 2026-10-31.
-- [tools/](tools/mcserver.py): the server driver, its scenarios
-  (`tools/scenarios/`), the probe packs (`tools/packs/`) and the probe
-  programs (`tools/programs/`) that verified the facts of design 2.2.
+This README has three readers, one section each:
+
+- [Writing a program](#writing-a-program): you make data packs and want to
+  write one in Seam.
+- [Working on the compiler](#working-on-the-compiler): you change the
+  compiler, its tests or its documents.
+- [Verifying against the game](#verifying-against-the-game): you want to
+  know which facts about 26.3 the compiler relies on, and how they were
+  checked.
+
+## Writing a program
+
+A Seam program is a file of vanilla commands, functions and entity classes.
+The compiler reads every vanilla command, works out what position, executor
+and dimension it needs, and refuses to build a function that does not
+provide them. This is `examples/01_gaze.seam`, less its comments:
+
+```
+namespace gaze
+
+const DISTANCE = 5
+
+tick {
+    for p in @a at p {
+        anchored eyes {
+            particle minecraft:flame ^ ^ ^${DISTANCE} 0 0 0 0 10
+        }
+    }
+}
+
+fn midas() as Entity at this {
+    anchored eyes {
+        setblock ^ ^ ^${DISTANCE} minecraft:diamond_block
+    }
+}
+```
+
+`^` needs a position, so delete `at p` and the build fails, where a
+hand-written `execute as @a run particle ...` would quietly burn at the
+world spawn. The check covers the command's root name and what its
+arguments need from the context; the arguments themselves are not yet
+parsed against the command tree
+([#13](https://github.com/nusu-github/seam/issues/13)), so a typo in
+them reaches the game. Build it:
+
+```
+cargo run -p seam-cli -- build examples/01_gaze.seam -o <world>/datapacks/gaze
+```
+
+The compiler writes the pack and prints the chain cost of every function,
+which is what the game counts against `max_command_sequence_length`:
+
+```
+cost gaze:midas = 3
+cost gaze:tick = 4 + |@a|
+cost gaze:load = 2
+```
+
+The generated functions read like the source. `gaze:midas` is one line,
+`execute anchored eyes run setblock ^ ^ ^5 minecraft:diamond_block`, under a
+comment that states its context row. Then `/reload` in the world and
+`/function gaze:midas` while looking at a block.
+
+The `seam` binary has four commands. `cargo install --path crates/seam-cli`
+puts it on your path; `cargo run -p seam-cli --` runs it from the checkout.
+
+| Command | What it does |
+|---|---|
+| `seam check <file>` | parses, checks and lowers the file as a release build; prints the diagnostics; verifies every `cost <= n` clause |
+| `seam build <file> -o <dir>` | writes the data pack and prints the costs; `--debug` adds the run-time contract checks of design 3.7, whose reports go to chat |
+| `seam cost <file>` | prints the chain cost of every function; `--debug` for the debug build |
+| `seam example boss` | writes the hand-built program of design section 5, which the lowering of `examples/boss.seam` reproduces exactly |
+
+Where to read next:
+
 - [examples/](examples/README.md): ten programs by level, from a flame on
-  your gaze to a ray tracer;
-  [examples/boss.seam](examples/boss.seam): the complete example of the
+  your gaze to a ray tracer, each with what to try in its header comment.
+  [examples/boss.seam](examples/boss.seam) is the complete example of the
   syntax document.
+- [docs/syntax.md](docs/syntax.md): the surface syntax, with a grammar. The
+  reference when you write.
+- [docs/design.md](docs/design.md): what each construct means, why it is
+  lowered the way it is, and which facts about the game it rests on. The
+  reference when you want to know why a program is rejected or what a
+  construct costs.
+- [Issues](https://github.com/nusu-github/seam/issues): the features
+  deferred from version 1 and the known limitations.
 
-## Compiler
+## Working on the compiler
 
 A Cargo workspace, one crate per stage of the pipeline, so that each crate
 depends only on the stages before it and a change stays inside the crate
@@ -50,52 +121,26 @@ a language server can reuse all of them; the binary is a thin front end.
 The pipeline runs end to end: the parser builds the AST of `docs/syntax.md`,
 the checker verifies names, context rows, types, multiplicities, contracts
 and the async rules, and the lowering turns the checked program into the
-command graph that the emitter writes as a data pack. `seam build` compiles a
-file (`--debug` adds the contract checks of design 3.7), `seam cost` prints
-the chain cost of every function (`--debug` for the debug build), and
-`seam check` runs the checker and the release lowering, so that it also
-verifies the `cost <= n` clauses. `await` inside forks and context blocks
-is rejected by design (3.8). The
-chain cost counts what the game counts against
-`max_command_sequence_length`, as measured on the server (design 3.9).
+command graph that the emitter writes as a data pack. Design section 4
+sketches the same pipeline from the language's side, and the code cites
+the design document by section number wherever it implements a rule.
+
+The documents are part of the compiler: a change to what the compiler
+accepts or emits changes `docs/design.md` or `docs/syntax.md` in the same
+pull request, and a decision with alternatives gets an entry in
+[docs/decisions.md](docs/decisions.md). The open work is tracked in the
+[issues](https://github.com/nusu-github/seam/issues): the features deferred
+from version 1, the proposals of the reviews (D19 to D21), the optimization
+plan, and the facts still to verify on the server.
+
+CI runs `cargo fmt --all --check`, `cargo clippy --workspace --all-targets
+-- -D warnings`, `cargo test --workspace`, and `seam check` over every
+program in `examples/` and `tools/programs/`. Locally:
 
 ```
 cargo test --workspace
-cargo run -p seam-cli -- build examples/boss.seam -o target/boss-pack
-cargo run -p seam-cli -- build examples/boss.seam -o target/boss-debug --debug
-cargo run -p seam-cli -- cost examples/boss.seam
 cargo run -p seam-cli -- check examples/boss.seam
 ```
-
-## Running it
-
-`tools/mcserver.py` drives a headless 26.3 dedicated server for the examples
-and, later, the benchmark. `setup` downloads the server jar named by Mojang's
-version manifest (SHA-1 verified) and accepts the Minecraft EULA on your
-behalf, so run it only if you agree to the EULA. Java 25 is required; the
-driver takes it from `JAVA_HOME`, or from the Adoptium path on the
-development machine, or from `PATH`.
-
-```
-python tools/mcserver.py setup server
-cargo run -p seam-cli -- build examples/boss.seam -o target/seam-boss-debug --debug
-python tools/mcserver.py run server tools/scenarios/boss-debug.txt --pack target/seam-boss-debug --report server/reports/boss-debug
-```
-
-A scenario is a list of console commands with `!wait <seconds>` and
-`!expect <text>` lines; the report lists every command with its output and
-marks each expectation PASS or FAIL. `server/` is ignored by git. The
-scenarios in `tools/scenarios/` passed on 2026-10-31 (`facts-width.txt` and
-`facts-dimension.txt` on 2026-11-01); `boss-player.txt`
-needs `tools/packs/seam-test-tick` installed as well (a tick function that
-pulses the boss every tick, as a player standing next to it does). The driver stops the
-server at the end; the debug reports go to `tellraw @a`, so only a player
-who joins the server at `localhost:25599` during a run sees them.
-
-`build` writes the data pack and prints the chain cost of each function,
-for instance `boss_fight:pulse = 3 + 17*|@e[type=zombie,tag=boss_fight.Boss,distance=..10]|`.
-`example boss` writes the hand-built program of design section 5, which the
-lowering of the same source reproduces exactly.
 
 Golden tests use [insta](https://insta.rs). The expected commands of
 `crates/seam/tests/lower_rules.rs` are inline snapshots next to the source
@@ -103,7 +148,47 @@ that produces them, and `crates/seam/tests/examples.rs` pins the release and
 debug pack of every program in `examples/` and `tools/programs/`. After an
 intended change to the generated output, review the diffs with
 `cargo insta review` (or accept them all with `cargo insta test --accept`);
-`cargo install cargo-insta` provides the command.
+`cargo install cargo-insta` provides the command. A refactor that must not
+change the output leaves every snapshot untouched.
+
+## Verifying against the game
+
+The compiler embeds a model of Java Edition 26.3: what each `execute`
+modifier costs, how wide a float provider computes, which selector keys
+keep a query in its dimension. Design section 2.2 lists these facts and
+section 7 says which of them ran on a server. Three things in this
+repository exist to check them.
+
+[tools/mcserver.py](tools/mcserver.py) drives a headless 26.3 dedicated
+server. `setup` downloads the server jar named by Mojang's version manifest
+(SHA-1 verified) and accepts the Minecraft EULA on your behalf, so run it
+only if you agree to the EULA. Java 25 is required; the driver takes it
+from `JAVA_HOME`, or from the Adoptium path on the development machine, or
+from `PATH`. `server/` is ignored by git.
+
+```
+python tools/mcserver.py setup server
+cargo run -p seam-cli -- build examples/boss.seam -o target/seam-boss-debug --debug
+python tools/mcserver.py run server tools/scenarios/boss-debug.txt --pack target/seam-boss-debug --report server/reports/boss-debug
+```
+
+A scenario (`tools/scenarios/`) is a list of console commands with
+`!wait <seconds>` and `!expect <text>` lines; the report lists every
+command with its output and marks each expectation PASS or FAIL. The
+scenarios passed on 2026-10-31 (`facts-width.txt`, `facts-dimension.txt`
+and `hoist.txt` on 2026-11-01). `boss-player.txt` needs `tools/packs/seam-test-tick`
+installed as well (a tick function that pulses the boss every tick, as a
+player standing next to it does). The driver stops the server at the end;
+the debug reports go to `tellraw @a`, so only a player who joins the server
+at `localhost:25599` during a run sees them.
+
+[tools/programs/](tools/programs/) holds the probe programs that verified
+the facts of design 2.2, and [tools/packs/](tools/packs/) the hand-written
+probe packs that have no Seam source.
+
+[bench/](bench/README.md) is a data pack that measures the cost of each
+lowering alternative of design 6.1, to fill the weight table the compiler
+chooses by; `bench/results.md` holds the measurements of 2026-10-31.
 
 ## License
 
