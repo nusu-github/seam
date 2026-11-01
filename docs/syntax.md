@@ -195,8 +195,9 @@ compile time; its type is inferred from the initializer or written as
   Data declares its location with `score`, `nbt` or `const`; `let x = 5` is
   an error whose help says to write `score x = 5` or `const x = 5`.
   `let me = this` keeps a name for the current executor, so that a fork can
-  still reach it; using the name inside the fork costs the scoped tag of
-  design 3.3.
+  still reach it; using the name inside the fork is a capture through the
+  id score `<ns>.id` (design 3.3, D18): an id for the executor before the
+  fork, and a fork over its class filtered by that id at each use.
 - Inside `for b in q { }` and `if let b = r { }` the executor is `b`, and
   `this` names it too. `return` is not allowed inside `for b in q { }`
   bodies or `summon` bodies, which run for several entities or for a new
@@ -211,7 +212,10 @@ compile time; its type is inferred from the initializer or written as
 - `for b in q at b { }`, `if let b = r at b { }` and `at this { }` are the
   ways to obtain `at this`; `for b in q { }` keeps the enclosing position,
   which is then `some`, no longer the executor's (design 3.2). `at b` and
-  `at this` move the dimension too, so a known `in` is forgotten there.
+  `at this` move the dimension too, so a known `in` is forgotten there,
+  except when `q` is a selector with `distance`, `dx`/`dy`/`dz` or
+  `x`/`y`/`z`, which matches only in the execution dimension, and in an
+  `at this` block whose `at` already was `this` (design 3.2).
 - `if let b = this.attacker` binds an `Entity?`; the `else` branch runs
   when the relation is empty. `if let b = expr at b { }` also takes the
   bound entity's position, as `for b in q at b` does. A class is regained
@@ -327,9 +331,12 @@ Edition 26.3, the game's own description of its command syntax:
   command is parsed and its requirement counted; it can still add a class
   tag, reset a field or change the executor, which the language's
   guarantees do not follow (design 3.11).
-- `execute` is allowed. In this version its modifiers are not followed: the
-  requirement is inferred from the whole line as above, and the context
-  inside `run` is not checked again.
+- `execute` is allowed. Its prefix is read from the left as above (D23):
+  each modifier provides its context to the rest of the line, and a word
+  raises a requirement only when nothing before it has provided it. The
+  modifiers are scanned, not parsed against their arities, and the
+  function a `run` calls is not checked against the context the prefix
+  provides ([#13](https://github.com/nusu-github/seam/issues/13)).
 - A statement that starts with a language keyword is a language statement
   even when the word is also a command: `return` is the language's keyword,
   so `return run` and `return fail` are not available. `tag` and `tick` at
@@ -398,10 +405,13 @@ Precedence, lowest first:
   them, as in `score cents = int(price * 100.0)`. On the world:
   `count(query)`, `exists(query)`. In contracts: `old(expr)` and `result`,
   the return value, in `ensures` only; `alive` in `requires` only.
-- `dyn expr` marks an expression that lowers to a macro function: `dyn a + b`
-  on strings, a call through a function value. `dyn` covers the whole
-  expression after it, so `dyn a + b` is `dyn (a + b)`. Without `dyn` such an
-  expression is a compile error that names the cost. Indexing with `[ ]`
+- `dyn` marks a splice that lowers to a macro function: `dyn ${expr}` in a
+  command puts the value itself into the text (6.1, design 3.6). String
+  concatenation is not in this version (D18,
+  [#10](https://github.com/nusu-github/seam/issues/10)). `dyn` before a
+  whole expression parses, and is reserved for the dynamic expressions of
+  a later version (calls through a function value, dynamic indices); the
+  compiler rejects it today as unsupported. Indexing with `[ ]`
   narrows a relation when the index is a class name; any other index is
   reserved for a version with list types ([#11](https://github.com/nusu-github/seam/issues/11), [#23](https://github.com/nusu-github/seam/issues/23)).
 - Selectors are expressions (section 8). A query is lazy: every use

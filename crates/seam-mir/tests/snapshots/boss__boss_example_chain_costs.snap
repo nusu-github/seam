@@ -1,5 +1,5 @@
 ---
-source: crates/seam/tests/boss.rs
+source: crates/seam-mir/tests/boss.rs
 expression: "lines.join(\"\\n\")"
 ---
 ns:boss/hit = 5

@@ -497,7 +497,8 @@ Decisions.
 4. `dyn` lowers a statement to a macro function with its own argument
    compound `$args.<function>.m<n>`, called `with storage`. The first
    version has the splice `dyn ${x}` in commands and `dyn a + b` on
-   strings.
+   strings. (D18 drops string concatenation, here and in item 3, from
+   the first version: [#10](https://github.com/nusu-github/seam/issues/10).)
 5. A global coroutine is a singleton in registers, without forks.
 6. Compiler-owned names carry a `$` segment: `#$now`, `#<function>.$t<n>`,
    `#<function>.$ret`, `$args`, `$stack`. The objective and field name

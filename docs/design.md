@@ -525,9 +525,11 @@ and strings (limited, see 3.6). Every variable declares where it lives.
   save these places with the registers (`frames[-1]."f.<fn>.<name>"`,
   `set from` both ways), and `old()` of a `float` or string is a snapshot
   at `f.<function>.$old.<name>`. Entities never cross (D2).
-- `return` inside `for b in q { ... }`, `if let` and `summon` bodies is an
-  error: they run as another entity, and a fork cannot stop its other
-  iterations. Inside `while`, an integer `for` and context blocks, whose
+- `return` inside `for b in q { ... }` and `summon` bodies is an error:
+  they run as another entity, and a fork cannot stop its other
+  iterations. The bound body of an `if let` runs for one entity, so a
+  `return` there is allowed (D18) and propagates like one inside a block,
+  below. Inside `while`, an integer `for` and context blocks, whose
   bodies are separate functions, `return` sets a flag that the enclosing
   function checks afterwards: one command per such block. The game itself
   is inconsistent here: `execute as @e run return 1` ends the whole
@@ -885,9 +887,9 @@ point together with the lowering it chose.
   separated from the user's. Score holder names and NBT path keys accept
   `$`, objective names and tags do not (2.2), so the scoping takes two
   forms. The objective of registers and globals is `<ns>.seam`; the
-  coroutine objectives are `<ns>.ns.co.<function>.pc`, `.wake` and
+  coroutine objectives are `<ns>.co.<function>.pc`, `.wake` and
   `.<local>`, the id objective `<ns>.id`, the class tags `<ns>.<Class>`,
-  the coroutine tags `<ns>.ns.co.<function>`, the storages `<ns>:seam`
+  the coroutine tags `<ns>.co.<function>`, the storages `<ns>:seam`
   (globals and locals in NBT), `<ns>:seam/args` (macro arguments),
   `<ns>:seam/stack` (the recursion frames, list `frames`) and
   `<ns>:seam/e/<id>` (one entity record each). A dot cannot appear in an

@@ -1,5 +1,5 @@
 ---
-source: crates/seam/tests/boss.rs
+source: crates/seam-mir/tests/boss.rs
 expression: pack.dump()
 ---
 ==> data/minecraft/tags/function/tick.json <==
