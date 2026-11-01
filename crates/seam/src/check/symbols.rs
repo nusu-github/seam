@@ -19,6 +19,9 @@ pub struct FieldInfo {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FnInfo {
     pub name: String,
+    /// The index in `Module::items` of the `fn` item, or of the `entity`
+    /// item that declares the method.
+    pub item: usize,
     pub class: Option<ClassId>,
     pub params: Vec<(String, Ty)>,
     pub ret: Option<Ty>,
@@ -31,6 +34,9 @@ pub struct FnInfo {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClassInfo {
     pub name: String,
+    /// The index in `Module::items` of the `entity` item; `None` for the
+    /// built-in classes.
+    pub item: Option<usize>,
     /// The vanilla entity type of this class, when it declares one itself.
     pub vanilla: Option<String>,
     pub fields: Vec<FieldInfo>,
@@ -42,6 +48,8 @@ pub struct ClassInfo {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VarInfo {
     pub name: String,
+    /// The index in `Module::items` of the declaration.
+    pub item: usize,
     pub location: Location,
     pub ty: Ty,
     pub span: Span,
@@ -256,6 +264,7 @@ fn const_type(symbols: &Symbols, expr: &Expr) -> Result<Ty, Span> {
 fn fn_info(
     symbols: &Symbols,
     decl: &FnDecl,
+    item: usize,
     class: Option<ClassId>,
     errors: &mut Vec<Diagnostic>,
 ) -> FnInfo {
@@ -363,6 +372,7 @@ fn fn_info(
     }
     FnInfo {
         name: decl.name.name.clone(),
+        item,
         class,
         params,
         ret,
@@ -381,6 +391,7 @@ pub fn collect(module: &Module) -> (Symbols, Vec<Diagnostic>) {
     let entity = symbols.classes.add("Entity", None);
     symbols.info.push(ClassInfo {
         name: "Entity".to_owned(),
+        item: None,
         vanilla: None,
         fields: Vec::new(),
         methods: Vec::new(),
@@ -390,6 +401,7 @@ pub fn collect(module: &Module) -> (Symbols, Vec<Diagnostic>) {
     let player = symbols.classes.add("Player", Some(entity));
     symbols.info.push(ClassInfo {
         name: "Player".to_owned(),
+        item: None,
         vanilla: Some("minecraft:player".to_owned()),
         fields: Vec::new(),
         methods: Vec::new(),
@@ -400,7 +412,7 @@ pub fn collect(module: &Module) -> (Symbols, Vec<Diagnostic>) {
 
     // Classes first, so that parents and fields may refer to later ones.
     let mut declared: Vec<(ClassId, &EntityDecl)> = Vec::new();
-    for item in &module.items {
+    for (index, item) in module.items.iter().enumerate() {
         let Item::Entity(decl) = item else { continue };
         if symbols.class_named(&decl.name.name).is_some() {
             errors.push(error(
@@ -413,6 +425,7 @@ pub fn collect(module: &Module) -> (Symbols, Vec<Diagnostic>) {
         let id = symbols.classes.add(decl.name.name.clone(), None);
         symbols.info.push(ClassInfo {
             name: decl.name.name.clone(),
+            item: Some(index),
             vanilla: None,
             fields: Vec::new(),
             methods: Vec::new(),
@@ -551,12 +564,15 @@ pub fn collect(module: &Module) -> (Symbols, Vec<Diagnostic>) {
                 ));
                 continue;
             }
-            methods.push(fn_info(&symbols, method, Some(*id), &mut errors));
+            let item = symbols.info[id.0]
+                .item
+                .expect("a declared class has an item");
+            methods.push(fn_info(&symbols, method, item, Some(*id), &mut errors));
         }
         symbols.info[id.0].methods = methods;
     }
 
-    for item in &module.items {
+    for (index, item) in module.items.iter().enumerate() {
         match item {
             Item::Fn(decl) => {
                 if BUILTIN_FUNCTIONS.contains(&decl.name.name.as_str()) {
@@ -575,7 +591,7 @@ pub fn collect(module: &Module) -> (Symbols, Vec<Diagnostic>) {
                     ));
                     continue;
                 }
-                let info = fn_info(&symbols, decl, None, &mut errors);
+                let info = fn_info(&symbols, decl, index, None, &mut errors);
                 symbols.functions.push(info);
             }
             Item::Global(decl) => {
@@ -635,6 +651,7 @@ pub fn collect(module: &Module) -> (Symbols, Vec<Diagnostic>) {
                 };
                 symbols.globals.push(VarInfo {
                     name: decl.name.name.clone(),
+                    item: index,
                     location: decl.location,
                     ty,
                     span: decl.span,
@@ -692,6 +709,7 @@ pub fn collect(module: &Module) -> (Symbols, Vec<Diagnostic>) {
                 };
                 symbols.consts.push(VarInfo {
                     name: decl.name.name.clone(),
+                    item: index,
                     location: Location::Const,
                     ty,
                     span: decl.span,

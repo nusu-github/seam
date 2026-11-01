@@ -86,7 +86,7 @@ impl Lowerer<'_> {
             None => set(&running, 0),
         };
         self.coroutine_resets.push(cancel_all);
-        if !block_awaits(&decl.body.stmts) {
+        if !decl.body.awaits() {
             // No await: an ordinary function, with its entry checks when debugging.
             if self.profile == Profile::Debug {
                 self.entry_checks(fx, decl, info)?;
@@ -242,7 +242,7 @@ impl Lowerer<'_> {
         stmts: &[Stmt],
         cont: Option<FnId>,
     ) -> Lowered<()> {
-        let Some(split) = stmts.iter().position(stmt_awaits) else {
+        let Some(split) = stmts.iter().position(Stmt::awaits) else {
             for stmt in stmts {
                 self.stmt(fx, stmt)?;
             }
@@ -390,27 +390,12 @@ impl Lowerer<'_> {
         after: Option<FnId>,
     ) -> Lowered<()> {
         let symbols = self.checked.symbols.clone();
-        let Expr::Call { callee, args, .. } = call else {
+        let Expr::Call { args, span, .. } = call else {
             return Err(Failed);
         };
-        let reference = match &**callee {
-            Expr::Name(ident) => {
-                let method = fx.this.and_then(|class| symbols.method(class, &ident.name));
-                method.or_else(|| symbols.free_fn_named(&ident.name).map(FnRef::Free))
-            }
-            Expr::Field { base, name } => match self.checked.types.get(&base.span()) {
-                Some(Ty::Entity(class, _)) => symbols.method(*class, &name.name),
-                _ => None,
-            },
-            _ => None,
-        };
-        let Some(reference) = reference else {
-            return Err(self.error(callee.span(), "unknown function", "here"));
-        };
+        let reference = self.fn_at(*span)?;
         let info: FnInfo = symbols.function(reference).clone();
-        let Some(decl) = self.decl_of(reference) else {
-            return Err(Failed);
-        };
+        let decl = self.decl_of(reference);
         let inner = format!("{}.{}", fx.locals_prefix, info.name);
         let mut names = HashSet::new();
         if co.owner.is_some() {
@@ -613,38 +598,6 @@ impl Lowerer<'_> {
     }
 }
 
-/// Whether a statement contains an `await`, at any depth.
-pub(super) fn stmt_awaits(stmt: &Stmt) -> bool {
-    match stmt {
-        Stmt::AwaitTime(..) | Stmt::AwaitUntil(_) | Stmt::AwaitCall(_) => true,
-        Stmt::If {
-            then, otherwise, ..
-        } => {
-            block_awaits(&then.stmts) || otherwise.as_ref().is_some_and(|b| block_awaits(&b.stmts))
-        }
-        Stmt::IfLet {
-            then, otherwise, ..
-        } => {
-            block_awaits(&then.stmts) || otherwise.as_ref().is_some_and(|b| block_awaits(&b.stmts))
-        }
-        Stmt::ForQuery { body, .. }
-        | Stmt::ForRange { body, .. }
-        | Stmt::While { body, .. }
-        | Stmt::AtThis(body)
-        | Stmt::Positioned(_, body)
-        | Stmt::In(_, body)
-        | Stmt::Anchored(_, body) => block_awaits(&body.stmts),
-        Stmt::Summon { body, .. } | Stmt::Attach { body, .. } => {
-            body.as_ref().is_some_and(|b| block_awaits(&b.stmts))
-        }
-        _ => false,
-    }
-}
-
-pub(super) fn block_awaits(stmts: &[Stmt]) -> bool {
-    stmts.iter().any(stmt_awaits)
-}
-
 /// A span for a block statement, for diagnostics.
 fn block_span(stmt: &Stmt) -> Span {
     match stmt {
@@ -687,7 +640,7 @@ fn names_after_await(stmts: &[Stmt], mut after: bool, out: &mut HashSet<String>)
                 after = true;
             }
             Stmt::While { cond, body } => {
-                if after || block_awaits(&body.stmts) {
+                if after || body.awaits() {
                     names_in_expr(cond, out);
                     names_in_block(&body.stmts, out);
                     after = true;
@@ -699,7 +652,7 @@ fn names_after_await(stmts: &[Stmt], mut after: bool, out: &mut HashSet<String>)
                 to,
                 body,
             } => {
-                if after || block_awaits(&body.stmts) {
+                if after || body.awaits() {
                     out.insert(name.name.clone());
                     names_in_expr(from, out);
                     names_in_expr(to, out);
@@ -726,7 +679,7 @@ fn names_after_await(stmts: &[Stmt], mut after: bool, out: &mut HashSet<String>)
                 if after {
                     names_in_stmt(other, out);
                 }
-                if stmt_awaits(other) {
+                if other.awaits() {
                     after = true;
                 }
             }

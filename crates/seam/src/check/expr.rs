@@ -417,8 +417,11 @@ impl Checker {
         // Built-ins are plain names that nothing in scope shadows.
         if let Expr::Name(ident) = callee
             && cx.lookup(&ident.name).is_none()
-            && BUILTIN_FUNCTIONS.contains(&ident.name.as_str())
+            && let Some(builtin) = BUILTIN_FUNCTIONS
+                .iter()
+                .find(|builtin| **builtin == ident.name)
         {
+            self.calls.insert(span, CallTarget::Builtin(builtin));
             if mode != CallMode::Plain {
                 self.error_at(
                     span,
@@ -491,6 +494,7 @@ impl Checker {
                 return None;
             }
         };
+        self.calls.insert(span, CallTarget::Fn(reference));
         let info = self.symbols.function(reference).clone();
         match mode {
             CallMode::Plain if info.is_async => {

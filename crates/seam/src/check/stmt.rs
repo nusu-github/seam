@@ -102,7 +102,7 @@ impl Checker {
                 );
                 cx.loops.push(LoopEntry {
                     fork: false,
-                    awaits: awaits(&body.stmts),
+                    awaits: body.awaits(),
                 });
                 let after = self.block(cx, row.clone(), body);
                 cx.loops.pop();
@@ -113,7 +113,7 @@ impl Checker {
                 self.expect_type(cx, &row, cond, &Ty::Bool, "`while`");
                 cx.loops.push(LoopEntry {
                     fork: false,
-                    awaits: awaits(&body.stmts),
+                    awaits: body.awaits(),
                 });
                 let after = self.block(cx, row.clone(), body);
                 cx.loops.pop();
@@ -541,7 +541,7 @@ impl Checker {
             cx.fork_depth += 1;
             cx.loops.push(LoopEntry {
                 fork: true,
-                awaits: awaits(&body.stmts),
+                awaits: body.awaits(),
             });
             self.block(cx, inner, body);
             cx.loops.pop();
@@ -808,30 +808,6 @@ impl Checker {
             }
         }
     }
-}
-
-/// Whether a block, or a block inside it, awaits.
-fn awaits(stmts: &[Stmt]) -> bool {
-    stmts.iter().any(|stmt| match stmt {
-        Stmt::AwaitTime(..) | Stmt::AwaitUntil(_) | Stmt::AwaitCall(_) => true,
-        Stmt::If {
-            then, otherwise, ..
-        }
-        | Stmt::IfLet {
-            then, otherwise, ..
-        } => awaits(&then.stmts) || otherwise.as_ref().is_some_and(|b| awaits(&b.stmts)),
-        Stmt::ForQuery { body, .. }
-        | Stmt::ForRange { body, .. }
-        | Stmt::While { body, .. }
-        | Stmt::AtThis(body)
-        | Stmt::Positioned(_, body)
-        | Stmt::In(_, body)
-        | Stmt::Anchored(_, body) => awaits(&body.stmts),
-        Stmt::Summon { body, .. } | Stmt::Attach { body, .. } => {
-            body.as_ref().is_some_and(|b| awaits(&b.stmts))
-        }
-        _ => false,
-    })
 }
 
 fn field_location(kind: FieldKind) -> Location {

@@ -244,7 +244,7 @@ impl Lowerer<'_> {
                 Err(self.error(*span, "an entity is not a value", "here"))
             }
             Expr::Field { base, name } => {
-                let Some(field) = self.field_of(fx, base, name)? else {
+                let Some(field) = self.field_of(base, name)? else {
                     return Err(self.error(name.span, "a relation is not a value", "here"));
                 };
                 let world = self.world(fx, base)?;
@@ -305,7 +305,7 @@ impl Lowerer<'_> {
             }
             Expr::Index { span, .. } => Err(self.unsupported(*span, "indexing")),
             Expr::Call { callee, args, span } => {
-                if self.is_float(expr) && self.is_builtin(fx, callee) {
+                if self.is_float(expr) && self.builtin_at(*span).is_some() {
                     let temp = fx.nbt_temp();
                     self.float_into(fx, &temp, expr)?;
                     return Ok(Value::Nbt(temp, Ty::Float));
@@ -447,15 +447,16 @@ impl Lowerer<'_> {
     }
 
     /// The field `name` of the class of `base`, or `None` for a relation.
-    fn field_of(
-        &mut self,
-        fx: &FnLower,
-        base: &Expr,
-        name: &Ident,
-    ) -> Lowered<Option<crate::check::FieldInfo>> {
+    fn field_of(&mut self, base: &Expr, name: &Ident) -> Lowered<Option<crate::check::FieldInfo>> {
         let class = match self.checked.types.get(&base.span()) {
             Some(crate::types::Ty::Entity(class, _)) => *class,
-            _ => fx.this.unwrap_or(self.checked.symbols.entity()),
+            _ => {
+                return Err(self.error(
+                    base.span(),
+                    "the checker recorded no entity type for this expression",
+                    "here",
+                ));
+            }
         };
         if crate::check::RELATIONS
             .iter()
@@ -615,7 +616,7 @@ impl Lowerer<'_> {
             fx.emit(set(target, value));
             return Ok(());
         }
-        if self.profile == Profile::Debug && super::provider::is_arithmetic(expr, fx) {
+        if self.profile == Profile::Debug && self.is_arithmetic(expr) {
             // Every arithmetic operation runs inside one `compute` whose
             // failure is observed (design 3.4): a scoreboard operation
             // would wrap or leave the target unchanged without a trace.
@@ -684,17 +685,10 @@ impl Lowerer<'_> {
                 let value = self.value(fx, expr)?;
                 self.assign_value(fx, target, value)
             }
-            Expr::Call {
-                callee: callee_expr,
-                args,
-                ..
-            } if matches!(&**callee_expr, Expr::Name(name) if (name.name == "max" || name.name == "min") && fx.lookup(&name.name).is_none())
-                && args.len() == 2 =>
+            Expr::Call { args, span, .. }
+                if matches!(self.builtin_at(*span), Some("max" | "min")) && args.len() == 2 =>
             {
-                let Expr::Name(name) = &**callee_expr else {
-                    unreachable!()
-                };
-                let is_max = name.name == "max";
+                let is_max = self.builtin_at(*span) == Some("max");
                 if reads(&args[1], target) {
                     let value = self.value(fx, expr)?;
                     return self.assign_value(fx, target, value);
@@ -726,12 +720,8 @@ impl Lowerer<'_> {
                 }
                 Ok(())
             }
-            Expr::Call {
-                callee: callee_expr,
-                args,
-                ..
-            } if matches!(&**callee_expr, Expr::Name(name) if name.name == "abs" && fx.lookup(&name.name).is_none())
-                && args.len() == 1 =>
+            Expr::Call { args, span, .. }
+                if self.builtin_at(*span) == Some("abs") && args.len() == 1 =>
             {
                 self.lower_into(fx, target, &args[0])?;
                 let minus_one = self.const_register(-1);
@@ -742,7 +732,7 @@ impl Lowerer<'_> {
                 fx.emit(command);
                 Ok(())
             }
-            Expr::Call { callee, args, span } if !self.is_builtin(fx, callee) => self
+            Expr::Call { callee, args, span } if self.builtin_at(*span).is_none() => self
                 .call(fx, callee, args, *span, CallMode::Plain, Some(target))
                 .map(|_| ()),
             Expr::CommandResult {
@@ -789,10 +779,6 @@ impl Lowerer<'_> {
             fx.emit(command);
         }
         Ok(())
-    }
-
-    pub(super) fn is_builtin(&self, fx: &FnLower, callee: &Expr) -> bool {
-        matches!(callee, Expr::Name(name) if fx.lookup(&name.name).is_none() && crate::check::BUILTIN_FUNCTIONS.contains(&name.name.as_str()))
     }
 
     /// `target = value`
@@ -881,7 +867,7 @@ impl Lowerer<'_> {
             Expr::Field { base, name } => {
                 let world = self.world(fx, base).ok()?;
                 let selector = world.selector()?;
-                let field = self.field_of(fx, base, name).ok()??;
+                let field = self.field_of(base, name).ok()??;
                 (field.kind != FieldKind::Tag).then(|| Score::new(selector, name.name.clone()))
             }
             _ => None,
@@ -927,7 +913,7 @@ impl Lowerer<'_> {
                 Err(self.error(ident.span, format!("unknown name `{}`", ident.name), "here"))
             }
             Expr::Field { base, name } => {
-                let Some(field) = self.field_of(fx, base, name)? else {
+                let Some(field) = self.field_of(base, name)? else {
                     return Err(self.error(name.span, "a relation cannot be assigned", "here"));
                 };
                 if field.kind == FieldKind::Nbt {
@@ -1019,8 +1005,7 @@ impl Lowerer<'_> {
                     return self.string_comparison(fx, *op, lhs, rhs);
                 }
                 if self.profile == Profile::Debug
-                    && (super::provider::is_arithmetic(lhs, fx)
-                        || super::provider::is_arithmetic(rhs, fx))
+                    && (self.is_arithmetic(lhs) || self.is_arithmetic(rhs))
                 {
                     // A failing leaf inside a predicate would make it false
                     // without a trace: evaluate both sides first, where the
@@ -1049,8 +1034,7 @@ impl Lowerer<'_> {
                 expr: inner,
                 ..
             } => self.refute(fx, inner),
-            Expr::Call { callee, args, span } if matches!(&**callee, Expr::Name(name) if name.name == "exists" && fx.lookup(&name.name).is_none()) =>
-            {
+            Expr::Call { args, span, .. } if self.builtin_at(*span) == Some("exists") => {
                 let [query] = args.as_slice() else {
                     return Err(self.error(*span, "`exists` takes one query", "here"));
                 };
@@ -1222,34 +1206,10 @@ impl Lowerer<'_> {
         store: Option<&Score>,
     ) -> Lowered<Option<(Nbt, Ty)>> {
         let symbols = self.checked.symbols.clone();
-        let (reference, world) = match callee {
-            Expr::Name(ident) => {
-                let method = fx.this.and_then(|class| symbols.method(class, &ident.name));
-                let reference =
-                    method.or_else(|| symbols.free_fn_named(&ident.name).map(FnRef::Free));
-                let Some(reference) = reference else {
-                    return Err(self.error(
-                        ident.span,
-                        format!("unknown function `{}`", ident.name),
-                        "here",
-                    ));
-                };
-                (reference, World::Executor)
-            }
-            Expr::Field { base, name } => {
-                let class = match self.checked.types.get(&base.span()) {
-                    Some(crate::types::Ty::Entity(class, _)) => *class,
-                    _ => return Err(self.error(name.span, "method call on a non-entity", "here")),
-                };
-                let Some(reference) = symbols.method(class, &name.name) else {
-                    return Err(self.error(
-                        name.span,
-                        format!("unknown method `{}`", name.name),
-                        "here",
-                    ));
-                };
-                (reference, self.world(fx, base)?)
-            }
+        let reference = self.fn_at(span)?;
+        let world = match callee {
+            Expr::Name(_) => World::Executor,
+            Expr::Field { base, .. } => self.world(fx, base)?,
             other => return Err(self.error(other.span(), "not callable", "here")),
         };
         let info: FnInfo = symbols.function(reference).clone();
@@ -1406,11 +1366,8 @@ impl Lowerer<'_> {
         args: &[Expr],
         span: Span,
     ) -> Lowered<Value> {
-        if let Expr::Name(name) = callee
-            && fx.lookup(&name.name).is_none()
-            && crate::check::BUILTIN_FUNCTIONS.contains(&name.name.as_str())
-        {
-            return self.builtin_value(fx, &name.name, args, span);
+        if let Some(name) = self.builtin_at(span) {
+            return self.builtin_value(fx, name, args, span);
         }
         let temp = fx.temp();
         match self.call(fx, callee, args, span, CallMode::Plain, Some(&temp))? {

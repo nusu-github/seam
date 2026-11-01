@@ -25,7 +25,7 @@ mod stmt;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use crate::check::{Checked, FnInfo, FnRef};
+use crate::check::{CallTarget, Checked, FnInfo, FnRef, VarInfo};
 use crate::ctx::{At, ClassId, In, Row, This};
 use crate::diag::Diagnostic;
 use crate::mir::{Body, Command, FnId, Function, Modifier, Program};
@@ -501,25 +501,71 @@ impl<'a> Lowerer<'a> {
     }
 
     /// The declaration of a function, from the module.
-    fn decl_of(&self, reference: FnRef) -> Option<&'a FnDecl> {
+    fn decl_of(&self, reference: FnRef) -> &'a FnDecl {
         let module: &'a Module = self.module;
+        let info = self.checked.symbols.function(reference);
+        match (&module.items[info.item], reference) {
+            (Item::Fn(decl), FnRef::Free(_)) => decl,
+            (Item::Entity(decl), FnRef::Method(_, index)) => &decl.methods[index],
+            _ => unreachable!("the checker indexed the declaration of every function"),
+        }
+    }
+
+    /// The declaration of a class, from the module; `None` for a built-in.
+    fn class_decl(&self, class: ClassId) -> Option<&'a EntityDecl> {
+        let module: &'a Module = self.module;
+        let item = self.checked.symbols.class(class).item?;
+        match &module.items[item] {
+            Item::Entity(decl) => Some(decl),
+            _ => unreachable!("the checker indexed the declaration of every class"),
+        }
+    }
+
+    /// The declaration of a constant, from the module.
+    fn const_decl(&self, constant: &VarInfo) -> &'a ConstDecl {
+        let module: &'a Module = self.module;
+        match &module.items[constant.item] {
+            Item::Const(decl) => decl,
+            _ => unreachable!("the checker indexed the declaration of every constant"),
+        }
+    }
+
+    /// Every declared function with its declaration, in source order.
+    fn declared_functions(&self) -> Vec<(FnRef, &'a FnDecl)> {
         let symbols = &self.checked.symbols;
-        match reference {
-            FnRef::Method(class, index) => {
-                let name = &symbols.class(class).name;
-                module.items.iter().find_map(|item| match item {
-                    Item::Entity(decl) if decl.name.name == *name => decl.methods.get(index),
-                    _ => None,
-                })
-            }
-            FnRef::Free(index) => {
-                let name = &symbols.functions.get(index)?.name;
-                module.items.iter().find_map(|item| match item {
-                    Item::Fn(decl) if decl.name.name == *name => Some(decl),
-                    _ => None,
-                })
+        let mut out: Vec<(usize, FnRef)> = Vec::new();
+        for (index, info) in symbols.info.iter().enumerate() {
+            let Some(item) = info.item else { continue };
+            for method in 0..info.methods.len() {
+                out.push((item, FnRef::Method(ClassId(index), method)));
             }
         }
+        for (index, info) in symbols.functions.iter().enumerate() {
+            out.push((info.item, FnRef::Free(index)));
+        }
+        // Stable: methods keep their order within their class.
+        out.sort_by_key(|(item, _)| *item);
+        out.into_iter()
+            .map(|(_, reference)| (reference, self.decl_of(reference)))
+            .collect()
+    }
+
+    /// The declared function a call expression resolved to.
+    fn fn_at(&mut self, span: Span) -> Lowered<FnRef> {
+        match self.checked.call_target(span) {
+            Some(CallTarget::Fn(reference)) => Ok(reference),
+            Some(CallTarget::Builtin(name)) => Err(self.error(
+                span,
+                format!("`{name}` is a built-in, not a declared function"),
+                "here",
+            )),
+            None => Err(self.error(span, "the checker did not resolve this call", "here")),
+        }
+    }
+
+    /// The built-in function a call expression resolved to, if any.
+    fn builtin_at(&self, span: Span) -> Option<&'static str> {
+        self.checked.builtin_at(span)
     }
 
     fn error(
@@ -596,7 +642,6 @@ impl<'a> Lowerer<'a> {
 
     fn run(&mut self) {
         let checked = self.checked;
-        let module = self.module;
         let symbols = &checked.symbols;
         // Declare every function first, so that calls can refer to later ones.
         for (index, info) in symbols.info.iter().enumerate() {
@@ -659,26 +704,8 @@ impl<'a> Lowerer<'a> {
         self.cycles = self.call_cycles();
 
         // Bodies.
-        for item in &module.items {
-            match item {
-                Item::Entity(decl) => {
-                    let Some(class) = symbols.class_named(&decl.name.name) else {
-                        continue;
-                    };
-                    for (method_index, method) in decl.methods.iter().enumerate() {
-                        let reference = FnRef::Method(class, method_index);
-                        if self.fn_ids.contains_key(&reference) {
-                            self.function(method, reference);
-                        }
-                    }
-                }
-                Item::Fn(decl) => {
-                    if let Some(index) = symbols.free_fn_named(&decl.name.name) {
-                        self.function(decl, FnRef::Free(index));
-                    }
-                }
-                _ => {}
-            }
+        for (reference, decl) in self.declared_functions() {
+            self.function(decl, reference);
         }
         self.constructor_bodies();
         self.entry_points();
@@ -732,7 +759,6 @@ impl<'a> Lowerer<'a> {
     /// default; `<class>/attach`: the same tags, then the default of every
     /// score field that is unset.
     fn constructor_bodies(&mut self) {
-        let module = self.module;
         let symbols = self.checked.symbols.clone();
         for (class, id) in self.constructors.clone() {
             let mut commands = Vec::new();
@@ -755,10 +781,7 @@ impl<'a> Lowerer<'a> {
                 }
             }
             for c in chain.iter().rev() {
-                let decl = module.items.iter().find_map(|item| match item {
-                    Item::Entity(decl) if decl.name.name == symbols.class(*c).name => Some(decl),
-                    _ => None,
-                });
+                let decl = self.class_decl(*c);
                 for field in &symbols.class(*c).fields {
                     if field.kind == FieldKind::Tag {
                         continue;
@@ -1017,10 +1040,7 @@ impl<'a> Lowerer<'a> {
                     None => {}
                 }
                 let constant = self.checked.symbols.const_named(&ident.name)?;
-                let decl = self.module.items.iter().find_map(|item| match item {
-                    Item::Const(decl) if decl.name.name == constant.name => Some(decl),
-                    _ => None,
-                })?;
+                let decl = self.const_decl(constant);
                 self.const_value(None, &decl.init)
             }
             _ => None,
@@ -1055,10 +1075,7 @@ impl<'a> Lowerer<'a> {
                     return Some(*value);
                 }
                 let constant = self.checked.symbols.const_named(&ident.name)?;
-                let decl = self.module.items.iter().find_map(|item| match item {
-                    Item::Const(decl) if decl.name.name == constant.name => Some(decl),
-                    _ => None,
-                })?;
+                let decl = self.const_decl(constant);
                 self.const_int(None, &decl.init)
             }
             Expr::Unary {

@@ -10,27 +10,8 @@ use crate::cost::{CostError, chain_cost};
 impl Lowerer<'_> {
     /// Check every function that declares a budget.
     pub(super) fn check_costs(&mut self) {
-        let module = self.module;
         let symbols = &self.checked.symbols;
-        let mut decls: Vec<(&FnDecl, FnRef)> = Vec::new();
-        for item in &module.items {
-            match item {
-                Item::Entity(decl) => {
-                    if let Some(class) = symbols.class_named(&decl.name.name) {
-                        for (index, method) in decl.methods.iter().enumerate() {
-                            decls.push((method, FnRef::Method(class, index)));
-                        }
-                    }
-                }
-                Item::Fn(decl) => {
-                    if let Some(index) = symbols.free_fn_named(&decl.name.name) {
-                        decls.push((decl, FnRef::Free(index)));
-                    }
-                }
-                _ => {}
-            }
-        }
-        for (decl, reference) in decls {
+        for (reference, decl) in self.declared_functions() {
             let Some((budget, span)) = decl.cost else {
                 continue;
             };
@@ -131,18 +112,19 @@ impl Lowerer<'_> {
     fn opaque_command(&self, decl: &FnDecl, this: Option<ClassId>) -> Option<(String, Span)> {
         let mut seen: Vec<FnRef> = Vec::new();
         let mut pending: Vec<(&FnDecl, Option<ClassId>)> = vec![(decl, this)];
-        while let Some((decl, class)) = pending.pop() {
+        while let Some((decl, _class)) = pending.pop() {
             if let Some(found) = opaque_in_block(&decl.body.stmts) {
                 return Some(found);
             }
             let mut callees = Vec::new();
-            self.callees_in_block(&decl.body.stmts, class, &mut callees);
+            self.callees_in_block(&decl.body.stmts, &mut callees);
             for callee in callees {
                 if seen.contains(&callee) {
                     continue;
                 }
                 seen.push(callee);
-                if let Some(callee_decl) = self.decl_of(callee) {
+                {
+                    let callee_decl = self.decl_of(callee);
                     let callee_class = match callee {
                         FnRef::Method(class, _) => Some(class),
                         FnRef::Free(_) => None,

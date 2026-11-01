@@ -19,36 +19,18 @@ impl Lowerer<'_> {
     /// The strongly connected components of the call graph with more than
     /// one function or a self-call, as a component number per function.
     pub(super) fn call_cycles(&self) -> HashMap<FnRef, usize> {
-        let symbols = &self.checked.symbols;
         let mut nodes: Vec<FnRef> = Vec::new();
-        let mut bodies: Vec<(&FnDecl, Option<ClassId>)> = Vec::new();
-        for item in &self.module.items {
-            match item {
-                Item::Entity(decl) => {
-                    if let Some(class) = symbols.class_named(&decl.name.name) {
-                        for (index, method) in decl.methods.iter().enumerate() {
-                            if index < symbols.class(class).methods.len() {
-                                nodes.push(FnRef::Method(class, index));
-                                bodies.push((method, Some(class)));
-                            }
-                        }
-                    }
-                }
-                Item::Fn(decl) => {
-                    if let Some(index) = symbols.free_fn_named(&decl.name.name) {
-                        nodes.push(FnRef::Free(index));
-                        bodies.push((decl, None));
-                    }
-                }
-                _ => {}
-            }
+        let mut bodies: Vec<&FnDecl> = Vec::new();
+        for (reference, decl) in self.declared_functions() {
+            nodes.push(reference);
+            bodies.push(decl);
         }
         let index_of: HashMap<FnRef, usize> =
             nodes.iter().enumerate().map(|(i, r)| (*r, i)).collect();
         let mut edges: Vec<Vec<usize>> = vec![Vec::new(); nodes.len()];
-        for (from, (decl, class)) in bodies.iter().enumerate() {
+        for (from, decl) in bodies.iter().enumerate() {
             let mut callees = Vec::new();
-            self.callees_in_block(&decl.body.stmts, *class, &mut callees);
+            self.callees_in_block(&decl.body.stmts, &mut callees);
             for callee in callees {
                 if let Some(&to) = index_of.get(&callee) {
                     edges[from].push(to);
@@ -90,40 +72,33 @@ impl Lowerer<'_> {
         }
     }
 
-    pub(super) fn callees_in_block(
-        &self,
-        stmts: &[Stmt],
-        class: Option<ClassId>,
-        out: &mut Vec<FnRef>,
-    ) {
+    pub(super) fn callees_in_block(&self, stmts: &[Stmt], out: &mut Vec<FnRef>) {
         for stmt in stmts {
-            self.callees_in_stmt(stmt, class, out);
+            self.callees_in_stmt(stmt, out);
         }
     }
 
-    fn callees_in_stmt(&self, stmt: &Stmt, class: Option<ClassId>, out: &mut Vec<FnRef>) {
+    fn callees_in_stmt(&self, stmt: &Stmt, out: &mut Vec<FnRef>) {
         match stmt {
-            Stmt::Local { init, .. } | Stmt::Let { init, .. } => {
-                self.callees_in_expr(init, class, out)
-            }
+            Stmt::Local { init, .. } | Stmt::Let { init, .. } => self.callees_in_expr(init, out),
             Stmt::Assign { place, value, .. } => {
-                self.callees_in_expr(place, class, out);
-                self.callees_in_expr(value, class, out);
+                self.callees_in_expr(place, out);
+                self.callees_in_expr(value, out);
             }
             Stmt::Expr(expr)
             | Stmt::Start(expr)
             | Stmt::AwaitUntil(expr)
-            | Stmt::AwaitCall(expr) => self.callees_in_expr(expr, class, out),
+            | Stmt::AwaitCall(expr) => self.callees_in_expr(expr, out),
             Stmt::Cancel(_) => {}
             Stmt::If {
                 cond,
                 then,
                 otherwise,
             } => {
-                self.callees_in_expr(cond, class, out);
-                self.callees_in_block(&then.stmts, class, out);
+                self.callees_in_expr(cond, out);
+                self.callees_in_block(&then.stmts, out);
                 if let Some(block) = otherwise {
-                    self.callees_in_block(&block.stmts, class, out);
+                    self.callees_in_block(&block.stmts, out);
                 }
             }
             Stmt::IfLet {
@@ -132,50 +107,42 @@ impl Lowerer<'_> {
                 otherwise,
                 ..
             } => {
-                self.callees_in_expr(value, class, out);
-                let bound = self.class_of_expr(value);
-                self.callees_in_block(&then.stmts, bound, out);
+                self.callees_in_expr(value, out);
+                self.callees_in_block(&then.stmts, out);
                 if let Some(block) = otherwise {
-                    self.callees_in_block(&block.stmts, class, out);
+                    self.callees_in_block(&block.stmts, out);
                 }
             }
             Stmt::ForQuery { query, body, .. } => {
-                self.callees_in_expr(query, class, out);
-                let bound = self.class_of_expr(query);
-                self.callees_in_block(&body.stmts, bound, out);
+                self.callees_in_expr(query, out);
+                self.callees_in_block(&body.stmts, out);
             }
             Stmt::ForRange { from, to, body, .. } => {
-                self.callees_in_expr(from, class, out);
-                self.callees_in_expr(to, class, out);
-                self.callees_in_block(&body.stmts, class, out);
+                self.callees_in_expr(from, out);
+                self.callees_in_expr(to, out);
+                self.callees_in_block(&body.stmts, out);
             }
             Stmt::While { cond, body } => {
-                self.callees_in_expr(cond, class, out);
-                self.callees_in_block(&body.stmts, class, out);
+                self.callees_in_expr(cond, out);
+                self.callees_in_block(&body.stmts, out);
             }
             Stmt::AtThis(body)
             | Stmt::Positioned(_, body)
             | Stmt::In(_, body)
-            | Stmt::Anchored(_, body) => self.callees_in_block(&body.stmts, class, out),
-            Stmt::Summon {
-                class: name, body, ..
-            }
-            | Stmt::Attach {
-                class: name, body, ..
-            } => {
+            | Stmt::Anchored(_, body) => self.callees_in_block(&body.stmts, out),
+            Stmt::Summon { body, .. } | Stmt::Attach { body, .. } => {
                 if let Some(block) = body {
-                    let summoned = self.checked.symbols.class_named(&name.name);
-                    self.callees_in_block(&block.stmts, summoned, out);
+                    self.callees_in_block(&block.stmts, out);
                 }
             }
             Stmt::Return(value, _) => {
                 if let Some(expr) = value {
-                    self.callees_in_expr(expr, class, out);
+                    self.callees_in_expr(expr, out);
                 }
             }
             Stmt::Command(command, _) => {
                 for splice in &command.splices {
-                    self.callees_in_expr(&splice.expr, class, out);
+                    self.callees_in_expr(&splice.expr, out);
                 }
             }
             Stmt::AwaitTime(..)
@@ -186,54 +153,40 @@ impl Lowerer<'_> {
         }
     }
 
-    fn callees_in_expr(&self, expr: &Expr, class: Option<ClassId>, out: &mut Vec<FnRef>) {
-        let symbols = &self.checked.symbols;
+    fn callees_in_expr(&self, expr: &Expr, out: &mut Vec<FnRef>) {
         match expr {
-            Expr::Call { callee, args, .. } => {
+            Expr::Call { callee, args, span } => {
+                if let Some(reference) = self.checked.fn_at(*span) {
+                    out.push(reference);
+                }
                 match &**callee {
-                    Expr::Name(ident) => {
-                        let method = class.and_then(|c| symbols.method(c, &ident.name));
-                        if let Some(reference) =
-                            method.or_else(|| symbols.free_fn_named(&ident.name).map(FnRef::Free))
-                        {
-                            out.push(reference);
-                        }
-                    }
-                    Expr::Field { base, name } => {
-                        if let Some(target) = self.class_of_expr(base)
-                            && let Some(reference) = symbols.method(target, &name.name)
-                        {
-                            out.push(reference);
-                        }
-                        self.callees_in_expr(base, class, out);
-                    }
-                    other => self.callees_in_expr(other, class, out),
+                    Expr::Name(_) => {}
+                    Expr::Field { base, .. } => self.callees_in_expr(base, out),
+                    other => self.callees_in_expr(other, out),
                 }
                 for arg in args {
-                    self.callees_in_expr(arg, class, out);
+                    self.callees_in_expr(arg, out);
                 }
             }
-            Expr::Field { base, .. } => self.callees_in_expr(base, class, out),
+            Expr::Field { base, .. } => self.callees_in_expr(base, out),
             Expr::Index { base, index, .. } => {
-                self.callees_in_expr(base, class, out);
-                self.callees_in_expr(index, class, out);
+                self.callees_in_expr(base, out);
+                self.callees_in_expr(index, out);
             }
             Expr::Unary { expr, .. } | Expr::Old(expr, _) | Expr::Dyn(expr, _) => {
-                self.callees_in_expr(expr, class, out)
+                self.callees_in_expr(expr, out)
             }
             Expr::Binary { lhs, rhs, .. } => {
-                self.callees_in_expr(lhs, class, out);
-                self.callees_in_expr(rhs, class, out);
+                self.callees_in_expr(lhs, out);
+                self.callees_in_expr(rhs, out);
             }
             Expr::Selector { args, .. } => {
                 for arg in args {
                     match arg {
-                        SelectorArg::Compare { value, .. } => {
-                            self.callees_in_expr(value, class, out)
-                        }
+                        SelectorArg::Compare { value, .. } => self.callees_in_expr(value, out),
                         SelectorArg::Between { low, high, .. } => {
-                            self.callees_in_expr(low, class, out);
-                            self.callees_in_expr(high, class, out);
+                            self.callees_in_expr(low, out);
+                            self.callees_in_expr(high, out);
                         }
                         _ => {}
                     }
@@ -241,7 +194,7 @@ impl Lowerer<'_> {
             }
             Expr::CommandResult { command, .. } => {
                 for splice in &command.splices {
-                    self.callees_in_expr(&splice.expr, class, out);
+                    self.callees_in_expr(&splice.expr, out);
                 }
             }
             Expr::Int(..)
@@ -250,14 +203,6 @@ impl Lowerer<'_> {
             | Expr::Str(..)
             | Expr::Name(_)
             | Expr::This(_) => {}
-        }
-    }
-
-    /// The class of an entity expression, from the checker.
-    fn class_of_expr(&self, expr: &Expr) -> Option<ClassId> {
-        match self.checked.types.get(&expr.span()) {
-            Some(crate::types::Ty::Entity(class, _)) => Some(*class),
-            _ => None,
         }
     }
 }

@@ -109,11 +109,9 @@ impl Lowerer<'_> {
                     }
                 })
             }
-            Expr::Call { callee, args, span } if self.is_builtin(fx, callee) => {
-                let Expr::Name(name) = &**callee else {
-                    unreachable!()
-                };
-                match (name.name.as_str(), args.as_slice()) {
+            Expr::Call { args, span, .. } if self.builtin_at(*span).is_some() => {
+                let name = self.builtin_at(*span).expect("a built-in");
+                match (name, args.as_slice()) {
                     ("float", [inner]) => {
                         let inner = self.debug_provider(fx, inner)?;
                         Ok(format!(
@@ -191,7 +189,7 @@ impl Lowerer<'_> {
                 }
                 _ => Err(self.error(expr.span(), "not a float expression", "here")),
             },
-            Expr::Call { callee, .. } if !self.is_builtin(fx, callee) => {
+            Expr::Call { span, .. } if self.builtin_at(*span).is_none() => {
                 // A function's result: a copy of its result place.
                 match self.value(fx, expr)? {
                     expr::Value::Nbt(source, Ty::Float) => {

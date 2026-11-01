@@ -22,13 +22,49 @@ use crate::types::{Location, Ty};
 pub use symbols::{BUILTIN_FUNCTIONS, RELATIONS};
 pub use symbols::{ClassInfo, FieldInfo, FnInfo, FnRef, Symbols, VarInfo};
 
+/// What a call expression resolved to. The lowering reads it instead of
+/// resolving the callee a second time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CallTarget {
+    /// A function of the language itself (`max`, `count`, `float`, ...):
+    /// a plain name that nothing in scope shadows.
+    Builtin(&'static str),
+    /// A declared function or method.
+    Fn(FnRef),
+}
+
 /// A program that passed the checker.
 #[derive(Clone, Debug)]
 pub struct Checked {
     pub symbols: Symbols,
     /// The type of every expression, by its span.
     pub types: HashMap<Span, Ty>,
+    /// The target of every call expression, by the span of the call.
+    pub calls: HashMap<Span, CallTarget>,
     pub warnings: Vec<Diagnostic>,
+}
+
+impl Checked {
+    /// The target of the call expression at `span`.
+    pub fn call_target(&self, span: Span) -> Option<CallTarget> {
+        self.calls.get(&span).copied()
+    }
+
+    /// The built-in function called at `span`, if the call is one.
+    pub fn builtin_at(&self, span: Span) -> Option<&'static str> {
+        match self.call_target(span) {
+            Some(CallTarget::Builtin(name)) => Some(name),
+            _ => None,
+        }
+    }
+
+    /// The declared function called at `span`, if the call is one.
+    pub fn fn_at(&self, span: Span) -> Option<FnRef> {
+        match self.call_target(span) {
+            Some(CallTarget::Fn(reference)) => Some(reference),
+            _ => None,
+        }
+    }
 }
 
 /// Check a parsed module. Every error is reported; the result is returned
@@ -38,6 +74,7 @@ pub fn check(module: &Module) -> Result<Checked, Vec<Diagnostic>> {
     let mut checker = Checker {
         symbols,
         types: HashMap::new(),
+        calls: HashMap::new(),
         errors,
         warnings: Vec::new(),
         await_edges: Vec::new(),
@@ -49,6 +86,7 @@ pub fn check(module: &Module) -> Result<Checked, Vec<Diagnostic>> {
         Ok(Checked {
             symbols: checker.symbols,
             types: checker.types,
+            calls: checker.calls,
             warnings: checker.warnings,
         })
     } else {
@@ -60,6 +98,7 @@ pub fn check(module: &Module) -> Result<Checked, Vec<Diagnostic>> {
 struct Checker {
     symbols: Symbols,
     types: HashMap<Span, Ty>,
+    calls: HashMap<Span, CallTarget>,
     errors: Vec<Diagnostic>,
     warnings: Vec<Diagnostic>,
     /// Every `await f()`: the caller, the callee and the call's span, for

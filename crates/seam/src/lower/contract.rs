@@ -83,7 +83,6 @@ impl<'a> Lowerer<'a> {
     }
 
     fn invariants_of_class(&self, class: ClassId) -> Vec<(ClassId, usize, usize, &'a Expr)> {
-        let module: &'a Module = self.module;
         let symbols = &self.checked.symbols;
         let mut chain = Vec::new();
         let mut current = Some(class);
@@ -93,11 +92,7 @@ impl<'a> Lowerer<'a> {
         }
         let mut out = Vec::new();
         for c in chain.iter().rev() {
-            let name = &symbols.class(*c).name;
-            let decl = module.items.iter().find_map(|item| match item {
-                Item::Entity(decl) if decl.name.name == *name => Some(decl),
-                _ => None,
-            });
+            let decl = self.class_decl(*c);
             if let Some(decl) = decl {
                 let total = decl.invariants.len();
                 for (index, expr) in decl.invariants.iter().enumerate() {
@@ -242,9 +237,7 @@ impl<'a> Lowerer<'a> {
         let Some(reference) = fx.reference else {
             return Ok(());
         };
-        let Some(decl) = self.decl_of(reference) else {
-            return Ok(());
-        };
+        let decl = self.decl_of(reference);
         let checks: Vec<(usize, FnId)> = self
             .assume_checks
             .get(&reference)

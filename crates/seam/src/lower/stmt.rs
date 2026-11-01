@@ -144,7 +144,7 @@ impl Lowerer<'_> {
             Expr::Field { base, name } => {
                 let class = match self.checked.types.get(&base.span()) {
                     Some(Ty::Entity(class, _)) => Some(*class),
-                    _ => fx.this,
+                    _ => None,
                 };
                 nbt_field(class, &name.name) || self.mentions_entity_nbt(fx, base)
             }
@@ -240,10 +240,7 @@ impl Lowerer<'_> {
                 let Expr::Call { callee, args, span } = expr else {
                     return Err(self.unsupported(expr.span(), "an expression statement"));
                 };
-                if let Expr::Name(name) = &**callee
-                    && name.name == "swap"
-                    && fx.lookup("swap").is_none()
-                {
+                if self.builtin_at(*span) == Some("swap") {
                     let [a, b] = args.as_slice() else {
                         return Err(Failed);
                     };
@@ -255,7 +252,7 @@ impl Lowerer<'_> {
                     fx.emit(operation(&a, "><", &b));
                     return Ok(());
                 }
-                if self.is_builtin_name(fx, callee) {
+                if self.builtin_at(*span).is_some() {
                     self.value(fx, expr)?;
                     return Ok(());
                 }
@@ -762,10 +759,6 @@ impl Lowerer<'_> {
         }
     }
 
-    fn is_builtin_name(&self, fx: &FnLower, callee: &Expr) -> bool {
-        matches!(callee, Expr::Name(name) if fx.lookup(&name.name).is_none() && crate::check::BUILTIN_FUNCTIONS.contains(&name.name.as_str()))
-    }
-
     /// After a block that may have executed a `return` inside: leave this
     /// function too, with the stored value when there is one.
     /// After a block's call: leave this function too when the block
@@ -844,7 +837,7 @@ impl Lowerer<'_> {
     fn class_of(&self, expr: &Expr) -> ClassId {
         match self.checked.types.get(&expr.span()) {
             Some(crate::types::Ty::Entity(class, _)) => *class,
-            _ => self.checked.symbols.entity(),
+            _ => unreachable!("the checker types every bound entity expression"),
         }
     }
 

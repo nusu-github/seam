@@ -157,6 +157,13 @@ pub struct Block {
     pub span: Span,
 }
 
+impl Block {
+    /// Whether the block, or a block inside it, awaits.
+    pub fn awaits(&self) -> bool {
+        self.stmts.iter().any(Stmt::awaits)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Stmt {
     /// `score x: int = e`, `nbt f: float = e`, `const k = e`
@@ -256,6 +263,32 @@ pub enum Stmt {
     /// Unchecked lines between backticks, handed to the game unread
     /// (syntax 6.2).
     Unchecked(Vec<String>, Span),
+}
+
+impl Stmt {
+    /// Whether the statement is an `await`, or contains one at any depth.
+    pub fn awaits(&self) -> bool {
+        match self {
+            Stmt::AwaitTime(..) | Stmt::AwaitUntil(_) | Stmt::AwaitCall(_) => true,
+            Stmt::If {
+                then, otherwise, ..
+            }
+            | Stmt::IfLet {
+                then, otherwise, ..
+            } => then.awaits() || otherwise.as_ref().is_some_and(Block::awaits),
+            Stmt::ForQuery { body, .. }
+            | Stmt::ForRange { body, .. }
+            | Stmt::While { body, .. }
+            | Stmt::AtThis(body)
+            | Stmt::Positioned(_, body)
+            | Stmt::In(_, body)
+            | Stmt::Anchored(_, body) => body.awaits(),
+            Stmt::Summon { body, .. } | Stmt::Attach { body, .. } => {
+                body.as_ref().is_some_and(Block::awaits)
+            }
+            _ => false,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
