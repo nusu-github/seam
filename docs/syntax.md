@@ -327,10 +327,24 @@ Edition 26.3, the game's own description of its command syntax:
   command (design 3.11). A relation cannot be spliced. `dyn ${expr}` puts
   the *value* itself into the text, through a macro: a score, an `nbt`
   value, a constant, a string (design 3.6); an entity cannot be a `dyn`
-  splice. Inside quoted text (`tellraw @a "HP: ${hp}"`) only a constant,
-  `dyn ${expr}` or an entity may be spliced: a place would land as its
-  text, `@s hp`, so the checker rejects it. The text component form, which
-  would display the value without a macro, is [#16](https://github.com/nusu-github/seam/issues/16).
+  splice.
+- In a text component argument (`tellraw`, `title`, `bossbar ... name`,
+  `team modify ... displayName`, `scoreboard objectives ... displayname`,
+  ...) a splice displays its value: `tellraw @a "HP: ${hp} / ${MAX_HP}"`
+  becomes one `tellraw` with the component array
+  `["HP: ",{"score":{"name":"@s","objective":"hp"}}," / 500"]`, and a
+  splice in component position, `["",{"text":"HP: ","color":"red"},${hp}]`,
+  becomes the component object, which is how a colour or style is
+  written. A `score` value shows as a `score` component, an `nbt` value
+  as a `storage` component (a `string` plainly; a `float` with its `f`
+  suffix, as the game writes the tag, so `${int(f * 100.0)}` shows a
+  float as fixed-point), an entity as a `selector` component (its name),
+  a constant as text; `dyn ${expr}` stays the macro's value (design 3.11,
+  D26). The string is JSON: use double quotes and JSON escapes; a splice
+  inside a single-quoted SNBT string is an error. Inside quoted text of
+  any other argument (`say "HP: ${hp}"`) only a constant, `dyn ${expr}`
+  or an entity may be spliced: a place would land as its text, `@s hp`,
+  so the checker rejects it.
 - The command counts as the game counts it (design 3.9): one per
   `execute` modifier and one for the command itself, with every fork
   (`as`, `at`, `positioned as`, `rotated as`, `facing entity`,

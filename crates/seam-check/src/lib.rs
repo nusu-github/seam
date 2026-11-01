@@ -35,6 +35,20 @@ pub enum CallTarget {
     Fn(FnRef),
 }
 
+/// Where a `${...}` splice of a vanilla command stands inside a text
+/// component argument (design 3.11, #16), so that the lowering writes a
+/// component for it instead of a place.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TextForm {
+    /// In component position, `["", ${hp}]`: the splice becomes a
+    /// component object.
+    Component,
+    /// Inside a double-quoted string, `"HP: ${hp}"`: the string, given as
+    /// its byte range in the command's text with the quotes, becomes a
+    /// component array.
+    Quoted { string: std::ops::Range<usize> },
+}
+
 /// A value known at compile time.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Const {
@@ -111,6 +125,9 @@ pub struct Checked {
     pub calls: HashMap<Span, CallTarget>,
     /// The value of every expression that folds to a constant, by its span.
     pub consts: HashMap<Span, Const>,
+    /// Every splice that stands in a text component argument of a vanilla
+    /// command, by the span of its expression (#16).
+    pub text_splices: HashMap<Span, TextForm>,
     pub warnings: Vec<Diagnostic>,
 }
 
@@ -160,6 +177,7 @@ pub fn check(module: &Module) -> Result<Checked, Vec<Diagnostic>> {
         types: HashMap::new(),
         calls: HashMap::new(),
         consts: HashMap::new(),
+        text_splices: HashMap::new(),
         errors,
         warnings: Vec::new(),
         await_edges: Vec::new(),
@@ -173,6 +191,7 @@ pub fn check(module: &Module) -> Result<Checked, Vec<Diagnostic>> {
             types: checker.types,
             calls: checker.calls,
             consts: checker.consts,
+            text_splices: checker.text_splices,
             warnings: checker.warnings,
         })
     } else {
@@ -189,6 +208,7 @@ struct Checker {
     types: HashMap<Span, Ty>,
     calls: HashMap<Span, CallTarget>,
     consts: HashMap<Span, Const>,
+    text_splices: HashMap<Span, TextForm>,
     errors: Vec<Diagnostic>,
     warnings: Vec<Diagnostic>,
     /// Every `await f()`: the caller, the callee and the call's span, for

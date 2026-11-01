@@ -1,0 +1,52 @@
+// Text component interpolation (#16): a value spliced into a text
+// component displays without a macro. The scenario `text.txt` checks that
+// the functions load (a malformed component keeps the file from loading)
+// and reads the resolved text back from the objective list.
+namespace tx
+
+const MAX_HP = 500
+score hp: int = 42
+nbt speed: float = 1.5
+nbt name: string = "Steve"
+nbt long_name: string = "Steve Rogers"
+nbt weird: string = "a {b [c \"d"
+nbt n: int = 7
+
+entity Mob : minecraft:marker {
+    score hp: int = 9
+
+    fn show() {
+        tellraw @a "Mob ${this} has ${hp} / ${MAX_HP}"
+    }
+}
+
+fn spawn() at {
+    summon Mob
+}
+
+fn show() {
+    // A quoted string with splices becomes a component array; constants
+    // fold into the text.
+    tellraw @a "HP: ${hp} / ${MAX_HP}"
+    // A splice in component position becomes the component object.
+    tellraw @a ["",{"text":"HP: ","color":"red"},${hp}]
+    // `nbt` globals display through `storage` components.
+    tellraw @a "speed ${speed} name ${name} n ${n}"
+    // An expression is evaluated into a temporary first.
+    tellraw @a "double ${hp * 2}"
+    // A line without a run-time value stays a plain string.
+    tellraw @a "max ${MAX_HP}"
+    // The resolved text can be read back without a player.
+    scoreboard objectives add tx.shown dummy
+    scoreboard objectives modify tx.shown displayname "hp=${hp} speed=${speed} name=${name} n=${n} max=${MAX_HP}"
+    // Strings with a space, and with brackets and a quote in them.
+    scoreboard objectives add tx.strings dummy
+    scoreboard objectives modify tx.strings displayname "long=${long_name} weird=${weird}"
+    // The same string without `interpret`, for the record: it keeps its quotes.
+    scoreboard objectives add tx.raw dummy
+    scoreboard objectives modify tx.raw displayname {"storage":"tx:seam","nbt":"g.name"}
+    bossbar add tx:bar "init"
+    bossbar set tx:bar name "Boss ${hp}"
+    for m in @e[Mob] { tellraw @a "a mob: ${m} with ${m.hp}" }
+    for m in @e[Mob] { m.show() }
+}

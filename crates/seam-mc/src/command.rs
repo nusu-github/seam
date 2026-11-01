@@ -160,27 +160,39 @@ impl Word<'_> {
     }
 }
 
-/// The words of a line: separated by whitespace outside double quotes and
+/// The words of a line: separated by whitespace outside quotes and
 /// outside `{ }` and `[ ]`, so that a selector with a quoted name, an SNBT
-/// compound, a text component or a `${...}` splice is one word.
+/// compound, a text component or a `${...}` splice is one word. A single
+/// quote opens a string only where SNBT would have one, at the start of a
+/// word or after `[`, `{`, `,`, `:` or `=`, so that the apostrophe of a
+/// message is text.
 pub fn words(line: &str) -> Vec<Word<'_>> {
     let bytes = line.as_bytes();
     let mut words = Vec::new();
     let mut start: Option<usize> = None;
     let mut depth: i32 = 0;
-    let mut quoted = false;
+    let mut quote: Option<u8> = None;
     let mut i = 0;
     while i < bytes.len() {
         let b = bytes[i];
-        if quoted {
+        if let Some(q) = quote {
             match b {
                 b'\\' => i += 1,
-                b'"' => quoted = false,
+                _ if b == q => quote = None,
                 _ => {}
             }
         } else {
             match b {
-                b'"' => quoted = true,
+                b'"' => quote = Some(b'"'),
+                b'\''
+                    if i == 0
+                        || matches!(
+                            bytes[i - 1],
+                            b' ' | b'\t' | b'[' | b'{' | b',' | b':' | b'='
+                        ) =>
+                {
+                    quote = Some(b'\'');
+                }
                 b'{' | b'[' => depth += 1,
                 b'}' | b']' => depth -= 1,
                 b' ' | b'\t' if depth <= 0 => {

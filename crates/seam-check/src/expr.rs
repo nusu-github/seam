@@ -1069,34 +1069,9 @@ impl Checker {
                         .with_help("without `dyn`, `${name}` splices the entity's selector"),
                 ),
                 Some(Ty::Entity(..)) | None => {}
-                // A place inside quoted text (`"HP: ${hp}"`) would land as
-                // the place's text, `@s hp`, which the player then reads
-                // (3.11). Constants fold to their text and entities to a
-                // selector, which a text component names in a string;
-                // a run-time value has no form that does.
-                Some(_)
-                    if !splice.dynamic
-                        && !self.is_constant(cx, &splice.expr)
-                        && inside_quotes(&command.text, splice.start) =>
-                {
-                    let shown = match &splice.expr {
-                        Expr::Name(ident) => format!("`{}`", ident.name),
-                        Expr::Field { name, .. } => format!("`{}`", name.name),
-                        _ => "the expression".to_owned(),
-                    };
-                    self.error(
-                        Diagnostic::error(
-                            "`${...}` inside quoted text splices the place of the value, not the value",
-                        )
-                        .with_label(splice.expr.span(), "a run-time value")
-                        .with_note(format!(
-                            "the string would hold the place of {shown}, a score holder and an objective, where the value was meant"
-                        ))
-                        .with_help(
-                            "`dyn ${...}` puts the value in through a macro; or write a text component with a `score` or `storage` entry for it",
-                        ),
-                    );
-                }
+                // A run-time value inside quoted text is checked once the
+                // line is parsed: a text component displays it, any other
+                // argument would show its place (`text_forms`).
                 Some(_) => {}
             }
         }
@@ -1147,6 +1122,7 @@ impl Checker {
                 };
                 self.command_needs(cx, row, &command.text, &needs, span_of);
                 self.command_calls(cx, row, &text, &needs.calls, span_of);
+                self.text_forms(cx, command, &text, &parsed, &placed, span_of);
                 return;
             }
             Err(error) => error,
@@ -1376,6 +1352,89 @@ impl Checker {
         }
     }
 
+    /// Where each splice stands (design 3.11, #16). Inside a text component
+    /// argument it becomes a component, in component position
+    /// (`["", ${hp}]`) or inside a double-quoted string (`"HP: ${hp}"`),
+    /// which the lowering reads from `text_splices`; inside a
+    /// single-quoted string it is an error, since only JSON text is
+    /// interpolated. Inside quoted text of any other argument a run-time
+    /// value is an error: its place would land as text for the player to
+    /// read. A constant folds to its text and an entity to its selector,
+    /// which a string takes.
+    fn text_forms(
+        &mut self,
+        cx: &FnCtx,
+        command: &CommandText,
+        text: &str,
+        parsed: &seam_mc::parse::Parsed,
+        placed: &[(std::ops::Range<usize>, std::ops::Range<usize>)],
+        span_of: impl Fn(&std::ops::Range<usize>) -> Span,
+    ) {
+        let components: Vec<std::ops::Range<usize>> = parsed
+            .args()
+            .filter(|arg| arg.parser == "minecraft:component")
+            .map(|arg| arg.range.clone())
+            .collect();
+        let skip: Vec<std::ops::Range<usize>> = placed.iter().map(|(new, _)| new.clone()).collect();
+        for (splice, (new, _)) in command.splices.iter().zip(placed) {
+            let ty = self.types.get(&splice.expr.span());
+            let in_component = components
+                .iter()
+                .any(|c| c.start <= new.start && new.end <= c.end);
+            let quote = quote_at(text, new.start, &skip);
+            if in_component {
+                match quote {
+                    Some((b'"', open)) => match string_end(text, new.end, &skip) {
+                        Some(close) => {
+                            let string = source_range(placed, open..close + 1);
+                            self.text_splices
+                                .insert(splice.expr.span(), TextForm::Quoted { string });
+                        }
+                        None => self.error(
+                            Diagnostic::error("the quoted text around `${...}` is not closed")
+                                .with_label(span_of(&(open..open + 1)), "opened here"),
+                        ),
+                    },
+                    Some(_) => self.error(
+                        Diagnostic::error(
+                            "`${...}` inside a single-quoted string is not interpolated",
+                        )
+                        .with_label(splice.expr.span(), "here")
+                        .with_help("write the text with double quotes: a JSON string"),
+                    ),
+                    None => {
+                        self.text_splices
+                            .insert(splice.expr.span(), TextForm::Component);
+                    }
+                }
+                continue;
+            }
+            if quote.is_some()
+                && !splice.dynamic
+                && !self.is_constant(cx, &splice.expr)
+                && matches!(ty, Some(ty) if !matches!(ty, Ty::Entity(..) | Ty::Unit))
+            {
+                let shown = match &splice.expr {
+                    Expr::Name(ident) => format!("`{}`", ident.name),
+                    Expr::Field { name, .. } => format!("`{}`", name.name),
+                    _ => "the expression".to_owned(),
+                };
+                self.error(
+                    Diagnostic::error(
+                        "`${...}` inside quoted text splices the place of the value, not the value",
+                    )
+                    .with_label(splice.expr.span(), "a run-time value")
+                    .with_note(format!(
+                        "the string would hold the place of {shown}, a score holder and an objective, where the value was meant"
+                    ))
+                    .with_help(
+                        "`${...}` inside text displays a value only in a text component argument (`tellraw`, `title`, `bossbar ... name`, ...); here write `dyn ${...}`, or an unchecked line",
+                    ),
+                );
+            }
+        }
+    }
+
     /// Whether an expression is a compile-time constant.
     pub(super) fn is_constant(&self, cx: &FnCtx, expr: &Expr) -> bool {
         match expr {
@@ -1448,19 +1507,56 @@ fn source_range(
     shift(range.start)..shift(range.end)
 }
 
-/// Whether byte `at` of a command line lies inside a double-quoted string.
-/// Single quotes are not tracked: an apostrophe in a `say` message is text.
-fn inside_quotes(text: &str, at: usize) -> bool {
+/// The quoted string that byte `at` of a command line lies in, if any: the
+/// quote character and the index of the opening quote. A single quote
+/// opens a string only where SNBT has one, at the start of a word or after
+/// `[`, `{`, `,`, `:` or `=`, so that an apostrophe in a message is text.
+/// The `skip` ranges (the placeholders of splices) are not read.
+fn quote_at(text: &str, at: usize, skip: &[std::ops::Range<usize>]) -> Option<(u8, usize)> {
     let bytes = text.as_bytes();
-    let mut quoted = false;
+    let mut quote: Option<(u8, usize)> = None;
     let mut i = 0;
     while i < at.min(bytes.len()) {
-        match bytes[i] {
-            b'\\' if quoted => i += 1,
-            b'"' => quoted = !quoted,
+        if let Some(range) = skip.iter().find(|r| r.start <= i && i < r.end) {
+            i = range.end;
+            continue;
+        }
+        match (quote, bytes[i]) {
+            (Some(_), b'\\') => i += 1,
+            (Some((q, _)), b) if b == q => quote = None,
+            (None, b'"') => quote = Some((b'"', i)),
+            (None, b'\'')
+                if i == 0
+                    || matches!(
+                        bytes[i - 1],
+                        b' ' | b'\t' | b'[' | b'{' | b',' | b':' | b'='
+                    ) =>
+            {
+                quote = Some((b'\'', i));
+            }
             _ => {}
         }
         i += 1;
     }
-    quoted
+    quote
+}
+
+/// The index of the double quote that closes the string open at `from`,
+/// the `skip` ranges not read.
+fn string_end(text: &str, from: usize, skip: &[std::ops::Range<usize>]) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let mut i = from;
+    while i < bytes.len() {
+        if let Some(range) = skip.iter().find(|r| r.start <= i && i < r.end) {
+            i = range.end;
+            continue;
+        }
+        match bytes[i] {
+            b'\\' => i += 1,
+            b'"' => return Some(i),
+            _ => {}
+        }
+        i += 1;
+    }
+    None
 }

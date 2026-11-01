@@ -1240,3 +1240,75 @@ unknown path is an error worth a suggestion. Checking the class of a raw
 `execute as` selector against the callee's `as Class`: a selector names
 no class, and guessing from `tag=ns.Boss` would hold one spelling of a
 query to a rule the language does not state.
+
+## D26. A splice in a text component displays its value, as a component (2026-11-01)
+
+Context. `${expr}` splices a place and `dyn ${expr}` a value through a
+macro; neither fits text, where most authors want a value shown
+(`tellraw`, `title`, a boss bar's name). `tellraw @a "HP: ${hp}"` used to
+compile to `"HP: @s hp"` for the player to read, then became an error
+(D18's note, #16). The command parse (D24) now knows which argument is a
+`minecraft:component`, and the game's components reference scores,
+storage and selectors on their own, so the value can be displayed
+without a macro and at the cost of one command.
+
+Decisions.
+
+- Values only, no formatting syntax: a style is written as the author
+  writes it in a component, with the splice in component position
+  (`["",{"text":"HP: ","color":"red"},${hp}]`).
+- Two forms, one mechanism. In an argument the tree types as a
+  component, a double-quoted string with a splice that needs a component
+  becomes a component array: the text cut at the splices, each piece
+  decoded as a JSON string and written back by serde_json, the constants
+  folded into the text next to them, the values as components,
+  `"HP: ${hp} / ${MAX}"` into
+  `["HP: ",{"score":{"name":"@s","objective":"hp"}}," / 500"]`. A splice
+  in component position becomes the component object; the author's own
+  text around it is not re-serialised.
+- The component by type: a `score` place is `score`; a computed value a
+  temporary, then `score`; an `nbt` global or local is `storage` on its
+  path; an `nbt` field of an entity `storage` on `<ns>:seam/e/$(id0)`,
+  the statement a macro line as in design 3.4; `this`, a bound name, a
+  query or a capture is `selector`, the capture with its tagging fork
+  before and the removal after (3.11); a constant is text, or a `text`
+  component in component position; `dyn ${x}` stays the macro's `$(a0)`,
+  as text or in a `text` component. A string whose splices are all
+  constants or `dyn` stays a string, so no earlier output changes.
+- The checker records where each splice stands (`Checked.text_splices`)
+  from the placeholder text of the parse, tracking the quotes with the
+  placeholders skipped; the lowering reads it and resolves nothing
+  twice. A splice inside a single-quoted (SNBT) string is an error asking
+  for double quotes, since only JSON text is decoded; a run-time value
+  inside quoted text of any other argument (`say`, an item component's
+  `custom_name`) stays an error, whose help now names the text component
+  arguments, `dyn` and unchecked lines.
+- The words of a line now treat a single quote as opening a string where
+  SNBT would have one, at the start of a word or after `[`, `{`, `,`,
+  `:` or `=`, so that `tellraw @a 'a b'` is one word and the apostrophe
+  of a message is text.
+- Verified on a 26.3 server (`tools/programs/text.seam`,
+  `tools/scenarios/text.txt`): every form loads (a malformed component
+  keeps the function file from loading), and the resolved text was read
+  back from `scoreboard objectives list` after
+  `scoreboard objectives modify ... displayname` with the same splices.
+  A `storage` component shows the tag as SNBT writes it: a float as
+  `1.5f`, so `${int(f * 100.0)}` is the fixed-point way to show a float
+  plainly (design 3.4), and a string with its quotes, `"Steve"`; with
+  `interpret` set the string shows plainly, `Steve`, `Steve Rogers` and
+  `a {b [c "d` alike (a string that is no component is shown as written),
+  so a `string` value lowers with `interpret`. A boss bar's name resolved
+  the same way (`[Boss 42]`).
+
+Consequences. Design 3.4 and 3.11, syntax 6.1 and the README describe the
+forms; `#16` is done for values; the probe is under `tools/programs/`
+with a snapshot. Not done: formatting syntax (`${hp:red}` and the like,
+rejected by the survey of D22), string concatenation (#10), and a chat
+display seen by a player, which the scenario cannot show.
+
+Alternatives. A table of the component positions instead of the parsed
+kind: the parse was there first (D24) and covers every command. SNBT
+output instead of JSON: the `_dbg` reports already write JSON through
+serde_json, and 26.3 reads both. Re-serialising the author's component
+around a splice in component position: it would normalise their text
+for no gain.

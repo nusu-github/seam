@@ -461,13 +461,16 @@ and strings (limited, see 3.6). Every variable declares where it lives.
   literal (`set value "..."`, escaped as SNBT), a copy (`set from`),
   `len(s)` (the result of `data get` on a string), equality and inequality
   with a literal (`execute if data storage <id> {<path>:"..."}`), and
-  display through a `tellraw` whose `storage` component the program writes,
-  or through the place splice `${s}`, `storage <id> <path>`. Splicing the
-  text itself into a command is `dyn ${s}` (3.6); a place splice inside
-  the quoted text of a `tellraw` is rejected (3.11), and lowering it to a
-  text component is [#16](https://github.com/nusu-github/seam/issues/16). Two strings cannot be
-  compared, and there is no concatenation in this version (D18): a macro
-  inserts a value verbatim, so a quote in it would break the line.
+  display through a text component: `tellraw @a "Hello ${s}"` lowers
+  to a `storage` component on the variable's path with `interpret`
+  set, which shows the text plainly (3.11, D26); a `float` lowers to a
+  `storage` component too, which the game displays as SNBT writes the
+  tag, `1.5f` (measured, `tools/scenarios/text.txt`), so
+  `${int(f * 100.0)}` is the fixed-point way to show a float plainly.
+  Splicing the text itself into a command is `dyn ${s}` (3.6). Two
+  strings cannot be compared, and there is no concatenation in this
+  version (D18): a macro inserts a value verbatim, so a quote in it would
+  break the line.
 - `int` semantics (D3): division and modulo are floor-based, matching
   scoreboard `/=` and `%=` and the providers' `floor_div` and `floor_mod`.
   Overflow is a contract violation, and so is division by zero. A debug
@@ -1038,15 +1041,37 @@ So `execute store result bossbar b value run scoreboard players get
 ${hp * 100 / max_hp}` reaches the world without a macro, and
 `tp ${b} ${me}` names two entities. A relation has no selector and cannot
 be spliced: bind it with `if let` first. An `nbt` variable splices
-`storage <id> <path>` once `nbt` values exist (3.4). `dyn ${x}` splices the
-*value* through a macro instead (3.6). The command tree says where a place
-may land; this version only substitutes the text, so a place inside a
-quoted text argument (`tellraw @a "HP: ${hp}"`) would land as `@s hp` for
-the player to read. The checker rejects a run-time value spliced inside
-double quotes unless it is `dyn`; a constant folds to its text and an
-entity to its selector, which a text component takes in a string. The
-text component lowering, which would display the value without a macro,
-is [#16](https://github.com/nusu-github/seam/issues/16).
+`storage <id> <path>` (3.4). `dyn ${x}` splices the *value* through a
+macro instead (3.6).
+
+In a text component argument (one the tree types `minecraft:component`:
+`tellraw`, `title`, `bossbar ... name`, `team modify ... displayName`,
+`scoreboard objectives ... displayname`, ...) a splice displays its value
+instead (D26, [#16](https://github.com/nusu-github/seam/issues/16)). A
+double-quoted string with a splice that has a run-time value or an
+entity becomes a component array, `"HP: ${hp} / ${MAX_HP}"` into
+`["HP: ",{"score":{"name":"@s","objective":"hp"}}," / 500"]`; a splice
+in component position, `["",{"text":"HP: ","color":"red"},${hp}]`,
+becomes the component object, which is how a style is written. The
+component by type: a `score` place or a computed value (a temporary)
+gives `score`; an `nbt` variable gives `storage` on its path (a `string`
+with `interpret` set, so that it shows without its quotes; a `float`
+shows as `1.5f`, 3.4), an `nbt` field of an entity `storage` on
+`<ns>:seam/e/$(id0)` with the statement
+a macro line as in 3.4; `this`, a bound name, a query or a capture gives
+`selector`, the capture with its tagging fork before and the removal
+after; a constant folds into the text next to it, or is a `text`
+component in component position; `dyn ${x}` stays the macro's `$(a0)`,
+as text or in a `text` component. The text between the splices is
+decoded as a JSON string and written back by serde_json, so the escapes
+survive; a splice inside a single-quoted (SNBT) string is an error asking
+for double quotes. A string whose splices are all constants or `dyn`
+stays a string. The row requirement follows the splices, as everywhere.
+Elsewhere, a place inside quoted text (`say "HP: ${hp}"`) would land as
+`@s hp` for the player to read, so the checker rejects a run-time value
+spliced inside quotes of any other argument unless it is `dyn`; a
+constant folds to its text and an entity to its selector, which a string
+takes.
 
 ## 4. Compilation pipeline (sketch)
 
@@ -1249,9 +1274,11 @@ issue.
 10. **Resolved by D10.** Constructors with field defaults, `result of` and
     `success of`, `if let ... at`, `result` in `ensures`, and `anchored`
     blocks are in the syntax.
-11. **Text in commands.** A place spliced inside a quoted text argument
-    is rejected (3.11); lowering it to a text component, without a macro,
-    is [#16](https://github.com/nusu-github/seam/issues/16).
+11. **Text in commands.** Decided in D26 and implemented (3.11): a
+    splice in a text component argument displays its value as a
+    component, without a macro; elsewhere a place inside quoted text is
+    rejected. Formatting syntax is not planned; concatenation is
+    [#10](https://github.com/nusu-github/seam/issues/10).
 12. **Enumerations, `match` and arrays of scores.** `enum` and `match`
     over a score, lowered to a `matches` chain or a dispatch tree, are
     [#17](https://github.com/nusu-github/seam/issues/17); fixed-length `score` arrays indexed by a dispatch tree
