@@ -47,10 +47,9 @@
   "scripts": {
     "test": "vscode-tmgrammar-snap \"test/*.seam\"",
     "update-snapshots": "vscode-tmgrammar-snap --updateSnapshot \"test/*.seam\"",
-    "package": "vsce package"
+    "package": "npx --yes @vscode/vsce@3 package"
   },
   "devDependencies": {
-    "@vscode/vsce": "^3.2.0",
     "vscode-tmgrammar-test": "^0.1.3"
   }
 }

@@ -94,11 +94,15 @@ jobs:
       - name: Snapshot test
         working-directory: editors/vscode
         run: npm test
+      # `vsce` is run from the npm registry rather than declared as a
+      # dependency: its optional signing binaries carry a licence the
+      # repository's dependency policy does not accept, and packaging
+      # needs none of them.
       - name: Package
         working-directory: editors/vscode
         run: |
           mkdir -p ../../dist
-          npx vsce package --out ../../dist/
+          npx --yes @vscode/vsce@3 package --out ../../dist/
       - uses: actions/upload-artifact@v4
         with:
           name: vsix

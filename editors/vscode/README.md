@@ -33,5 +33,9 @@ agree on what a command is; do not edit that one pattern by hand.
 npm install
 npm test                  # the snapshot of test/sample.seam
 npm run update-snapshots  # after a deliberate change
-npm run package           # writes the .vsix
+npm run package           # writes the .vsix (runs vsce from the registry)
 ```
+
+`vsce` is not a dependency of the extension: its optional signing
+binaries carry a licence the repository's dependency policy does not
+accept, and packaging needs none of them.
