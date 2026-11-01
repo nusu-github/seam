@@ -178,7 +178,7 @@ and `execute if score ... run function`. `empty` measures only those.
 
 ### Case 1: integer expression `x = a*b + c`
 
-Lowering: `score` versus provider arithmetic (design 3.4, the alternatives in 5).
+Lowering: `score` versus provider arithmetic (`docs/spec.md` 3.4, `docs/internals.md` 5).
 
 | Case | Body per iteration | Expected |
 |---|---|---|
@@ -188,8 +188,7 @@ Lowering: `score` versus provider arithmetic (design 3.4, the alternatives in 5)
 
 ### Case 2: condition `a*b > c`
 
-Lowering: `execute if score` versus `execute if predicate` (design 3.1, 3.4, and the
-loot context cost in 3.9). The condition is always true here. A false condition may
+Lowering: `execute if score` versus `execute if predicate` (`docs/spec.md` 3.1, 3.4, 3.9). The condition is always true here. A false condition may
 cost less, because the `run` part is skipped.
 
 | Case | Body per iteration | Expected |
@@ -201,7 +200,7 @@ The predicate tests `a*b - c` with `int_value_check` and `test: {min: 1}`.
 
 ### Case 3: dynamic index into a 16-element storage list
 
-Lowering: `dyn` macro versus dispatch tree (design 2.1, 3.6). Each case reads with
+Lowering: `dyn` macro versus dispatch tree (`docs/spec.md` 2.1, 3.6). Each case reads with
 `execute store result score #x ... run data get`, so the read itself is the same
 and no case depends on whether a write changes a value.
 
@@ -218,7 +217,7 @@ without using it, to keep the same command count as `index_macro_miss`.
 
 ### Case 4: fork scan
 
-Lowering: `for b in <query>`, cost per entity (design 3.5, 3.9). Each case has
+Lowering: `for b in <query>`, cost per entity (`docs/spec.md` 3.5, 3.9). Each case has
 `execute as @e[tag=...] run scoreboard players add #sink mcppbench 1` as its body.
 
 | Case | Markers | Selector matches | Expected |
@@ -233,7 +232,7 @@ most work at the default N: `fork_100` runs a million forks.
 
 ### Case 5: writes
 
-Lowering: value locations (design 3.3, 3.4, and open question 6.7).
+Lowering: value locations (`docs/spec.md` 3.3, 3.4).
 
 | Case | Body per iteration, two writes | Expected |
 |---|---|---|
@@ -247,7 +246,7 @@ scan is included in the measurement.
 
 ### Case 6: float
 
-Lowering: `float` in NBT, and fixed-point through a scale (design 3.4).
+Lowering: `float` in NBT, and fixed-point through a scale (`docs/spec.md` 3.4).
 
 | Case | Body per iteration | Expected |
 |---|---|---|
@@ -284,14 +283,14 @@ Sources checked on 2026-10-31. Where `report` can detect a problem, the row says
 | Detail | Status | Affects | How a problem shows |
 |---|---|---|---|
 | `/debug stop` writes `profile-results-*.txt` with `function` lines | *Settled*: on 26.3 `/debug stop` prints a summary and writes no file (`results.md`). | Procedure A | No file or no lines. Use B. |
-| Inline provider as SNBT in `/compute` | *Settled* by the external review (design section 7) and the smoke test. | `int_compute_inline` | 0 iterations, and a log error. |
-| `int_value_check` JSON shape | *Settled* by the external review (design section 7) and the smoke test. | `cond_pred` | Iterations or result 0, and a log error. |
-| `fixed` score target with a fake player name such as `#a` | *Settled* by the external review (design section 7) and the smoke test. | `int_compute_*`, `cond_pred`, `float_*` | Wrong results: leaves fall back to 0, so `int_compute_id` shows 0. |
+| Inline provider as SNBT in `/compute` | *Settled* by server verification (`docs/internals.md` section 6) and the smoke test. | `int_compute_inline` | 0 iterations, and a log error. |
+| `int_value_check` JSON shape | *Settled* by server verification (`docs/internals.md` section 6) and the smoke test. | `cond_pred` | Iterations or result 0, and a log error. |
+| `fixed` score target with a fake player name such as `#a` | *Settled* by server verification (`docs/internals.md` section 6) and the smoke test. | `int_compute_*`, `cond_pred`, `float_*` | Wrong results: leaves fall back to 0, so `int_compute_id` shows 0. |
 | `UUID` set at `/summon`, and the marker `data` field | Neither is on the wiki's Marker page. Recalled from earlier versions. | Fixture, `write_entity`, `fork_*` | Red message from `setup`, or a wrong `write_entity` result. |
 | `data modify` skips an unchanged write | Recalled, not confirmed. The bodies avoid relying on it. | Interpretation of cases 3, 5, 6 | Not detected; the pack gives the same results either way. |
 | `/tick sprint` output wording | The wiki says it shows performance data. "ms per tick" is recalled. | Procedure B | Read whichever figure it prints. |
-| Provider registries need a world reopen | *Settled*: the external review reports them reloadable (design section 7); reopening is still safe. | Install step 3 | Reopening is always safe. |
-| Macro cache eviction order | The size of 8 comes from `design.md`. A rotation of 16 misses under FIFO or LRU. | `index_macro_miss` | Miss and hit times are about equal. |
+| Provider registries need a world reopen | *Settled*: server verification confirms they are reloadable (`docs/internals.md` section 2); reopening is still safe. | Install step 3 | Reopening is always safe. |
+| Macro cache eviction order | The size of 8 comes from `MacroFunction.MAX_CACHE_ENTRIES` (`docs/internals.md` section 2). A rotation of 16 misses under FIFO or LRU. | `index_macro_miss` | Miss and hit times are about equal. |
 | `min_format` and `max_format` as `[121, 0]` | The Data pack page shows this form, and the Pack format page shows a plain integer. | `pack.mcmeta` | The pack is rejected. Try `121`. |
 
 Confirmed against the 26.3 command tree: `compute`, `data modify ... set compute`,

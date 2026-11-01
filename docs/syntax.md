@@ -1,116 +1,114 @@
-# Surface syntax
+# Syntax, Built-ins & CLI Reference
 
-> Status: decided 2026-10-31 (D7; extended by D10, D17, D18, D23 and D24). The language is Seam;
-> source files use the extension `.seam`.
-
-Three criteria, applied in this order whenever a choice was open: does it
-look like vanilla Minecraft, is it a programming-language convention, and is
-it natural English. The places where the criteria disagreed and a judgement
-was made are listed in [decisions.md](decisions.md) under D7. The meaning of
-every construct is in [spec.md](spec.md); this document only fixes the
-spelling.
+This document is the quick reference for Seam's surface syntax, operators,
+built-in functions, entity relations, selector syntax, EBNF grammar, and CLI
+commands. For the full semantic specification and type-checking rules, see
+[Language Specification](spec.md).
 
 ## 1. Lexical structure
 
-- Source files are UTF-8. Keywords and identifiers are ASCII.
-- Comments: `//` to the end of the line, and `/* ... */`, which does not
-  nest. `#` is not a comment character: it belongs to score holder names
-  and function tags in mcfunction. A pasted `.mcfunction` meets this
-  first ([#30](https://github.com/nusu-github/seam/issues/30)).
-- Identifiers: `[A-Za-z_][A-Za-z0-9_]*`. By convention entity classes are
-  `UpperCamelCase`, everything else `lower_snake_case`, constants
-  `UPPER_SNAKE_CASE`. Case carries no meaning.
-- Resource locations such as `minecraft:zombie` or `boss_fight:phase2` are
-  not tokens. Where the grammar expects a resource location, the parser
-  reads `ident [ ":" path ]`, written without spaces; `path` is identifiers
-  separated by `/`. Without a namespace the namespace is `minecraft`.
-- Integer literals are decimal, without a sign; `-` is the unary operator.
-  Float literals have a decimal point: `1.5`. String literals use double
-  quotes and the escapes `\"`, `\\`, `\n`; any other escaped character
-  stands for itself.
-- Time literals follow `/schedule`: `40t` (ticks), `2s` (seconds, 20 ticks
-  each), `1d` (days, 24000 ticks).
-- Coordinates follow `execute positioned`: `~`, `~1`, `~-1.5`, `^`, `^2`,
-  and plain numbers with an optional sign, `-1 64 0`. The number is
-  attached to `~` or `^` without a space, so `~ ~1 ~` is three coordinates.
-- Selector variables: `@e`, `@a`, `@s`, `@p`, `@n`, `@r`, optionally followed
-  by `[` arguments `]` (section 8).
-- A statement whose first token is a vanilla command name is a vanilla
-  command and runs to the end of the line (section 6.1). Its text is taken
-  from the source as written; the tokens above are not applied inside it.
-  It may not contain a backtick, and a comment cannot follow it on the
-  same line.
-- Unchecked command text is inline assembly (section 6.2): one line between
-  single backticks, `` `kill @s` ``, or any number of lines between a line
-  holding only three backticks and another such line. Nothing inside is
-  interpreted, and a line may not contain a backtick.
-- Statements end at a line break, at a `;`, or before a `}`, so
-  `{ hit(5) }` is a block of one statement. A `;` is the only way to put
-  two statements on one line. A line break does not end a
-  statement that is incomplete at that point: inside an open `(` or `[`,
-  after a binary operator, `=`, or `,`, or when the statement still lacks
-  its block. Between `fn` and the body's `{`, line breaks are whitespace,
-  so clauses can each take their own line.
+| Element | Syntax & Rules | Examples |
+|---|---|---|
+| **Encoding** | UTF-8 source files (`.seam`). Keywords and identifiers are ASCII. | `boss_fight.seam` |
+| **Comments** | Line comments start with `//`. Block comments use `/* ... */` (non-nesting). `#` is **not** a comment character—it prefixes score holders and function tags in vanilla commands. | `// single-line comment` |
+| **Identifiers** | `[A-Za-z_][A-Za-z0-9_]*`. Convention: `UpperCamelCase` for entity classes and enums, `lower_snake_case` for functions, fields, and variables, `UPPER_SNAKE_CASE` for constants. | `Boss`, `hit_count`, `MAX_HP` |
+| **Resource locations** | `ident [ ":" path ]` where `path` is `/`‑separated identifiers (no spaces). Omitting `<ns>:` defaults to `minecraft:`. | `minecraft:zombie`, `boss_fight:phase2` |
+| **Integers (`int`)** | Decimal digits (32-bit signed two's complement, `-2147483648` to `2147483647`). `-` is the unary negation operator. | `0`, `42`, `-10` |
+| **Floats (`float`)** | Decimal digits with a decimal point (32-bit IEEE 754 float). | `0.0`, `1.5`, `-3.14` |
+| **Strings (`string`)** | Double-quoted text supporting `\"`, `\\`, and `\n` escapes. | `"The boss is enraged"` |
+| **Time literals** | Integer followed by `t` (ticks), `s` (seconds = 20 ticks), or `d` (days = 24,000 ticks), matching `/schedule`. | `40t`, `2s`, `1d` |
+| **Coordinates** | Relative (`~`, `~1`, `~-1.5`), local (`^`, `^2`), or absolute (`-1 64 0`). Offsets attach directly to `~` or `^` without spaces. | `~ ~1 ~`, `^ ^ ^5` |
+| **Selectors** | `@e`, `@a`, `@s`, `@p`, `@n`, `@r`, optionally followed by `[ ... ]` ([Section 8](#_8-selectors)). | `@a`, `@e[Boss, distance <= 10]` |
 
-Keywords: `anchored`, `as`, `assume`, `async`, `at`, `attach`, `await`,
-`break`, `cancel`, `const`, `continue`, `cost`, `detach`, `dyn`, `else`,
-`ensures`, `entity`, `enum`, `false`, `fn`, `for`, `if`, `in`,
-`invariant`, `let`, `load`, `match`, `namespace`, `nbt`, `old`,
-`positioned`, `requires`, `return`, `score`, `start`, `summon`, `tag`,
-`this`, `tick`, `true`, `until`, `while`.
+### Statement termination
 
-`alive`, `count`, `exists`, `min`, `max`, `abs`, `swap`, `float`, `int`,
-`len`, `wrapping_add`, `wrapping_sub`, `wrapping_mul`, `sqrt`, `sin`, `cos`, `pow`, `floor`, `ceil`, `round`, `truncate`, `avg`,
-`result`, `success`, `of`, `eyes`, `feet` and `Query` are names, not
-keywords; they are built in or contextual.
+Statements end at a **line break**, at `;`, or before `}`. A semicolon `;` is
+only needed when placing multiple statements on a single line.
 
-Operators and punctuation: `( ) { } [ ] , : ; . .. -> => ? ! = += -= *= /=
-%= == != < <= > >= + - * / % && || ~ ^` and the backtick.
+A line break does **not** terminate an incomplete statement:
+
+- Inside unclosed `(` ... `)` or `[` ... `]` brackets.
+- Immediately after a binary operator, `=`, or `,`.
+- Between a `fn` header (parameters, context row, and clauses) and its opening `{`.
+
+### Keywords and built-in names
+
+- **Keywords:**
+  `anchored`, `as`, `assume`, `async`, `at`, `attach`, `await`, `break`,
+  `cancel`, `const`, `continue`, `cost`, `detach`, `dyn`, `else`, `ensures`,
+  `entity`, `enum`, `false`, `fn`, `for`, `if`, `in`, `invariant`, `let`,
+  `load`, `match`, `namespace`, `nbt`, `old`, `positioned`, `requires`,
+  `return`, `score`, `start`, `summon`, `tag`, `this`, `tick`, `true`, `until`,
+  `while`.
+- **Contextual and built-in identifiers** (not reserved keywords):
+  `alive`, `count`, `exists`, `min`, `max`, `abs`, `swap`, `float`, `int`,
+  `len`, `wrapping_add`, `wrapping_sub`, `wrapping_mul`, `sqrt`, `sin`, `cos`,
+  `pow`, `floor`, `ceil`, `round`, `truncate`, `avg`, `result`, `success`, `of`,
+  `eyes`, `feet`, `Entity`, `Player`, `Query`.
+- **Operators and punctuation:**
+  `( ) { } [ ] , : ; . .. -> => ? ! = += -= *= /= %= == != < <= > >= + - * / % && || ~ ^`
+  and `` ` ``.
+
+---
 
 ## 2. Program structure
+
+Every `.seam` file begins with a `namespace` declaration, followed by top-level
+items in any order (names are resolved across the entire file):
 
 ```seam
 namespace boss_fight
 ```
 
-A file starts with its data pack namespace. Everything else is an item:
-an entity declaration, a function, a global, a constant, an enum, or an
-entry point (`tick`, `load`). Items may appear in any order; names are
-resolved across the whole file.
+| Top-level item | Syntax | Description |
+|---|---|---|
+| **Entity class** | `entity Name [: Parent] { ... }` | Declares an entity class with fields, invariants, and methods ([Section 3](#_3-entities)). |
+| **Function** | `[async] fn name(...) [-> type] [row] { ... }` | Declares a free function or coroutine ([Section 4](#_4-functions)). |
+| **Global variable** | `score x: int = 0` / `nbt s: string = "hi"` | Declares a module-wide scoreboard or storage variable ([Section 5](#_5-globals-and-constants)). |
+| **Constant** | `const NAME [: type] = expr` | Declares a compile-time constant ([Section 5](#_5-globals-and-constants)). |
+| **Enumeration** | `enum Name { Variant1, Variant2 = 5 }` | Declares an integer-backed enumeration ([Section 5](#_5-globals-and-constants)). |
+| **Entry point** | `tick { ... }` / `load { ... }` | Runs every tick (`#minecraft:tick`) or on data pack load (`#minecraft:load`). |
+
+---
 
 ## 3. Entities
 
 ```seam
 entity Boss : minecraft:zombie {
-    score hp: int
-    score phase: int
+    score hp: int = 500
+    score phase: Phase = Phase.Idle
     tag   enraged
+    nbt   title: string = "Ancient King"
     invariant hp >= 0
 
     fn hit(dmg: int) { ... }
 }
 ```
 
-- `entity Name [ : parent ] { members }`. The parent is another entity
-  class, or a vanilla entity type written with its namespace, such as
-  `minecraft:zombie`; a bare name is always a class. Without a parent the
-  class matches any entity type and consists of its tag alone.
-- Fields declare their location ([spec.md](spec.md#33-entities-classes-and-multiplicity)): `score name` holds an `int`;
-  `score name: bool` a boolean; `score name: Phase` an enum (section 9);
-  `tag name` is a boolean that compiles to an entity tag; `nbt name: type`
-  lives in storage keyed by the entity's id ([spec.md](spec.md#34-values-and-locations), D16).
-  `score hp: int = 500` gives a default; a field without one starts at 0,
-  `false`, or the enum's first variant. A `tag` has no initializer.
-- `invariant expr` may appear any number of times. In debug builds it is
-  checked on entry to and exit from every method, and at every resume of an
-  async method.
-- Methods are functions declared inside the block. `this` is the executor
-  and is implicit: a method never writes `as`. Field names and method names
-  resolve to `this` without a prefix; `this.hp` is also allowed.
-- `summon Boss { ... }` is the constructor (syntax 6). It creates an
-  entity of the class's vanilla type at the current position, adds the
-  tags of the class and its ancestors, sets every field to its default, and runs the block as the new
-  entity. A class without a vanilla parent cannot be summoned.
+### Inheritance and parents
+
+- `entity Name : minecraft:zombie` — Inherits from a vanilla entity type (written with a namespace). `@e[Boss]` compiles to `@e[type=zombie,tag=<ns>.Boss]`.
+- `entity Elite : Boss` — Inherits from another Seam entity class, carrying all ancestor class tags (`<ns>.Boss` and `<ns>.Elite`), fields, and invariants.
+- `entity Marked` (no parent) — Matches any entity carrying `<ns>.Marked`. Cannot be instantiated with `summon` because it has no vanilla entity type.
+- `Entity` and `Player` are built-in root classes.
+
+### Entity fields
+
+Every field explicitly declares its storage location ([spec 3.3](spec.md#33-entities-classes-and-multiplicity)):
+
+| Declaration | Allowed types | Default if omitted | Underlying Minecraft storage |
+|---|---|---|---|
+| `score <name>[: <type>] [= <const>]` | `int` (default if type omitted), `bool`, or an `enum` | `0`, `false`, or first enum variant | Scoreboard objective named `<name>` on `@s` |
+| `tag <name>` | `bool` (implicit) | Always starts `false` (no `= ...` initializer) | Entity tag `<name>` on `@s` |
+| `nbt <name>: <type> [= <const>]` | `int`, `float`, `bool`, `string`, or an `enum` | `0`, `0.0`, `false`, `""`, or first enum variant | Per-entity storage record `<ns>:seam/e/<id>` |
+
+### Methods and invariants
+
+- **`invariant <expr>`** — Checked in `--debug` builds on entry to and exit from every method of the class, after `summon` and `attach` blocks, and on every resume of an `async` method.
+- **Methods** — Functions declared inside `entity Name { ... }` have `this: Name` as their implicit executor (never write `as` on a method). Fields and sibling methods can be accessed bare (`hp`, `burst()`) or via `this` (`this.hp`, `this.burst()`).
+- **Position in methods** — Running as an entity (`execute as`) does **not** automatically set the execution position to that entity. A method that uses `~`, `^`, or position-dependent commands around its own entity must declare `at this` (writing bare `at` on a method emits a warning).
+
+---
 
 ## 4. Functions
 
@@ -123,315 +121,162 @@ fn pulse() at
 }
 ```
 
+### Signature syntax
+
 ```ebnf
-[ async ] fn name ( params ) [ -> type ] [ row ] { clause } block
+[ async ] fn name ( [ param, ... ] ) [ -> type ] [ row ] { clause } block
 ```
 
-- Parameters are `name: type`, separated by commas.
-- `-> type` declares a return value; `return expr` supplies it.
-- The row ([spec.md](spec.md#32-context-rows)) comes after the parameters, in this order:
-  `as Class` (free functions only), then `at` or `at this`, then
-  `in <dimension>`. A function without a row requires nothing. `tick` and
-  `load` cannot have a row. A method that writes a bare `at` gets a warning,
-  because it usually means `at this`. A method runs as its entity, which
-  does not move the position: `execute as` keeps the caller's position, so
-  a method that uses `~` or `^` around its own entity must say `at this`.
-- Clauses follow the row, in any order, each on its own line or the same
-  line: `requires expr`, `ensures expr`, `assume expr`, `cost <= n`. Inside
-  `ensures`, `old(expr)` is the value on entry. `requires alive` is the
-  built-in check that the executor still exists.
-- `assume` states a bound the cost model may use, such as
-  `count(@e[Boss]) <= 8`; debug builds check it. `cost <= n` is verified
-  statically against the symbolic chain cost; a cost that cannot be bounded
-  with the given assumptions is a compile error.
-- `async fn` marks a function that may `await`. It may have `requires`,
-  `invariant` through its class, `assume` and `cost`; it may not have
-  `ensures`. The other restrictions are in [spec.md](spec.md#38-multi-tick-control-flow-flat-async).
+1. **Parameters:** `name: type` (`int`, `bool`, `enum`, `float`, or `string`). Entities are passed via the context row, not as parameters.
+2. **Return type (`-> type`):** Supplied via `return expr`, `return result of <command>`, or `return success of <command>`.
+3. **Context requirement row ([spec 3.2](spec.md#32-context-rows)):** Written after the parameter list and return type in this fixed order:
+   - `as <Class>` — Required executor class (free functions only; implicit on methods).
+   - `at` or `at this` — Required execution position (`at` requires any valid position; `at this` requires the current executor's own position and rotation).
+   - `in <dimension>` — Required dimension (e.g. `in minecraft:the_nether`).
+   - Omitting the row requires no context (`{ this: none, at: none, in: any }`). `tick` and `load` cannot declare a row.
+4. **Contract & cost clauses ([spec 3.7](spec.md#37-contracts)):** Follow the row in any order:
+
+| Clause | Allowed on | Meaning |
+|---|---|---|
+| `requires <expr>` | Sync & `async` functions | Precondition checked on entry in `--debug` builds (`requires alive` verifies that `@s` exists). |
+| `ensures <expr>` | Sync functions only | Postcondition checked on exit in `--debug` builds. May reference `result` and `old(expr)`. |
+| `assume count(<query>) <= <k>` | Sync & `async` functions | Bounds selector cardinality `<query>` by `<k>` for static cost analysis; verified at runtime in `--debug` builds. |
+| `cost <= <N>` | Sync & `async` functions | Static compile-time check that the worst-case release `chain` cost does not exceed `<N>` commands. |
+
+---
 
 ## 5. Globals and constants
 
 ```seam
-score kills: int
+score kills: int = 0
 score round_active: bool
-nbt  log: string
-const BASE_DAMAGE = 5
+nbt   last_winner: string = "none"
+const BASE_DAMAGE: int = 5
+
+enum Phase {
+    Idle,
+    Charge = 5,
+    Laser,
+    Exhausted,
+}
 ```
 
-Top-level `score` and `nbt` declarations are globals: a `score` global is a
-score holder in the compiler's objective, an `nbt` global is a storage
-path. An initializer is optional and runs on `load`. `const` is known at
-compile time; its type is inferred from the initializer or written as
-`const NAME: type = expr`. An enum (section 9) lives in any of the three:
-`score phase: Phase = Phase.Idle`, `const START: Phase = Phase.Idle`.
+- **Global variables (`score` / `nbt`):** Declared at the top level. A `score` global lives in holder `#<name>` of `<ns>.seam`; an `nbt` global lives in storage `<ns>:seam` at `g.<name>`. Initializers run in `<ns>:load`; uninitialized globals are set to their zero default only if unset, preserving their value across `/reload`.
+- **Constants (`const`):** Evaluated at compile time. The type annotation `: <type>` is optional and inferred from the initializer.
+- **Enumerations (`enum`):** Backed by `int`. Variants default to `0` for the first variant and increment by `1` unless assigned `= <int>` (which may be negative). All variant values in an enum must be distinct.
 
-```seam
-enum Phase { Idle, Charge = 5, Laser, Exhausted }
-```
-
-`enum Name { variants }` declares an enum at the top level: its variants
-are names with values, a value written as `= n` (an integer, possibly
-negative) or the previous value plus one, the first 0; every value is
-distinct. `enum` names share the namespace of classes.
+---
 
 ## 6. Statements
 
-| Statement | Form |
-|---|---|
-| local with a location | `score x: int = expr`, `score x = expr` (an `int`), `nbt f: float = expr`, `const k = expr` |
-| command result | `score y = result of <command>`, `ok = success of <command>` |
-| world-side name | `let q = @e[Boss, distance <= 10]`, `let a = this.attacker` |
-| assignment | `place = expr`, and `+=`, `-=`, `*=`, `/=`, `%=` |
-| swap, min, max | `swap(x, y)` (a statement; both arguments are places), `x = min(x, y)`, `x = max(x, y)` |
-| call | `hit(5)`, `b.hit(5)`, `pulse()` |
-| conditional | `if expr { } else if expr { } else { }` |
-| match | `match expr { Idle => { } Charge, Laser => { } _ => { } }`, `match n { 0..10 => { } 10 => { } _ => { } }` |
-| binding | `if let b = expr { } else { }`, `if let b = expr at b { }` |
-| query loop | `for b in expr { }`, `for b in expr at b { }` |
-| integer loop | `for i in a..b { }` (half-open, `b` excluded) |
-| while loop | `while expr { }` |
-| context block | `at this { }`, `positioned ~ ~1 ~ { }`, `in minecraft:the_nether { }`, `anchored eyes { }` |
-| return | `return`, `return expr`, `return result of <command>`, `return success of <command>` |
-| loop exit | `break` (range and `while` loops), `continue` (loops and `for b in q`) |
-| wait | `await 40t`, `await 2s`, `await until expr` |
-| coroutine | `start b.phase2()`, `cancel b.phase2()`, `await phase3()` |
-| constructor | `summon Boss`, `summon Boss { }` |
-| class change | `attach Boss`, `attach Boss { }`, `detach Boss` |
-| vanilla command | `kill @s`, `particle minecraft:flame ~ ~1 ~ 1 1 1 0 50` (6.1) |
-| unchecked command | `` `kill @s` ``, or a triple-backtick block (6.2) |
-
-- A `let` only names a world-side value: a query, a relation, or `this`.
-  Data declares its location with `score`, `nbt` or `const`; `let x = 5` is
-  an error whose help says to write `score x = 5` or `const x = 5`.
-  `let me = this` keeps a name for the current executor, so that a fork can
-  still reach it; using the name inside the fork is a capture through the
-  id score `<ns>.id` ([spec.md](spec.md#33-entities-classes-and-multiplicity), D18): an id for the executor before the
-  fork, and a fork over its class filtered by that id at each use.
-- Inside `for b in q { }` and `if let b = r { }` the executor is `b`, and
-  `this` names it too. `return` is not allowed inside `for b in q { }`
-  bodies or `summon` bodies, which run for several entities or for a new
-  one; the body of an `if let` runs for one entity, so a `return` may
-  leave it, as it may leave the `else`. `await` is allowed in none of
-  those bodies, nor inside `at this`, `positioned`, `in`, `anchored` or
-  `attach` blocks ([spec.md](spec.md#35-functions-calls-and-forks) and [3.8](spec.md#38-multi-tick-control-flow-flat-async)). Assigning between
-  variables of different locations is allowed and is the explicit move of
-  [spec.md](spec.md#34-values-and-locations); the declarations make it visible.
-- `place` is a local, a global, a field (`hp`, `this.hp`) or a field of a
-  bound name (`b.hp`).
-- `match expr { arms }` runs the one arm whose pattern holds for the
-  value, an `int` or an enum ([spec.md](spec.md#34-values-and-locations), D27). An arm is one or more
-  patterns, `,` between them, then `=>` and a block. A pattern is a
-  variant, bare (`Idle`) or qualified (`Phase.Idle`), an integer (`5`,
-  `-1`), a half-open range (`0..10`, as in `for i in 0..10`), or `_` for
-  everything the other arms leave. The arms are disjoint, so their order
-  carries no meaning, and an overlap is an error; a `match` over an enum
-  without `_` names every variant; a `match` over an `int` without `_`
-  does nothing when no arm holds. Each arm is a block of its own:
-  `return`, `break` and `continue` propagate out of it as out of an `if`,
-  and the executor and position are unchanged. `await` inside an arm is
-  not supported in this version. A `match` on a constant keeps only the
-  arm it selects.
-- `for b in q at b { }`, `if let b = r at b { }` and `at this { }` are the
-  ways to obtain `at this`; `for b in q { }` keeps the enclosing position,
-  which is then `some`, no longer the executor's ([spec.md](spec.md#32-context-rows)). `at b` and
-  `at this` move the dimension too, so a known `in` is forgotten there,
-  except when `q` is a selector with `distance`, `dx`/`dy`/`dz` or
-  `x`/`y`/`z`, which matches only in the execution dimension, and in an
-  `at this` block whose `at` already was `this` ([spec.md](spec.md#32-context-rows)).
-- `if let b = this.attacker` binds an `Entity?`; the `else` branch runs
-  when the relation is empty. `if let b = expr at b { }` also takes the
-  bound entity's position, as `for b in q at b` does. A class is regained
-  inside the binding with a filtered `@s`: `if let p = @s[Player] { }`.
-- `break` leaves the innermost range or `while` loop; `continue` skips the
-  rest of the innermost loop body, in a range loop, a `while` loop or a
-  `for b in q` fork. `break` cannot stop a fork, whose other iterations run
-  regardless, and neither is allowed in a loop that awaits ([spec.md](spec.md#35-functions-calls-and-forks)).
-- `attach Boss { ... }` makes the executor a `Boss` when its vanilla type
-  matches and it is not one yet: the class tags, the defaults of the fields
-  that are unset, then the block as the new `Boss` at the same position.
-  It does nothing to an entity that already is one, so a `tick` may attach
-  every player: `for p in @a { attach Adventurer }`. `detach Boss` removes
-  the class and its subclasses. Both need an executor ([spec.md](spec.md#33-entities-classes-and-multiplicity)).
-- `this.attacker[Player]` narrows a relation to a class, `Player?` here,
-  so that `if let p = this.attacker[Player] { }` binds a player.
-- `summon Boss { ... }` creates an entity of a class declared in this file
-  at the current position, so the statement requires `at`. The block runs
-  as the new entity, with row `{ this: Boss, at: this }`; without a block the
-  entity is created with its defaults. `summon` followed by anything other
-  than a class of this file is the vanilla command.
-- `anchored eyes { }` and `anchored feet { }` move the anchor that `^`
-  coordinates measure from; the row is unchanged.
-- `score y = result of <command>` and `ok = success of <command>` run a
-  vanilla command and take its result, or its success as 1 or 0, into a
-  score. The command runs to the end of the line as in 6.1. The form is
-  allowed only as the right side of an assignment or of a `score`
-  declaration, and after `return`, and lowers to `execute store result
-  score` or `execute store success score`. `return result of <command>`
-  at the top of a function is the game's `return run <command>`, one
-  line; `return success of <command>`, a `function` command, or a return
-  inside a block go through a register, as `return expr` does ([spec.md](spec.md#35-functions-calls-and-forks), D33).
-- `await 40t` suspends for 40 ticks. `await until expr` polls `expr` every
-  tick; the word `until` is there so that the polling cost is visible.
-- `await f(args)` runs another async function inside this coroutine, as
-  its owner, and continues after it ends; the callee is inlined ([spec.md](spec.md#38-multi-tick-control-flow-flat-async)), so it may await, loop and `return`. Only `f()` or `this.f()`: to
-  wait on another entity, `start b.f()`. A chain of `await f()` that
-  comes back to its start is an error.
-- `start` runs an async function as a coroutine and returns at once;
-  `cancel` stops it. Both take a call expression.
+| Category | Syntax | Description |
+|---|---|---|
+| **Data local** | `score x: int = expr`<br>`score x = expr`<br>`nbt f: float = expr`<br>`const k = expr` | Declares a local variable with an explicit storage location (`score` defaults to `int` if `: type` is omitted). |
+| **World binding** | `let q = @e[Boss, distance <= 10]`<br>`let a = this.attacker`<br>`let me = this` | Binds a name to a lazy query, a relation, or the current executor (`this`). Never used for numbers or strings. |
+| **Command result** | `score y = result of <command>`<br>`ok = success of <command>` | Runs a vanilla command and stores its integer `result` or boolean `success` (`1`/`0`) into a `score` place. |
+| **Assignment** | `place = expr`<br>`place += expr` (`-=`, `*=`, `/=`, `%=`) | Assigns or updates a local, global, or entity field (`hp`, `this.hp`, `b.hp`). |
+| **In-place swap** | `swap(place1, place2)` | Swaps the values of two places. |
+| **Function / method call** | `pulse()`, `hit(5)`, `b.hit(5)` | Calls a free function or entity method. |
+| **Conditional** | `if expr { ... } else if expr { ... } else { ... }` | Branches on a `bool` expression. |
+| **Pattern match** | `match expr { pat => { ... } _ => { ... } }` | Branches on an `enum` or `int` value against disjoint patterns (`Idle`, `Phase.Idle`, `5`, `0..10`, `a, b`, or `_`). |
+| **Optional entity binding** | `if let b = expr [at b] { ... } [else { ... }]` | Binds a `T?` relation or single-entity selector as the new executor `b` (`this`). With `at b`, also moves execution position to `b`. |
+| **Entity query loop** | `for b in query [at b] { ... }` | Forks execution over every entity matching `query` (`Query<T>`). Inside the body, `b` and `this` refer to the current entity. |
+| **Integer range loop** | `for i in start..end { ... }` | Loops `i` (`score` `int`) from `start` up to `end` (half-open: `end` is excluded). |
+| **While loop** | `while expr { ... }` | Repeats while `expr` is `true`. (Unbounded in `seam cost`, so incompatible with `cost <= N`). |
+| **Context block** | `at this { ... }`<br>`positioned ~ ~1 ~ { ... }`<br>`in minecraft:the_nether { ... }`<br>`anchored eyes { ... }` (`feet`) | Establishes execution position, dimension, or local coordinate (`^`) anchor for the enclosed statements. |
+| **Constructor** | `summon Boss`<br>`summon Boss { ... }` | Requires `at`. Summons `Boss`'s vanilla entity type, adds class tags, sets default fields, and runs the block as the new `Boss` with `{ this: Boss, at: this }`. |
+| **Dynamic class attachment** | `attach Boss`<br>`attach Boss { ... }`<br>`detach Boss` | `attach` turns the current executor `@s` into a `Boss` (if its vanilla type matches and it is not already a `Boss`), initializes unset fields, and runs the block. `detach` removes the class tags of `Boss` and its subclasses. |
+| **Return** | `return`<br>`return expr`<br>`return result of <command>`<br>`return success of <command>` | Exits the enclosing function. Allowed inside `if`, `if let`, `match`, `while`, range `for`, and context blocks; forbidden inside `for b in q` forks and `summon` blocks. |
+| **Loop control** | `break`<br>`continue` | `break` exits a range `for` or `while` loop (forbidden in `for b in q` entity forks). `continue` skips the rest of the current iteration in any loop or fork. Neither is allowed inside a loop that `await`s. |
+| **Coroutine suspension** | `await 40t`<br>`await until expr`<br>`await callee(args)` | Suspends an `async fn` for a duration, until a condition holds (polled each tick), or until a same-owner async `callee` finishes. |
+| **Coroutine control** | `start b.phase2()`<br>`cancel b.phase2()` | Starts or cancels an `async fn` coroutine on an entity (or globally) and returns immediately. |
+| **Vanilla command** | `particle minecraft:flame ~ ~1 ~ 1 1 1 0 50` | Validated 26.3 command statement ([Section 6.1](#_6-1-vanilla-commands)). |
+| **Unchecked command** | `` `kill @s` `` or ` ``` ... ``` ` | Inline assembly emitted verbatim ([Section 6.2](#_6-2-unchecked-commands)). |
 
 ### 6.1 Vanilla commands
 
+A statement whose first token is a vanilla 26.3 command name is parsed as a
+vanilla command, unless the name is immediately followed by an assignment
+operator (`=`, `+=`, `-=`, `*=`, `/=`, `%=`) or `(`, `.`, `[` without whitespace
+(so `kill @s` is a command, `kill(this)` is a function call, and `time = 5` is
+an assignment).
+
+A command runs to the end of the line, `;`, or an unmatched `}` outside quotes
+and brackets. Comments (`//` or `/*`) cannot appear on the same line after a
+vanilla command because URLs and JSON strings inside commands may contain those
+characters; place comments on the line above.
+
+#### Command tree validation & context inference
+
+Every vanilla command is checked against the embedded Java Edition 26.3
+command tree:
+
+- **Validated:** Subcommand keywords (with typo suggestions), argument counts,
+  numeric bounds, ranges, time literals, selector keys and single-entity /
+  player-only constraints, resource locations, code-defined `minecraft:`
+  registries (`attribute`, `block`, `entity_type`, `item`, `mob_effect`,
+  `particle_type`, `point_of_interest_type`), scoreboard operations, and
+  coordinates.
+- **Shape-checked only:** JSON text components, SNBT compounds and paths, item
+  components, block states, dimensions, teams, data-driven registries
+  (enchantments, biomes, damage types, etc.), non-`minecraft:` IDs, and `#tags`.
+- **Inferred context requirements:**
+  - `@s` or omitted entity targets (`kill`, `clear`, `gamemode <mode>`, `tp <dest>`, `effect clear`, `team join`, `trigger`, `spectate`, `transfer`) require `this`.
+  - `~` or `^` coordinates, `@p`, `@n`, spatial selector keys (`distance`, `dx`, `dy`, `dz`, `sort=nearest`, `sort=furthest`), or omitted positions (`summon <type>`, `particle <effect>`, `setworldspawn`, `spawnpoint`, `locate`, `place`) require `at`.
+  - An `execute` prefix (`as`, `at`, `positioned`, `on`, `summon`) provides what it establishes to the rest of its own line.
+- **Stale position warning after moving `@s`:**
+  Moving the executor (`tp @s`, `teleport @s`, `ride @s mount`, `spreadplayers` on `@s`) inside an `at this` context leaves Minecraft's execution position at the old coordinates. Using `~`, `^`, `@p`, `distance`, or calling an `at` function afterwards emits a compile-time warning; wrap subsequent statements in `at this { ... }` to re-anchor at the new position, or `positioned ~ ~ ~ { ... }` to intentionally keep the old position.
+- **Automatic record cleanup on `kill`:**
+  A whole-statement `kill`, `kill @s`, `kill ${this}`, or `kill ${b}` (where `b` is the executor) on a non-player class with `nbt` fields automatically drops the entity's `<ns>:seam/e/<id>` storage record before running `kill`.
+
+#### Command splices (`${expr}` and `dyn ${expr}`)
+
+Inside a vanilla command, `${expr}` substitutes the compiled form of `expr`:
+
+| Spliced expression | Substituted syntax in `.mcfunction` | Example |
+|---|---|---|
+| `const` value `${BASE_DAMAGE}` | Literal constant text | `particle ... ^ ^ ^${DISTANCE}` $\rightarrow$ `^ ^ ^5` |
+| `score` local, global, or field `${hp}` | `<holder> <objective>` pair | `scoreboard players set ${hp} 0` $\rightarrow$ `@s hp 0` |
+| Computed integer expression `${hp / 2}` | Temporary `<holder> <objective>` evaluated before the line | `scoreboard players operation ... = ${hp / 2}` |
+| `nbt` variable `${v}` | `storage <ns>:seam <path>` triple | `data get ${v}` |
+| Executor `${this}`, bound entity `${b}`, query `${q}` | Entity selector (`@s`, `@e[...]`) | `effect give ${b} minecraft:speed 5 1` |
+| Captured outer entity `${me}` | Scoped tag selector `@e[tag=<ns>.sel<n>,limit=1]` | `tp @s ${me}` |
+| `dyn ${expr}` | Macro placeholder `$(a<i>)` via generated macro function | `particle ... ~ ~${dyn height} ~` |
+
+#### Text component splices (`tellraw`, `title`, `bossbar`, ...)
+
+In any command argument whose parser is `minecraft:component` (`tellraw`,
+`title`, `bossbar ... name`, `team modify ... displayName`, `scoreboard
+objectives ... displayname`), `${expr}` inside a double-quoted string or JSON
+array formats the value as a native Minecraft text component **without**
+generating a macro:
+
 ```seam
-particle minecraft:flame ~ ~1 ~ 1 1 1 0 50
-tellraw @a "The boss is enraged"
-scoreboard players set @s hp 0
+tellraw @a "HP: ${hp} / ${MAX_HP}"
+// Emits: tellraw @a ["HP: ",{"score":{"name":"@s","objective":"hp"}}," / 500"]
+
+tellraw @a ["", {"text": "Boss: ", "color": "red"}, ${this}, " has ", ${hp}, " HP"]
 ```
 
-A statement whose first token is a vanilla command name is a vanilla
-command, unless its second token is an assignment operator (`=`, `+=`, `-=`,
-`*=`, `/=`, `%=`) or a `(`, `.` or `[` written directly after the name. It
-runs to the end of the line, or to a `;` or an unmatched `}` that is outside
-quotes and outside any `{ }` or `[ ]`, so a one-line block such as
-`for b in q { kill @s }` works and SNBT arrays such as `[I; 1, 2]` survive.
-So `kill @s` is a command
-and `kill(this)` a call; `time = 5` is an assignment and `time set day` a
-command. The compiler reads the command against the command tree of Java
-Edition 26.3, the game's own description of its command syntax:
+| Spliced type in text component | Generated JSON component |
+|---|---|
+| `score` variable, field, or `int` expression | `{"score": {"name": "<holder>", "objective": "<obj>"}}` |
+| `nbt` `string` variable or field | `{"storage": "<id>", "nbt": "<path>", "interpret": true}` |
+| `nbt` `int`, `bool`, or `float` (`1.5f`) | `{"storage": "<id>", "nbt": "<path>"}` |
+| Entity (`this`, `b`, `q`) | `{"selector": "<selector>"}` |
+| `const` | Folded directly into the surrounding string literal |
 
-- The shape is checked: an unknown subcommand (with the nearest one
-  suggested), a missing or an extra argument is an error. The content of
-  these argument kinds is checked too: numbers and their bounds, ranges,
-  times (`40t`, `2s`), selectors (their keys, `limit`, `sort`, `gamemode`,
-  the ranges, and that an argument for one entity or for players gets
-  one), resource locations, the `minecraft:` ids of items, blocks, entity
-  types, mob effects, particles, attributes and points of interest (with
-  the nearest id suggested), objective names, scoreboard operations, and
-  coordinates. Everything else is read for its shape only: text
-  components, NBT and paths, item components and block states, loot
-  tables, dimensions, teams, and the ids of the data-driven registries
-  (enchantments, damage types, biomes, ...). Ids in other namespaces and
-  `#tags` always pass. A command the compiler cannot express otherwise
-  goes in an unchecked command (6.2), which hands it to the game as
-  written.
-- Its row requirement is inferred from the parsed arguments. A selector
-  argument `@s` requires `this`. Relative or local coordinates, `@p`,
-  `@n`, and the selector arguments `distance`, `dx`, `dy`, `dz` and
-  `sort = nearest` require `at`. A command that acts on the executor when
-  its target is left out (`kill`, `clear`, `gamemode <mode>`,
-  `tp <destination>`, `effect clear`, `team join`, `trigger`, `spectate`,
-  `transfer`) requires `this`, and one that acts at the executor's
-  position when its position is left out (`summon <type>`,
-  `particle <effect>`, `setworldspawn`, `spawnpoint`, `locate`, `place`)
-  requires `at` ([spec.md](spec.md#311-vanilla-commands-in-source)). An `execute` prefix provides what it
-  establishes to the rest of its own line: after `as`, the `@s` of the
-  command after `run` needs nothing from the function; after `at` or
-  `positioned`, neither does a `~`; what the prefix's own arguments need
-  (`execute as @e[distance=..5]`) is still required. Quoted text counts
-  where the game reads it: the selectors of a message (`say "@s"`
-  requires `this`), and the strings a text component resolves against
-  the executor, the values of `selector`, of the `name` of a `score`, of
-  `entity` and of `block`; other quoted text is text.
-- A `kill` of the executor as a whole statement (`kill`, `kill @s`,
-  `kill ${this}`, or `kill ${b}` where `b` is the executor) first drops the
-  entity's `nbt` record, when its class has `nbt` fields and is not a
-  player's: one call of `<class>/drop` before the `kill`. `kill @e[...]`,
-  a filtered `kill @s[...]` and a `kill` under an `execute` prefix drop
-  nothing; write `for b in @e[Boss] { kill @s }` to drop each record
-  ([spec.md](spec.md#33-entities-classes-and-multiplicity)).
-- A command that moves the executor (`tp` or `teleport` with `@s` or no
-  target, `ride @s mount`, `spreadplayers` on `@s`) does not move the
-  position of an `at this` block, which was taken when the block was
-  entered. A statement after it in the same block, or in a nested `if`,
-  loop or context block of the same executor, that uses the position (a
-  `~` or `^`, `@p`, a selector with `distance`, a `summon`, a call of a
-  function declared `at`) gets a warning, once per move:
-  `` `@s` was moved by `tp`, so the position is no longer the executor's ``,
-  with the help to wrap the statements after the move in `at this { }`,
-  which takes the new position. To act at the old position on purpose,
-  pin it first: `positioned ~ ~ ~ { tp @s ~ ~5 ~  particle ~ ~ ~ }`. A
-  `for b in q at b`, an `if let ... at b`, a `summon` block and the
-  statements after an `await` take their position afresh, and a line
-  whose own `execute at` provides it is not affected. A selector other
-  than `@s` that may include the executor (`tp @e[...]`) is not read
-  ([spec.md](spec.md#32-context-rows)).
-- Names the program declares are their own objective and tag names
-  ([spec.md](spec.md#310-entry-points-and-pack-boundaries)), so `hp` in `scoreboard players set @s hp 0` and `enraged`
-  in `tag @s add enraged` work as written, and so do the objectives and
-  tags of other packs; the compiler translates none of them.
-- A `function` argument in the program's namespace names a function of
-  this program, `function ns:f` for `fn f` and `function ns:boss/hit` for
-  `Boss.hit`: it must be declared (the generated functions are not for
-  calling), and its row must be provided where it runs, by the calling
-  function's row or by the line's `execute` prefix, so
-  `function ns:boss/hit` needs an executor unless it runs under
-  `execute as ...` or in a function `as Boss`. `schedule function` runs
-  the function as the server, so a function with a row cannot be
-  scheduled this way. The call is followed into the cost and the call
-  graph. `function other:f` and `function #ns:tag` name other packs'
-  functions and pass unread.
-- A field name is the name of its objective, shared by every class that
-  declares it; two classes that declare the same field name must agree on
-  its kind and type (a checker rule still to be written).
-- `${expr}` splices an expression: a constant becomes its value, a `score`
-  variable or field its place (`#f.x <ns>.seam`, `@s hp`), an expression
-  the place of a temporary that holds it, `this`, a bound name or a query
-  its selector, and a captured entity a selector that holds for the one
-  command ([spec.md](spec.md#311-vanilla-commands-in-source)). A relation cannot be spliced. `dyn ${expr}` puts
-  the *value* itself into the text, through a macro: a score, an `nbt`
-  value, a constant, a string ([spec.md](spec.md#36-dynamic-features-dyn)); an entity cannot be a `dyn`
-  splice.
-- In a text component argument (`tellraw`, `title`, `bossbar ... name`,
-  `team modify ... displayName`, `scoreboard objectives ... displayname`,
-  ...) a splice displays its value: `tellraw @a "HP: ${hp} / ${MAX_HP}"`
-  becomes one `tellraw` with the component array
-  `["HP: ",{"score":{"name":"@s","objective":"hp"}}," / 500"]`, and a
-  splice in component position, `["",{"text":"HP: ","color":"red"},${hp}]`,
-  becomes the component object, which is how a colour or style is
-  written. A `score` value shows as a `score` component, an `nbt` value
-  as a `storage` component (a `string` plainly; a `float` with its `f`
-  suffix, as the game writes the tag, so `${int(f * 100.0)}` shows a
-  float as fixed-point), an entity as a `selector` component (its name),
-  a constant as text; `dyn ${expr}` stays the macro's value ([spec.md](spec.md#311-vanilla-commands-in-source),
-  D26). The string is JSON: use double quotes and JSON escapes; a splice
-  inside a single-quoted SNBT string is an error. Inside quoted text of
-  any other argument (`say "HP: ${hp}"`) only a constant, `dyn ${expr}`
-  or an entity may be spliced: a place would land as its text, `@s hp`,
-  so the checker rejects it.
-- The command counts as the game counts it ([spec.md](spec.md#39-cost-model)): one per
-  `execute` modifier and one for the command itself, with every fork
-  (`as`, `at`, `positioned as`, `rotated as`, `facing entity`,
-  `on passengers`) multiplying what follows it by the selector's count,
-  and a `function` or `if function` of this program followed into its
-  callee. A command that calls a `function` of another pack has an
-  unknown cost (`+ ?`), so a `cost` clause over it is an error. A checked
-  command is parsed and its requirement counted; it can still add a class
-  tag, reset a field or run a function of the program as another class
-  through `execute as`, which the language's guarantees do not follow
-  ([spec.md](spec.md#311-vanilla-commands-in-source)).
-- `execute` is allowed and taken apart: each subcommand provides to the
-  rest of the line what it establishes, forks are counted, and the
-  command after `run` (a nested `execute` included) is read the same way.
-- A statement that starts with a language keyword is a language statement
-  even when the word is also a command: `return` is the language's keyword,
-  so `return run <command>` is written `return result of <command>` (the
-  same one line) and `return fail`, a function that ends with no result,
-  has no spelling. `tag` and `tick` at
-  the start of a statement are commands, because their language uses never
-  appear inside a body. `summon` followed by the name of an entity class
-  declared in the file is the constructor; any other `summon` is the vanilla
-  command. `function other:f` calls a function of another pack;
-  a function of this program is called as `f()`, or as `function ns:f`
-  when a vanilla line needs it. `schedule` is allowed, but `await` is the
-  intended way to wait.
-- A vanilla command may not contain a backtick, and may not be a macro
-  line (`$...`); `dyn` generates those. A comment cannot follow a command
-  on the same line: `//` and `/*` inside the command are part of its text,
-  because a command may carry them inside JSON or a URL (`https://...`),
-  and telling those apart would mean following every argument's own
-  quoting. Put the comment on the line above.
+::: warning Splices in non-component strings
+In plain string arguments such as `say "HP: ${hp}"`, the game does not evaluate
+JSON components, so splicing a runtime `score` or `nbt` place without `dyn` is a
+compile error (write `say "HP: ${dyn hp}"` or use `tellraw`).
+:::
 
 ### 6.2 Unchecked commands
 
-Inline assembly: text the compiler hands to the game unread.
+Wrap a single command in backticks (`` `...` ``) or multiple lines in a
+triple-backtick block (` ``` ... ``` `) to bypass command-tree parsing, context
+inference, and splice expansion:
 
 ````seam
 `kill @s`
@@ -442,117 +287,149 @@ bossbar set boss_fight:boss max 500
 ```
 ````
 
-- One line between single backticks, or any number of lines between a line
-  holding only three backticks and another such line. The lines are
-  emitted as written, after removing the indentation they share and
-  dropping empty lines.
-- Nothing inside is checked, resolved or spliced. Each line costs one
-  command and contributes no row requirement, so the enclosing function
-  must declare whatever the lines need.
-- Use it for a command the compiler cannot parse yet, or for a command of a
-  newer snapshot.
+Each line inside an unchecked block is emitted verbatim after stripping common
+leading indentation and counts `1` toward the function's `chain` cost.
 
-## 7. Expressions
+---
 
-Precedence, lowest first:
+## 7. Expressions and built-in functions
 
-| Level | Operators |
-|---|---|
-| 0 | `dyn`, before a whole expression |
-| 1 | `\|\|` |
-| 2 | `&&` |
-| 3 | `== != < <= > >=` (not chained outside selectors) |
-| 4 | `+ -` |
-| 5 | `* / %` |
-| 6 | unary `-`, `!` |
-| 7 | postfix: call `f(x)`, field `a.b`, method `a.b(x)`, index `a[i]` |
+### Operator precedence (lowest to highest)
 
-- Integer semantics are those of [spec.md](spec.md#34-values-and-locations): `/` and `%` are floor-based,
-  overflow and division by zero are contract violations. `wrapping_add`
-  and friends are built-in functions.
-- `this.attacker`, `this.owner`, `this.vehicle`, `this.target` and the
-  other `execute on` relations are fields of type `Entity?`;
-  `this.passengers` is a `Query<Entity>`. `rel[Class]` narrows a relation
-  to a class with the same multiplicity, `this.attacker[Player]` is a
-  `Player?`; a filtered `@s` inside the binding does the same (section 8).
-- Built-ins on numbers: `min`, `max`, `abs`. On `float`: `sqrt`, `sin`,
-  `cos`, `pow`, `floor`, `ceil`, `round`, `truncate`, `avg`. Conversions:
-  `float(i)` and `int(f)`, the latter toward zero; fixed-point goes through
-  them, as in `score cents = int(price * 100.0)`. On the world:
-  `count(query)`, `exists(query)`. On `string`: `len`. In contracts: `old(expr)` and `result`,
-  the return value, in `ensures` only; `alive` in `requires` only.
-- `dyn` marks a splice that lowers to a macro function: `dyn ${expr}` in a
-  command puts the value itself into the text (6.1, [spec.md](spec.md#36-dynamic-features-dyn)). `dyn` before a
-  whole expression parses in the grammar and is rejected by the checker.
-  Indexing with `[ ]` narrows a relation when the index is a class name
-  (`this.attacker[Player]`); any other index is rejected by the checker.
-- Selectors are expressions (section 8). A query is lazy: every use
-  re-evaluates it.
+| Level | Operators | Associativity & Notes |
+|---|---|---|
+| 0 | `dyn <expr>` | Prefix modifier for macro command splices |
+| 1 | `\|\|` | Logical OR (short-circuiting) |
+| 2 | `&&` | Logical AND (short-circuiting) |
+| 3 | `==`, `!=`, `<`, `<=`, `>`, `>=` | Non-associative (chained `a <= x <= b` only inside selectors) |
+| 4 | `+`, `-` | Left-associative addition and subtraction |
+| 5 | `*`, `/`, `%` | Left-associative multiplication, floor division, floor modulo |
+| 6 | `-`, `!` | Unary negation and logical NOT |
+| 7 | `f(x)`, `a.b`, `a.b(x)`, `rel[Class]` | Postfix calls, field/method access, relation class narrowing |
+
+### Built-in functions and intrinsics
+
+#### Integer & general math
+
+| Function | Signature | Description |
+|---|---|---|
+| `min(a, b)` | `(int, int) -> int` or `(float, float) -> float` | Minimum of two numbers. |
+| `max(a, b)` | `(int, int) -> int` or `(float, float) -> float` | Maximum of two numbers. |
+| `abs(x)` | `(int) -> int` or `(float) -> float` | Absolute value. |
+| `swap(a, b)` | Statement on two mutable places of equal type | Swaps the values stored in `a` and `b`. |
+| `wrapping_add(a, b)` | `(int, int) -> int` | 32-bit two's-complement wrapping addition (never triggers debug overflow error). |
+| `wrapping_sub(a, b)` | `(int, int) -> int` | 32-bit two's-complement wrapping subtraction. |
+| `wrapping_mul(a, b)` | `(int, int) -> int` | 32-bit two's-complement wrapping multiplication. |
+
+#### Floating-point math (`float`, stored in `nbt` or `const`)
+
+| Function | Signature | Description |
+|---|---|---|
+| `sqrt(x)` | `(float) -> float` | Square root ($\sqrt{x}$). Negative input is a contract violation in `--debug` builds. |
+| `sin(x)` | `(float) -> float` | Sine of `x` (in radians), evaluated via 26.3 float provider. |
+| `cos(x)` | `(float) -> float` | Cosine of `x` (in radians), evaluated via 26.3 float provider. |
+| `pow(base, exp)` | `(float, float) -> float` | Exponentiation ($\text{base}^{\text{exp}}$). |
+| `floor(x)` | `(float) -> float` | Largest integer value $\le x$ (rounds toward $-\infty$). |
+| `ceil(x)` | `(float) -> float` | Smallest integer value $\ge x$ (rounds toward $+\infty$). |
+| `round(x)` | `(float) -> float` | Rounds to nearest integer value (half up). |
+| `truncate(x)` | `(float) -> float` | Drops fractional part (rounds toward $0$). |
+| `avg(a, b)` | `(float, float) -> float` | Arithmetic mean $\frac{a + b}{2}$. |
+
+#### Type conversions
+
+| Function | Signature | Description |
+|---|---|---|
+| `float(x)` | `(int) -> float` | Converts 32-bit `int` to 32-bit `float` (exact up to $\pm 16,777,216$). |
+| `int(x)` | `(float) -> int` or `(Enum) -> int` | Converts `float` to `int` by truncating toward zero, or extracts the underlying integer discriminant of an `enum`. |
+
+#### World queries, strings, and contracts
+
+| Intrinsic | Context | Signature | Description |
+|---|---|---|---|
+| `count(query)` | Any expression | `(Query<T>) -> int` | Returns the number of entities currently matching `query`. Inside `assume`, bounds selector cardinality for `seam cost`. |
+| `exists(query)` | Any expression | `(Query<T>) -> bool` | Returns `true` if at least one entity matches `query` (`execute if entity`). |
+| `len(s)` | Any expression | `(string) -> int` | Character length of a `string`. |
+| `old(expr)` | `ensures` clause only | `(T) -> T` | Value of `expr` captured on entry to the function before the body ran. |
+| `result` | `ensures` clause only | Return type of `fn` | The value returned by the function. |
+| `alive` | `requires` clause only | `bool` | Checks that the current executor `@s` still exists in the world (`execute if entity @s`). |
+
+### Entity relations (`execute on`)
+
+Every entity (`this` or a bound entity `b`) exposes Minecraft's `execute on`
+relations as built-in fields. Append `[ClassName]` to narrow the relation to a
+declared entity class:
+
+| Relation field | Type | Narrowed form | Underlying `execute on` target |
+|---|---|---|---|
+| `this.attacker` | `Entity?` | `this.attacker[Player]` $\rightarrow$ `Player?` | Last entity that damaged `@s` in the previous 5 seconds |
+| `this.controller` | `Entity?` | `this.controller[Player]` $\rightarrow$ `Player?` | Entity riding and controlling `@s` |
+| `this.leasher` | `Entity?` | `this.leasher[Player]` $\rightarrow$ `Player?` | Entity holding `@s` on a lead |
+| `this.origin` | `Entity?` | `this.origin[Boss]` $\rightarrow$ `Boss?` | Entity that shot, threw, or summoned `@s` (projectiles, area effect clouds, evoker fangs) |
+| `this.owner` | `Entity?` | `this.owner[Player]` $\rightarrow$ `Player?` | Owner of a tameable mob or projectile |
+| `this.target` | `Entity?` | `this.target[Player]` $\rightarrow$ `Player?` | Current attack target of a mob |
+| `this.vehicle` | `Entity?` | `this.vehicle[Entity]` $\rightarrow$ `Entity?` | Vehicle entity that `@s` is riding |
+| `this.passengers` | `Query<Entity>` | `this.passengers[Player]` $\rightarrow$ `Query<Player>` | All entities directly riding `@s` (bound with `for p in this.passengers`) |
+
+---
 
 ## 8. Selectors
 
 ```seam
 @e[Boss, enraged, hp <= 100, distance <= 10]
-@e[Boss, !enraged, limit = 1, sort = nearest]
-@a[5 <= distance <= 10]
+@e[Boss, !enraged, phase == Idle, limit = 1, sort = nearest]
+@a[5 <= distance <= 10, gamemode = survival]
 ```
 
-`@var[ arg, ... ]`. Each argument is one of:
+### Selector argument forms
 
-| Argument | Meaning | Vanilla |
+| Form in Seam | Meaning | Compiled vanilla selector argument |
 |---|---|---|
-| a class name `Boss` | the class's type filter and tag | `type=zombie,tag=<ns>.Boss` ([spec.md](spec.md#310-entry-points-and-pack-boundaries)) |
-| a `tag` field `enraged`, negated `!enraged` | the entity tag | `tag=enraged`, `tag=!enraged` |
-| a `score` field with a comparison `hp <= 100` | a score range | `scores={hp=..100}` |
-| an enum field with a variant `phase == Idle`, `phase == Phase.Idle` | the variant's value | `scores={phase=0}` |
-| a vanilla numeric key with a comparison `distance <= 10`, `level >= 5`, `5 <= distance <= 10` | a range | `distance=..10`, `level=5..`, `distance=5..10` |
-| `key = value` | passed through | `limit=1`, `sort=nearest`, `gamemode=creative`, `nbt={...}`, `predicate=ns:id`, `team=red`, `name="x"` |
+| `Boss` | Entity class name (must appear first if filtering fields) | `type=zombie,tag=<ns>.Boss` |
+| `enraged` / `!enraged` | `tag` field of the class (positive or negated) | `tag=enraged` / `tag=!enraged` |
+| `hp <= 100`, `hp < 100`, `hp == 100`, `10 <= hp <= 50` | `score` `int` field comparison (`<` on integers adjusts by 1) | `scores={hp=..100}`, `scores={hp=..99}`, `scores={hp=100}`, `scores={hp=10..50}` |
+| `phase == Idle` or `phase == Phase.Idle` | `score` `enum` field equality | `scores={phase=0}` |
+| `distance <= 10`, `5 <= distance <= 10`, `level >= 5` | Vanilla numeric range key (`distance`, `x_rotation`, `y_rotation`, `level`) | `distance=..10`, `distance=5..10`, `level=5..` |
+| `key = value` / `key = !value` | Vanilla key-value filter (`limit`, `sort`, `gamemode`, `team`, `type`, `tag`, `name`, `predicate`, `nbt={...}`) | Passed through (`limit=1`, `gamemode=!spectator`, etc.) |
 
-- Ranges are closed intervals. `<` and `>` on a floating-point key such as
-  `distance` are errors; use `<=` and `>=`. On integer keys `hp < 100`
-  means `..99`.
-- A score field takes `==`, `<`, `<=`, `>` and `>=`; `hp == 100` is
-  `scores={hp=100}`. `!=` is not available on scores, because vanilla has no
-  negated score range. An enum field takes `==` with a variant, written
-  bare or qualified. A tag field is written bare or with `!`. A vanilla key
-  takes `=`, and `= !value` where vanilla allows negation.
-- In `name <= 10` the name on the left is the key. In a double comparison
-  the key is the name in the middle, so a constant bound is written
-  `MIN <= distance <= MAX`.
-- Field names in a selector are resolved against the class named in the
-  same selector; a selector without a class may only use vanilla keys.
-- The type of a selector: `@s` without arguments is `this`; `@s[...]`,
-  `@p`, `@n` and `@r` are `T?`, because a filter can reject the executor;
-  any selector with `limit = 1` is `T?`; everything else is `Query<T>`,
-  where `T` is the class named in the selector, `Player` for `@a`, `@p`,
-  `@r`, the executor's class for `@s`, and `Entity` for `@e` and `@n`.
+::: info Selector range rules
+- Selector intervals in Minecraft are closed (`a..b` includes both `a` and `b`).
+- On integer `score` fields, `<` and `>` are adjusted automatically (`hp < 100` compiles to `..99`). `!=` is not supported on score fields because vanilla selectors have no negated score range.
+- On floating-point keys such as `distance`, strict `<` and `>` are compile errors; use `<=` and `>=`.
+:::
+
+### Selector multiplicity and types
+
+| Selector | Static type in Seam | How to use |
+|---|---|---|
+| `@s` (no `[...]` filter) | `T` (current executor's class) | Directly usable as `this` |
+| `@s[...]` (with filter, e.g. `@s[Player]`) | `T?` | Unwrap with `if let p = @s[Player] { ... }` |
+| `@p[...]`, `@n[...]`, `@r[...]` | `Player?` (`@p`, `@r`) or `Entity?` (`@n`), narrowed to `T?` if class `T` is in `[...]` | Unwrap with `if let p = @p[distance <= 10] { ... }` |
+| `@e[..., limit = 1]`, `@a[..., limit = 1]` | `T?` | Unwrap with `if let b = @e[Boss, limit = 1] { ... }` |
+| `@e[...]`, `@a[...]` (without `limit = 1`) | `Query<T>` | Iterate with `for b in @e[Boss] { ... }`, or pass to `count(...)` / `exists(...)` |
+
+---
 
 ## 9. Types
 
-| Type | Values | Location ([spec.md](spec.md#34-values-and-locations)) |
-|---|---|---|
-| `int` | 32-bit integer | `score`, `nbt`, `const` |
-| `bool` | `true`, `false` | `score`, `nbt`, `const` |
-| `float` | 32-bit float in NBT | `nbt`, `const` |
-| `string` | text; literals, copies, `len`, equality with a literal and display are plain, splices are `dyn`, concatenation is not in the first version (D16, D18) | `nbt`, `const` |
-| `Phase` (an `enum`) | one of its variants, an `int` underneath; assignment, `==` and `!=` with a variant or a value of the same enum, `match`, the selector comparison `phase == Idle`, and `int(e)` for its value; no arithmetic, no ordering (D27) | `score`, `nbt`, `const` |
-| `Boss` | exactly one entity, as the executor | none, context only |
-| `Boss?` | zero or one entity: `@p`, `limit = 1`, a filtered `@s`; a relation is `Entity?` | none, bound with `if let` |
-| `Query<Boss>` | zero or more entities, re-evaluated at use | none, bound with `for` |
+| Type | Values | Allowed locations | Notes |
+|---|---|---|---|
+| `int` | 32-bit signed integer (`i32`) | `score`, `nbt`, `const` | Floor division `/` and `%`. Overflow and `/ 0` are watched in `--debug` builds. |
+| `bool` | `true`, `false` | `score`, `nbt`, `const`, `tag` (entity fields) | Represented as `1` and `0` in scoreboards and NBT. |
+| `float` | 32-bit IEEE 754 float (`f32`) | `nbt`, `const` | Computed via 26.3 float providers. Non-finite results (`Infinity`, `NaN`) are watched in `--debug` builds. |
+| `string` | UTF-8 text | `nbt`, `const` | Supports literals, variable copies, `len(s)`, `==` / `!=` against literals, `tellraw` display `${s}`, and `dyn ${s}`. |
+| `<Enum>` | Named variants backed by `int` | `score`, `nbt`, `const` | Supports `=`, `==`, `!=`, `match`, selector `field == Variant`, and `int(e)`. No arithmetic or `<`/`>` ordering. |
+| `<Class>` | Single entity (`this` / `@s`) | Execution context only | Cannot be stored in a data variable; captured across forks via `let me = this`. |
+| `<Class>?` | Zero or one entity | Bound via `if let` | Produced by relations (`this.attacker`), `@p`, `@n`, `@r`, `@s[...]`, and `limit = 1` selectors. |
+| `Query<<Class>>` | Zero or more entities (lazy) | Bound via `for` | Re-evaluated against the world at each use. |
 
-`Entity` and `Player` are built-in classes; vanilla entity types are
-available as `minecraft:zombie` and the like in parent position.
-
-A variant is written `Phase.Idle`. The bare name `Idle` is allowed only
-where the enum is already known: as a `match` pattern and on the right of
-a selector comparison. `phase = Idle` is an error whose help gives the
-full name. A place of an enum type without an initializer starts at the
-first variant.
+---
 
 ## 10. Grammar
 
-Informal EBNF. `NL` is a statement-ending line break, a `;`, or the
-position before a `}`. Tokens in capitals are lexical.
+Formal EBNF of Seam. `NL` denotes a statement-ending line break, `;`, or the
+position immediately before `}`. Uppercase names (`INT`, `FLOAT`, `STRING`,
+`TIME`, `SELECTOR`, `REL`, `LOCAL`, `COMMAND`, `RAW`, `RAWBLOCK`, `NBT`) are
+lexical tokens ([Section 1](#_1-lexical-structure)).
 
 ```ebnf
 program     = "namespace" ident NL { item } ;
@@ -604,8 +481,8 @@ stmt        = ( "score" | "nbt" | "const" ) ident [ ":" type ] "=" rhs NL
             | "await" "until" expr NL
             | "await" call NL
             | ( "start" | "cancel" ) call NL
-            | COMMAND NL                        (* 6.1 *)
-            | RAW NL | RAWBLOCK NL              (* 6.2 *)
+            | COMMAND NL
+            | RAW NL | RAWBLOCK NL
             | expr NL ;
 arm         = pattern { "," pattern } "=>" block ;
 pattern     = "_" | ident [ "." ident ] | [ "-" ] INT [ ".." [ "-" ] INT ] ;
@@ -623,35 +500,55 @@ mul_expr    = unary { ( "*" | "/" | "%" ) unary } ;
 unary       = ( "-" | "!" ) unary | postfix ;
 postfix     = primary { "." ident [ args ] | "[" expr "]" | args } ;
 args        = "(" [ expr { "," expr } ] ")" ;
-call        = postfix ;                      (* must end in args *)
+call        = postfix ;
 primary     = INT | FLOAT | STRING | "true" | "false" | "this" | ident
             | selector | "(" expr ")" | "old" "(" expr ")" ;
 
 selector    = SELECTOR [ "[" [ sel_arg { "," sel_arg } ] "]" ] ;
-sel_arg     = ident                           (* class or tag field *)
+sel_arg     = ident
             | "!" ident
             | ident cmp_op add_expr
-            | add_expr cmp_op ident cmp_op add_expr   (* 5 <= distance <= 10 *)
+            | add_expr cmp_op ident cmp_op add_expr
             | sel_key "=" sel_value ;
-sel_key     = ident | "tag" | "nbt" ;         (* vanilla keys that are keywords *)
+sel_key     = ident | "tag" | "nbt" ;
 sel_value   = ident | resource | [ "-" ] ( INT | FLOAT ) | STRING | "!" sel_value
-            | NBT ;                           (* `{...}` passed through *)
+            | NBT ;
 
 type        = "int" | "float" | "bool" | "string"
-            | ident                               (* an enum, or a class *)
-            | ident "?" | "Query" "<" ident ">" ; (* a class *)
+            | ident
+            | ident "?" | "Query" "<" ident ">" ;
 resource    = ident [ ":" ident { "/" ident } ] ;
 coord       = REL | LOCAL | [ "-" ] ( INT | FLOAT ) ;
 ```
 
-## 11. Correspondence with the specification
+---
 
-[spec.md](spec.md) and [internals.md](internals.md) use the spellings of this
-document throughout. The one difference is in cost formulas, which write a
-selector's count as `|@e[...]|`, as `seam cost` prints it; in source it is
-`count(@e[...])`. D7 in [decisions.md](decisions.md) gives the reasons for the
-spellings that replaced the first sketch's placeholders (`spawn f()`,
-`Boss[]`, `@cost` and `@assume` attributes).
+## 11. CLI and cost formula reference
+
+### CLI subcommands
+
+| Command | Flags | Behavior |
+|---|---|---|
+| `seam check <file.seam>` | None | Parses, type-checks, and lowers `<file.seam>` in memory, verifying all `cost <= N` budgets and printing any errors or warnings. Exits `0` on success, non-zero on error. |
+| `seam build <file.seam> -o <out-dir>` | `-o <dir>` (required)<br>`--debug`<br>`--merge <pack-dir>` (repeatable) | Compiles `<file.seam>` into a Java Edition 26.3 data pack at `<out-dir>` and prints the chain cost of every function.<br>• `--debug`: Emits runtime contract checks (`requires`, `ensures`, `invariant`, `assume`) and watched arithmetic overflow / non-finite float diagnostics.<br>• `--merge <dir>`: Copies a hand-written data pack directory into `<out-dir>`, merging shared function tag JSON files ([Migrating a Data Pack](migration.md)). |
+| `seam cost <file.seam>` | `--debug` | Prints the symbolic worst-case `chain` cost of every function (and coroutine wake dispatcher) without writing files to disk. |
+
+### Reading `seam cost` output
+
+`seam cost` prints symbolic formulas representing the worst-case number of
+commands counted against `max_command_sequence_length`:
+
+```text
+cost boss_fight:pulse = 3 + 17*|@e[type=zombie,tag=boss_fight.Boss,distance=..10]|
+```
+
+- **`|<selector>|`:** Represents the runtime number of entities matched by
+  `<selector>`. In source code (`assume` clauses), write `count(<selector>)`.
+- **`+ ?`:** Indicates an unbounded or external cost (a `while` loop, a
+  recursive cycle, or a call to a `function` in another namespace). Functions
+  whose cost contains `?` cannot declare a static `cost <= N` budget.
+
+---
 
 ## 12. Complete example
 
@@ -725,7 +622,7 @@ tick {
 }
 
 load {
-    // Unchecked: the compiler does not read these two lines.
+    // Unchecked: emitted verbatim without command-tree parsing.
     ```
     bossbar add boss_fight:boss "Boss"
     bossbar set boss_fight:boss max 500
@@ -733,15 +630,9 @@ load {
 }
 ````
 
-`burst()` inside `phase2` type-checks because the row after an `await` is
-`{ this: Boss, at: this }`; the same call inside `hit` would be rejected,
-because `hit` has no `at`. `cost <= 150` holds: `pulse` costs
-`3 + 17 * count(@e[Boss, distance <= 10])` as the game counts ([spec.md](spec.md#39-cost-model)): the call, the hoisted argument and the `as`, then seventeen per
-boss, because `hit` sets `hp`, tests the `if` with two conditions, starts
-`phase2` and binds the attacker in the same chain; `seam cost` lists the
-parts. The assumption bounds the count by 8, so 139 at most; every build checks
-that bound, and a debug build also checks the assumption at run time. `summon Boss` in `spawn_boss` needs that
-function's `at`, and
-its block runs as the new boss, whose `hp` starts at the field's default.
-`gametime = result of time query gametime` is the seam in the other
-direction: one `execute store result score`.
+### How the compiler checks this program
+
+1. **Context rows:** Calling `burst()` inside `phase2()` type-checks because resuming after an `await` on an entity coroutine resets the row to `{ this: Boss, at: this }`. Calling `burst()` directly inside `hit()` would be rejected because `hit()` does not declare `at this`.
+2. **Static cost budget:** `pulse()` costs `3 + 17 * |@e[Boss, distance <= 10]|` commands (1 for the call to `pulse`, 1 for hoisting `BASE_DAMAGE`, 1 for `execute as`, and 17 per matched boss inside `hit()`). Under `assume count(@e[Boss, distance <= 10]) <= 8`, the worst-case chain cost is `3 + 17 * 8 = 139 <= 150`.
+3. **Constructors and defaults:** `summon Boss` in `spawn_boss()` requires `at`, summons a `minecraft:zombie` tagged `boss_fight.Boss`, sets `hp = 500`, and runs the constructor block as the new entity.
+4. **The seam:** `gametime = result of time query gametime` bridges the world side to the computation side via a single `execute store result score` command.

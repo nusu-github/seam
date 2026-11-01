@@ -1,20 +1,20 @@
-# Compiler internals and game model
+# Compiler Internals & Game Model
 
-> Status: v0.2, 2026-11-01. This document describes how the Seam compiler
-> lowers a checked program to a Minecraft Java Edition 26.3 data pack: the
-> pipeline, the measured 26.3 game mechanics it relies on, the runtime naming
-> and calling convention, the state-machine and contract transformations, and
-> the benchmark weights used for lowering selection. For language semantics,
-> see [spec.md](spec.md); for surface syntax, see [syntax.md](syntax.md); for
-> architectural decisions and rejected alternatives, see
-> [decisions.md](decisions.md).
+This document describes how the Seam compiler lowers a checked program to a
+Minecraft Java Edition 26.3 data pack: the five-stage compilation pipeline, the
+measured 26.3 game mechanics it relies on, the runtime naming and calling
+convention, the state-machine and contract transformations, and the benchmark
+weights used for lowering selection.
+
+- For language semantics, see [Language Specification](spec.md).
+- For surface syntax, built-ins, and the CLI, see [Syntax, Built-ins & CLI Reference](syntax.md).
 
 ## 1. Compilation pipeline
 
 The compiler is structured as a five-stage pipeline across the Cargo workspace:
 
 1. **Parse (`seam-syntax`):** Lexes and parses a `.seam` source file into an
-   AST ([syntax.md](syntax.md)). A statement whose first token is a vanilla
+   AST ([Syntax Reference](syntax.md)). A statement whose first token is a vanilla
    command name is recognized in the lexer/parser and kept as command text with
    its `${...}` splices parsed as expressions.
 2. **Check (`seam-check`):** Verifies names, context requirement rows, types,
@@ -23,16 +23,16 @@ The compiler is structured as a five-stage pipeline across the Cargo workspace:
    error and warning is reported here. The checker outputs the resolved symbol
    tables, expression types, call targets, and folded constant values so that
    lowering performs no name or type resolution a second time.
-3. **Lower (`seam-lower` -> `seam-mir`):** Translates the checked module into
-   the MIR command graph, whose nodes are commands carrying a structured
-   `execute` modifier prefix and whose edges represent sequencing and calls.
-   Function boundaries are determined here: multi-command fork bodies, async
-   continuations (`coroutine`), constructors (`<class>/new`, `<class>/attach`,
-   `<class>/drop`), debug contract wrappers (`contract`), and recursion frame
-   saves/restores.
+3. **Lower (`seam-lower` $\rightarrow$ `seam-mir`):** Translates the checked
+   module into the MIR command graph, whose nodes are commands carrying a
+   structured `execute` modifier prefix and whose edges represent sequencing and
+   calls. Function boundaries are determined here: multi-command fork bodies,
+   async continuations (`coroutine`), constructors (`<class>/new`,
+   `<class>/attach`, `<class>/drop`), debug contract wrappers (`contract`), and
+   recursion frame saves/restores.
 4. **Lowering selection (`seam-lower::provider`):** Uses the measured cost
-   weights (section 5) to choose between scoreboard operations and inline
-   26.3 number providers / value-check predicates:
+   weights ([Section 5](#_5-lowering-cost-weights)) to choose between scoreboard
+   operations and inline 26.3 number providers / value-check predicates:
    - An integer expression whose scoreboard lowering requires two or more
      commands becomes a single inline `/compute` command.
    - A comparison with arithmetic on either side becomes a single inline
@@ -46,13 +46,13 @@ The compiler is structured as a five-stage pipeline across the Cargo workspace:
    `data/minecraft/tags/function/{tick,load}.json`, and `pack.mcmeta` (pinned
    to format `121.0`). When `--merge <pack-dir>` is passed to `seam build`, the
    CLI clears `<out>/data/<ns>/function/`, writes the compiled pack, and merges
-   hand-written files and tag `values` arrays ([spec.md](spec.md#310-entry-points-and-pack-boundaries)).
+   hand-written files and tag `values` arrays ([spec 3.10](spec.md#_3-10-entry-points-and-pack-boundaries)).
 
 ## 2. Java Edition 26.3 game model
 
-Checked against the Minecraft Wiki, the 26.3 server data generator
+Verified against the Minecraft Wiki, the 26.3 server data generator
 (`tools/gamedata.py`), and a headless 26.3 dedicated server
-(`tools/mcserver.py`, section 6).
+(`tools/mcserver.py`, [Section 6](#_6-server-verification)).
 
 - **`/compute` command:**
   `/compute <default | block <pos> | entity <target>> (float <provider> [<scale>] | integer <provider>)`.
@@ -77,7 +77,7 @@ Checked against the Minecraft Wiki, the 26.3 server data generator
   - `/compute ... float <p> 0` (with scale `0`) fails on every non-finite
     result and succeeds on every finite one, however large (`-3.4E38` is
     rounded to `0`), distinguishing finite from non-finite in a single command
-    (`tools/scenarios/facts-nonfinite.txt`, [D29](decisions.md#d29-a-debug-build-watches-float-results-that-are-not-finite-2026-11-01)).
+    (`tools/scenarios/facts-nonfinite.txt`).
   - A bare number where a provider compound is expected inside `data modify ... compute`
     is parsed as a registry ID rather than a constant. Both context and mode
     are mandatory, and `data modify ... compute` has no scale argument.
@@ -127,7 +127,7 @@ Checked against the Minecraft Wiki, the 26.3 server data generator
   `item`, `mob_effect`, `particle_type`, and `point_of_interest_type`;
   data-driven registries (enchantments, damage types, biomes, etc.) are not in
   the generator report. A weekly workflow (`gamedata-drift.yml`) checks
-  Mojang's version manifest for newer releases ([D1](decisions.md#d1-target-java-edition-263-and-later-only-2026-10-31)).
+  Mojang's version manifest for newer releases.
 - **Number provider registries:**
   `context_int_provider` and `context_float_provider`.
   - Operations in both: `add`, `mul`, `sub`, `div`, `mod`, `pow`, `min`, `max`,
@@ -189,7 +189,7 @@ Checked against the Minecraft Wiki, the 26.3 server data generator
 
 Every compiler-owned scoreboard objective, holder, tag, storage, and helper
 function is scoped to the program's namespace `<ns>` and separated from
-user-declared names ([D18](decisions.md#d18-fourth-review-the-chain-accounting-watched-arithmetic-dimensions-defaults-proposals-2026-10-31)):
+user-declared names:
 
 | Kind | Naming convention | Purpose |
 |---|---|---|
@@ -257,14 +257,14 @@ and then runs user `load` blocks.
     `<ns>:boss/attach.m0`).
   - `detach Boss` removes `<ns>.Boss` and the tags of any declared subclasses
     while leaving scores and `<ns>:seam/e/<id>` untouched.
-- **Record cleanup (`<class>/drop`, [D30](decisions.md#d30-a-kill-of-the-executor-drops-its-record-the-sweep-waits-for-v030-2026-11-01)):**
+- **Record cleanup (`<class>/drop`):**
   A whole-statement `kill` of the executor on a non-player class with `nbt`
   fields first calls `<ns>:<class>/drop`: if `@s` has an `<ns>.id` score, it
   copies the ID into `<ns>:seam/args <class>/drop.m0.id0` and invokes
   `<ns>:<class>/drop.m0`, which executes
   `$data remove storage <ns>:seam/e/$(id0) <field>` for every `nbt` field in
   the class hierarchy.
-- **Captures ([D18](decisions.md#d18-fourth-review-the-chain-accounting-watched-arithmetic-dimensions-defaults-proposals-2026-10-31)):**
+- **Captures:**
   When `let me = this` is used inside an inner entity binding:
   1. Before entering the fork, the outer executor is assigned an ID if needed
      (`execute unless score @s <ns>.id = @s <ns>.id run function <ns>:_rt/id`)
@@ -297,14 +297,14 @@ and then runs user `load` blocks.
   variables. Float comparisons lower to `float_value_check` predicates (`>=` as
   `min`, `<=` as `max`, `==` as exact value, strict `<` / `>` and `!=` via
   `unless predicate`).
-- **`match` statements ([D27](decisions.md#d27-enum-and-match-with-one-lowering-2026-11-01)):**
+- **`match` statements:**
   If any arm can mutate the scrutinee (via an assignment, call, or vanilla
   command), the scrutinee is copied to `#<fn>.$t<n>` first. Each contiguous
   value range of an arm lowers to
   `execute if score <scrutinee> matches <min>..<max> run <arm>`, and `_` lowers
   to an `execute unless score ... matches ...` chain covering all preceding
   ranges.
-- **`dyn` splices ([D16](decisions.md#d16-the-remaining-values-storage-floats-strings-dyn-global-coroutines-names-2026-10-31), [D18](decisions.md#d18-fourth-review-the-chain-accounting-watched-arithmetic-dimensions-defaults-proposals-2026-10-31)):**
+- **`dyn` splices:**
   A command containing `dyn ${expr}` lowers to a macro function `<fn>.m<n>`
   with `$(a<i>)` placeholders. Before calling the macro, each splice value is
   written into `<ns>:seam/args <fn>.m<n>.a<i>` (`execute store result storage ... int 1 run scoreboard players get`
@@ -313,7 +313,7 @@ and then runs user `load` blocks.
 
 ### 3.4 Calling convention, recursion and control-flow flags
 
-- **Parameter and return passing ([D4](decisions.md#d4-calling-convention-inferred-from-the-call-graph-2026-10-31-accepted-by-default), [D18](decisions.md#d18-fourth-review-the-chain-accounting-watched-arithmetic-dimensions-defaults-proposals-2026-10-31)):**
+- **Parameter and return passing:**
   - `int`, `bool`, and `enum` parameters pass in `#<callee>.<param> <ns>.seam`;
     return values are produced with `return <int>` and captured by the caller
     with `execute store result score <dest> run function <ns>:<callee>`.
@@ -324,7 +324,7 @@ and then runs user `load` blocks.
     self-recursive call reading the caller's own parameters, all arguments are
     evaluated into caller temporaries first and then copied into the callee's
     parameter registers.
-- **Recursion stack ([D15](decisions.md#d15-recursion-the-caller-saves-itself-on-the-nbt-stack-2026-10-31)):**
+- **Recursion stack:**
   The compiler computes the strongly connected components (SCCs) of the call
   graph. Around any call edge that stays within an SCC, the *caller* pushes a
   compound onto `<ns>:seam/stack frames` (`data modify storage <ns>:seam/stack frames append value {}`),
@@ -352,10 +352,7 @@ and then runs user `load` blocks.
 
 ### 3.5 Debug builds and contract wrappers
 
-In debug builds (`seam build --debug`, [D12](decisions.md#d12-debug-builds-contract-wrappers-2026-10-31),
-[D17](decisions.md#d17-third-review-corrections-and-two-proposals-2026-10-31),
-[D18](decisions.md#d18-fourth-review-the-chain-accounting-watched-arithmetic-dimensions-defaults-proposals-2026-10-31),
-[D29](decisions.md#d29-a-debug-build-watches-float-results-that-are-not-finite-2026-11-01)):
+In debug builds (`seam build --debug`):
 
 - **Wrapper structure:** A function with postconditions (`ensures` or exit
   `invariant`) moves its implementation to `<fn>.body` and turns `<fn>` into a
@@ -389,10 +386,7 @@ In debug builds (`seam build --debug`, [D12](decisions.md#d12-debug-builds-contr
 
 ### 3.6 Coroutine state machines
 
-An `async fn` compiles to a game-time-driven state machine ([D6](decisions.md#d6-flat-async-in-version-1-2026-10-31),
-[D13](decisions.md#d13-coroutine-clocks-come-from-the-game-time-2026-10-31),
-[D16](decisions.md#d16-the-remaining-values-storage-floats-strings-dyn-global-coroutines-names-2026-10-31),
-[D18](decisions.md#d18-fourth-review-the-chain-accounting-watched-arithmetic-dimensions-defaults-proposals-2026-10-31)):
+An `async fn` compiles to a game-time-driven state machine:
 
 - **Clock and scheduling:** When an instance suspends at `await <delay>`, it
   records the current game time (`time query gametime`) plus `<delay>` into its
@@ -454,7 +448,7 @@ schedule function ns:boss/phase2.poll 1t replace
 
 ## 4. Worked example
 
-Source ([syntax.md](syntax.md)):
+Source ([Syntax Reference](syntax.md)):
 
 ```seam
 entity Boss : minecraft:zombie {
@@ -481,8 +475,8 @@ fn pulse() at {
 The constant argument `5` is loop-invariant and hoisted out of the fork, and
 `max(hp - dmg, 0)` lowers to a single inline `compute` (its scoreboard
 lowering—`hp -= dmg` followed by a clamp to `0`—would take two commands, and
-the benchmark in section 5 prices an inline provider at `1.6` scoreboard
-operations):
+the benchmark in [Section 5](#_5-lowering-cost-weights) prices an inline
+provider at `1.6` scoreboard operations):
 
 ```mcfunction
 # ns:pulse           { at }
@@ -530,8 +524,7 @@ return fail
 ## 5. Lowering cost weights
 
 Measured on a 26.3 dedicated server using the `bench/` data pack
-(`bench/results.md`, [D14](decisions.md#d14-providers-and-predicates-by-the-measured-weights-2026-10-31)).
-All weights are normalized to 1 scoreboard operation:
+(`bench/results.md`). All weights are normalized to 1 scoreboard operation:
 
 | Operation | Relative time weight | Lowering consequence |
 |---|---|---|
@@ -555,21 +548,21 @@ the automated scenarios in `tools/scenarios/*.txt`:
 | Scenario / Program | Verified behavior |
 |---|---|
 | `boss-release.txt`, `boss-debug.txt`, `boss-player.txt`, `boss-reload.txt` | Full worked example (`examples/boss.seam`): argument hoisting, inline `compute` and predicates, contract wrappers (`requires`, entry/exit `invariant`, `old()`, `assume`, unset-field check), coroutine `schedule` wake/poll and `kill` |
-| `chain-limit.txt`, `chain-limit-2.txt` | Exact `max_command_sequence_length` and `max_command_forks` accounting rules (section 2) |
+| `chain-limit.txt`, `chain-limit-2.txt` | Exact `max_command_sequence_length` and `max_command_forks` accounting rules ([Section 2](#_2-java-edition-263-game-model)) |
 | `facts-parse.txt` | Coordinate fraction rejection on block positions vs `~1.5`/`^1.5`, single-entity and player-only selector errors, chain cost of `return` and `if function` |
 | `facts-compute.txt`, `facts-predicate.txt`, `facts-float.txt` | Inline integer/float providers, unset score fallback, overflow/div-by-zero cancellation, inline value-check predicates |
 | `facts-width.txt`, `facts-nonfinite.txt`, `overflow.txt` | 32-bit float evaluation width, IEEE `Infinity`/`NaN` propagation, scale-0 `/compute default float <p> 0` non-finite detection, debug watched arithmetic |
 | `facts-dimension.txt` | Selector dimension filtering (`distance`, `dx`/`dy`/`dz`, `x`/`y`/`z` stay in execution dimension; `@n` and `sort=nearest` cross dimensions; `execute at` vs `execute as`) |
-| `moved.txt` | `tp @s` leaves execution position unchanged until a new `execute at @s` ([D28](decisions.md#d28-a-position-used-after-the-executor-moved-is-a-warning-not-a-fourth-at-state-2026-11-01)) |
+| `moved.txt` | `tp @s` leaves execution position unchanged until a new `execute at @s` |
 | `frames-reload.txt`, `selfcall.txt`, `fact.txt` | NBT recursion stack behavior when cut short by chain limit, `/reload` stack cleanup, self-recursive parameter staging |
 | `hoist.txt` | Constant argument hoisting criteria on forks |
 | `loops.txt` | `continue`, `break`, `attach`, relation class filters, `return` inside `if let` |
 | `captures.txt` | Captured outer executors (`let me = this`), field reads/writes, method calls, and `${me}` command targets |
 | `floats.txt`, `text.txt` | `nbt` globals/locals, float providers, string operations, text component splices (`score`, `storage`, `selector`) |
-| `mages.txt` | Entity `nbt` records (`<ns>:seam/e/<id>`), `<class>/drop` on `kill @s`, and omission of emptied storages from `command_storage.dat` ([D30](decisions.md#d30-a-kill-of-the-executor-drops-its-record-the-sweep-waits-for-v030-2026-11-01)) |
+| `mages.txt` | Entity `nbt` records (`<ns>:seam/e/<id>`), `<class>/drop` on `kill @s`, and omission of emptied storages from `command_storage.dat` |
 | `dyns.txt` | `dyn ${expr}` macro generation and argument caching |
 | `abi.txt` | `float` and `string` parameters/returns, recursion with `float` parameters, `old()` of `float` |
-| `enums.txt` | `enum` declarations, `match` lowering, and debug enum-hull entry checks ([D27](decisions.md#d27-enum-and-match-with-one-lowering-2026-11-01)) |
+| `enums.txt` | `enum` declarations, `match` lowering, and debug enum-hull entry checks |
 | `global.txt`, `awaits.txt` | Global coroutines (`this: none`), `/reload` build-id cancellation (`_rt/rebuild`), and inlined `await f()` coroutines |
 | `bookshelf.txt` | `#minecraft:load` ordering and interop with Bookshelf v4.2.1 (`#bs.raycast:run` and `bs.schedule`) |
 

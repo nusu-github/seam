@@ -10,11 +10,11 @@ hero:
       text: 15-Minute Tutorial
       link: /tutorial
     - theme: alt
+      text: Syntax & Built-ins
+      link: /syntax
+    - theme: alt
       text: Language Specification
       link: /spec
-    - theme: alt
-      text: Surface Syntax
-      link: /syntax
     - theme: alt
       text: Migrate a Data Pack
       link: /migration
@@ -37,9 +37,9 @@ features:
 ## At a glance
 
 A Seam program is a file of vanilla commands, functions, and entity classes.
-The world side is objects (entities and the execution context), the computation
-side is expressions (`score`, `nbt`, `const`), and the seam between them is
-explicit in the source:
+The **world side** is objects (entities and the execution context), the
+**computation side** is expressions (`score`, `nbt`, `const`), and the **seam**
+between them is explicit in the source:
 
 ```seam
 namespace boss_fight
@@ -106,12 +106,12 @@ execute if score @s hp matches ..99 unless entity @s[tag=enraged] run function b
 execute on attacker at @s run particle minecraft:angry_villager ~ ~2 ~ 0 0 0 0 5
 ```
 
-## Installing and CLI
+## Installation and CLI
 
 Each release on the [releases page](https://github.com/nusu-github/seam/releases)
 provides prebuilt archives for Windows x64, Linux x64, and macOS (Apple Silicon
 and Intel), alongside `seam-language-<version>.vsix` (syntax highlighting for
-VS Code) and `seam-docs-<version>.zip` (offline HTML and LLM Markdown bundle).
+VS Code) and `seam-docs-<version>.zip` (offline HTML and Markdown documentation).
 
 With Rust 1.88 or later installed, you can also install via `cargo`:
 
@@ -128,7 +128,7 @@ The `seam` CLI has three everyday commands:
 | Command | Description |
 |---|---|
 | `seam check <file>` | Parses, type-checks, and lowers the file as a release build, printing diagnostics and verifying all `cost <= N` budgets. |
-| `seam build <file> -o <dir>` | Writes the data pack to `<dir>` and prints function costs. `--debug` adds runtime checks for `requires`, `ensures`, `invariant`, `assume`, and arithmetic overflow/non-finite floats. `--merge <pack-dir>` (repeatable) merges a hand-written data pack alongside the generated files. |
+| `seam build <file> -o <dir>` | Writes the data pack to `<dir>` and prints function costs. `--debug` adds runtime checks for `requires`, `ensures`, `invariant`, `assume`, and arithmetic overflow or non-finite floats. `--merge <pack-dir>` (repeatable) merges a hand-written data pack alongside the generated files. |
 | `seam cost <file>` | Prints the symbolic worst-case `chain` cost of every function (`--debug` for the debug build). |
 
 ## Example programs
@@ -150,34 +150,10 @@ complexity, all verified against a headless 26.3 server:
 | 5 · Showcase | [`09_raytrace.seam`](https://github.com/nusu-github/seam/blob/main/examples/09_raytrace.seam) | 32-bit float providers, recursive reflection, and `await` rendering a scene |
 | 5 · Showcase | [`10_boids.seam`](https://github.com/nusu-github/seam/blob/main/examples/10_boids.seam) | Quadratic flock interactions, entity captures (`let me = this`), and cost scaling |
 
-## Skip Seam when
+## Where to go next
 
-Seam is built for a specific niche—entity-heavy data packs where execution
-contexts, per-entity state, and tick command budgets are worth checking statically.
-Another tool is a better fit when:
-
-- **Your pack is small and editor checks are enough.** Spyglass catches typos
-  and malformed arguments in plain `.mcfunction` with no build step.
-- **You want ready-made gameplay helpers.** Bookshelf provides raycasts, math,
-  and schedules for vanilla packs; Seam ships no standard library of helpers
-  (though it can call into Bookshelf via `--merge`).
-- **Your world runs a version before Java Edition 26.3.** Seam relies on
-  `/compute` and the 26.3 number provider registries.
-- **Your server can run mods.** A mod reaches the entire game engine; a data
-  pack only reaches what commands expose.
-- **Compile-time code generation is your primary goal.** Tools like `bolt` and
-  `mc-build` specialize in unrolling templates into many files.
-- **You want an interactive step debugger.** Sniffer and CommandCrafter step
-  through running commands; Seam's `--debug` mode reports contract violations
-  to chat.
-
-## Documentation for LLMs
-
-This documentation site generates standardized Markdown endpoints for AI coding
-assistants (Cursor, Claude Code, Antigravity, custom RAG pipelines):
-
-- [`llms.txt`](./llms.txt) — Concise index of all documentation pages and raw
-  `.md` files following the [llmstxt.org](https://llmstxt.org/) standard.
-- [`llms-full.txt`](./llms-full.txt) — Complete specification, syntax reference,
-  tutorial, migration guide, and compiler internals concatenated into a single
-  Markdown file for one-shot context ingestion.
+- **[15-Minute Tutorial](./tutorial.md)** — Build your first Seam programs step by step, from context errors to multi-tick coroutines and debug contracts.
+- **[Migrating a Data Pack](./migration.md)** — Adopt Seam incrementally alongside an existing `.mcfunction` data pack using `--merge`.
+- **[Syntax, Built-ins & CLI Reference](./syntax.md)** — Quick-lookup tables for statements, operators, built-in functions, entity relations, selectors, CLI flags, and the EBNF grammar.
+- **[Language Specification](./spec.md)** — Complete semantics of execution context rows, value locations, multiplicity tiers, contracts, cost accounting, and ecosystem comparison.
+- **[Compiler Internals & Game Model](./internals.md)** — Five-stage compilation pipeline, Java Edition 26.3 server measurements, runtime ABI, and benchmark cost weights.

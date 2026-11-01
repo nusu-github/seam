@@ -98,10 +98,10 @@ const base = isOffline ? './' : (process.env.VITEPRESS_BASE ?? '/')
 const DOC_PAGES = [
   {
     file: 'tutorial.md',
-    title: 'Seam in Fifteen Minutes',
+    title: 'Seam in 15 Minutes',
     section: 'Guide',
     summary:
-      'Hands-on walkthrough of Seam through the example programs: context rows, entity classes, static cost budgets, async/await coroutines, debug contracts, and pack merging.'
+      'Self-contained hands-on tutorial: execution context rows, entity classes and relations, static command-chain budgets, async/await coroutines, debug contracts, and pack merging.'
   },
   {
     file: 'migration.md',
@@ -112,10 +112,10 @@ const DOC_PAGES = [
   },
   {
     file: 'syntax.md',
-    title: 'Surface Syntax',
+    title: 'Syntax, Built-ins & CLI Reference',
     section: 'Language Reference',
     summary:
-      'Lexical structure, declarations, statements, vanilla commands and splices, expressions, selectors, types, EBNF grammar, and the complete Boss example.'
+      'Quick-lookup reference for lexical rules, declarations, statements, vanilla command splices, operator precedence, built-in functions, entity relations, selectors, types, EBNF grammar, CLI flags, and the complete Boss example.'
   },
   {
     file: 'spec.md',
@@ -126,17 +126,10 @@ const DOC_PAGES = [
   },
   {
     file: 'internals.md',
-    title: 'Compiler Internals and Game Model',
+    title: 'Compiler Internals & Game Model',
     section: 'Compiler & Internals',
     summary:
       'Five-stage compilation pipeline, Java Edition 26.3 game mechanics and server measurements, runtime naming and ABI, contract wrapper and coroutine state-machine lowering, worked example, and benchmark cost weights.'
-  },
-  {
-    file: 'decisions.md',
-    title: 'Decision Log (ADR)',
-    section: 'Compiler & Internals',
-    summary:
-      'Architectural decision records (D1–D34) documenting the context, decisions, consequences, and rejected alternatives across the language and compiler.'
   }
 ]
 
@@ -154,7 +147,7 @@ function buildLlmsTxt(): string {
     '',
     '> Seam is a language that compiles to Minecraft Java Edition 26.3 data packs. It captures in its type system the execution context (`this`, `at`, `in`) that `execute` establishes, where each value lives (`score`, `nbt`, `const`), how many entities a selector yields (`T`, `T?`, `Query<T>`), worst-case command-chain costs (`cost <= N`), and multi-tick control flow (`async fn` / `await`).',
     '',
-    'For a single-file bundle containing the complete tutorial, migration guide, syntax reference, language specification, and compiler internals, read [llms-full.txt](llms-full.txt).',
+    'For a single-file bundle containing the complete tutorial, migration guide, syntax and built-ins reference, language specification, and compiler internals, read [llms-full.txt](llms-full.txt).',
     ''
   ]
 
@@ -211,6 +204,7 @@ export default defineConfig({
   base,
   mpa: isOffline,
   cleanUrls: false,
+  srcExclude: ['decisions.md'],
   ignoreDeadLinks: [
     // Generated during buildEnd into outDir:
     /\/llms(-full)?\.txt$/
@@ -245,22 +239,16 @@ export default defineConfig({
         text: 'Guide',
         items: [
           { text: 'Overview', link: '/' },
-          { text: 'Seam in 15 Minutes', link: '/tutorial' },
+          { text: '15-Minute Tutorial', link: '/tutorial' },
           { text: 'Migrating a Data Pack', link: '/migration' }
         ]
       },
       {
         text: 'Reference',
         items: [
-          { text: 'Surface Syntax', link: '/syntax' },
-          { text: 'Language Specification', link: '/spec' }
-        ]
-      },
-      {
-        text: 'Internals',
-        items: [
-          { text: 'Compiler Internals & Game Model', link: '/internals' },
-          { text: 'Decision Log (ADR)', link: '/decisions' }
+          { text: 'Syntax, Built-ins & CLI', link: '/syntax' },
+          { text: 'Language Specification', link: '/spec' },
+          { text: 'Compiler Internals & Game Model', link: '/internals' }
         ]
       },
       {
@@ -280,23 +268,22 @@ export default defineConfig({
       {
         text: 'Guide',
         items: [
-          { text: 'Overview & Quick Start', link: '/' },
-          { text: 'Seam in 15 Minutes', link: '/tutorial' },
+          { text: 'Overview', link: '/' },
+          { text: '15-Minute Tutorial', link: '/tutorial' },
           { text: 'Migrating a Data Pack', link: '/migration' }
         ]
       },
       {
         text: 'Language Reference',
         items: [
-          { text: 'Surface Syntax', link: '/syntax' },
+          { text: 'Syntax, Built-ins & CLI', link: '/syntax' },
           { text: 'Language Specification', link: '/spec' }
         ]
       },
       {
         text: 'Compiler & Internals',
         items: [
-          { text: 'Internals & Game Model', link: '/internals' },
-          { text: 'Decision Log (ADR)', link: '/decisions' }
+          { text: 'Internals & Game Model', link: '/internals' }
         ]
       }
     ],

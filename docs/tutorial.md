@@ -1,31 +1,34 @@
-# Seam in fifteen minutes
+# Seam in 15 Minutes
 
-For someone who writes mcfunction and wants to see what the compiler adds.
-Each step builds one of the programs in
-[examples/](https://github.com/nusu-github/seam/tree/main/examples)
-and looks at what came out; nothing here needs a server beyond a world you
-can `/reload`. The syntax reference is [syntax.md](syntax.md); the language
-semantics are in [spec.md](spec.md).
+This tutorial walks through the core ideas of Seam for anyone familiar with
+Minecraft data packs and `.mcfunction`. Every step is self-contained: you can
+copy each snippet into a `.seam` file on your machine, run the compiler, and
+inspect the generated `.mcfunction` files or load them into a Java Edition 26.3
+world with `/reload`.
 
-## 0. The binary
+::: tip Looking for the reference?
+See [Syntax, Built-ins & CLI Reference](syntax.md) for lookup tables of
+statements, selectors, and built-in functions, or [Language Specification](spec.md)
+for the complete semantic rules.
+:::
 
-Take `seam` from the [releases page](https://github.com/nusu-github/seam/releases)
-(an archive per platform; `cargo binstall --git
-https://github.com/nusu-github/seam seam-cli` does the same) and put it on
-your `PATH`. The `.vsix` next to it is a VS Code extension with the
-highlighting. Check:
+## 0. Install the CLI
+
+Download the `seam` archive for your platform from the
+[releases page](https://github.com/nusu-github/seam/releases) and place `seam`
+on your `PATH` (or install with `cargo binstall --git https://github.com/nusu-github/seam seam-cli`).
+To get syntax highlighting in VS Code, install `seam-language-<version>.vsix`
+from the same release.
+
+Verify that the binary runs:
 
 ```sh
-seam check examples/01_gaze.seam
+seam --version
 ```
 
-```text
-ok: 3 items in namespace `gaze`, 2 classes, 1 functions
-```
+## 1. Vanilla commands and execution contexts
 
-## 1. A vanilla command, and the position it runs at
-
-`examples/01_gaze.seam` is three vanilla commands and almost nothing else:
+Create a file named `gaze.seam` with the following contents:
 
 ```seam
 namespace gaze
@@ -47,61 +50,83 @@ fn midas() as Entity at this {
 }
 ```
 
-Build it into a world and `/reload`: a flame hangs where every player
-looks, and `/function gaze:midas` turns the block you look at into diamond.
+Check and build it into a world's `datapacks/` folder:
 
 ```sh
-seam build examples/01_gaze.seam -o <world>/datapacks/gaze
+seam check gaze.seam
+seam build gaze.seam -o <world>/datapacks/gaze
 ```
 
-The compiler printed the generated files and three costs:
+`seam check` and `seam build` report the worst-case command-chain cost of every
+function:
 
 ```text
+ok: 3 items in namespace `gaze`, 2 classes, 1 functions
 cost gaze:midas = 3
 cost gaze:tick = 4 + |@a|
 cost gaze:load = 2
 ```
 
-A cost is the number of commands the game counts against
-`max_command_sequence_length` when the function runs, measured on a
-server; `|@a|` is the number of players. Open
-`data/gaze/function/tick.mcfunction` in the output: it is the `execute as
-@a at @s run ...` you would have written, with the `anchored eyes` and the
-particle inside, and the first line of every file is a comment with the
-context the function needs.
+A cost is the exact number of operations the game counts against the
+`max_command_sequence_length` gamerule when the function runs (`|@a|` is the
+number of matched players). Run `/reload` in your world: a flame particle
+floats where every player looks, and `/function gaze:midas` turns the block you
+are looking at into a diamond block.
 
-Now delete ` at p` on the `for` line and check again:
+If you open `data/gaze/function/tick.mcfunction` in the output directory, you
+will see the exact `execute as @a at @s anchored eyes run particle ...` command
+you would have written by hand, preceded by a comment documenting the required
+context row.
+
+### Catching missing context at compile time
+
+Now edit `gaze.seam`, delete `at p` from `for p in @a at p`, and run
+`seam check gaze.seam`:
 
 ```text
 error: `particle minecraft:flame ^ ^ ^${DISTANC…` needs a position, but `tick` has none
-   --> examples/01_gaze.seam:18:38
+  --> gaze.seam:8:38
    |
-18 |             particle minecraft:flame ^ ^ ^${DISTANCE} 0 0 0 0 10
+ 8 |             particle minecraft:flame ^ ^ ^${DISTANCE} 0 0 0 0 10
    |                                      ^ needs a position
    |
    = note: `~` and `^` coordinates measure from the executor's position
    = help: run it inside `for p in @a at p { ... }`, `at this { ... }` or a function that declares `at`
 ```
 
-That is the compiler's whole premise. Every function and block has a
-context row: an executor, a position, a dimension. A vanilla command is
-read against the game's own command tree, and what it needs (`^` needs a
-position, `@s` needs an executor, `@p` needs a position) must be provided
-by the block it stands in. The hand-written `execute as @a run particle
-^ ^ ^5` would have burned at the world spawn without a word.
+In raw `.mcfunction`, writing `execute as @a run particle ... ^ ^ ^5` without
+`at @s` silently spawns particles at the world spawn point instead of at each
+player. In Seam, every function and block tracks its execution context row:
 
-## 2. A class, a field, a method, a query
+- **`this` (`as`)** — who the current executor `@s` is.
+- **`at`** — whether an execution position is established (`at` for any position, `at this` for the executor's own position and rotation).
+- **`in`** — which dimension the command runs in.
 
-`examples/03_slime_king.seam` keeps state on an entity:
+Every vanilla command is checked against the embedded Java Edition 26.3 command
+tree: using `~` or `^` coordinates, `@p`, or `distance` requires `at`; using
+`@s` requires `this`.
+
+## 2. Entity classes, fields, and relations
+
+In vanilla data packs, per-entity state is scattered across scoreboard
+objectives and entity tags. Seam groups them into an `entity` class.
+
+Create `slime_king.seam`:
 
 ```seam
+namespace slime_king
+
+const MAX_HEALTH = 20
+
 entity King : minecraft:slime {
     score health: int = MAX_HEALTH
     tag   split
 
     fn watch() at this {
         score now = result of data get entity @s Health
-        if now < health { hurt(health - now) }
+        if now < health {
+            hurt(health - now)
+        }
         health = now
     }
 
@@ -112,68 +137,106 @@ entity King : minecraft:slime {
             effect give @s minecraft:levitation 2 5
             particle minecraft:angry_villager ~ ~2 ~ 0 0 0 0 5
         }
-        ...
+        if !split && health - dmg <= MAX_HEALTH / 2 {
+            split = true
+            for i in 0..3 {
+                summon minecraft:slime ~ ~ ~ {Size:0}
+            }
+        }
+    }
+}
+
+fn spawn() at {
+    summon King {
+        data merge entity @s {Size:3,CustomName:'"Slime King"'}
     }
 }
 
 tick {
-    for k in @e[King] at k { k.watch() }
+    for k in @e[King] at k {
+        k.watch()
+    }
 }
 ```
 
-A `score` field is a scoreboard objective named `health`, exactly that
-name, so the rest of your pack reads it as before; a `tag` field is a tag;
-the class itself is the tag `slime_king.King`, and the vanilla type after
-the colon says what the entity is, so `@e[King]` compiles to
-`@e[type=slime,tag=slime_king.King]`. A method runs as the entity (`this`
-is `@s`), and `for k in @e[King] at k { k.watch() }` is the `execute as
-... at @s run function` fork, with its cost counted per king.
+Here is how each piece maps to the game:
 
-`this.attacker` is the relation the game keeps on a mob, typed `Entity?`
-because a fall leaves no attacker, so it can only be used through `if
-let`: inside that block `@s` and `~` are the attacker, and the compiler
-knows it. `/execute positioned ~ ~ ~5 run function slime_king:spawn`,
-then hit the king: you are thrown into the air, and at half health three
-small slimes split off.
+- **`entity King : minecraft:slime`** defines a class backed by `type=slime`
+  and the class tag `slime_king.King`. Writing `@e[King]` in a selector
+  automatically expands to `@e[type=slime,tag=slime_king.King]`.
+- **`score health: int = MAX_HEALTH`** declares a scoreboard objective named
+  `health` (the exact field name, so vanilla commands and external packs can
+  read it directly).
+- **`tag split`** declares an entity tag named `split` used as a boolean field.
+- **`summon King { ... }`** summons a `minecraft:slime` at the current position,
+  adds `slime_king.King`, initializes `health` to `20`, and runs the constructor
+  block as the new entity.
+- **`this.attacker`** accesses Minecraft's `execute on attacker` relation.
+  Because an entity might have taken fall damage with no attacker,
+  `this.attacker` has the optional type `Entity?` and must be unwrapped with
+  `if let a = this.attacker`. Inside that block, `@s` (and `~` thanks to `at a`)
+  refers to the attacker.
 
-Build it and read `data/slime_king/function/king/watch.mcfunction`: the
-field write is one `scoreboard players` line, the method is a function of
-its own with a stable name any other pack can call, and the `#` line at
-the top says `{ this: King, at: this }`.
+Build the pack, run `/execute positioned ~ ~ ~5 run function slime_king:spawn`
+in game, and hit the slime: you are launched into the air, and at half health
+three small slimes split off.
 
-## 3. A budget as a build error
+## 3. Proving a tick budget at compile time
 
-`examples/06_bullets.seam` is a bullet hell with its tick cost proved
-before the game starts:
+When a data pack exceeds `max_command_sequence_length` (65,536 commands by
+default), Minecraft silently drops the remaining commands in the tick. Seam can
+verify your worst-case command count at compile time.
+
+Create `bullets.seam`:
 
 ```seam
+namespace bullets
+
 entity Bullet : minecraft:armor_stand {
     score life: int = 100
 
     fn step() at this
         cost <= 8
-    { ... }
+    {
+        tp @s ^ ^ ^0.5
+        particle minecraft:crit ~ ~ ~ 0 0 0 0 1
+        life -= 1
+        if life <= 0 {
+            kill @s
+        }
+    }
 }
 
 fn update_all()
     assume count(@e[Bullet]) <= 100
     cost <= 803
 {
-    for b in @e[Bullet] at b { b.step() }
+    for b in @e[Bullet] at b {
+        b.step()
+    }
 }
 ```
 
-`seam cost examples/06_bullets.seam` prints `3 + 8*|@e[type=armor_stand,
-tag=bullets.Bullet]|` for `update_all`: the formula, with the count left
-open. The `assume` states the bound the proof rests on, and `cost <= 803`
-asks the compiler to check it. Add one line to `step`, `say step`, and
-check:
+Run `seam cost bullets.seam`:
+
+```text
+cost bullets:bullet/step = 8
+cost bullets:update_all = 3 + 8*|@e[type=armor_stand,tag=bullets.Bullet]|
+cost bullets:load = 2
+```
+
+In `update_all`, the `assume count(@e[Bullet]) <= 100` clause tells the static
+checker that at most 100 bullets exist at once (and in `--debug` builds, the
+compiled pack verifies this assumption at runtime). Under that bound,
+`3 + 8 * 100 = 803`, satisfying `cost <= 803`.
+
+Now add one extra command—`say step`—inside `step()` and run `seam check bullets.seam`:
 
 ```text
 error: `bullet/step` costs up to 9 commands per chain, more than its budget of 8
-   --> examples/06_bullets.seam:22:17
+  --> bullets.seam:7:17
    |
-22 |         cost <= 8
+ 7 |         cost <= 8
    |                 ^ chain cost 9 under the assumptions
    |
    = help: raise the budget, tighten the assumptions, or shorten the function
@@ -181,16 +244,20 @@ error: `bullet/step` costs up to 9 commands per chain, more than its budget of 8
 error: `update_all` costs up to 903 commands per chain, more than its budget of 803
 ```
 
-A pack that outgrows `max_command_sequence_length` loses the rest of its
-tick silently; here the worst case is a build error. The `assume` is not
-taken on faith either: a debug build (step 5) checks it at run time, and
-`Emitter.fire` keeps it true by refusing to spawn past `MAX_BULLETS`.
+Exceeding a tick budget becomes an immediate build error rather than a silent
+in-game failure.
 
-## 4. Time, read from top to bottom
+## 4. Multi-tick coroutines (`async fn` and `await`)
 
-`examples/02_rocket.seam`:
+Multi-tick sequences—boss phases, cutscenes, countdowns—usually require
+hand-written timer scores and state machines across multiple `.mcfunction`
+files. In Seam, you write them top to bottom with `async fn` and `await`.
+
+Create `rocket.seam`:
 
 ```seam
+namespace rocket
+
 async fn launch() as Entity {
     for i in 0..3 {
         at this {
@@ -213,82 +280,99 @@ async fn launch() as Entity {
 }
 ```
 
-Build, `/reload`, stand somewhere and `/function rocket:launch`; or
-`/execute as @e[type=pig,distance=..5] run function rocket:launch` for
-the pigs. A countdown, a launch, a trail, with no timer objective and no
-state machine in the source: the compiler cuts the function at each
-`await`, keeps the loop counters in scores on the entity, and wakes the
-sleeping instances from a runtime function it generates. `seam cost
-examples/02_rocket.seam` prints what a waking tick costs,
-`5 + 50*|@e[tag=rocket.co.launch]|`: that is the price of every rocket in
-flight, visible before you fire one.
+Build and run `/function rocket:launch` (or
+`/execute as @e[type=pig,distance=..5] run function rocket:launch` to launch
+nearby pigs). The compiler splits `launch` at each `await`, stores loop
+counters in per-entity scores, and wakes sleeping entities using `/schedule`
+and game-time timestamps so coroutines survive chunk unloads and cancel cleanly
+if the program changes on `/reload`.
 
-Notice `at this` written out inside the loop. An `async` function starts
-with no position of its own, and after an `await` the entity may have
-moved, so each block says where its `~` is measured: where the rocket is
-now, not where it took off. A `~` after a `tp @s` in a plain function gets
-a warning for the same reason.
+::: info Why is `at this` inside the loop?
+Because `schedule` drops the execution context across ticks and the entity is
+moving upward during flight, its position changes after every `await`. Wrapping
+the particle commands in `at this { ... }` re-anchors `~ ~ ~` to where the
+entity is on the current tick, not where it launched from.
+:::
 
-## 5. Contracts, checked in a debug build
+## 5. Contracts and `--debug` builds
 
-`examples/04_shop.seam`:
+Seam supports preconditions (`requires`), postconditions (`ensures`), and class
+invariants (`invariant`). In release builds they compile away to zero commands;
+in `--debug` builds they generate runtime checks that report failures directly
+to in-game chat.
+
+Create `shop.seam`:
 
 ```seam
+namespace shop
+
+score gold: int = 100
+score sold: int = 0
+
 fn buy(price: int) -> bool
     requires price > 0
     ensures  result && gold == old(gold) - price || !result && gold == old(gold)
 {
-    if gold < price { return false }
+    if gold < price {
+        return false
+    }
     gold -= price
     sold += 1
     return true
 }
+
+fn open() {
+    gold = 100
+    sold = 0
+}
+
+fn buy_sword() {
+    score ok: bool = buy(30)
+}
 ```
 
-In a release build the clauses cost nothing: `seam build` writes `buy` as
-the four commands you expect. Build with `--debug`:
+In a normal `seam build`, `buy` compiles to four plain scoreboard commands.
+Now introduce an off-by-one bug by changing `gold -= price` to
+`gold -= price + 1`, and build with `--debug`:
 
 ```sh
-seam build --debug examples/04_shop.seam -o <world>/datapacks/shop
+seam build --debug shop.seam -o <world>/datapacks/shop
 ```
 
-and `buy` becomes a wrapper that checks `requires` before the body,
-snapshots `old(gold)`, checks `ensures` after, and reports a failure to
-chat with the clause and the values it saw: `buy: ensures result && gold
-== old(gold) - price || !result && gold == old(gold) failed: result = 1,
-gold = 69, old(gold) = 100, price = 30`. Plant the bug the file's header
-suggests, `gold -= price + 1`, rebuild with `--debug`, `/function
-shop:open`, `/function shop:buy_sword`: the shop still sells the sword
-and the report names the broken clause at once. Debug builds also watch
-every arithmetic operation for an overflow or a division by zero, and
-every float result for an infinity, and report those the same way.
+Run `/reload`, `/function shop:open`, and `/function shop:buy_sword` in game.
+The debug wrapper snapshots `old(gold)` on entry, evaluates `ensures` on exit,
+and prints the exact violation and variable values to chat:
 
-## 6. Next to your own pack
+```text
+[seam] buy: ensures result && gold == old(gold) - price || !result && gold == old(gold) failed: result = 1, gold = 69, old(gold) = 100, price = 30
+```
 
-You do not have to start over. Keep your pack where it is and build the
-Seam program into the same output:
+Debug builds also automatically watch every integer arithmetic operation for
+32-bit overflow or division by zero, and every `float` calculation for
+`Infinity` or `NaN`.
+
+## 6. Merging with an existing data pack
+
+You do not need to rewrite an existing data pack to use Seam. Keep your
+hand-written pack in its own folder (`old-pack/data/...`) and pass `--merge`
+when building:
 
 ```sh
-seam build my_program.seam -o <world>/datapacks/my_pack --merge old-pack/
+seam build my_feature.seam -o <world>/datapacks/my_pack --merge old-pack/
 ```
 
-The hand-written files are copied in next to the generated ones, tag
-files that both write (`tick.json`, `load.json`) are merged, and a path
-that both write is an error. Your functions call Seam's by their stable
-names (`<ns>:x`, `<ns>:<class>/<method>`) with the context their header
-line asks for; a Seam function calls yours as a plain vanilla line.
-[migration.md](migration.md) walks through lifting one function at a
-time.
+`seam build` copies your existing files (functions, loot tables, predicates,
+structures) alongside the generated `.mcfunction` files, merges shared
+`tick.json` and `load.json` function tags, and errors if two files collide. See
+[Migrating a Data Pack](migration.md) for a step-by-step guide to calling across
+the boundary and lifting `.mcfunction` files into Seam one function at a time.
 
-## 7. Where to read next
+## Next steps
 
-- [examples/](https://github.com/nusu-github/seam/tree/main/examples): the ten programs by level,
-  each with what to change in its header.
-- [syntax.md](syntax.md): every form, with the grammar.
-- [spec.md](spec.md): what each construct means and what it costs;
-  section 3.2 for context rows, 3.9 for the cost model, 3.7 for contracts.
-- [internals.md](internals.md): how the compiler lowers Seam to 26.3
-  commands, providers, and state machines.
-- [migration.md](migration.md): bringing an existing pack over.
-- The [index page](index.md#skip-seam-when) (or the repository README), in
-  case this is not the tool you need.
+- Explore all ten complete programs in the
+  [`examples/`](https://github.com/nusu-github/seam/tree/main/examples)
+  directory of the repository.
+- Keep [Syntax, Built-ins & CLI Reference](syntax.md) open for quick tables of
+  statements, built-in functions, selector keys, and CLI options.
+- Read [Language Specification](spec.md) for the complete rules on context
+  rows, `score` vs `nbt` locations, coroutines, and cost accounting.

@@ -1,123 +1,142 @@
-# Language specification
+# Language Specification
 
-> Status: v0.2, 2026-11-01. This document specifies the semantics of the Seam
-> language: what each construct means, what the checker requires, and how the
-> cost model counts commands. The surface spelling and grammar are in
-> [syntax.md](syntax.md); the 26.3 game model, lowering rules, and runtime ABI
-> are in [internals.md](internals.md); the reasons behind design choices and
-> the alternatives that were rejected are in [decisions.md](decisions.md).
+This document specifies the semantics of the Seam language: what each construct
+means, what the type and context checker requires, and how the static cost model
+counts commands.
+
+- For surface syntax, built-in function tables, and the EBNF grammar, see
+  [Syntax, Built-ins & CLI Reference](syntax.md).
+- For the Java Edition 26.3 game model, lowering rules, and runtime ABI, see
+  [Compiler Internals & Game Model](internals.md).
 
 ## 1. Purpose
 
 Seam is a language that compiles to Minecraft Java Edition data packs:
 `.mcfunction` files plus the JSON tags and metadata around them. Its purpose is
-not to bring a general-purpose language into Minecraft, but to capture in the
-type system the parts of mcfunction's execution model that data pack authors
-otherwise track by hand:
+not to bring a general-purpose programming language into Minecraft, but to
+capture in the type system the parts of mcfunction's execution model that data
+pack authors otherwise track by hand:
 
-- the execution context (`@s`, position, dimension) that `execute` establishes
-  and that functions silently depend on;
-- where a value lives (scoreboard, NBT storage, compile time) and what each
-  location costs;
-- how many entities a selector yields (zero, one, many);
-- what a function costs in commands per tick, and how work is split across
-  ticks.
+- **Execution contexts:** the implicit `@s` executor, execution position, and
+  dimension that `execute` establishes and that functions silently depend on;
+- **Value locations:** where each datum lives (scoreboard, NBT storage, or
+  compile time) and what each location costs;
+- **Selector multiplicity:** how many entities a selector or relation yields
+  (one, zero-or-one, or zero-or-many);
+- **Tick budgets & multi-tick control flow:** what a function costs in commands
+  per chain, and how multi-tick sequences suspend and resume across ticks.
 
-Thesis: the world side is objects (entities and the execution context), the
-computation side is expressions, and the seam between them is explicit in the
-source.
+The core thesis of Seam is that **the world side is objects** (entities and the
+execution context), **the computation side is expressions**, and **the seam
+between them is explicit in the source**.
 
-Non-goals: versions before Java Edition 26.3, Bedrock Edition, compiling
-existing general-purpose languages.
+### 1.1 Where Seam fits in the ecosystem
+
+Seam is designed for entity-heavy data packs where execution contexts,
+per-entity state, coroutines, and tick command budgets are worth checking
+statically before the game runs. Depending on your project, another tool in the
+Minecraft ecosystem may be a better fit—or a natural companion via `--merge`:
+
+| Tool / Approach | Best used when | Relationship to Seam |
+|---|---|---|
+| **Spyglass** | Your pack is small and editor syntax/argument checks on plain `.mcfunction` are sufficient. | No build step required. Seam embeds comparable 26.3 Brigadier command-tree checks alongside static context-row and cost verification. |
+| **Bookshelf** | You want a ready-made library of gameplay helpers (raycasting, math, schedules, block manipulation). | Seam does not bundle a gameplay helper library, but a Seam program can call directly into Bookshelf via `seam build --merge`. |
+| **Bolt / mc-build** | Your primary goal is compile-time metaprogramming and unrolling templates into many generated files. | Seam focuses on static typing, context safety, and runtime state machines rather than arbitrary compile-time code generation. |
+| **Sniffer / CommandCrafter** | You want an interactive step debugger attached to a running server. | Seam's `--debug` mode compiles contracts (`requires`, `ensures`, `invariant`) and arithmetic overflow watches into runtime chat diagnostics; step debuggers can inspect the generated `.mcfunction` output directly. |
+| **Server Mods (Fabric / NeoForge)** | Your server allows mods and needs full access to the Java engine. | Data packs—and therefore Seam—only reach what Minecraft commands and registries expose. |
+
+---
 
 ## 2. Target platform
 
-Java Edition 26.3 and later only ([D1](decisions.md#d1-target-java-edition-263-and-later-only-2026-10-31)).
-Java Edition 26.3 introduced arithmetic number providers, `/compute`, and
-`int_value_check` / `float_value_check` predicates, which define the compiler's
-arithmetic and comparison model. Generated packs are pinned to data pack format
-`121.0`.
+Seam targets **Minecraft Java Edition 26.3** (data pack format `121.0`). Java
+Edition 26.3 introduced arithmetic number providers (`context_int_provider`,
+`context_float_provider`), the `/compute` command, and `int_value_check` /
+`float_value_check` predicates, which define the compiler's arithmetic and
+comparison model.
 
 ### 2.1 mcfunction as an instruction set
 
-| mcfunction | Consequence for the language |
+| mcfunction property | Consequence for Seam |
 |---|---|
-| Registers are unbounded (fake player × objective). There is no register allocation; the currency is command count and tick time. | The cost model counts commands and estimates time. Functions may declare `cost <= N` contracts. |
-| There is no indirect addressing. Dynamic indices and function values exist only through macro functions (`$(x)`), which re-parse on a cache miss. | `dyn` marks every macro splice the program asks for at the use site; a macro required by storage layout (an entity's `nbt` field) is marked by its declaration (3.4). |
-| The execution context (`@s`, position, rotation, dimension) is an implicit register set that `execute` writes for one command. A called function cannot change its caller's context. | Every named function declares a context requirement row (3.2). |
-| Scoreboard arithmetic is 32-bit two's complement with floor division and wraps on overflow. Number providers (26.3) evaluate `int` and `float` expression trees in one command and cancel on `int` overflow. | `int` is `i32` with floor division; overflow is a contract violation. `float` lives in NBT and is computed with providers (3.4). |
-| Loops are recursive function calls bounded by the `max_command_sequence_length` game rule. `return` is early exit. `execute as` forks are bounded by `max_command_forks`. | `max_command_sequence_length` is the `chain` metric of the cost model (3.9). |
-| Failure does not stop a function. A failing command (unset score read, division by zero, empty selector) is skipped and the function continues. Success and result of any command are observable with `execute store`. | Contracts and watched arithmetic turn silent failures into chat diagnostics in debug builds (3.7). |
-| `schedule` runs a function later with no context. | Multi-tick code (`async fn`) compiles to a state machine that re-establishes its own context on wake-up (3.8). |
+| Registers are unbounded (fake player $\times$ objective). There is no register allocation; the currency is command count and tick time. | The cost model counts commands (`chain`) and estimates execution time (`time`). Functions may declare static `cost <= N` budgets ([3.9](#_3-9-cost-model)). |
+| There is no indirect addressing. Dynamic indices and function values exist only through macro functions (`$(x)`), which re-parse on a cache miss. | `dyn` marks every macro splice requested at a use site ([3.6](#_3-6-dynamic-features-dyn)); a macro required by storage layout (an entity's `nbt` field) is opted into at its field declaration ([3.4](#_3-4-values-and-locations)). |
+| The execution context (`@s`, position, rotation, dimension) is an implicit register set that `execute` modifies for a single command. A called function cannot change its caller's context. | Every named function declares an explicit context requirement row ([3.2](#_3-2-context-rows)). |
+| Scoreboard arithmetic is 32-bit two's complement with floor division and wraps on overflow. Number providers (26.3) evaluate `int` and `float` expression trees in one command and cancel on `int` overflow. | `int` is `i32` with floor division; overflow is a contract violation. `float` lives in NBT storage and is computed with float providers ([3.4](#_3-4-values-and-locations)). |
+| Loops are recursive function calls bounded by the `max_command_sequence_length` game rule. `return` is early exit. `execute as` forks are bounded by `max_command_forks`. | `max_command_sequence_length` is the `chain` metric of the static cost model ([3.9](#_3-9-cost-model)). |
+| Command failure does not stop a function. A failing command (unset score read, division by zero, empty selector) is skipped and execution continues. Success and result are observable via `execute store`. | Contracts and watched arithmetic turn silent failures into chat diagnostics in `--debug` builds ([3.7](#_3-7-contracts)). |
+| `schedule` runs a function on a future tick from the server command source with no entity context. | Multi-tick code (`async fn`) compiles to a state machine that re-establishes its own entity context on wake-up ([3.8](#_3-8-multi-tick-control-flow-flat-async)). |
 
 The exact 26.3 mechanics and server measurements that the compiler relies on
-are documented in [internals.md](internals.md#2-java-edition-263-game-model).
+are documented in [Compiler Internals & Game Model](internals.md#2-java-edition-263-game-model).
+
+---
 
 ## 3. Core model
 
 ### 3.1 Two sides and the seam
 
-- **World side:** entities, tags, the execution context, selectors. Values here
-  are contexts, not data. They cannot be put in a variable without paying for
-  it (3.3).
+- **World side:** entities, tags, the execution context, and selectors. Values
+  here represent execution contexts, not data. They cannot be stored in a data
+  variable without paying the runtime cost of an ID score and selector scan ([3.3](#_3-3-entities-classes-and-multiplicity)).
 - **Computation side:** `int`, `float`, `bool`, `string`, `enum`, compile-time
-  constants, expression trees. Values here have a storage location (3.4).
+  constants, and expression trees. Values here declare an explicit storage
+  location ([3.4](#_3-4-values-and-locations)).
 - **The seam:** constructs that move information between the world and
   computation. Every crossing is explicit in the source:
-  - Computation to world: command splices (`${expr}`, `dyn ${expr}`), branch
-    conditions (`if`, `while`, `match`), and `await`.
-  - World to computation: `result of <command>`, `success of <command>`,
+  - *Computation $\rightarrow$ World:* command splices (`${expr}`, `dyn ${expr}`),
+    branch conditions (`if`, `while`, `match`), and `await`.
+  - *World $\rightarrow$ Computation:* `result of <command>`, `success of <command>`,
     `count(<query>)`, `exists(<query>)`, and reading entity fields.
-  - Entering a world context: `for`, `if let`, `at this`, `positioned`, `in`,
-    `anchored`, `summon`, `attach`.
+  - *Entering a world context:* `for`, `if let`, `at this`, `positioned`, `in`,
+    `anchored`, `summon`, and `attach`.
 
-Declarations follow the two sides: a world-side name is bound with `let`
-(`let b = this.attacker`, `let q = @e[Boss]`), whereas a datum declares its
-location with `score`, `nbt`, or `const`. There is no untyped `let x = 5`.
+Variable declarations follow the two sides: a world-side name is bound with
+`let` (`let b = this.attacker`, `let q = @e[Boss]`, `let me = this`), whereas a
+computation-side datum declares its storage location with `score`, `nbt`, or
+`const`. There is no untyped `let x = 5`.
 
 ### 3.2 Context rows
 
-Every named function declares a requirement row with three slots:
+Every named function declares a context requirement row with three slots:
 
-| Slot | Values | A requirement arises from | Provided by |
+| Slot | Possible states | Requirement arises from | Provided by |
 |---|---|---|---|
-| `this` | `none`, or an entity class `T` | `this`, field access, method calls, `@s` | `for b in <query>`, `if let b = <relation>`, `summon` and `attach` blocks, `entity` blocks (implicit) |
-| `at` | `none`, `some`, `this` | `~` and `^` coordinates, `@p`, `@n`, selectors with `distance`, `dx`/`dy`/`dz`, `sort=nearest` or `sort=furthest`, `summon`, and position-dependent vanilla commands (3.11) | `at this`, `positioned`, `for b in q at b`, `if let b = r at b`, `summon` blocks |
-| `in` | a dimension, or `any` | calling a function that requires a specific dimension | `in` blocks |
+| `this` (`as`) | `none`, or an entity class `T` | `this`, field access, method calls, `@s`, targetless entity commands | `for b in <query>`, `if let b = <relation>`, `summon` and `attach` blocks, `entity` blocks (implicit) |
+| `at` | `none`, `some`, `this` | `~` and `^` coordinates, `@p`, `@n`, selectors with `distance`, `dx`/`dy`/`dz`, `sort=nearest` or `sort=furthest`, `summon`, and position-dependent vanilla commands ([3.11](#_3-11-vanilla-commands-in-source)) | `at this`, `positioned`, `for b in q at b`, `if let b = r at b`, `summon` blocks |
+| `in` | a dimension ID, or `any` | calling a function that requires a specific dimension | `in <dimension>` blocks |
 
-Rules:
+#### Context checking rules
 
 - **Rows are requirements only.** A function never changes its caller's
-  context, because `execute` modifiers scope to a single command. Blocks are
-  the only providers; a vanilla `execute` prefix provides context only to the
-  rest of its own line (3.11), never to the statements after it.
+  context, because `execute` modifiers in Minecraft scope to a single command.
+  Blocks are the only context providers across statements; a vanilla `execute`
+  prefix provides context only to the rest of its own line ([3.11](#_3-11-vanilla-commands-in-source)),
+  never to subsequent statements.
 - **`anchored eyes { }` and `anchored feet { }`** change the anchor from which
-  `^` local coordinates measure and leave the row unchanged.
-- **Call compatibility.** A call type-checks when the caller's current row
-  satisfies the callee's declared row:
+  `^` local coordinates measure and leave the context row unchanged.
+- **Call compatibility.** A function or method call type-checks when the
+  caller's current row satisfies the callee's declared row:
   - `this` by class subtyping (`Elite <: Boss <: Entity`);
   - `at` by the ordering `this >= some >= none`;
   - `in` by equality, where any known dimension satisfies `any`.
 - **`at: this` vs `at: some`.** `at: this` means the execution position is the
-  executor's own position, taken when the block was entered (as after
-  `execute at @s`). `execute as` changes the executor without moving the
-  execution position, so inside `for b in @e[Boss] { ... }` (without `at b`)
-  an outer position becomes `at: some`: a valid position still exists, but it
-  is no longer the current executor's. A method that uses `~` or `^` relative
-  to its own entity declares `at this` and can only be called from
-  `for b in q at b`, `if let b = r at b`, or an `at this` block.
-- **Stale position warning after moving `@s` ([D28](decisions.md#d28-a-position-used-after-the-executor-moved-is-a-warning-not-a-fourth-at-state-2026-11-01)).**
-  In Minecraft, moving the executor (`tp @s ~ ~5 ~`) does not move the current
+  current executor's own position and rotation, captured when the block was
+  entered (as after `execute at @s`). Because `execute as` changes the executor
+  without moving the execution position, entering `for b in @e[Boss] { ... }`
+  (without `at b`) weakens an outer `at: this` to `at: some`: a valid position
+  still exists, but it is no longer the current executor's. A method that uses
+  `~` or `^` relative to its own entity declares `at this` and can only be
+  called when `at` is `this`.
+- **Stale position warning after moving `@s`.**
+  In Minecraft, moving the executor (`tp @s ~ ~5 ~`) does not update the current
   execution position; subsequent `~` coordinates in the same context still
   measure from where `execute at` was entered. Under `at: this`, a vanilla
   command that moves the executor (`tp` or `teleport` with `@s` or no target,
   `ride @s mount`, `spreadplayers` on `@s`, unless an `execute as` prefix made
   `@s` another entity) marks the position stale for the rest of the block and
-  enclosing blocks of the same executor (propagating out of `if`, `while`,
-  range `for`, `match`, `anchored`, `in`, `at this`, and `positioned`, but not
-  past `for b in q`, `if let`, or `summon`, whose executor is a different
-  entity). The first subsequent statement that uses the position emits a
-  warning:
+  enclosing blocks of the same executor. The first subsequent statement that
+  uses the position emits a warning:
   ```text
   warning: `@s` was moved by `tp`, so the position is no longer the executor's
   help: wrap the statements after the `tp` in `at this { ... }`
@@ -141,19 +160,17 @@ Rules:
   | after `await` | the coroutine's owner | `this` (`none` if global) | `any` |
   | after `if`/`else` or `match` | unchanged | the weaker branch | kept only when all branches agree |
 
-  `execute at` also sets the execution rotation to the entity's rotation, so
-  `at: this` carries the executor's rotation for `^` coordinates; `positioned`
-  preserves the surrounding rotation. Because a selector with `distance`,
-  `dx`/`dy`/`dz`, or `x`/`y`/`z` only matches entities in the current execution
-  dimension, `at b` over such a selector preserves a known `in` dimension; an
-  unbounded selector, a relation, or a spliced query resets `in` to `any`.
-- **Defaults.** Rows are explicit on every named function ([D5](decisions.md#d5-context-requirement-rows-are-explicit-on-every-named-function-2026-10-31)).
-  Inside an `entity T { ... }` block, `this: T` is implicit. Free functions
-  default to `{ this: none, at: none, in: any }`. `tick` and `load` are fixed
-  at that default. Block rows are inferred.
-- **Local diagnostics.** Row errors point directly at the call site (naming the
-  callee's declared row) or at the construct inside a function body that raised
-  an unprovided requirement:
+  Because a selector with `distance`, `dx`/`dy`/`dz`, or `x`/`y`/`z` only
+  matches entities in the current execution dimension, `at b` over such a
+  selector preserves a known `in` dimension; an unbounded selector, a relation,
+  or a spliced query resets `in` to `any`.
+- **Defaults.** Context rows are explicit on every named function. Inside an
+  `entity T { ... }` block, `this: T` is implicit. Free functions default to
+  `{ this: none, at: none, in: any }`. `tick` and `load` are fixed at that
+  default. Block rows are inferred.
+- **Local diagnostics.** Context row errors point directly at the call site
+  (naming the callee's declared row) or at the construct inside a function body
+  that raised an unprovided requirement:
   ```text
   error: `pulse` requires a position, but `tick` has none
     note: `pulse` declares `at` in its signature
@@ -170,28 +187,27 @@ class may inherit from another class (`entity Elite : Boss`), carrying the tags
 of its entire ancestor chain so that `@e[Boss]` matches `Elite` instances as
 well. `Entity` and `Player` are built-in root classes.
 
-An entity appears in a program at three multiplicity tiers ([D2](decisions.md#d2-entity-references-context-relation-and-query-only-handles-deferred-2026-10-31)),
-plus captures ([D18](decisions.md#d18-fourth-review-the-chain-accounting-watched-arithmetic-dimensions-defaults-proposals-2026-10-31)):
+An entity appears in a program at three multiplicity tiers, plus outer-executor
+captures:
 
 | Tier | Form | Type | Meaning |
 |---|---|---|---|
-| 0 | `this` (or `@s`) | `T` | Exactly one entity: the current executor. Usable directly as a context; cannot be stored in a data variable. |
-| 1 | `this.attacker`, `this.owner`, `@s[Boss, hp < 100]`, `@p`, `@e[Boss, limit = 1]` | `T?` | Zero or one entity. Must be bound with `if let` before use. |
-| 1 | `@e[Boss, distance <= 10]`, `this.passengers` | `Query<T>` | Zero or more entities (lazy selector or relation). Bound with `for` or queried with `count()` / `exists()`. |
-| Capture | `let me = this` used inside an inner entity binding | `T` | The outer executor accessed from inside a fork over another entity; costs one scan of `T` per use. |
+| **Single (`this`)** | `this` (or `@s`) | `T` | Exactly one entity: the current executor. Usable directly as a context; cannot be stored in a data variable. |
+| **Optional (`T?`)** | `this.attacker`, `this.owner`, `@s[Boss, hp < 100]`, `@p`, `@e[Boss, limit = 1]` | `T?` | Zero or one entity. Must be bound with `if let` before use. |
+| **Query (`Query<T>`)** | `@e[Boss, distance <= 10]`, `this.passengers` | `Query<T>` | Zero or more entities (lazy selector or relation). Bound with `for` or queried with `count()` / `exists()`. |
+| **Capture** | `let me = this` used inside an inner entity binding | `T` | The outer executor accessed from inside a fork over another entity; costs one scan of `T` per use. |
 
-Relations correspond to the game's `execute on` relations:
+Relations correspond to Minecraft's `execute on` relations:
 
 | Relation | Type |
 |---|---|
 | `attacker`, `controller`, `leasher`, `origin`, `owner`, `target`, `vehicle` | `Entity?` |
 | `passengers` | `Query<Entity>` |
 
-Rules:
+#### Entity rules
 
 - **Narrowing.** A relation's entity has type `Entity?` (or `Query<Entity>`)
-  until narrowed by a class filter: `this.attacker[Player]` has type `Player?`
-  ([D18](decisions.md#d18-fourth-review-the-chain-accounting-watched-arithmetic-dimensions-defaults-proposals-2026-10-31)).
+  until narrowed by a class filter: `this.attacker[Player]` has type `Player?`.
   A filtered `@s` inside a binding does the same: `@s[Player]` has type
   `Player?` because the filter may reject the current executor.
 - **Binding is entering a context.** In `if let b = this.attacker { ... }` and
@@ -200,27 +216,27 @@ Rules:
   `if let b = expr { then } else { otherwise }`, the relation or single-entity
   selector is evaluated once; nothing the `then` branch does can cause the
   `else` branch to run.
-- **Captures ([D18](decisions.md#d18-fourth-review-the-chain-accounting-watched-arithmetic-dimensions-defaults-proposals-2026-10-31)).**
+- **Captures.**
   To refer to the outer executor from inside a `for` or `if let` body that runs
   as another entity, bind it before the fork (`let me = this`, or use an
   enclosing fork's variable) and reference `me` inside. Reading or writing
   `me.field`, calling `me.method()`, or splicing `${me}` into a vanilla command
   identifies the captured entity by a unique per-entity ID score and scans its
   class once per use.
-- **Constructors (`summon`).** `summon Boss { ... }` ([D10](decisions.md#d10-the-name-is-seam-constructors-command-results-if-let--at-result-anchored-2026-10-31))
-  requires `at` and summons an entity of `Boss`'s vanilla type at the current
-  position, applies the tags of `Boss` and its ancestors, initializes all
-  `score` and `nbt` fields to their declared defaults, and runs the block as
-  the new entity with row `{ this: Boss, at: this }`. A class without a vanilla
-  entity type in its ancestry cannot be summoned. In debug builds, class
-  invariants are checked immediately after the constructor block.
-- **Dynamic attachment (`attach` and `detach`, [D18](decisions.md#d18-fourth-review-the-chain-accounting-watched-arithmetic-dimensions-defaults-proposals-2026-10-31)).**
+- **Constructors (`summon`).** `summon Boss { ... }` requires `at` and summons
+  an entity of `Boss`'s vanilla type at the current position, applies the tags
+  of `Boss` and its ancestors, initializes all `score` and `nbt` fields to their
+  declared defaults, and runs the block as the new entity with row
+  `{ this: Boss, at: this }`. A class without a vanilla entity type in its
+  ancestry cannot be summoned. In `--debug` builds, class invariants are checked
+  immediately after the constructor block.
+- **Dynamic attachment (`attach` and `detach`).**
   `attach T { ... }` requires an executor whose static class is compatible with
   `T`'s vanilla type. If the executor is of that vanilla type and does not yet
   have `T`'s class tag, `attach` adds the tags of `T` and its ancestors,
   initializes any unset `score` and `nbt` fields to their defaults, and runs
   the optional block as `T` at the unchanged position (checking invariants
-  afterwards in debug builds). If the entity is already a `T`, `attach` does
+  afterwards in `--debug` builds). If the entity is already a `T`, `attach` does
   nothing, so `for p in @a { attach Adventurer }` in `tick` safely attaches
   new players. `detach T` removes the class tags of `T` and its subclasses
   while keeping the entity's scores and `nbt` record intact so a subsequent
@@ -234,8 +250,8 @@ Rules:
   - `tag name` — per-entity `bool` stored as an entity tag `name` (starts
     `false`).
   - `nbt name: type [= default]` — per-entity `int`, `float`, `bool`, `string`,
-    or `enum` stored in the entity's NBT storage record (3.4).
-- **Entity lifetime and record cleanup ([D30](decisions.md#d30-a-kill-of-the-executor-drops-its-record-the-sweep-waits-for-v030-2026-11-01)).**
+    or `enum` stored in the entity's NBT storage record ([3.4](#_3-4-values-and-locations)).
+- **Entity lifetime and record cleanup.**
   Entities die, despawn, and unload in the game outside the program's control;
   there are no general destructors, and a `for` loop body may run on an entity
   killed by an earlier iteration (`requires alive` checks that `@s` still
@@ -257,13 +273,13 @@ Every computation-side variable or field declares where it lives:
 | `nbt` (storage) | `int`, `float`, `bool`, `string`, `enum` | Value-check predicates (`execute if data` for strings) | Inline number providers via `data modify ... compute` |
 | `const` | `int`, `float`, `bool`, `string`, `enum` | Folded at compile time | Folded at compile time |
 
-Rules:
+#### Value semantics
 
 - **Explicit moves.** Because every variable declares its location
   (`score x = ...`, `nbt f = ...`), assigning between a `score` place and an
   `nbt` place is an explicit, visible move. The compiler never chooses or
   migrates variable locations behind the scenes.
-- **`int` ([D3](decisions.md#d3-integer-semantics-2026-10-31-accepted-by-default)).**
+- **`int`.**
   32-bit signed two's-complement integer (`-2147483648` to `2147483647`).
   Division `/` and modulo `%` are floor-based (rounding toward $-\infty$,
   matching scoreboard `/=` and `%=` and the `floor_div` / `floor_mod`
@@ -277,7 +293,7 @@ Rules:
   - `wrapping_add(a, b)`, `wrapping_sub(a, b)`, and `wrapping_mul(a, b)`
     perform two's-complement wrapping arithmetic in both debug and release
     builds.
-- **`enum` and `match` ([D27](decisions.md#d27-enum-and-match-with-one-lowering-2026-11-01)).**
+- **`enum` and `match`.**
   `enum Phase { Idle, Charge = 5, Laser }` declares an enumeration backed by
   `int`, assigning each variant a distinct integer (`Idle = 0`, `Charge = 5`,
   `Laser = 6`). An uninitialized enum variable or field starts at its first
@@ -296,7 +312,7 @@ Rules:
     enum without `_` must be exhaustive; a `match` over an `int` without `_`
     does nothing if no arm matches. The scrutinee is evaluated once. `await`
     is not permitted inside a `match` arm.
-- **`float` ([D16](decisions.md#d16-the-remaining-values-storage-floats-strings-dyn-global-coroutines-names-2026-10-31), [D29](decisions.md#d29-a-debug-build-watches-float-results-that-are-not-finite-2026-11-01)).**
+- **`float`.**
   32-bit IEEE 754 floating-point number; lives only in `nbt` or `const`.
   - Built-in functions: `sqrt`, `sin`, `cos`, `pow(base, exp)`, `floor`,
     `ceil`, `round` (half up), `truncate`, `avg`, `min`, `max`, `abs`.
@@ -305,19 +321,20 @@ Rules:
     32-bit float, so unbounded counters such as game time should be reduced
     first, e.g. `float(t % 1200)`). `int(f)` converts a `float` to `int` by
     truncating toward zero.
-  - In debug builds, every computed `float` expression and `int(f)` conversion
-    is watched: a result that is not finite (overflow to $\pm\infty$, division
-    by zero, `sqrt` of a negative number) or an `int(f)` outside 32-bit `int`
-    range reports the expression to chat and stores `0.0` (or `0`).
-- **`string` ([D16](decisions.md#d16-the-remaining-values-storage-floats-strings-dyn-global-coroutines-names-2026-10-31), [D18](decisions.md#d18-fourth-review-the-chain-accounting-watched-arithmetic-dimensions-defaults-proposals-2026-10-31), [D26](decisions.md#d26-a-splice-in-a-text-component-displays-its-value-as-a-component-2026-11-01)).**
+  - In `--debug` builds, every computed `float` expression and `int(f)`
+    conversion is watched: a result that is not finite (overflow to
+    $\pm\infty$, division by zero, `sqrt` of a negative number) or an `int(f)`
+    outside 32-bit `int` range reports the expression to chat and stores `0.0`
+    (or `0`).
+- **`string`.**
   Lives in `nbt` or `const`.
   - Supported operations without `dyn`: string literals, variable copies,
     `len(s)` (character length), `==` and `!=` against a string literal, and
     display inside a text component argument (`tellraw @a "Hello ${s}"`).
   - Splicing a string's raw characters into command syntax requires
-    `dyn ${s}` (3.6). Comparing two runtime string variables and string
-    concatenation are not supported.
-- **Entity `nbt` fields ([D16](decisions.md#d16-the-remaining-values-storage-floats-strings-dyn-global-coroutines-names-2026-10-31), [D18](decisions.md#d18-fourth-review-the-chain-accounting-watched-arithmetic-dimensions-defaults-proposals-2026-10-31)).**
+    `dyn ${s}` ([3.6](#_3-6-dynamic-features-dyn)). Comparing two runtime string
+    variables and string concatenation are not supported.
+- **Entity `nbt` fields.**
   Global and local `nbt` variables live at static storage paths and cost one
   command per access. An `nbt` field declared on an entity class lives in an
   individual storage record keyed by the entity's runtime ID score, so every
@@ -331,11 +348,11 @@ Rules:
 - **Evaluation order.** Function arguments are evaluated left to right. Nested
   calls (`f(1, g(2))`) and self-recursive calls (`hanoi(n - 1, a, c, b)`)
   preserve caller arguments without clobbering.
-- **Recursion ([D15](decisions.md#d15-recursion-the-caller-saves-itself-on-the-nbt-stack-2026-10-31)).**
+- **Recursion.**
   Synchronous functions may be directly or mutually recursive; callers inside a
   recursive cycle save and restore their live state on an NBT stack. Recursion
   through `dyn` calls and recursion among `async` functions are compile errors.
-- **Parameters and return values ([D18](decisions.md#d18-fourth-review-the-chain-accounting-watched-arithmetic-dimensions-defaults-proposals-2026-10-31), [D33](decisions.md#d33-return-result-of-command-is-the-games-return-run-the-migration-page-2026-11-01)).**
+- **Parameters and return values.**
   Functions may take parameters and return a value of type `int`, `bool`,
   `enum`, `float`, or `string`. Entities cannot be passed as parameters or
   returned (use context rows instead).
@@ -344,7 +361,7 @@ Rules:
     integer result or boolean success (`1` or `0`) of a vanilla command. At the
     top level of a function body, `return result of <command>` compiles to a
     single `return run <command>` line.
-- **Control flow across blocks and forks ([D17](decisions.md#d17-third-review-corrections-and-two-proposals-2026-10-31), [D18](decisions.md#d18-fourth-review-the-chain-accounting-watched-arithmetic-dimensions-defaults-proposals-2026-10-31)).**
+- **Control flow across blocks and forks.**
   - `return` is a compile error inside `for b in q { ... }` and `summon`
     bodies, which run for multiple entities or a newly created entity. Inside
     an `if let` body (which runs for at most one entity), `while`, integer
@@ -365,7 +382,8 @@ function (`$command $(arg)`) must be marked with `dyn`:
 - **`dyn ${expr}` in a vanilla command:** splices the runtime value's text
   directly into the command line before the game parses it, allowing a score,
   `nbt` value, or `string` to name a resource location, objective, storage
-  path, tag, or raw message text. An entity cannot be used in a `dyn` splice.
+  path, tag, coordinate offset, or raw message text. An entity cannot be used in
+  a `dyn` splice.
 - **Cache model:** Minecraft caches the 8 most recent argument sets per macro
   function (`MacroFunction.MAX_CACHE_ENTRIES`). Calling a `dyn` command
   repeatedly with the same arguments hits the cache; iterating over more than
@@ -382,7 +400,7 @@ bounds:
   (the return value) and `old(e)` (the value of `e` on function entry).
 - `invariant expr` — class invariant declared inside `entity T { ... }`.
 - `assume count(<query>) <= k` — bounds the cardinality of a selector for the
-  static cost checker and checks that bound at runtime in debug builds.
+  static cost checker and checks that bound at runtime in `--debug` builds.
 - `cost <= N` — static upper bound on the function's worst-case `chain` cost.
 
 Runtime contract checks are emitted in debug builds (`seam build --debug`) and
@@ -402,11 +420,11 @@ it mentions:
 | `invariant` on entry | Abandons call (`return fail`) | Abandons `start` | Reports only |
 | `assume` | Reports on entry and before each `for` over the query | Same | Same |
 | `ensures` and `invariant` on exit | Reports | Not allowed / not checked | Not checked |
-| Arithmetic overflow, `/ 0`, or non-finite `float` (3.4) | Reports, stores `0` / `0.0` | Reports, stores `0` / `0.0` | Reports, stores `0` / `0.0` |
+| Arithmetic overflow, `/ 0`, or non-finite `float` ([3.4](#_3-4-values-and-locations)) | Reports, stores `0` / `0.0` | Reports, stores `0` / `0.0` | Reports, stores `0` / `0.0` |
 | `invariant` after `summon` or `attach` | Reports | Reports | Reports |
 
 `cost <= N` is verified statically at compile time (in both `seam check` and
-`seam build`) against the symbolic `chain` cost of the release build (3.9),
+`seam build`) against the symbolic `chain` cost of the release build ([3.9](#_3-9-cost-model)),
 substituting `k` for every selector count bounded by an `assume count(q) <= k`
 clause on the same function. Any remaining unbounded selector, `while` loop, or
 unknown external call (`+ ?`), or a total exceeding `N`, is a compile error.
@@ -414,10 +432,7 @@ unknown external call (`+ ?`), or a total exceeding `N`, is a compile error.
 ### 3.8 Multi-tick control flow (flat async)
 
 `async fn` functions may suspend execution across ticks using `await <time>`,
-`await until <expr>`, and `await <call>()` ([D6](decisions.md#d6-flat-async-in-version-1-2026-10-31),
-[D13](decisions.md#d13-coroutine-clocks-come-from-the-game-time-2026-10-31),
-[D16](decisions.md#d16-the-remaining-values-storage-floats-strings-dyn-global-coroutines-names-2026-10-31),
-[D18](decisions.md#d18-fourth-review-the-chain-accounting-watched-arithmetic-dimensions-defaults-proposals-2026-10-31)):
+`await until <expr>`, and `await <call>()`:
 
 - **Signature and context reset.** Only functions whose declared row is
   `{ this: T }` (an entity coroutine) or `{ this: none }` (a global coroutine)
@@ -425,7 +440,7 @@ unknown external call (`+ ?`), or a total exceeding `N`, is a compile error.
   resuming after any `await` resets the row to `{ this: T, at: this, in: any }`
   for an entity coroutine and `{ this: none, at: none, in: any }` for a global
   coroutine. When only one branch of an `if` awaits, the row after the `if` is
-  the meet of the two branches (3.2).
+  the meet of the two branches ([3.2](#_3-2-context-rows)).
 - **Where `await` may appear.** `await` may appear at the top level of an
   `async fn` body and inside `if`/`else`, `while`, and integer-range `for`
   blocks where `this` is the coroutine's owner. It is a compile error inside
@@ -445,8 +460,9 @@ unknown external call (`+ ?`), or a total exceeding `N`, is a compile error.
   loop that awaits) is a compile error.
 - **Single instance per owner.** At most one instance of a given coroutine may
   run per entity (or globally for a global coroutine) at a time. Calling
-  `start` while an instance is already running is a contract violation in debug
-  builds and restarts the coroutine from the beginning in release builds.
+  `start` while an instance is already running is a contract violation in
+  `--debug` builds and restarts the coroutine from the beginning in release
+  builds.
 - **Entity death, unloading, and `/reload`.**
   - If an entity dies or is discarded while waiting, its coroutine is cancelled
     silently. (A player's scores and tags survive death, so a player coroutine
@@ -470,18 +486,19 @@ The compiler tracks two cost metrics:
 
 - **`chain`:** The exact worst-case number of operations the game counts
   against `max_command_sequence_length` for one call of a function:
-  - 1 for the top-level `function` call that starts the chain;
-  - 1 for every `execute` modifier on a line (counted once regardless of how
+  - `1` for the top-level `function` call that starts the chain;
+  - `1` for every `execute` modifier on a line (counted once regardless of how
     many entities the prefix forks into, and counted even when an `if`/`unless`
     condition fails);
-  - 1 for the command after `run`, per context it executes in;
+  - `1` for the command after `run`, per context it executes in;
   - for a `function` call (or `execute if/unless function` of this program),
-    1 plus the callee's chain cost, per context;
+    `1` plus the callee's chain cost, per context;
   - `0` for `return <value>`, and the inner command's cost alone for top-level
     `return result of <command>` (`return run`).
 - **`time`:** A weighted relative cost derived from server benchmarks
-  ([internals.md](internals.md#5-lowering-cost-weights)) that the compiler uses
-  to choose between scoreboard operations and inline providers/predicates.
+  ([Compiler Internals & Game Model](internals.md#5-lowering-cost-weights))
+  that the compiler uses to choose between scoreboard operations and inline
+  providers/predicates.
 
 Chain costs are symbolic in selector cardinalities and loop bounds, e.g.
 `cost ns:pulse = 3 + 5*|@e[type=zombie,tag=ns.Boss,distance=..10]|`. Any
@@ -507,19 +524,19 @@ clause.
   Seam pack in the world; therefore, `load` should not call functions of other
   packs (`tick` and regular functions may).
 - **Stable public names.**
-  - Free function `fn f()` -> `<ns>:f`
-  - Method `fn hit()` on `entity Boss` -> `<ns>:boss/hit` (class name in
+  - Free function `fn f()` $\rightarrow$ `<ns>:f`
+  - Method `fn hit()` on `entity Boss` $\rightarrow$ `<ns>:boss/hit` (class name in
     lowercase)
-  - Entry points -> `<ns>:tick` and `<ns>:load`
-  - Class tag for `entity Boss` -> `<ns>.Boss`
-  - Entity `score` and `tag` fields -> the bare field name (`hp`, `enraged`),
+  - Entry points $\rightarrow$ `<ns>:tick` and `<ns>:load`
+  - Class tag for `entity Boss` $\rightarrow$ `<ns>.Boss`
+  - Entity `score` and `tag` fields $\rightarrow$ the bare field name (`hp`, `enraged`),
     so vanilla commands and external packs share them directly without
     translation.
   - All other generated functions (`.body`, `.k<n>`, `.m<n>`, `.arm<n>`,
     `_rt/`, `_dbg/`), objectives (`<ns>.seam`, `<ns>.id`, `<ns>.co.*`), and
     `$`-prefixed score holders belong to the compiler and may change between
-    builds ([internals.md](internals.md#31-naming-and-runtime-layout)).
-- **Output directory and `--merge` ([D31](decisions.md#d31-the-output-directory-belongs-to-the-compiler---merge-brings-a-hand-written-pack-2026-11-01)).**
+    builds ([Compiler Internals & Game Model](internals.md#31-naming-and-runtime-layout)).
+- **Output directory and `--merge`.**
   `seam build <file> -o <out>` owns `<out>/data/<ns>/function/` and clears it
   before writing, warning if any files from a previous build were removed.
   Hand-written data pack files (predicates, loot tables, structures, or
@@ -533,10 +550,7 @@ clause.
 
 A statement whose first token is a vanilla command name (and is not followed by
 an assignment operator or `(`, `.`, `[`) is a vanilla command
-([syntax.md](syntax.md#61-vanilla-commands), [D8](decisions.md#d8-vanilla-commands-are-statements-backticks-are-inline-assembly-2026-10-31),
-[D23](decisions.md#d23-row-inference-reads-an-execute-prefix-and-skips-quoted-text-2026-11-01),
-[D24](decisions.md#d24-command-arguments-are-read-against-the-embedded-tree-by-shape-and-by-kind-2026-11-01),
-[D25](decisions.md#d25-a-vanilla-line-is-taken-apart-its-function-resolved-its-execute-structured-its-row-read-from-the-arguments-2026-11-01)).
+([Syntax Reference 6.1](syntax.md#_6-1-vanilla-commands)).
 
 - **Command tree validation.** Every vanilla command line is parsed against the
   embedded Java Edition 26.3 command tree:
@@ -576,7 +590,7 @@ an assignment operator or `(`, `.`, `[`) is a vanilla command
     NBT scan only the string values of `selector`, `score.name`, `entity`, and
     `block` keys.
 - **Function resolution.** A `function <ns>:<path>` argument (including inside
-  `execute if/unless function` or ` execute run function`) in the program's own
+  `execute if/unless function` or `execute run function`) in the program's own
   namespace must name a declared function or method (`<ns>:<class>/<method>`),
   and its required context row must be satisfied at that point by the enclosing
   function's row plus the line's `execute` prefix. (`schedule function` and
@@ -584,7 +598,7 @@ an assignment operator or `(`, `.`, `[`) is a vanilla command
   target a function with a non-empty row.) Calls to functions in the program's
   namespace are included in the call graph and cost calculation. Functions in
   other namespaces and `#tags` pass through with unknown cost (`+ ?`).
-- **Splices (`${...}`, [D17](decisions.md#d17-third-review-corrections-and-two-proposals-2026-10-31), [D18](decisions.md#d18-fourth-review-the-chain-accounting-watched-arithmetic-dimensions-defaults-proposals-2026-10-31)).**
+- **Splices (`${...}`).**
   An expression spliced into a command argument stands in for the grammatical
   shape of what it lowers to:
 
@@ -596,9 +610,9 @@ an assignment operator or `(`, `.`, `[`) is a vanilla command
   | `nbt` variable `${v}` | `storage <id> <path>` triple |
   | Entity `${this}`, bound name `${b}`, query `${q}` | Its selector (`@s`, `@e[...]`) |
   | Captured entity `${me}` | Scoped selector `@e[tag=<ns>.sel<n>,limit=1]` (tagged before, untagged after) |
-  | `dyn ${expr}` | Macro placeholder `$(a<i>)` (3.6) |
+  | `dyn ${expr}` | Macro placeholder `$(a<i>)` ([3.6](#_3-6-dynamic-features-dyn)) |
 
-- **Text component splices ([D26](decisions.md#d26-a-splice-in-a-text-component-displays-its-value-as-a-component-2026-11-01)).**
+- **Text component splices.**
   In any argument whose command-tree parser is `minecraft:component` (`tellraw`,
   `title`, `bossbar ... name`, `team modify ... displayName`,
   `scoreboard objectives ... displayname`, etc.), a `${expr}` splice inside a
@@ -614,7 +628,7 @@ an assignment operator or `(`, `.`, `[`) is a vanilla command
   - Inside quoted strings of non-component arguments (such as `say "HP: ${hp}"`),
     splicing a runtime `score` or `nbt` place is a compile error unless marked
     `dyn ${hp}`, because the game would print the literal holder name `@s hp`.
-- **Unchecked commands ([syntax.md](syntax.md#62-unchecked-commands)).**
+- **Unchecked commands ([Syntax Reference 6.2](syntax.md#_6-2-unchecked-commands)).**
   Single-line backticks (`` `...` ``) and triple-backtick blocks (` ``` ... ``` `)
   are inline assembly: emitted verbatim with a cost of 1 per line and no
   parsing, row inference, or splice expansion.

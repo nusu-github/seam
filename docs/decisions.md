@@ -1,12 +1,7 @@
 # Decision log
 
 One entry per design decision: context, decision, consequences, alternatives
-considered. Dates are when the decision was taken. "Accepted by default" marks
-a proposal that was presented with its alternative and not objected to; it can
-be reopened at no cost until code depends on it.
-
-The language is named Seam (D10). The repository folder still carries the
-old working name until it is renamed.
+considered. Dates are when the decision was taken.
 
 ## D1. Target Java Edition 26.3 and later only (2026-10-31)
 
@@ -157,9 +152,8 @@ frames need a dynamic index to find the entity's frame.
 
 ## D7. Surface syntax (2026-10-31)
 
-Context. The design document used sketch spellings. The user is not a native
-English speaker and asked how the candidate keywords read; the syntax was
-then settled with three criteria, applied in this order: does it look like
+Context. The initial design document used sketch spellings. The surface syntax
+was settled with three criteria, applied in this order: does it look like
 vanilla Minecraft, is it a programming-language convention, is it natural
 English.
 

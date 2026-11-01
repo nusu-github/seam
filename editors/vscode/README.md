@@ -1,41 +1,35 @@
 # Seam for Visual Studio Code
 
 Syntax highlighting for [Seam](https://github.com/nusu-github/seam), a
-language that compiles to Minecraft Java Edition data packs. A TextMate
-grammar only: keywords, the context rows (`as`, `at`, `in`), contracts,
-`enum` and `match`, selectors, coordinates, time literals, `${...}`
-splices, and vanilla command lines, which are coloured as commands with
-their first word as the command name. Backtick lines and blocks (unchecked
-commands) are raw text. Comments are `//` and `/* */`.
+typed language that compiles to Minecraft Java Edition 26.3 data packs.
 
-There is no language server yet; diagnostics come from `seam check`
-([#29](https://github.com/nusu-github/seam/issues/29) tracks the server).
+Highlights keywords, execution context rows (`as`, `at`, `in`), contracts
+(`requires`, `ensures`, `invariant`, `assume`, `cost`), `enum` and `match`,
+selectors, coordinates, time literals, `${...}` splices, and vanilla 26.3
+command statements. Unchecked backtick command blocks are highlighted as raw
+command text.
 
-## Install
+## Installation
 
 Each release on the
-[releases page](https://github.com/nusu-github/seam/releases) carries a
-`seam-language-<version>.vsix`. In VS Code: Extensions, the `...` menu,
-"Install from VSIX...". Or from a terminal:
+[releases page](https://github.com/nusu-github/seam/releases) includes a
+prebuilt `seam-language-<version>.vsix`. Install it from the VS Code Extensions
+menu (`...` $\rightarrow$ **Install from VSIX...**) or from a terminal:
 
-```
+```sh
 code --install-extension seam-language-<version>.vsix
 ```
 
-## Working on the grammar
+## Updating the TextMate grammar
 
-The grammar is `syntaxes/seam.tmLanguage.json`. The list of vanilla
-command names in it is written by `tools/gamedata.py grammar` from the
-command tree the compiler embeds, so that the editor and the compiler
-agree on what a command is; do not edit that one pattern by hand.
+The grammar is defined in `syntaxes/seam.tmLanguage.json`. The pattern matching
+vanilla 26.3 command names is generated automatically by
+`python tools/gamedata.py grammar` from the embedded Brigadier command tree so
+the editor and compiler always recognize the exact same command set:
 
-```
+```sh
 npm install
-npm test                  # the snapshot of test/sample.seam
-npm run update-snapshots  # after a deliberate change
-npm run package           # writes the .vsix (runs vsce from the registry)
+npm test                  # verify snapshot against test/sample.seam
+npm run update-snapshots  # update snapshot after an intentional grammar change
+npm run package           # build seam-language-<version>.vsix
 ```
-
-`vsce` is not a dependency of the extension: its optional signing
-binaries carry a licence the repository's dependency policy does not
-accept, and packaging needs none of them.

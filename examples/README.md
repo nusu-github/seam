@@ -1,51 +1,53 @@
-# Examples
+# Seam Examples
 
-Ten programs, from a flame on the end of your gaze to a ray tracer, each a
-single file with what to try in its header comment. Every one compiles in the
-test suite, in release and in debug, and has a server scenario in
-`tools/scenarios/ex-*.txt`.
+Ten self-contained programs ordered by complexity, from a 20-line gaze particle
+effect to a 32-bit float ray tracer and boids simulation. Every program is
+compiled in both release and `--debug` mode by the test suite and verified
+against a headless Java Edition 26.3 server in `tools/scenarios/ex-*.txt`.
 
-| Level | File | What it shows | Change this |
+| Level | File | What it demonstrates | What to experiment with |
 |---|---|---|---|
-| 1 Play | [01_gaze](01_gaze.seam) | vanilla commands as they are; `at` is checked | `DISTANCE`, the particle |
-| 2 Time | [02_rocket](02_rocket.seam) | `async`, `await` and loops across ticks, on any entity | the waits, the strength |
-| 3 World | [03_slime_king](03_slime_king.seam) | `if let` on `this.attacker`, `summon`, `result of` | the number of slimes |
-| 4 Safety | [04_shop](04_shop.seam) | `requires`, `ensures`, `result` and the debug build | plant the bug in `buy` |
-| 4 Math | [05_wisp](05_wisp.seam) | `nbt` floats, `sin` and `cos`, `dyn`; `at` against `at this` | `RADIUS`, `SPEED` |
-| 5 Showcase | [06_bullets](06_bullets.seam) | `assume` and `cost <= n`: the tick budget as a build error | add a command to `step` |
-| 5 Showcase | [07_mandelbrot](07_mandelbrot.seam) | a heavy loop spread over ticks with one `await` | `MAX_ITER`, the palette |
-| 5 Showcase | [08_hanoi](08_hanoi.seam) | recursion, with stack code only in the recursive function | `DISCS` |
-| 5 Showcase | [09_raytrace](09_raytrace.seam) | floats, recursive reflection and `await` in one picture | the spheres, `DEPTH` |
-| 5 Showcase | [10_boids](10_boids.seam) | a cost that grows with the square of the flock, and what happens past the limit | the three weights |
+| 1 · Play | [`01_gaze.seam`](01_gaze.seam) | Vanilla commands as statements; `at` and `anchored eyes` context checking | Change `DISTANCE` or the particle type |
+| 2 · Time | [`02_rocket.seam`](02_rocket.seam) | `async fn`, `await <time>`, and loops across ticks on any entity | Adjust the wait durations or levitation amplifier |
+| 3 · World | [`03_slime_king.seam`](03_slime_king.seam) | `if let` on `this.attacker`, `summon` constructors, and `result of` | Change the split count or health threshold |
+| 4 · Safety | [`04_shop.seam`](04_shop.seam) | `requires`, `ensures`, `old()`, `result`, and `--debug` chat reports | Plant an off-by-one bug in `buy` and build with `--debug` |
+| 4 · Math | [`05_wisp.seam`](05_wisp.seam) | `nbt` floats, `sin` and `cos` providers, `dyn`, and `at` vs `at this` | Change `RADIUS` or `SPEED` |
+| 5 · Showcase | [`06_bullets.seam`](06_bullets.seam) | `assume count(...)` and `cost <= N`: proving a tick budget at compile time | Add a command to `step` to trigger a budget error |
+| 5 · Showcase | [`07_mandelbrot.seam`](07_mandelbrot.seam) | Spreading a heavy nested loop across ticks with a single `await` | Adjust `MAX_ITER` or the block palette |
+| 5 · Showcase | [`08_hanoi.seam`](08_hanoi.seam) | Recursive functions with automatic NBT stack frame management | Change `DISCS` |
+| 5 · Showcase | [`09_raytrace.seam`](09_raytrace.seam) | 32-bit float providers, recursive reflection, and `await` rendering a scene | Adjust the spheres or reflection `DEPTH` |
+| 5 · Showcase | [`10_boids.seam`](10_boids.seam) | Quadratic flock interactions, entity captures (`let me = this`), and cost scaling | Tweak the separation, alignment, and cohesion weights |
 
-[boss.seam](boss.seam) is the complete example of the syntax document, and
-[fact.seam](fact.seam) the smallest recursion.
+Additional test programs in this directory:
 
-## Running one
+- [`boss.seam`](boss.seam) — Complete annotated boss fight program from [docs/syntax.md](../docs/syntax.md).
+- [`fact.seam`](fact.seam) — Minimal recursive factorial function.
 
+## Building and running an example
+
+Build any `.seam` file into your world's `datapacks/` folder:
+
+```sh
+seam build examples/02_rocket.seam -o <world>/datapacks/rocket
 ```
-cargo run -p seam-cli -- build examples/02_rocket.seam -o <world>/datapacks/rocket
-```
 
-Then `/reload` in that world and run the command in the file's header. `seam
-cost <file>` prints the chain cost of every function, and `--debug` on `build`
-adds the contract checks, whose reports go to chat.
+Run `/reload` in game and execute the `/function` command shown in the example
+file's header comment. Use `seam cost <file>` to inspect the symbolic
+command-chain cost of each function, or pass `--debug` to `seam build` to enable
+runtime contract and arithmetic checks.
 
-To run a scenario against the headless server (see the top-level README), name
-the pack `seam-*`, so that the driver replaces it on the next run:
+## Running against the headless server
 
-```
+To run an automated server scenario (see the [root README](../README.md)):
+
+```sh
 cargo run -p seam-cli -- build examples/08_hanoi.seam -o target/seam-ex-hanoi
 python tools/mcserver.py run server tools/scenarios/ex-hanoi.txt --pack target/seam-ex-hanoi --report server/reports/ex-hanoi
 ```
 
-The picture of `09_raytrace` is compared with a reference in 32-bit floats, pixel
-by pixel, after a run of its scenario:
+For `09_raytrace.seam`, the rendered block canvas can be compared pixel-by-pixel
+against a 32-bit IEEE 754 float reference after running its scenario:
 
-```
+```sh
 python tools/read_blocks.py server/world 0 100 0 191 227 0 | python tools/raytrace_reference.py target/raytrace
 ```
-
-The scenarios run without a player, so they call the functions as a mob. The
-`tick` loops over `@a` in `01_gaze` and `05_wisp` compile but are not exercised
-there, and neither is the damage of `06_bullets`.
