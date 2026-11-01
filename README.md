@@ -39,9 +39,10 @@ a language server can reuse all of them; the binary is a thin front end.
 | Crate | Contents | Depends on |
 |---|---|---|
 | `crates/seam-base` | `source` (files, spans), `diag` (diagnostics and their rendering), `ctx` (context rows and the call check of design 3.2), `types` (locations, multiplicities) | nothing |
-| `crates/seam-syntax` | tokens, the AST, the parser of `docs/syntax.md`, the vanilla command names | `seam-base`, `logos` |
-| `crates/seam-check` | the checker: names, rows, types, multiplicities, contracts, the async rules; its result records the target of every call and the value of every constant for the lowering | `seam-base`, `seam-syntax` |
-| `crates/seam-mir` | `mir` (the command graph), `cost` (chain cost, symbolic in selector cardinalities), `emit` (the data pack), `examples` (hand-built programs) | `seam-base`, `serde_json` |
+| `crates/seam-mc` | Minecraft Java Edition 26.3 as text, with nothing of the language: SNBT literals, scores and storage paths, number providers and value-check predicates as trees rendered inline, score ranges, the selector keys, the vanilla command names and what a command line needs from its context | nothing |
+| `crates/seam-syntax` | tokens, the AST, the parser of `docs/syntax.md` | `seam-base`, `seam-mc`, `logos` |
+| `crates/seam-check` | the checker: names, rows, types, multiplicities, contracts, the async rules; its result records the target of every call and the value of every constant for the lowering | `seam-base`, `seam-mc`, `seam-syntax` |
+| `crates/seam-mir` | `mir` (the command graph), `cost` (chain cost, symbolic in selector cardinalities), `emit` (the data pack), `examples` (hand-built programs) | `seam-base`, `seam-mc`, `serde_json` |
 | `crates/seam-lower` | the checked program to the command graph; `contract` adds the checks of a debug build, `coroutine` the state machines, `provider` the `compute` and predicate forms | all of the above |
 | `crates/seam` | the facade: every stage re-exported under its design-document name (`seam::syntax`, `seam::check`, `seam::lower`, `seam::emit`, ...), and the end-to-end tests | all of the above |
 | `crates/seam-cli` | the `seam` binary: `check`, `build`, `cost`, `example` | `seam`, `clap` |

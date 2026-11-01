@@ -113,21 +113,12 @@ impl Lowerer<'_> {
         };
         let now = fx.register("#$now");
         let scan = owner.map(|owner| {
-            let class_info = symbols.class(owner);
-            let mut parts = Vec::new();
             let var = if symbols.classes.is_subclass(owner, symbols.player()) {
                 'a'
             } else {
                 'e'
             };
-            if var == 'e'
-                && let Some(vanilla) = symbols.vanilla_type(owner)
-            {
-                parts.push(format!("type={}", seam_mc::selector::type_arg(vanilla)));
-            }
-            if !class_info.builtin {
-                parts.push(format!("tag={}", self.scoped(&class_info.name)));
-            }
+            let mut parts = self.class_parts(owner, var == 'e');
             parts.push(format!("tag={}", tag.as_deref().unwrap_or_default()));
             format!("@{var}[{}]", parts.join(","))
         });

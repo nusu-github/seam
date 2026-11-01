@@ -535,6 +535,22 @@ impl<'a> Lowerer<'a> {
             .collect()
     }
 
+    /// The selector arguments that pick out a class: its vanilla type
+    /// (when `with_type`, which `@a` and `@s` do not take) and, unless the
+    /// class is built in, its tag (design 3.3).
+    fn class_parts(&self, class: ClassId, with_type: bool) -> Vec<String> {
+        let symbols = &self.checked.symbols;
+        let info = symbols.class(class);
+        let mut parts = Vec::new();
+        if with_type && let Some(vanilla) = symbols.vanilla_type(class) {
+            parts.push(format!("type={}", seam_mc::selector::type_arg(vanilla)));
+        }
+        if !info.builtin {
+            parts.push(format!("tag={}", self.scoped(&info.name)));
+        }
+        parts
+    }
+
     /// The declared function a call expression resolved to.
     fn fn_at(&mut self, span: Span) -> Lowered<FnRef> {
         match self.checked.call_target(span) {
@@ -749,12 +765,7 @@ impl<'a> Lowerer<'a> {
             let mut commands = Vec::new();
             let mut attach_commands = Vec::new();
             let mut nbt_defaults: Vec<(String, String)> = Vec::new();
-            let mut current = Some(class);
-            let mut chain = Vec::new();
-            while let Some(c) = current {
-                chain.push(c);
-                current = symbols.classes.parent(c);
-            }
+            let chain = symbols.classes.ancestors(class);
             for c in chain.iter().rev() {
                 if !symbols.class(*c).builtin {
                     let tag = Command::raw(format!(
@@ -1187,18 +1198,10 @@ impl<'a> Lowerer<'a> {
     /// `@e[type=<vanilla>,tag=<ns>.<Class>]`: every entity of a class;
     /// `@a` for `Player`, `@e` for `Entity`.
     fn class_query(&self, class: ClassId) -> String {
-        let symbols = &self.checked.symbols;
-        if class == symbols.player() {
+        if class == self.checked.symbols.player() {
             return "@a".to_owned();
         }
-        let info = symbols.class(class);
-        let mut parts = Vec::new();
-        if let Some(vanilla) = symbols.vanilla_type(class) {
-            parts.push(format!("type={}", seam_mc::selector::type_arg(vanilla)));
-        }
-        if !info.builtin {
-            parts.push(format!("tag={}", self.scoped(&info.name)));
-        }
+        let parts = self.class_parts(class, true);
         if parts.is_empty() {
             "@e".to_owned()
         } else {

@@ -56,12 +56,7 @@ impl<'a> Lowerer<'a> {
             return Vec::new();
         };
         let symbols = &self.checked.symbols;
-        let mut chain = Vec::new();
-        let mut current = Some(class);
-        while let Some(c) = current {
-            chain.push(c);
-            current = symbols.classes.parent(c);
-        }
+        let chain = symbols.classes.ancestors(class);
         let mut out = Vec::new();
         for c in chain.iter().rev() {
             for field in &symbols.class(*c).fields {
@@ -84,12 +79,7 @@ impl<'a> Lowerer<'a> {
 
     fn invariants_of_class(&self, class: ClassId) -> Vec<(ClassId, usize, usize, &'a Expr)> {
         let symbols = &self.checked.symbols;
-        let mut chain = Vec::new();
-        let mut current = Some(class);
-        while let Some(c) = current {
-            chain.push(c);
-            current = symbols.classes.parent(c);
-        }
+        let chain = symbols.classes.ancestors(class);
         let mut out = Vec::new();
         for c in chain.iter().rev() {
             let decl = self.class_decl(*c);

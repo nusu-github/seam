@@ -10,7 +10,7 @@ use super::*;
 use super::{MacroArg, Marks};
 use seam_base::types::Ty;
 use seam_mir::mir::Cond;
-use seam_syntax::ast::{AssignOp, BinaryOp};
+use seam_syntax::ast::AssignOp;
 
 impl Lowerer<'_> {
     pub(super) fn block(&mut self, fx: &mut FnLower, block: &Block) -> Lowered<()> {
@@ -987,13 +987,7 @@ impl Lowerer<'_> {
             Place::Score(target) => match op {
                 AssignOp::Set => self.lower_into(fx, &target, value),
                 _ => {
-                    let op = match op {
-                        AssignOp::Add => BinaryOp::Add,
-                        AssignOp::Sub => BinaryOp::Sub,
-                        AssignOp::Mul => BinaryOp::Mul,
-                        AssignOp::Div => BinaryOp::Div,
-                        _ => BinaryOp::Rem,
-                    };
+                    let op = op.operator().expect("a compound assignment");
                     if self.profile == Profile::Debug {
                         // `x op= v` is `x = x op v`, watched like any
                         // other arithmetic.
@@ -1016,13 +1010,7 @@ impl Lowerer<'_> {
                 if op == AssignOp::Set {
                     return self.lower_into_nbt(fx, &target, &ty, value);
                 }
-                let op = match op {
-                    AssignOp::Add => BinaryOp::Add,
-                    AssignOp::Sub => BinaryOp::Sub,
-                    AssignOp::Mul => BinaryOp::Mul,
-                    AssignOp::Div => BinaryOp::Div,
-                    _ => BinaryOp::Rem,
-                };
+                let op = op.operator().expect("a compound assignment");
                 match ty {
                     Ty::Float => {
                         // `x op= v` is `x = x op v`, one `compute`.
@@ -1099,11 +1087,7 @@ impl Lowerer<'_> {
                         Value::Const(0) => vec![remove_tag],
                         Value::Const(_) => vec![add_tag],
                         Value::Score(score) => {
-                            let cond = Cond::ScoreMatches {
-                                holder: score.holder.clone(),
-                                objective: score.objective.clone(),
-                                range: "1".to_owned(),
-                            };
+                            let cond = matches_one(&score);
                             vec![
                                 add_tag.with(Modifier::If(cond.clone())),
                                 remove_tag.with(Modifier::Unless(cond)),
@@ -1127,13 +1111,7 @@ impl Lowerer<'_> {
                 let (result, writes) = fx.capture(|fx| match op {
                     AssignOp::Set => self.assign_value(fx, &target, computed),
                     _ => {
-                        let op = match op {
-                            AssignOp::Add => BinaryOp::Add,
-                            AssignOp::Sub => BinaryOp::Sub,
-                            AssignOp::Mul => BinaryOp::Mul,
-                            AssignOp::Div => BinaryOp::Div,
-                            _ => BinaryOp::Rem,
-                        };
+                        let op = op.operator().expect("a compound assignment");
                         self.apply(fx, &target, op, computed)
                     }
                 });
@@ -1160,11 +1138,7 @@ impl Lowerer<'_> {
                     }
                     Value::Const(_) => fx.emit(Command::raw(format!("tag {selector} add {tag}"))),
                     Value::Score(score) => {
-                        let cond = Cond::ScoreMatches {
-                            holder: score.holder.clone(),
-                            objective: score.objective.clone(),
-                            range: "1".to_owned(),
-                        };
+                        let cond = matches_one(&score);
                         fx.emit(
                             Command::raw(format!("tag {selector} add {tag}"))
                                 .with(Modifier::If(cond.clone())),
@@ -1207,19 +1181,11 @@ fn const_register_set(command: &Command) -> Option<String> {
 }
 
 pub(super) fn matches_one(score: &Score) -> Cond {
-    Cond::ScoreMatches {
-        holder: score.holder.clone(),
-        objective: score.objective.clone(),
-        range: "1".to_owned(),
-    }
+    Cond::score_matches(score, "1")
 }
 
 pub(super) fn matches_zero(score: &Score) -> Cond {
-    Cond::ScoreMatches {
-        holder: score.holder.clone(),
-        objective: score.objective.clone(),
-        range: "0".to_owned(),
-    }
+    Cond::score_matches(score, "0")
 }
 
 fn render_coord(coord: &Coord) -> String {

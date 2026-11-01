@@ -314,6 +314,21 @@ pub enum AssignOp {
     Rem,
 }
 
+impl AssignOp {
+    /// The operator of a compound assignment: `x op= v` is `x = x op v`.
+    /// `None` for `=`.
+    pub fn operator(self) -> Option<BinaryOp> {
+        Some(match self {
+            AssignOp::Set => return None,
+            AssignOp::Add => BinaryOp::Add,
+            AssignOp::Sub => BinaryOp::Sub,
+            AssignOp::Mul => BinaryOp::Mul,
+            AssignOp::Div => BinaryOp::Div,
+            AssignOp::Rem => BinaryOp::Rem,
+        })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Expr {
     Int(i64, Span),

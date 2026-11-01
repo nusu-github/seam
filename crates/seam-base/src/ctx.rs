@@ -57,16 +57,20 @@ impl Classes {
         self.entries.is_empty()
     }
 
-    /// `sub <: sup`, reflexive.
-    pub fn is_subclass(&self, sub: ClassId, sup: ClassId) -> bool {
-        let mut current = Some(sub);
+    /// The class and its parents, nearest first, the root last.
+    pub fn ancestors(&self, id: ClassId) -> Vec<ClassId> {
+        let mut chain = Vec::new();
+        let mut current = Some(id);
         while let Some(class) = current {
-            if class == sup {
-                return true;
-            }
+            chain.push(class);
             current = self.parent(class);
         }
-        false
+        chain
+    }
+
+    /// `sub <: sup`, reflexive.
+    pub fn is_subclass(&self, sub: ClassId, sup: ClassId) -> bool {
+        self.ancestors(sub).contains(&sup)
     }
 }
 

@@ -28,12 +28,7 @@ impl Lowerer<'_> {
         if let Some(class) = class
             && !symbols.class(class).builtin
         {
-            if matches!(var, 'e' | 'n')
-                && let Some(vanilla) = symbols.vanilla_type(class)
-            {
-                parts.push(format!("type={}", seam_mc::selector::type_arg(vanilla)));
-            }
-            parts.push(format!("tag={}", self.scoped(&symbols.class(class).name)));
+            parts.extend(self.class_parts(class, matches!(var, 'e' | 'n')));
         }
         let field_class = class.unwrap_or(match var {
             'a' | 'p' | 'r' => symbols.player(),

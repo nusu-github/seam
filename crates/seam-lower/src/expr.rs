@@ -161,11 +161,7 @@ pub(super) fn operation(target: &Score, op: &str, source: &Score) -> Command {
 }
 
 pub(super) fn matches(score: &Score, range: impl Into<String>) -> Cond {
-    Cond::ScoreMatches {
-        holder: score.holder.clone(),
-        objective: score.objective.clone(),
-        range: range.into(),
-    }
+    Cond::score_matches(score, range)
 }
 
 fn compare(left: &Score, op: CmpOp, right: &Score) -> Cond {
@@ -628,15 +624,7 @@ impl Lowerer<'_> {
     /// `@s[type=<vanilla>,tag=<ns>.<Class>]`: the executor when it is a
     /// `<Class>`; `@s[type=player]` for `Player`, `@s` for `Entity`.
     pub(super) fn class_filter(&self, class: ClassId) -> String {
-        let symbols = &self.checked.symbols;
-        let info = symbols.class(class);
-        let mut parts = Vec::new();
-        if let Some(vanilla) = symbols.vanilla_type(class) {
-            parts.push(format!("type={}", seam_mc::selector::type_arg(vanilla)));
-        }
-        if !info.builtin {
-            parts.push(format!("tag={}", self.scoped(&info.name)));
-        }
+        let parts = self.class_parts(class, true);
         if parts.is_empty() {
             "@s".to_owned()
         } else {
