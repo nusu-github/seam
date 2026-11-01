@@ -1327,13 +1327,23 @@ impl Lowerer<'_> {
                 let [inner] = args else { return Err(Failed) };
                 let provider = self.float_provider(fx, inner)?;
                 let temp = fx.temp();
-                fx.emit(
-                    Command::raw(format!(
-                        "compute default integer {}",
-                        Provider::unary("from_float", provider).render()
-                    ))
-                    .with(Modifier::store_result(&temp)),
-                );
+                let mut command = Command::raw(format!(
+                    "compute default integer {}",
+                    Provider::unary("from_float", provider).render()
+                ))
+                .with(Modifier::store_result(&temp));
+                if self.profile == Profile::Debug {
+                    // `from_float` fails for a value that is not finite or
+                    // outside 32 bits, and the store leaves 0 (2.2); a
+                    // debug build reports it (#40, D29).
+                    let ok = fx.ok_flag();
+                    let report = self.int_of_float_report(fx, inner)?;
+                    command.modifiers.insert(0, Modifier::store_success(&ok));
+                    fx.emit(command);
+                    fx.emit(Command::new(Body::Call(report)).with(Modifier::If(matches(&ok, "0"))));
+                } else {
+                    fx.emit(command);
+                }
                 Ok(Value::Score(temp))
             }
             "len" => {

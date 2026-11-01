@@ -1533,3 +1533,45 @@ fn match_lowers_to_a_matches_chain() {
         "{report:?}"
     );
 }
+
+#[test]
+fn debug_builds_watch_float_results() {
+    // A float result that is not finite stores `0.0f` and succeeds, so a
+    // debug build evaluates the provider once more with `/compute float`,
+    // which fails on it (D29); `int(f)` is watched on its own `compute`;
+    // a comparison evaluates the computing side first.
+    let body = "nbt f: float\nscore n: int\nfn g() {\n f = f * 2.0\n n = int(f)\n if f / 2.0 > 1.0 { n = 1 }\n}\n";
+    insta::assert_snapshot!(function(body, "g").join("\n"), @r#"
+    data modify storage t:seam g.f set compute default float {type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"t:seam",path:"g.f"},2.0]}
+    execute store result score #g.$t0 t.seam run compute default integer {type:"minecraft:from_float",input:{type:"minecraft:storage",storage:"t:seam",path:"g.f"}}
+    scoreboard players operation #n t.seam = #g.$t0 t.seam
+    execute unless predicate {type:"minecraft:float_value_check",value:{type:"minecraft:div",left:{type:"minecraft:storage",storage:"t:seam",path:"g.f"},right:2.0},test:{max:1.0}} run scoreboard players set #n t.seam 1
+    "#);
+    insta::assert_snapshot!(debug(body, "g").join("\n"), @r#"
+    data modify storage t:seam g.f set compute default float {type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"t:seam",path:"g.f"},2.0]}
+    execute store success score #g.$ok t.seam run compute default float {type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"t:seam",path:"g.f"},2.0]} 0
+    execute if score #g.$ok t.seam matches 0 run function t:_dbg/g.arith
+    execute store success score #g.$ok t.seam store result score #g.$t0 t.seam run compute default integer {type:"minecraft:from_float",input:{type:"minecraft:storage",storage:"t:seam",path:"g.f"}}
+    execute if score #g.$ok t.seam matches 0 run function t:_dbg/g.arith.1
+    scoreboard players operation #n t.seam = #g.$t0 t.seam
+    data modify storage t:seam f.g.$f0 set compute default float {type:"minecraft:div",left:{type:"minecraft:storage",storage:"t:seam",path:"g.f"},right:2.0}
+    execute store success score #g.$ok t.seam run compute default float {type:"minecraft:div",left:{type:"minecraft:storage",storage:"t:seam",path:"g.f"},right:2.0} 0
+    execute if score #g.$ok t.seam matches 0 run function t:_dbg/g.arith.2
+    execute unless predicate {type:"minecraft:float_value_check",value:{type:"minecraft:storage",storage:"t:seam",path:"f.g.$f0"},test:{max:1.0}} run scoreboard players set #n t.seam 1
+    "#);
+    insta::assert_snapshot!(debug(body, "_dbg/g.arith").join("\n"), @r#"tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"g: f * 2.0 is not a finite number; 0.0 was stored"}]"#);
+    insta::assert_snapshot!(debug(body, "_dbg/g.arith.1").join("\n"), @r#"tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"g: int(f) has no int value (not finite, or outside 32 bits); the result is 0"}]"#);
+    insta::assert_snapshot!(debug(body, "_dbg/g.arith.2").join("\n"), @r#"tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"g: f / 2.0 is not a finite number; 0.0 was stored"}]"#);
+    // A copy, a literal, `-f`, `float(i)` and `floor` of a stored value
+    // cannot produce a result that is not finite: nothing is watched.
+    let plain = "nbt f: float\nnbt h: float\nscore i: int\nfn g() {\n h = -f\n f = 1.5\n h = float(i)\n f = floor(h)\n if h > -3.0 { i = 1 }\n}\n";
+    assert_eq!(debug(plain, "g"), function(plain, "g"));
+    // A negation or a `floor` of an expression that computes is watched.
+    let nested = "nbt f: float\nfn g() {\n f = -(f * 2.0)\n f = floor(f / 3.0)\n}\n";
+    let lowered = debug(nested, "g");
+    assert_eq!(
+        lowered.iter().filter(|line| line.ends_with(" 0")).count(),
+        2,
+        "{lowered:?}"
+    );
+}

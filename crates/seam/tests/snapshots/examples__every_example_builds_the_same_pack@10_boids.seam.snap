@@ -212,23 +212,23 @@ tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"bird/fly: max(min(vz, 2
 
 ==> data/boids/function/_dbg/bird.fly.arith.15.mcfunction <==
 # boids:_dbg/bird.fly.arith.15  { this: Bird }
-tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"bird/fly: vx * SPEED / speed overflowed or divided by zero; the result is 0"}]
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"bird/fly: int(sqrt(float(vx * vx + vy * vy + vz * vz))) has no int value (not finite, or outside 32 bits); the result is 0"}]
 
 ==> data/boids/function/_dbg/bird.fly.arith.16.mcfunction <==
 # boids:_dbg/bird.fly.arith.16  { this: Bird }
-tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"bird/fly: vy * SPEED / speed overflowed or divided by zero; the result is 0"}]
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"bird/fly: vx * SPEED / speed overflowed or divided by zero; the result is 0"}]
 
 ==> data/boids/function/_dbg/bird.fly.arith.17.mcfunction <==
 # boids:_dbg/bird.fly.arith.17  { this: Bird }
-tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"bird/fly: vz * SPEED / speed overflowed or divided by zero; the result is 0"}]
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"bird/fly: vy * SPEED / speed overflowed or divided by zero; the result is 0"}]
 
 ==> data/boids/function/_dbg/bird.fly.arith.18.mcfunction <==
 # boids:_dbg/bird.fly.arith.18  { this: Bird }
-tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"bird/fly: px + vx overflowed or divided by zero; the result is 0"}]
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"bird/fly: vz * SPEED / speed overflowed or divided by zero; the result is 0"}]
 
 ==> data/boids/function/_dbg/bird.fly.arith.19.mcfunction <==
 # boids:_dbg/bird.fly.arith.19  { this: Bird }
-tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"bird/fly: py + vy overflowed or divided by zero; the result is 0"}]
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"bird/fly: px + vx overflowed or divided by zero; the result is 0"}]
 
 ==> data/boids/function/_dbg/bird.fly.arith.2.mcfunction <==
 # boids:_dbg/bird.fly.arith.2  { this: Bird }
@@ -236,6 +236,10 @@ tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"bird/fly: home_x - RANG
 
 ==> data/boids/function/_dbg/bird.fly.arith.20.mcfunction <==
 # boids:_dbg/bird.fly.arith.20  { this: Bird }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"bird/fly: py + vy overflowed or divided by zero; the result is 0"}]
+
+==> data/boids/function/_dbg/bird.fly.arith.21.mcfunction <==
+# boids:_dbg/bird.fly.arith.21  { this: Bird }
 tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"bird/fly: pz + vz overflowed or divided by zero; the result is 0"}]
 
 ==> data/boids/function/_dbg/bird.fly.arith.3.mcfunction <==
@@ -398,11 +402,11 @@ execute if score #bird.fly.$ok boids.seam matches 0 run function boids:_dbg/bird
 ==> data/boids/function/bird/fly.6.mcfunction <==
 # boids:bird/fly.6  { this: Bird }
 execute store success score #bird.fly.$ok boids.seam store result score @s vx run compute default integer {type:"minecraft:floor_div",left:{type:"minecraft:mul",inputs:[{type:"minecraft:score",target:"this",score:"vx"},300]},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#bird.fly.speed"},score:"boids.seam"}}
-execute if score #bird.fly.$ok boids.seam matches 0 run function boids:_dbg/bird.fly.arith.15
-execute store success score #bird.fly.$ok boids.seam store result score @s vy run compute default integer {type:"minecraft:floor_div",left:{type:"minecraft:mul",inputs:[{type:"minecraft:score",target:"this",score:"vy"},300]},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#bird.fly.speed"},score:"boids.seam"}}
 execute if score #bird.fly.$ok boids.seam matches 0 run function boids:_dbg/bird.fly.arith.16
-execute store success score #bird.fly.$ok boids.seam store result score @s vz run compute default integer {type:"minecraft:floor_div",left:{type:"minecraft:mul",inputs:[{type:"minecraft:score",target:"this",score:"vz"},300]},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#bird.fly.speed"},score:"boids.seam"}}
+execute store success score #bird.fly.$ok boids.seam store result score @s vy run compute default integer {type:"minecraft:floor_div",left:{type:"minecraft:mul",inputs:[{type:"minecraft:score",target:"this",score:"vy"},300]},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#bird.fly.speed"},score:"boids.seam"}}
 execute if score #bird.fly.$ok boids.seam matches 0 run function boids:_dbg/bird.fly.arith.17
+execute store success score #bird.fly.$ok boids.seam store result score @s vz run compute default integer {type:"minecraft:floor_div",left:{type:"minecraft:mul",inputs:[{type:"minecraft:score",target:"this",score:"vz"},300]},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#bird.fly.speed"},score:"boids.seam"}}
+execute if score #bird.fly.$ok boids.seam matches 0 run function boids:_dbg/bird.fly.arith.18
 
 ==> data/boids/function/bird/fly.mcfunction <==
 # boids:bird/fly  { this: Bird }
@@ -436,15 +440,16 @@ execute store success score #bird.fly.$ok boids.seam store result score @s vy ru
 execute if score #bird.fly.$ok boids.seam matches 0 run function boids:_dbg/bird.fly.arith.13
 execute store success score #bird.fly.$ok boids.seam store result score @s vz run compute default integer {type:"minecraft:max",inputs:[{type:"minecraft:min",inputs:[{type:"minecraft:score",target:"this",score:"vz"},2000]},-2000]}
 execute if score #bird.fly.$ok boids.seam matches 0 run function boids:_dbg/bird.fly.arith.14
-execute store result score #bird.fly.$t6 boids.seam run compute default integer {type:"minecraft:from_float",input:{type:"minecraft:sqrt",input:{type:"minecraft:from_int",input:{type:"minecraft:add",inputs:[{type:"minecraft:add",inputs:[{type:"minecraft:mul",inputs:[{type:"minecraft:score",target:"this",score:"vx"},{type:"minecraft:score",target:"this",score:"vx"}]},{type:"minecraft:mul",inputs:[{type:"minecraft:score",target:"this",score:"vy"},{type:"minecraft:score",target:"this",score:"vy"}]}]},{type:"minecraft:mul",inputs:[{type:"minecraft:score",target:"this",score:"vz"},{type:"minecraft:score",target:"this",score:"vz"}]}]}}}}
+execute store success score #bird.fly.$ok boids.seam store result score #bird.fly.$t6 boids.seam run compute default integer {type:"minecraft:from_float",input:{type:"minecraft:sqrt",input:{type:"minecraft:from_int",input:{type:"minecraft:add",inputs:[{type:"minecraft:add",inputs:[{type:"minecraft:mul",inputs:[{type:"minecraft:score",target:"this",score:"vx"},{type:"minecraft:score",target:"this",score:"vx"}]},{type:"minecraft:mul",inputs:[{type:"minecraft:score",target:"this",score:"vy"},{type:"minecraft:score",target:"this",score:"vy"}]}]},{type:"minecraft:mul",inputs:[{type:"minecraft:score",target:"this",score:"vz"},{type:"minecraft:score",target:"this",score:"vz"}]}]}}}}
+execute if score #bird.fly.$ok boids.seam matches 0 run function boids:_dbg/bird.fly.arith.15
 scoreboard players operation #bird.fly.speed boids.seam = #bird.fly.$t6 boids.seam
 execute if score #bird.fly.speed boids.seam matches 1.. run function boids:bird/fly.6
 execute store success score #bird.fly.$ok boids.seam store result score @s px run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:"this",score:"px"},{type:"minecraft:score",target:"this",score:"vx"}]}
-execute if score #bird.fly.$ok boids.seam matches 0 run function boids:_dbg/bird.fly.arith.18
-execute store success score #bird.fly.$ok boids.seam store result score @s py run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:"this",score:"py"},{type:"minecraft:score",target:"this",score:"vy"}]}
 execute if score #bird.fly.$ok boids.seam matches 0 run function boids:_dbg/bird.fly.arith.19
-execute store success score #bird.fly.$ok boids.seam store result score @s pz run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:"this",score:"pz"},{type:"minecraft:score",target:"this",score:"vz"}]}
+execute store success score #bird.fly.$ok boids.seam store result score @s py run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:"this",score:"py"},{type:"minecraft:score",target:"this",score:"vy"}]}
 execute if score #bird.fly.$ok boids.seam matches 0 run function boids:_dbg/bird.fly.arith.20
+execute store success score #bird.fly.$ok boids.seam store result score @s pz run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:"this",score:"pz"},{type:"minecraft:score",target:"this",score:"vz"}]}
+execute if score #bird.fly.$ok boids.seam matches 0 run function boids:_dbg/bird.fly.arith.21
 function boids:bird/store_position
 
 ==> data/boids/function/bird/new.mcfunction <==

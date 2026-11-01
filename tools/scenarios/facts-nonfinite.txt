@@ -1,0 +1,34 @@
+# How `/compute float` treats a finite value outside the int range, and a scale of 0, for the debug watch of #40
+scoreboard objectives add seam dummy
+# A finite value too large for an int (a bare literal is read as a registry id, so a compound stands for it): with scale 1, with scale 0
+compute default float {type:"minecraft:add",inputs:[10000000000.0,0.0]} 1
+execute store success score #a seam run compute default float {type:"minecraft:add",inputs:[10000000000.0,0.0]} 0
+!expect rounded to 0
+scoreboard players get #a seam
+!expect has 1
+execute store result score #a2 seam run compute default float {type:"minecraft:add",inputs:[10000000000.0,0.0]} 0
+scoreboard players get #a2 seam
+!expect has 0
+# A result that is not finite with scale 0: Infinity, NaN, a division by zero
+execute store success score #b seam run compute default float {type:"minecraft:mul",inputs:[300000000000000000000000000000000000000.0,10.0]} 0
+!expect invalid value
+scoreboard players get #b seam
+!expect has 0
+execute store success score #c seam run compute default float {type:"minecraft:sqrt",input:-1.0} 0
+!expect invalid value
+scoreboard players get #c seam
+!expect has 0
+execute store success score #d seam run compute default float {type:"minecraft:div",left:1.0,right:0.0} 0
+!expect invalid value
+scoreboard players get #d seam
+!expect has 0
+# Ordinary values with scale 0 succeed
+execute store success score #e seam run compute default float {type:"minecraft:add",inputs:[1.5,0.0]} 0
+scoreboard players get #e seam
+!expect has 1
+execute store success score #f seam run compute default float {type:"minecraft:negate",input:0.0} 0
+scoreboard players get #f seam
+!expect has 1
+execute store success score #g seam run compute default float {type:"minecraft:sub",left:0.0,right:340000000000000000000000000000000000000.0} 0
+scoreboard players get #g seam
+!expect has 1

@@ -12,6 +12,15 @@ input_file: tools/programs/overflow.seam
   ]
 }
 
+==> data/ovf/function/compare.mcfunction <==
+# ovf:compare  {}
+scoreboard players set #cmp ovf.seam 0
+execute unless predicate {type:"minecraft:float_value_check",value:{type:"minecraft:div",left:1.0,right:0.0},test:{max:1.0}} run scoreboard players set #cmp ovf.seam 1
+
+==> data/ovf/function/divide.mcfunction <==
+# ovf:divide  {}
+data modify storage ovf:seam g.zero_div set compute default float {type:"minecraft:div",left:1.0,right:0.0}
+
 ==> data/ovf/function/f.mcfunction <==
 # ovf:f  {}
 scoreboard players set #big ovf.seam 2147483647
@@ -21,6 +30,12 @@ execute store result score #quotient ovf.seam run compute default integer {type:
 scoreboard players set #inside ovf.seam 0
 execute if predicate {type:"minecraft:int_value_check",value:{type:"minecraft:floor_div",left:10,right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#zero"},score:"ovf.seam"}},test:{min:{type:"minecraft:add",inputs:[2,1]}}} run scoreboard players set #inside ovf.seam 1
 
+==> data/ovf/function/fine.mcfunction <==
+# ovf:fine  {}
+data modify storage ovf:seam g.inf set compute default float {type:"minecraft:mul",inputs:[1.5,2.0]}
+execute store result score #fine.$t0 ovf.seam run compute default integer {type:"minecraft:from_float",input:{type:"minecraft:mul",inputs:[2.5,2.0]}}
+scoreboard players operation #truncated ovf.seam = #fine.$t0 ovf.seam
+
 ==> data/ovf/function/load.mcfunction <==
 # ovf:load  {}
 scoreboard objectives add ovf.seam dummy
@@ -28,6 +43,24 @@ execute unless score #big ovf.seam = #big ovf.seam run scoreboard players set #b
 execute unless score #zero ovf.seam = #zero ovf.seam run scoreboard players set #zero ovf.seam 0
 execute unless score #quotient ovf.seam = #quotient ovf.seam run scoreboard players set #quotient ovf.seam 0
 execute unless score #inside ovf.seam = #inside ovf.seam run scoreboard players set #inside ovf.seam 0
+execute unless score #truncated ovf.seam = #truncated ovf.seam run scoreboard players set #truncated ovf.seam 0
+execute unless score #cmp ovf.seam = #cmp ovf.seam run scoreboard players set #cmp ovf.seam 0
+execute unless data storage ovf:seam g.inf run data modify storage ovf:seam g.inf set value 0.0f
+execute unless data storage ovf:seam g.nan run data modify storage ovf:seam g.nan set value 0.0f
+execute unless data storage ovf:seam g.zero_div run data modify storage ovf:seam g.zero_div set value 0.0f
+
+==> data/ovf/function/overflow.mcfunction <==
+# ovf:overflow  {}
+data modify storage ovf:seam g.inf set compute default float {type:"minecraft:mul",inputs:[3e38,10.0]}
+
+==> data/ovf/function/root.mcfunction <==
+# ovf:root  {}
+data modify storage ovf:seam g.nan set compute default float {type:"minecraft:sqrt",input:{type:"minecraft:negate",input:1.0}}
+
+==> data/ovf/function/truncate_inf.mcfunction <==
+# ovf:truncate_inf  {}
+execute store result score #truncate_inf.$t0 ovf.seam run compute default integer {type:"minecraft:from_float",input:{type:"minecraft:mul",inputs:[3e38,10.0]}}
+scoreboard players operation #truncated ovf.seam = #truncate_inf.$t0 ovf.seam
 
 ==> pack.mcmeta <==
 {
@@ -53,6 +86,14 @@ execute unless score #inside ovf.seam = #inside ovf.seam run scoreboard players 
   ]
 }
 
+==> data/ovf/function/_dbg/compare.arith.mcfunction <==
+# ovf:_dbg/compare.arith  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"compare: 1.0 / 0.0 is not a finite number; 0.0 was stored"}]
+
+==> data/ovf/function/_dbg/divide.arith.mcfunction <==
+# ovf:_dbg/divide.arith  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"divide: 1.0 / 0.0 is not a finite number; 0.0 was stored"}]
+
 ==> data/ovf/function/_dbg/f.arith.1.mcfunction <==
 # ovf:_dbg/f.arith.1  {}
 tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"f: 10 / zero overflowed or divided by zero; the result is 0"}]
@@ -64,6 +105,40 @@ tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"f: 10 / zero overflowed
 ==> data/ovf/function/_dbg/f.arith.mcfunction <==
 # ovf:_dbg/f.arith  {}
 tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"f: big + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/ovf/function/_dbg/fine.arith.1.mcfunction <==
+# ovf:_dbg/fine.arith.1  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"fine: int(2.5 * 2.0) has no int value (not finite, or outside 32 bits); the result is 0"}]
+
+==> data/ovf/function/_dbg/fine.arith.mcfunction <==
+# ovf:_dbg/fine.arith  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"fine: 1.5 * 2.0 is not a finite number; 0.0 was stored"}]
+
+==> data/ovf/function/_dbg/overflow.arith.mcfunction <==
+# ovf:_dbg/overflow.arith  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"overflow: 3e38 * 10.0 is not a finite number; 0.0 was stored"}]
+
+==> data/ovf/function/_dbg/root.arith.mcfunction <==
+# ovf:_dbg/root.arith  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"root: sqrt(-1.0) is not a finite number; 0.0 was stored"}]
+
+==> data/ovf/function/_dbg/truncate_inf.arith.mcfunction <==
+# ovf:_dbg/truncate_inf.arith  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"truncate_inf: int(3e38 * 10.0) has no int value (not finite, or outside 32 bits); the result is 0"}]
+
+==> data/ovf/function/compare.mcfunction <==
+# ovf:compare  {}
+scoreboard players set #cmp ovf.seam 0
+data modify storage ovf:seam f.compare.$f0 set compute default float {type:"minecraft:div",left:1.0,right:0.0}
+execute store success score #compare.$ok ovf.seam run compute default float {type:"minecraft:div",left:1.0,right:0.0} 0
+execute if score #compare.$ok ovf.seam matches 0 run function ovf:_dbg/compare.arith
+execute unless predicate {type:"minecraft:float_value_check",value:{type:"minecraft:storage",storage:"ovf:seam",path:"f.compare.$f0"},test:{max:1.0}} run scoreboard players set #cmp ovf.seam 1
+
+==> data/ovf/function/divide.mcfunction <==
+# ovf:divide  {}
+data modify storage ovf:seam g.zero_div set compute default float {type:"minecraft:div",left:1.0,right:0.0}
+execute store success score #divide.$ok ovf.seam run compute default float {type:"minecraft:div",left:1.0,right:0.0} 0
+execute if score #divide.$ok ovf.seam matches 0 run function ovf:_dbg/divide.arith
 
 ==> data/ovf/function/f.mcfunction <==
 # ovf:f  {}
@@ -78,6 +153,15 @@ execute store success score #f.$ok ovf.seam store result score #f.$t0 ovf.seam r
 execute if score #f.$ok ovf.seam matches 0 run function ovf:_dbg/f.arith.2
 execute if score #f.$t0 ovf.seam matches 3.. run scoreboard players set #inside ovf.seam 1
 
+==> data/ovf/function/fine.mcfunction <==
+# ovf:fine  {}
+data modify storage ovf:seam g.inf set compute default float {type:"minecraft:mul",inputs:[1.5,2.0]}
+execute store success score #fine.$ok ovf.seam run compute default float {type:"minecraft:mul",inputs:[1.5,2.0]} 0
+execute if score #fine.$ok ovf.seam matches 0 run function ovf:_dbg/fine.arith
+execute store success score #fine.$ok ovf.seam store result score #fine.$t0 ovf.seam run compute default integer {type:"minecraft:from_float",input:{type:"minecraft:mul",inputs:[2.5,2.0]}}
+execute if score #fine.$ok ovf.seam matches 0 run function ovf:_dbg/fine.arith.1
+scoreboard players operation #truncated ovf.seam = #fine.$t0 ovf.seam
+
 ==> data/ovf/function/load.mcfunction <==
 # ovf:load  {}
 scoreboard objectives add ovf.seam dummy
@@ -85,6 +169,29 @@ execute unless score #big ovf.seam = #big ovf.seam run scoreboard players set #b
 execute unless score #zero ovf.seam = #zero ovf.seam run scoreboard players set #zero ovf.seam 0
 execute unless score #quotient ovf.seam = #quotient ovf.seam run scoreboard players set #quotient ovf.seam 0
 execute unless score #inside ovf.seam = #inside ovf.seam run scoreboard players set #inside ovf.seam 0
+execute unless score #truncated ovf.seam = #truncated ovf.seam run scoreboard players set #truncated ovf.seam 0
+execute unless score #cmp ovf.seam = #cmp ovf.seam run scoreboard players set #cmp ovf.seam 0
+execute unless data storage ovf:seam g.inf run data modify storage ovf:seam g.inf set value 0.0f
+execute unless data storage ovf:seam g.nan run data modify storage ovf:seam g.nan set value 0.0f
+execute unless data storage ovf:seam g.zero_div run data modify storage ovf:seam g.zero_div set value 0.0f
+
+==> data/ovf/function/overflow.mcfunction <==
+# ovf:overflow  {}
+data modify storage ovf:seam g.inf set compute default float {type:"minecraft:mul",inputs:[3e38,10.0]}
+execute store success score #overflow.$ok ovf.seam run compute default float {type:"minecraft:mul",inputs:[3e38,10.0]} 0
+execute if score #overflow.$ok ovf.seam matches 0 run function ovf:_dbg/overflow.arith
+
+==> data/ovf/function/root.mcfunction <==
+# ovf:root  {}
+data modify storage ovf:seam g.nan set compute default float {type:"minecraft:sqrt",input:{type:"minecraft:negate",input:1.0}}
+execute store success score #root.$ok ovf.seam run compute default float {type:"minecraft:sqrt",input:{type:"minecraft:negate",input:1.0}} 0
+execute if score #root.$ok ovf.seam matches 0 run function ovf:_dbg/root.arith
+
+==> data/ovf/function/truncate_inf.mcfunction <==
+# ovf:truncate_inf  {}
+execute store success score #truncate_inf.$ok ovf.seam store result score #truncate_inf.$t0 ovf.seam run compute default integer {type:"minecraft:from_float",input:{type:"minecraft:mul",inputs:[3e38,10.0]}}
+execute if score #truncate_inf.$ok ovf.seam matches 0 run function ovf:_dbg/truncate_inf.arith
+scoreboard players operation #truncated ovf.seam = #truncate_inf.$t0 ovf.seam
 
 ==> pack.mcmeta <==
 {

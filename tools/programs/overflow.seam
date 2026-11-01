@@ -15,3 +15,38 @@ fn f() {
     inside = 0
     if 10 / zero > 2 { inside = 1 }
 }
+
+// Float results that are not finite (#40, D29): the store writes 0.0f
+// and a debug build reports it; `int(f)` of one fails and stores 0, and a
+// comparison evaluates the computing side first.
+nbt inf: float
+nbt nan: float
+nbt zero_div: float
+score truncated: int
+score cmp: int
+
+fn overflow() {
+    inf = 300000000000000000000000000000000000000.0 * 10.0
+}
+
+fn root() {
+    nan = sqrt(-1.0)
+}
+
+fn divide() {
+    zero_div = 1.0 / 0.0
+}
+
+fn truncate_inf() {
+    truncated = int(300000000000000000000000000000000000000.0 * 10.0)
+}
+
+fn compare() {
+    cmp = 0
+    if 1.0 / 0.0 > 1.0 { cmp = 1 }
+}
+
+fn fine() {
+    inf = 1.5 * 2.0
+    truncated = int(2.5 * 2.0)
+}
