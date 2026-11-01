@@ -8,6 +8,7 @@ publish = false
 
 [dependencies]
 seam-base.workspace = true
+seam-mc.workspace = true
 logos.workspace = true
 
 [dev-dependencies]

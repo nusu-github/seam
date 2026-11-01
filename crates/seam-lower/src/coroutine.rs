@@ -123,10 +123,7 @@ impl Lowerer<'_> {
             if var == 'e'
                 && let Some(vanilla) = symbols.vanilla_type(owner)
             {
-                parts.push(format!(
-                    "type={}",
-                    vanilla.strip_prefix("minecraft:").unwrap_or(vanilla)
-                ));
+                parts.push(format!("type={}", seam_mc::selector::type_arg(vanilla)));
             }
             if !class_info.builtin {
                 parts.push(format!("tag={}", self.scoped(&class_info.name)));
@@ -328,7 +325,7 @@ impl Lowerer<'_> {
                     Some(value) => Cond::ScoreMatches {
                         holder: counter.holder.clone(),
                         objective: counter.objective.clone(),
-                        range: format!("..{}", i64::from(value) - 1),
+                        range: seam_mc::range::int(Cmp::Lt, value),
                     },
                     None => {
                         // The bound outlives awaits too.

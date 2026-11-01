@@ -234,20 +234,13 @@ fn opaque_in_block(stmts: &[Stmt]) -> Option<(String, Span)> {
 }
 
 fn opaque_text(text: &str) -> Option<String> {
-    let words: Vec<&str> = text.split_whitespace().collect();
-    if words.contains(&"function") {
-        return Some("calls a `function` whose lines the compiler does not see".to_owned());
-    }
-    if words.first() == Some(&"execute")
-        && let Some(word) = words
-            .iter()
-            .find(|word| matches!(**word, "as" | "at" | "on" | "facing"))
-    {
-        return Some(format!(
-            "forks through `execute {word}`, whose contexts the compiler does not count"
-        ));
-    }
-    None
+    use seam_mc::command::Opaque;
+    Some(match seam_mc::command::opaque(text)? {
+        Opaque::Function => "calls a `function` whose lines the compiler does not see".to_owned(),
+        Opaque::Fork(word) => {
+            format!("forks through `execute {word}`, whose contexts the compiler does not count")
+        }
+    })
 }
 
 /// The query of a `count(<query>)` call.

@@ -6,7 +6,6 @@
 //! stopping at the first. The result, [`Checked`], holds the symbol tables
 //! and the type of every expression, for the lowering that follows.
 
-mod command;
 mod expr;
 mod stmt;
 mod symbols;

@@ -1,6 +1,7 @@
 //! Rendering selectors into vanilla syntax (`docs/syntax.md` section 8).
 
 use super::*;
+use seam_mc::Bound;
 use seam_syntax::ast::{BinaryOp, SelValue, SelectorArg};
 
 impl Lowerer<'_> {
@@ -30,10 +31,7 @@ impl Lowerer<'_> {
             if matches!(var, 'e' | 'n')
                 && let Some(vanilla) = symbols.vanilla_type(class)
             {
-                parts.push(format!(
-                    "type={}",
-                    vanilla.strip_prefix("minecraft:").unwrap_or(vanilla)
-                ));
+                parts.push(format!("type={}", seam_mc::selector::type_arg(vanilla)));
             }
             parts.push(format!("tag={}", self.scoped(&symbols.class(class).name)));
         }
@@ -53,19 +51,15 @@ impl Lowerer<'_> {
                 SelectorArg::Not(ident) => parts.push(format!("tag=!{}", ident.name)),
                 SelectorArg::Compare { key, op, value } => {
                     let value = self.selector_bound(value)?;
-                    let range = match (op, value) {
-                        (BinaryOp::Eq, value) => value.to_string(),
-                        (BinaryOp::Le, value) => format!("..{value}"),
-                        (BinaryOp::Lt, Bound::Int(value)) => format!("..{}", value - 1),
-                        (BinaryOp::Ge, value) => format!("{value}.."),
-                        (BinaryOp::Gt, Bound::Int(value)) => format!("{}..", value + 1),
-                        _ => {
-                            return Err(self.error(
-                                key.span,
-                                "unsupported selector comparison",
-                                "here",
-                            ));
-                        }
+                    let range = cmp_of(*op)
+                        .filter(|cmp| *cmp != Cmp::Ne)
+                        .and_then(|cmp| seam_mc::range::bound(cmp, value));
+                    let Some(range) = range else {
+                        return Err(self.error(
+                            key.span,
+                            "unsupported selector comparison",
+                            "here",
+                        ));
                     };
                     if symbols.field(field_class, &key.name).is_some() {
                         scores.push(format!("{}={range}", key.name));
@@ -80,15 +74,14 @@ impl Lowerer<'_> {
                     high_op,
                     high,
                 } => {
-                    let mut lo = self.selector_bound(low)?;
-                    let mut hi = self.selector_bound(high)?;
-                    if let (BinaryOp::Lt, Bound::Int(value)) = (low_op, &mut lo) {
-                        *value += 1;
-                    }
-                    if let (BinaryOp::Lt, Bound::Int(value)) = (high_op, &mut hi) {
-                        *value -= 1;
-                    }
-                    let range = format!("{lo}..{hi}");
+                    let lo = self.selector_bound(low)?;
+                    let hi = self.selector_bound(high)?;
+                    let range = seam_mc::range::between(
+                        lo,
+                        *low_op == BinaryOp::Lt,
+                        hi,
+                        *high_op == BinaryOp::Lt,
+                    );
                     if symbols.field(field_class, &key.name).is_some() {
                         scores.push(format!("{}={range}", key.name));
                     } else {
@@ -123,29 +116,13 @@ impl Lowerer<'_> {
     }
 }
 
-/// A selector range's bound: `distance` and the like take a fraction.
-#[derive(Clone, Copy)]
-enum Bound {
-    Int(i32),
-    Float(f64),
-}
-
-impl std::fmt::Display for Bound {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Bound::Int(value) => write!(f, "{value}"),
-            Bound::Float(value) => write!(f, "{value}"),
-        }
-    }
-}
-
 fn render_value(value: &SelValue) -> String {
     match value {
         SelValue::Name(name) => name.name.clone(),
         SelValue::Resource(resource) => resource.render(),
         SelValue::Int(value) => value.to_string(),
         SelValue::Float(value) => value.to_string(),
-        SelValue::Str(text) => format!("\"{}\"", text.replace('"', "\\\"")),
+        SelValue::Str(text) => snbt::string(text),
         SelValue::Not(inner) => format!("!{}", render_value(inner)),
         SelValue::Nbt(text) => text.clone(),
     }

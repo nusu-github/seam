@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/seam-base",
+    "crates/seam-mc",
     "crates/seam-syntax",
     "crates/seam-check",
     "crates/seam-mir",
@@ -17,6 +18,7 @@ rust-version = "1.85"
 
 [workspace.dependencies]
 seam-base = { path = "crates/seam-base" }
+seam-mc = { path = "crates/seam-mc" }
 seam-syntax = { path = "crates/seam-syntax" }
 seam-check = { path = "crates/seam-check" }
 seam-mir = { path = "crates/seam-mir" }

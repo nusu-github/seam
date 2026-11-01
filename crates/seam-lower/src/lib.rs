@@ -30,6 +30,7 @@ use seam_base::diag::Diagnostic;
 use seam_base::source::Span;
 use seam_base::types::{Location, Ty};
 use seam_check::{CallTarget, Checked, Const, FnInfo, FnRef};
+use seam_mc::{Cmp, Provider, Score, snbt};
 use seam_mir::mir::{Body, Command, FnId, Function, Modifier, Program};
 use seam_syntax::ast::*;
 
@@ -68,24 +69,17 @@ struct Failed;
 
 type Lowered<T> = Result<T, Failed>;
 
-/// A score holder and objective.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Score {
-    pub holder: String,
-    pub objective: String,
-}
-
-impl Score {
-    fn new(holder: impl Into<String>, objective: impl Into<String>) -> Self {
-        Self {
-            holder: holder.into(),
-            objective: objective.into(),
-        }
-    }
-
-    fn render(&self) -> String {
-        format!("{} {}", self.holder, self.objective)
-    }
+/// The comparison a binary operator tests, if it is one.
+fn cmp_of(op: BinaryOp) -> Option<Cmp> {
+    Some(match op {
+        BinaryOp::Eq => Cmp::Eq,
+        BinaryOp::Ne => Cmp::Ne,
+        BinaryOp::Lt => Cmp::Lt,
+        BinaryOp::Le => Cmp::Le,
+        BinaryOp::Gt => Cmp::Gt,
+        BinaryOp::Ge => Cmp::Ge,
+        _ => return None,
+    })
 }
 
 /// What a name in scope denotes while lowering.
@@ -786,9 +780,9 @@ impl<'a> Lowerer<'a> {
                             Some(expr) => match (self.const_int(expr), self.const_value(expr)) {
                                 (Some(value), _) => value.to_string(),
                                 (None, Some(expr::Value::Float(value))) => {
-                                    format!("{}f", nbt::render_float(value))
+                                    format!("{}f", snbt::float(value))
                                 }
-                                (None, Some(expr::Value::Str(text))) => nbt::snbt_string(&text),
+                                (None, Some(expr::Value::Str(text))) => snbt::string(&text),
                                 _ => {
                                     self.unsupported(expr.span(), "a non-constant field default");
                                     nbt::zero_of(&field.ty).to_owned()
@@ -1074,9 +1068,9 @@ impl<'a> Lowerer<'a> {
                     }
                     expr::Value::Nbt(place, _) => MacroArg::Nbt(place),
                     expr::Value::Float(value) => {
-                        MacroArg::Literal(format!("{}f", nbt::render_float(value)))
+                        MacroArg::Literal(format!("{}f", snbt::float(value)))
                     }
-                    expr::Value::Str(text) => MacroArg::Literal(nbt::snbt_string(&text)),
+                    expr::Value::Str(text) => MacroArg::Literal(snbt::string(&text)),
                 };
                 fx.macro_arg(&key, arg);
                 format!("$({key})")
@@ -1112,7 +1106,7 @@ impl<'a> Lowerer<'a> {
                         temp.render()
                     }
                     expr::Value::Nbt(place, _) => place.render(),
-                    expr::Value::Float(value) => nbt::render_float(value),
+                    expr::Value::Float(value) => snbt::float(value),
                     expr::Value::Str(text) => text,
                 }
             };
@@ -1200,10 +1194,7 @@ impl<'a> Lowerer<'a> {
         let info = symbols.class(class);
         let mut parts = Vec::new();
         if let Some(vanilla) = symbols.vanilla_type(class) {
-            parts.push(format!(
-                "type={}",
-                vanilla.strip_prefix("minecraft:").unwrap_or(vanilla)
-            ));
+            parts.push(format!("type={}", seam_mc::selector::type_arg(vanilla)));
         }
         if !info.builtin {
             parts.push(format!("tag={}", self.scoped(&info.name)));

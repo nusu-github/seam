@@ -14,6 +14,9 @@
 //! 4. [`cost`] (`seam-mir`): chain cost, symbolic in selector cardinalities.
 //! 5. [`emit`] (`seam-mir`): the data pack.
 //!
+//! `seam-mc` ([`mc`]) holds the game's text forms (SNBT, providers,
+//! ranges, the vanilla command names) and knows nothing of the language.
+//!
 //! No crate does I/O except [`emit::Datapack::write_to`], so a language
 //! server can reuse all of it. [`examples`] holds hand-built MIR programs
 //! that double as golden tests of the back end.
@@ -21,5 +24,6 @@
 pub use seam_base::{ctx, diag, source, types};
 pub use seam_check as check;
 pub use seam_lower as lower;
+pub use seam_mc as mc;
 pub use seam_mir::{cost, emit, examples, mir};
 pub use seam_syntax as syntax;

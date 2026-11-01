@@ -11,11 +11,11 @@
 //! to the next line, after a bad item header to the next item.
 
 use crate::ast::*;
-use crate::commands::is_vanilla_command;
 use crate::lexer::{self, Token};
 use seam_base::diag::Diagnostic;
 use seam_base::source::{SourceFile, Span};
 use seam_base::types::Location;
+use seam_mc::command::is_vanilla_command;
 
 /// Parse one file. Every error found is reported; the module is returned
 /// only when there was none.

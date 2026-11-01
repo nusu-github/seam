@@ -4,37 +4,7 @@ use super::symbols::{BUILTIN_FUNCTIONS, RELATIONS};
 use super::*;
 use seam_base::ctx::check_call;
 use seam_base::types::Multiplicity;
-
-/// Vanilla selector keys that take a number, split by whether `<` and `>`
-/// make sense on them (they do not on floats, whose ranges are closed).
-const FLOAT_KEYS: &[&str] = &[
-    "distance",
-    "x",
-    "y",
-    "z",
-    "dx",
-    "dy",
-    "dz",
-    "x_rotation",
-    "y_rotation",
-];
-const INT_KEYS: &[&str] = &["level"];
-/// The keys that keep a selector in the execution dimension (design 2.2).
-const DIMENSION_KEYS: &[&str] = &["distance", "x", "y", "z", "dx", "dy", "dz"];
-/// Vanilla keys passed through as `key = value`.
-const VANILLA_KEYS: &[&str] = &[
-    "advancements",
-    "gamemode",
-    "limit",
-    "name",
-    "nbt",
-    "predicate",
-    "scores",
-    "sort",
-    "tag",
-    "team",
-    "type",
-];
+use seam_mc::selector::{DIMENSION_KEYS, FLOAT_KEYS, INT_KEYS, VANILLA_KEYS};
 
 /// Whether `expr` is a selector that matches only entities in the dimension
 /// it runs in: an entity it binds is in that dimension, so `at b` stays
@@ -1124,7 +1094,7 @@ impl Checker {
     }
 
     fn command_needs(&mut self, cx: &FnCtx, row: &Row, command: &str, span: Span) {
-        let needs = command::needs(command);
+        let needs = seam_mc::command::needs(command);
         let shown: String = if command.chars().count() > 40 {
             format!("{}…", command.chars().take(39).collect::<String>())
         } else {

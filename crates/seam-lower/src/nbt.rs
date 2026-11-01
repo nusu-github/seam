@@ -16,55 +16,7 @@ use super::*;
 use seam_mir::mir::Cond;
 use seam_syntax::ast::{BinaryOp, UnaryOp};
 
-/// `storage <id> <path>`: a value in NBT storage.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Nbt {
-    pub storage: String,
-    pub path: String,
-}
-
-impl Nbt {
-    pub(super) fn render(&self) -> String {
-        format!("storage {} {}", self.storage, self.path)
-    }
-}
-
-/// A float literal as SNBT text, always with a decimal point.
-pub(super) fn render_float(value: f64) -> String {
-    let text = format!("{value:?}");
-    if text.contains(['.', 'e', 'E', 'n', 'i']) {
-        text
-    } else {
-        format!("{text}.0")
-    }
-}
-
-/// A string literal as SNBT text, in double quotes.
-pub(super) fn snbt_string(text: &str) -> String {
-    let mut out = String::from("\"");
-    for c in text.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\t' => out.push_str("\\t"),
-            '\r' => out.push_str("\\r"),
-            other => out.push(other),
-        }
-    }
-    out.push('"');
-    out
-}
-
-/// `{a:{b:{c:<value>}}}` for the path `a.b.c`, for `execute if data`.
-pub(super) fn nested_compound(path: &str, value: &str) -> String {
-    let keys: Vec<&str> = path.split('.').collect();
-    let mut out = value.to_owned();
-    for key in keys.iter().rev() {
-        out = format!("{{{key}:{out}}}");
-    }
-    out
-}
+pub(super) use seam_mc::Nbt;
 
 /// The zero of a type, for a global without an initializer.
 pub(super) fn zero_of(ty: &Ty) -> &'static str {
@@ -78,46 +30,38 @@ pub(super) fn zero_of(ty: &Ty) -> &'static str {
 impl Lowerer<'_> {
     /// The float provider of an expression, as SNBT. A float `nbt` value is
     /// a `storage` leaf, a score inside `float(...)` a `from_int` leaf.
-    pub(super) fn float_provider(&mut self, fx: &mut FnLower, expr: &Expr) -> Lowered<String> {
+    pub(super) fn float_provider(&mut self, fx: &mut FnLower, expr: &Expr) -> Lowered<Provider> {
         match expr {
-            Expr::Float(value, _) => Ok(render_float(*value)),
+            Expr::Float(value, _) => Ok(Provider::Float(*value)),
             Expr::Unary {
                 op: UnaryOp::Neg,
                 expr: inner,
                 ..
             } => {
                 let inner = self.float_provider(fx, inner)?;
-                Ok(format!("{{type:\"minecraft:negate\",input:{inner}}}"))
+                Ok(Provider::unary("negate", inner))
             }
             Expr::Binary { op, lhs, rhs, .. } => {
                 let left = self.float_provider(fx, lhs)?;
                 let right = self.float_provider(fx, rhs)?;
-                Ok(match op {
-                    BinaryOp::Add => format!("{{type:\"minecraft:add\",inputs:[{left},{right}]}}"),
-                    BinaryOp::Mul => format!("{{type:\"minecraft:mul\",inputs:[{left},{right}]}}"),
-                    BinaryOp::Sub => {
-                        format!("{{type:\"minecraft:sub\",left:{left},right:{right}}}")
-                    }
-                    BinaryOp::Div => {
-                        format!("{{type:\"minecraft:div\",left:{left},right:{right}}}")
-                    }
-                    BinaryOp::Rem => {
-                        format!("{{type:\"minecraft:mod\",left:{left},right:{right}}}")
-                    }
+                let kind = match op {
+                    BinaryOp::Add => "add",
+                    BinaryOp::Mul => "mul",
+                    BinaryOp::Sub => "sub",
+                    BinaryOp::Div => "div",
+                    BinaryOp::Rem => "mod",
                     _ => {
                         return Err(self.error(expr.span(), "not a float expression", "here"));
                     }
-                })
+                };
+                Ok(Provider::binary(kind, left, right))
             }
             Expr::Call { args, span, .. } if self.builtin_at(*span).is_some() => {
                 let name = self.builtin_at(*span).expect("a built-in");
                 match (name, args.as_slice()) {
                     ("float", [inner]) => {
                         let inner = self.debug_provider(fx, inner)?;
-                        Ok(format!(
-                            "{{type:\"minecraft:from_int\",input:{}}}",
-                            inner.snbt
-                        ))
+                        Ok(Provider::unary("from_int", inner))
                     }
                     (
                         kind @ ("sqrt" | "sin" | "cos" | "floor" | "ceil" | "round" | "truncate"
@@ -125,31 +69,26 @@ impl Lowerer<'_> {
                         [inner],
                     ) => {
                         let inner = self.float_provider(fx, inner)?;
-                        Ok(format!("{{type:\"minecraft:{kind}\",input:{inner}}}"))
+                        Ok(Provider::unary(kind, inner))
                     }
                     ("pow", [base, exponent]) => {
                         let base = self.float_provider(fx, base)?;
                         let exponent = self.float_provider(fx, exponent)?;
-                        Ok(format!(
-                            "{{type:\"minecraft:pow\",base:{base},exponent:{exponent}}}"
-                        ))
+                        Ok(Provider::pow(base, exponent))
                     }
                     (kind @ ("min" | "max" | "avg"), inputs) if !inputs.is_empty() => {
                         let mut parts = Vec::new();
                         for input in inputs {
                             parts.push(self.float_provider(fx, input)?);
                         }
-                        Ok(format!(
-                            "{{type:\"minecraft:{kind}\",inputs:[{}]}}",
-                            parts.join(",")
-                        ))
+                        Ok(Provider::inputs(kind, parts))
                     }
                     _ => Err(self.error(*span, "not a float expression", "here")),
                 }
             }
             _ => match self.value(fx, expr)? {
-                expr::Value::Nbt(place, Ty::Float) => Ok(storage_leaf(&place)),
-                expr::Value::Float(value) => Ok(render_float(value)),
+                expr::Value::Nbt(place, Ty::Float) => Ok(Provider::storage(&place)),
+                expr::Value::Float(value) => Ok(Provider::Float(value)),
                 _ => Err(self.error(expr.span(), "not a float expression", "here")),
             },
         }
@@ -164,7 +103,7 @@ impl Lowerer<'_> {
                 fx.emit(Command::raw(format!(
                     "data modify {} set value {}f",
                     place.render(),
-                    render_float(*value)
+                    snbt::float(*value)
                 )));
                 Ok(())
             }
@@ -183,7 +122,7 @@ impl Lowerer<'_> {
                     fx.emit(Command::raw(format!(
                         "data modify {} set value {}f",
                         place.render(),
-                        render_float(value)
+                        snbt::float(value)
                     )));
                     Ok(())
                 }
@@ -206,8 +145,9 @@ impl Lowerer<'_> {
             _ => {
                 let provider = self.float_provider(fx, expr)?;
                 fx.emit(Command::raw(format!(
-                    "data modify {} set compute default float {provider}",
-                    place.render()
+                    "data modify {} set compute default float {}",
+                    place.render(),
+                    provider.render()
                 )));
                 Ok(())
             }
@@ -228,7 +168,7 @@ impl Lowerer<'_> {
                 fx.emit(Command::raw(format!(
                     "data modify {} set value {}",
                     place.render(),
-                    snbt_string(&text)
+                    snbt::string(&text)
                 )));
                 Ok(())
             }
@@ -323,17 +263,10 @@ impl Lowerer<'_> {
     ) -> Lowered<expr::Test> {
         let left = self.float_provider(fx, lhs)?;
         let right = self.float_provider(fx, rhs)?;
-        let (test, negated) = match op {
-            BinaryOp::Eq => (right, false),
-            BinaryOp::Ne => (right, true),
-            BinaryOp::Ge => (format!("{{min:{right}}}"), false),
-            BinaryOp::Lt => (format!("{{min:{right}}}"), true),
-            BinaryOp::Le => (format!("{{max:{right}}}"), false),
-            BinaryOp::Gt => (format!("{{max:{right}}}"), true),
-            _ => return Err(self.error(lhs.span(), "not a comparison", "here")),
+        let Some(cmp) = cmp_of(op) else {
+            return Err(self.error(lhs.span(), "not a comparison", "here"));
         };
-        let predicate =
-            format!("{{type:\"minecraft:float_value_check\",value:{left},test:{test}}}");
+        let (predicate, negated) = seam_mc::provider::float_value_check(&left, cmp, &right);
         Ok(expr::Test {
             conds: vec![(Cond::Predicate(predicate), negated)],
         })
@@ -370,18 +303,10 @@ impl Lowerer<'_> {
         let cond = Cond::Raw(format!(
             "data storage {} {}",
             place.storage,
-            nested_compound(&place.path, &snbt_string(&text))
+            snbt::nested_compound(&place.path, &snbt::string(&text))
         ));
         Ok(expr::Test {
             conds: vec![(cond, op == BinaryOp::Ne)],
         })
     }
-}
-
-/// `{type:"minecraft:storage",storage:"<id>",path:"<path>"}`
-pub(super) fn storage_leaf(place: &Nbt) -> String {
-    format!(
-        "{{type:\"minecraft:storage\",storage:\"{}\",path:\"{}\"}}",
-        place.storage, place.path
-    )
 }

@@ -23,31 +23,17 @@ use super::*;
 use seam_base::types::Ty;
 use seam_syntax::ast::{BinaryOp, UnaryOp};
 
-/// A context int provider, rendered as SNBT.
-#[derive(Clone, Debug)]
-pub(super) struct Provider {
-    pub snbt: String,
-    /// Arithmetic nodes in the tree.
-    pub ops: u32,
-}
-
 impl Lowerer<'_> {
     /// The provider for an expression, when every leaf and operator has one.
     /// Emits nothing.
     pub(super) fn provider(&mut self, fx: &mut FnLower, expr: &Expr) -> Option<Provider> {
         if let Some(value) = self.const_int(expr) {
-            return Some(Provider {
-                snbt: value.to_string(),
-                ops: 0,
-            });
+            return Some(Provider::Int(value));
         }
         match expr {
             Expr::Name(ident) => {
                 if let Some((place, Ty::Int | Ty::Bool)) = self.nbt_of_name(fx, &ident.name) {
-                    return Some(Provider {
-                        snbt: super::nbt::storage_leaf(&place),
-                        ops: 0,
-                    });
+                    return Some(Provider::storage(&place));
                 }
                 if fx.lookup(&ident.name).is_none()
                     && let Some(field) = self.this_field(fx, &ident.name)
@@ -61,19 +47,13 @@ impl Lowerer<'_> {
                     let storage = self
                         .record_of(fx, &super::expr::World::Executor, ident.span)
                         .ok()?;
-                    return Some(Provider {
-                        snbt: super::nbt::storage_leaf(&super::nbt::Nbt {
-                            storage,
-                            path: ident.name.clone(),
-                        }),
-                        ops: 0,
+                    return Some(Provider::Storage {
+                        storage,
+                        path: ident.name.clone(),
                     });
                 }
                 let score = self.name_score(fx, &ident.name)?;
-                Some(Provider {
-                    snbt: self.score_leaf(&score),
-                    ops: 0,
-                })
+                Some(Provider::score(&score))
             }
             Expr::Field { base, name } => {
                 let holder = match &**base {
@@ -95,45 +75,36 @@ impl Lowerer<'_> {
                     let storage = self
                         .record_of(fx, &super::expr::World::Executor, name.span)
                         .ok()?;
-                    return Some(Provider {
-                        snbt: super::nbt::storage_leaf(&super::nbt::Nbt {
-                            storage,
-                            path: name.name.clone(),
-                        }),
-                        ops: 0,
+                    return Some(Provider::Storage {
+                        storage,
+                        path: name.name.clone(),
                     });
                 }
-                Some(Provider {
-                    snbt: self.score_leaf(&Score::new(holder, name.name.clone())),
-                    ops: 0,
-                })
+                Some(Provider::score(&Score::new(holder, name.name.clone())))
             }
             Expr::Old(inner, _) => {
                 let score = fx.olds.get(&super::contract::render_expr(inner))?.clone();
-                Some(Provider {
-                    snbt: self.score_leaf(&score),
-                    ops: 0,
-                })
+                Some(Provider::score(&score))
             }
             Expr::Unary {
                 op: UnaryOp::Neg,
                 expr: inner,
                 ..
-            } => Some(unary_provider("negate", &self.provider(fx, inner)?)),
+            } => Some(Provider::unary("negate", self.provider(fx, inner)?)),
             Expr::Binary { op, lhs, rhs, .. } => {
                 let kind = binary_kind(*op)?;
                 let left = self.provider(fx, lhs)?;
                 let right = self.provider(fx, rhs)?;
-                Some(binary_provider(kind, &left, &right))
+                Some(Provider::binary(kind, left, right))
             }
             Expr::Call { args, span, .. } => {
                 let name = self.builtin_at(*span)?;
                 match (name, args.as_slice()) {
                     ("max" | "min", [a, b]) => {
                         let (a, b) = (self.provider(fx, a)?, self.provider(fx, b)?);
-                        Some(binary_provider(name, &a, &b))
+                        Some(Provider::binary(name, a, b))
                     }
-                    ("abs", [a]) => Some(unary_provider("abs", &self.provider(fx, a)?)),
+                    ("abs", [a]) => Some(Provider::unary("abs", self.provider(fx, a)?)),
                     _ => None,
                 }
             }
@@ -155,12 +126,12 @@ impl Lowerer<'_> {
                 op: UnaryOp::Neg,
                 expr: inner,
                 ..
-            } => Ok(unary_provider("negate", &self.debug_provider(fx, inner)?)),
+            } => Ok(Provider::unary("negate", self.debug_provider(fx, inner)?)),
             Expr::Binary { op, lhs, rhs, .. } if binary_kind(*op).is_some() => {
                 let kind = binary_kind(*op).expect("arithmetic");
                 let left = self.debug_provider(fx, lhs)?;
                 let right = self.debug_provider(fx, rhs)?;
-                Ok(binary_provider(kind, &left, &right))
+                Ok(Provider::binary(kind, left, right))
             }
             Expr::Call { args, span, .. } if self.builtin_at(*span).is_some() => {
                 let name = self.builtin_at(*span).expect("a built-in");
@@ -168,9 +139,9 @@ impl Lowerer<'_> {
                     ("max" | "min", [a, b]) => {
                         let a = self.debug_provider(fx, a)?;
                         let b = self.debug_provider(fx, b)?;
-                        Ok(binary_provider(name, &a, &b))
+                        Ok(Provider::binary(name, a, b))
                     }
-                    ("abs", [a]) => Ok(unary_provider("abs", &self.debug_provider(fx, a)?)),
+                    ("abs", [a]) => Ok(Provider::unary("abs", self.debug_provider(fx, a)?)),
                     _ => self.leaf_in_temporary(fx, expr),
                 }
             }
@@ -181,10 +152,7 @@ impl Lowerer<'_> {
     fn leaf_in_temporary(&mut self, fx: &mut FnLower, expr: &Expr) -> Lowered<Provider> {
         let temp = fx.temp();
         self.lower_into(fx, &temp, expr)?;
-        Ok(Provider {
-            snbt: self.score_leaf(&temp),
-            ops: 0,
-        })
+        Ok(Provider::score(&temp))
     }
 
     /// The score a bare name denotes, if it is one: a local register, a
@@ -208,20 +176,6 @@ impl Lowerer<'_> {
             return Some(fx.register(format!("#{name}")));
         }
         None
-    }
-
-    /// A `score` leaf: the executor through the context, anything else by
-    /// its fixed name.
-    fn score_leaf(&self, score: &Score) -> String {
-        let target = if score.holder == "@s" {
-            "\"this\"".to_owned()
-        } else {
-            format!("{{type:\"minecraft:fixed\",name:\"{}\"}}", score.holder)
-        };
-        format!(
-            "{{type:\"minecraft:score\",target:{target},score:\"{}\"}}",
-            score.objective
-        )
     }
 
     /// `execute store success score #<function>.ok seam store result score
@@ -255,7 +209,7 @@ impl Lowerer<'_> {
 
     /// `execute store result score <target> run compute default integer <p>`
     pub(super) fn compute_into(target: &Score, provider: &Provider) -> Command {
-        Command::raw(format!("compute default integer {}", provider.snbt)).with(
+        Command::raw(format!("compute default integer {}", provider.render())).with(
             Modifier::StoreResultScore {
                 holder: target.holder.clone(),
                 objective: target.objective.clone(),
@@ -266,24 +220,8 @@ impl Lowerer<'_> {
     /// `int_value_check`: `left op right` as one predicate, the right side as
     /// the bound of the test.
     pub(super) fn predicate(op: BinaryOp, left: &Provider, right: &Provider) -> Option<String> {
-        let test = match op {
-            BinaryOp::Eq | BinaryOp::Ne => right.snbt.clone(),
-            BinaryOp::Ge => format!("{{min:{}}}", right.snbt),
-            BinaryOp::Le => format!("{{max:{}}}", right.snbt),
-            BinaryOp::Gt => format!(
-                "{{min:{{type:\"minecraft:add\",inputs:[{},1]}}}}",
-                right.snbt
-            ),
-            BinaryOp::Lt => format!(
-                "{{max:{{type:\"minecraft:sub\",left:{},right:1}}}}",
-                right.snbt
-            ),
-            _ => return None,
-        };
-        Some(format!(
-            "{{type:\"minecraft:int_value_check\",value:{},test:{test}}}",
-            left.snbt
-        ))
+        let cmp = cmp_of(op)?;
+        Some(seam_mc::provider::int_value_check(left, cmp, right))
     }
 }
 
@@ -300,35 +238,6 @@ fn binary_kind(op: BinaryOp) -> Option<&'static str> {
     })
 }
 
-/// `add`, `mul`, `min` and `max` take `inputs`; the rest `left` and `right`.
-fn binary_provider(kind: &str, left: &Provider, right: &Provider) -> Provider {
-    let snbt = match kind {
-        "add" | "mul" | "min" | "max" => format!(
-            "{{type:\"minecraft:{kind}\",inputs:[{},{}]}}",
-            left.snbt, right.snbt
-        ),
-        _ => format!(
-            "{{type:\"minecraft:{kind}\",left:{},right:{}}}",
-            left.snbt, right.snbt
-        ),
-    };
-    Provider {
-        snbt,
-        ops: left.ops + right.ops + 1,
-    }
-}
-
-fn unary_provider(kind: &str, inner: &Provider) -> Provider {
-    Provider {
-        snbt: format!("{{type:\"minecraft:{kind}\",input:{}}}", inner.snbt),
-        ops: inner.ops + 1,
-    }
-}
-
-/// Whether an expression applies an arithmetic operator (`+ - * / %`,
-/// unary minus, `abs`, `min`, `max`) at its top, so that a debug build must
-/// watch it for overflow and division by zero. The wrapping built-ins are
-/// not arithmetic in this sense: wrapping is their meaning.
 impl Lowerer<'_> {
     pub(super) fn is_arithmetic(&self, expr: &Expr) -> bool {
         match expr {

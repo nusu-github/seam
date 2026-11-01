@@ -415,7 +415,7 @@ impl Lowerer<'_> {
                     Value::Const(value) => Cond::ScoreMatches {
                         holder: counter.holder.clone(),
                         objective: counter.objective.clone(),
-                        range: format!("..{}", *value as i64 - 1),
+                        range: seam_mc::range::int(Cmp::Lt, *value),
                     },
                     Value::Score(score) => Cond::ScoreCmp {
                         holder: counter.holder.clone(),

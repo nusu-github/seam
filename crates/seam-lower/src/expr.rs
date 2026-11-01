@@ -647,10 +647,7 @@ impl Lowerer<'_> {
         let info = symbols.class(class);
         let mut parts = Vec::new();
         if let Some(vanilla) = symbols.vanilla_type(class) {
-            parts.push(format!(
-                "type={}",
-                vanilla.strip_prefix("minecraft:").unwrap_or(vanilla)
-            ));
+            parts.push(format!("type={}", seam_mc::selector::type_arg(vanilla)));
         }
         if !info.builtin {
             parts.push(format!("tag={}", self.scoped(&info.name)));
@@ -1017,7 +1014,7 @@ impl Lowerer<'_> {
                 // Arithmetic on either side: one inline predicate instead of
                 // temporaries (bench/results.md).
                 if let (Some(left), Some(right)) = (self.provider(fx, lhs), self.provider(fx, rhs))
-                    && left.ops + right.ops >= 1
+                    && left.ops() + right.ops() >= 1
                     && let Some(predicate) = Self::predicate(*op, &left, &right)
                 {
                     let cond = Cond::Predicate(predicate);
@@ -1390,7 +1387,8 @@ impl Lowerer<'_> {
                 let temp = fx.temp();
                 fx.emit(
                     Command::raw(format!(
-                        "compute default integer {{type:\"minecraft:from_float\",input:{provider}}}"
+                        "compute default integer {}",
+                        Provider::unary("from_float", provider).render()
                     ))
                     .with(Modifier::StoreResultScore {
                         holder: temp.holder.clone(),
@@ -1468,16 +1466,12 @@ impl Lowerer<'_> {
 }
 
 fn range_test(score: &Score, op: BinaryOp, value: i32) -> Test {
-    let value = value as i64;
-    match op {
-        BinaryOp::Eq => Test::single(matches(score, value.to_string())),
-        BinaryOp::Ne => Test {
-            conds: vec![(matches(score, value.to_string()), true)],
-        },
-        BinaryOp::Lt => Test::single(matches(score, format!("..{}", value - 1))),
-        BinaryOp::Le => Test::single(matches(score, format!("..{value}"))),
-        BinaryOp::Gt => Test::single(matches(score, format!("{}..", value + 1))),
-        _ => Test::single(matches(score, format!("{value}.."))),
+    let cmp = cmp_of(op).unwrap_or(Cmp::Ge);
+    Test {
+        conds: vec![(
+            matches(score, seam_mc::range::int(cmp, value)),
+            cmp == Cmp::Ne,
+        )],
     }
 }
 
