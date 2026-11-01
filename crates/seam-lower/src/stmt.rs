@@ -16,7 +16,7 @@ use seam_syntax::ast::AssignOp;
 /// marked opaque when the compiler cannot count what it runs: a
 /// `function` of another pack, or an `execute` that forks (design 3.11,
 /// #47). The cost model then prints `+ ?`.
-fn vanilla_line(text: String) -> Command {
+pub(super) fn vanilla_line(text: String) -> Command {
     let opaque = seam_mc::command::opaque(&text).is_some();
     let mut command = Command::raw(text);
     command.opaque = opaque;

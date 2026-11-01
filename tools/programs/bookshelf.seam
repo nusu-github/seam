@@ -1,0 +1,56 @@
+// Bookshelf next to a Seam pack (#53): whether Bookshelf is initialised
+// when Seam's `load` runs, a raycast called through its function tag with
+// macro arguments, and the context a `bs.schedule` callback runs with.
+// Needs the Bookshelf suite (v4.2.1 for 26.3) installed as a second pack;
+// `tools/scenarios/bookshelf.txt` says how.
+namespace bsx
+
+// The raycast's return (1 on a hit) and its targeted block's y.
+score hit: int
+score target_y: int
+score entry_distance: int
+// What the scheduled callback saw: how often it ran, whether `@s` was the
+// probe that scheduled it, and whether the position was the probe's
+// current one.
+score cb_ran: int
+score cb_entity: bool
+score cb_at_entity: bool
+
+entity Probe : minecraft:marker {
+    score id_check: int = 7
+
+    // The ray starts at the execution position with its rotation, so a
+    // marker looking straight down hits the ground under it. The cost is
+    // `+ ?`: the compiler does not see what `#bs.raycast:run` runs.
+    fn cast() at this {
+        hit = result of function #bs.raycast:run {with:{max_distance:10}}
+        target_y = result of scoreboard players get $raycast.targeted_block.y bs.lambda
+        entry_distance = result of scoreboard players get $raycast.entry_distance bs.lambda
+    }
+
+    fn schedule_probe() at this {
+        function #bs.schedule:schedule {run:"function bsx:probe/callback",with:{time:40,unit:"t"}}
+    }
+
+    // Run by Bookshelf, not by Seam: the row says what the body needs, and
+    // the scenario measures what Bookshelf provides. The marker records
+    // the execution position for the scenario to read.
+    fn callback() at this {
+        cb_ran += 1
+        cb_entity = success of execute if score @s id_check matches 7
+        cb_at_entity = success of execute if entity @s[distance=..0.5]
+        summon minecraft:marker ~ ~ ~ {Tags:["bsx.cbpos"]}
+    }
+}
+
+fn spawn() at {
+    summon Probe { }
+}
+
+// The load order, without trusting state the world kept from an earlier
+// run: Bookshelf's raycast module sets `-2 bs.const` on every load, and
+// this `load` resets it. After both have run, the score is absent when
+// Bookshelf loaded first and present when Seam did.
+load {
+    scoreboard players reset -2 bs.const
+}

@@ -1,0 +1,153 @@
+---
+source: crates/seam/tests/examples.rs
+expression: packs(path)
+input_file: tools/programs/bookshelf.seam
+---
+######## release
+
+==> data/bsx/function/load.mcfunction <==
+# bsx:load  {}
+scoreboard objectives add bsx.seam dummy
+scoreboard objectives add id_check dummy
+execute unless score #hit bsx.seam = #hit bsx.seam run scoreboard players set #hit bsx.seam 0
+execute unless score #target_y bsx.seam = #target_y bsx.seam run scoreboard players set #target_y bsx.seam 0
+execute unless score #entry_distance bsx.seam = #entry_distance bsx.seam run scoreboard players set #entry_distance bsx.seam 0
+execute unless score #cb_ran bsx.seam = #cb_ran bsx.seam run scoreboard players set #cb_ran bsx.seam 0
+execute unless score #cb_entity bsx.seam = #cb_entity bsx.seam run scoreboard players set #cb_entity bsx.seam 0
+execute unless score #cb_at_entity bsx.seam = #cb_at_entity bsx.seam run scoreboard players set #cb_at_entity bsx.seam 0
+scoreboard players reset -2 bs.const
+
+==> data/bsx/function/probe/attach.mcfunction <==
+# bsx:probe/attach  { this: Probe }
+tag @s add bsx.Probe
+execute unless score @s id_check = @s id_check run scoreboard players set @s id_check 7
+
+==> data/bsx/function/probe/callback.mcfunction <==
+# bsx:probe/callback  { this: Probe, at: this }
+scoreboard players add #cb_ran bsx.seam 1
+execute store success score #cb_entity bsx.seam run execute if score @s id_check matches 7
+execute store success score #cb_at_entity bsx.seam run execute if entity @s[distance=..0.5]
+summon minecraft:marker ~ ~ ~ {Tags:["bsx.cbpos"]}
+
+==> data/bsx/function/probe/cast.mcfunction <==
+# bsx:probe/cast  { this: Probe, at: this }
+scoreboard players set #hit bsx.seam 0
+execute store result score #hit bsx.seam run function #bs.raycast:run {with:{max_distance:10}}
+execute store result score #target_y bsx.seam run scoreboard players get $raycast.targeted_block.y bs.lambda
+execute store result score #entry_distance bsx.seam run scoreboard players get $raycast.entry_distance bs.lambda
+
+==> data/bsx/function/probe/new.mcfunction <==
+# bsx:probe/new  { this: Probe, at: this }
+tag @s add bsx.Probe
+scoreboard players set @s id_check 7
+
+==> data/bsx/function/probe/schedule_probe.mcfunction <==
+# bsx:probe/schedule_probe  { this: Probe, at: this }
+function #bs.schedule:schedule {run:"function bsx:probe/callback",with:{time:40,unit:"t"}}
+
+==> data/bsx/function/spawn.mcfunction <==
+# bsx:spawn  { at }
+execute summon marker run function bsx:probe/new
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "bsx:load"
+  ]
+}
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "bsx (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}
+
+######## debug
+
+==> data/bsx/function/_dbg/probe.callback.arith.mcfunction <==
+# bsx:_dbg/probe.callback.arith  { this: Probe }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"probe/callback: cb_ran + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/bsx/function/_dbg/probe.unset.mcfunction <==
+# bsx:_dbg/probe.unset  { this: Probe }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"Probe: a score field of this entity is unset; `summon Probe` sets them"},{"text":": id_check = "},{"score":{"name":"@s","objective":"id_check"}}]
+return fail
+
+==> data/bsx/function/load.mcfunction <==
+# bsx:load  {}
+scoreboard objectives add bsx.seam dummy
+scoreboard objectives add id_check dummy
+execute unless score #hit bsx.seam = #hit bsx.seam run scoreboard players set #hit bsx.seam 0
+execute unless score #target_y bsx.seam = #target_y bsx.seam run scoreboard players set #target_y bsx.seam 0
+execute unless score #entry_distance bsx.seam = #entry_distance bsx.seam run scoreboard players set #entry_distance bsx.seam 0
+execute unless score #cb_ran bsx.seam = #cb_ran bsx.seam run scoreboard players set #cb_ran bsx.seam 0
+execute unless score #cb_entity bsx.seam = #cb_entity bsx.seam run scoreboard players set #cb_entity bsx.seam 0
+execute unless score #cb_at_entity bsx.seam = #cb_at_entity bsx.seam run scoreboard players set #cb_at_entity bsx.seam 0
+scoreboard players reset -2 bs.const
+
+==> data/bsx/function/probe/attach.mcfunction <==
+# bsx:probe/attach  { this: Probe }
+tag @s add bsx.Probe
+execute unless score @s id_check = @s id_check run scoreboard players set @s id_check 7
+
+==> data/bsx/function/probe/callback.mcfunction <==
+# bsx:probe/callback  { this: Probe, at: this }
+execute unless score @s id_check = @s id_check run return run function bsx:_dbg/probe.unset
+execute store success score #probe.callback.$ok bsx.seam store result score #cb_ran bsx.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#cb_ran"},score:"bsx.seam"},1]}
+execute if score #probe.callback.$ok bsx.seam matches 0 run function bsx:_dbg/probe.callback.arith
+execute store success score #cb_entity bsx.seam run execute if score @s id_check matches 7
+execute store success score #cb_at_entity bsx.seam run execute if entity @s[distance=..0.5]
+summon minecraft:marker ~ ~ ~ {Tags:["bsx.cbpos"]}
+
+==> data/bsx/function/probe/cast.mcfunction <==
+# bsx:probe/cast  { this: Probe, at: this }
+execute unless score @s id_check = @s id_check run return run function bsx:_dbg/probe.unset
+scoreboard players set #hit bsx.seam 0
+execute store result score #hit bsx.seam run function #bs.raycast:run {with:{max_distance:10}}
+execute store result score #target_y bsx.seam run scoreboard players get $raycast.targeted_block.y bs.lambda
+execute store result score #entry_distance bsx.seam run scoreboard players get $raycast.entry_distance bs.lambda
+
+==> data/bsx/function/probe/new.mcfunction <==
+# bsx:probe/new  { this: Probe, at: this }
+tag @s add bsx.Probe
+scoreboard players set @s id_check 7
+
+==> data/bsx/function/probe/schedule_probe.mcfunction <==
+# bsx:probe/schedule_probe  { this: Probe, at: this }
+execute unless score @s id_check = @s id_check run return run function bsx:_dbg/probe.unset
+function #bs.schedule:schedule {run:"function bsx:probe/callback",with:{time:40,unit:"t"}}
+
+==> data/bsx/function/spawn.mcfunction <==
+# bsx:spawn  { at }
+execute summon marker run function bsx:probe/new
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "bsx:load"
+  ]
+}
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "bsx (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}

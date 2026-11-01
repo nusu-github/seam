@@ -1,0 +1,52 @@
+# tools/programs/bookshelf.seam next to the Bookshelf suite (#53).
+# Install: unzip bookshelf-suite-26.3-v4.2.1.zip from
+# https://github.com/mcbookshelf/bookshelf/releases/tag/v4.2.1 into a
+# directory named seam-bookshelf-suite and pass it as a second --pack. The
+# order of the two packs is the order the server discovered them in (new
+# packs are appended by name; a pack already listed in level.dat keeps its
+# place), so `datapack list` is printed and the load order is recorded,
+# not expected.
+forceload add -32 -32 32 32
+!wait 1
+datapack list
+kill @e[type=marker,tag=bsx.Probe]
+kill @e[type=marker,tag=bsx.cbpos]
+# Globals survive from an earlier run of this world: start from zero
+scoreboard players set #hit bsx.seam 0
+scoreboard players set #cb_ran bsx.seam 0
+scoreboard players set #cb_entity bsx.seam 0
+scoreboard players set #cb_at_entity bsx.seam 0
+# Bookshelf resolved its modules through Lantern Load
+execute if data storage bs:data load.modules[{module:"bs.raycast",enabled:1b}]
+!expect Test passed
+# Load order: Seam's `load` resets `-2 bs.const`, which bs.raycast's load sets. "Test failed" means
+# Bookshelf loaded before Seam, "Test passed" means Seam loaded before Bookshelf (recorded)
+execute if score -2 bs.const matches -2
+scoreboard players set -2 bs.const -2
+# A raycast from a Seam method: a probe one block above the grass of y=-61, looking straight down
+execute positioned 0 -59 0 run function bsx:spawn
+tp @e[type=marker,tag=bsx.Probe,limit=1] 0 -59 0 0 90
+execute as @e[type=marker,tag=bsx.Probe,limit=1] at @s run function bsx:probe/cast
+scoreboard players get #hit bsx.seam
+!expect has 1
+scoreboard players get #target_y bsx.seam
+!expect has -61
+scoreboard players get #entry_distance bsx.seam
+!expect has 1000
+# bs.schedule, 40 ticks: the probe moves up three blocks right after scheduling. The callback should
+# run as the probe (`cb_entity`) but at the position the probe had when it scheduled (`cb_y` -59,
+# `cb_at_entity` 0), if the reading of bs.schedule:execute/run/with_entity is right.
+execute as @e[type=marker,tag=bsx.Probe,limit=1] at @s run function bsx:probe/schedule_probe
+tp @e[type=marker,tag=bsx.Probe,limit=1] 0 -56 0
+!wait 3
+scoreboard players get #cb_ran bsx.seam
+!expect has 1
+scoreboard players get #cb_entity bsx.seam
+!expect has 1
+execute store result score #cb_y bsx.seam run data get entity @e[type=marker,tag=bsx.cbpos,limit=1] Pos[1]
+scoreboard players get #cb_y bsx.seam
+!expect has -59
+scoreboard players get #cb_at_entity bsx.seam
+!expect has 0
+kill @e[type=marker,tag=bsx.Probe]
+kill @e[type=marker,tag=bsx.cbpos]

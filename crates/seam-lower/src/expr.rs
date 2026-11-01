@@ -727,7 +727,7 @@ impl Lowerer<'_> {
         } else {
             Modifier::store_result(target)
         };
-        fx.emit(Command::raw(text).with(modifier));
+        fx.emit(super::stmt::vanilla_line(text).with(modifier));
         for command in after {
             fx.emit(command);
         }
