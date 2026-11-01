@@ -1,0 +1,438 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Seam",
+  "scopeName": "source.seam",
+  "fileTypes": [
+    "seam"
+  ],
+  "patterns": [
+    {
+      "include": "#comments"
+    },
+    {
+      "include": "#raw-block"
+    },
+    {
+      "include": "#raw-line"
+    },
+    {
+      "include": "#command-line"
+    },
+    {
+      "include": "#command-result"
+    },
+    {
+      "include": "#declarations"
+    },
+    {
+      "include": "#expressions"
+    }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.seam",
+          "match": "//.*$"
+        },
+        {
+          "name": "comment.block.seam",
+          "begin": "/\\*",
+          "end": "\\*/"
+        }
+      ]
+    },
+    "raw-block": {
+      "name": "markup.raw.block.seam",
+      "begin": "^\\s*```\\s*$",
+      "end": "^\\s*```\\s*$",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.definition.raw.begin.seam"
+        }
+      },
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.raw.end.seam"
+        }
+      }
+    },
+    "raw-line": {
+      "name": "markup.raw.inline.seam",
+      "begin": "`",
+      "end": "`",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.definition.raw.begin.seam"
+        }
+      },
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.raw.end.seam"
+        }
+      }
+    },
+    "command-line": {
+      "comment": "A statement whose first word is a vanilla command name is a vanilla command to the end of the line, unless the name is followed by an assignment operator or directly by `(`, `.` or `[` (syntax 6.1). The alternation of names is written by tools/gamedata.py from the embedded command tree; do not edit it by hand.",
+      "name": "meta.command.seam",
+      "begin": "^\\s*(?!return\\b)(?!tick\\s*\\{)(?!tag\\s+[A-Za-z_])(?!summon\\s+[A-Z])(?!(?:defaultgamemode|setidletimeout|setworldspawn|spreadplayers|fetchprofile|advancement|worldborder|difficulty|experience|posteffect|scoreboard|spawnpoint|attribute|fillbiome|forceload|pardon\\-ip|playsound|stopsound|stopwatch|unpublish|whitelist|datapack|function|gamemode|gamerule|particle|save\\-all|save\\-off|schedule|setblock|spectate|teleport|transfer|waypoint|banlist|bossbar|compute|enchant|execute|publish|save\\-on|teammsg|tellraw|trigger|version|weather|ban\\-ip|damage|dialog|effect|locate|pardon|random|recipe|reload|return|rotate|summon|clear|clone|debug|place|swing|title|data|deop|fill|give|help|item|kick|kill|list|loot|perf|ride|seed|stop|team|tell|test|tick|time|ban|jfr|msg|say|tag|me|op|tm|tp|xp|w)\\s*(?:[-+*/%]?=(?!=)))(?!(?:defaultgamemode|setidletimeout|setworldspawn|spreadplayers|fetchprofile|advancement|worldborder|difficulty|experience|posteffect|scoreboard|spawnpoint|attribute|fillbiome|forceload|pardon\\-ip|playsound|stopsound|stopwatch|unpublish|whitelist|datapack|function|gamemode|gamerule|particle|save\\-all|save\\-off|schedule|setblock|spectate|teleport|transfer|waypoint|banlist|bossbar|compute|enchant|execute|publish|save\\-on|teammsg|tellraw|trigger|version|weather|ban\\-ip|damage|dialog|effect|locate|pardon|random|recipe|reload|return|rotate|summon|clear|clone|debug|place|swing|title|data|deop|fill|give|help|item|kick|kill|list|loot|perf|ride|seed|stop|team|tell|test|tick|time|ban|jfr|msg|say|tag|me|op|tm|tp|xp|w)[(.\\[])\\b(defaultgamemode|setidletimeout|setworldspawn|spreadplayers|fetchprofile|advancement|worldborder|difficulty|experience|posteffect|scoreboard|spawnpoint|attribute|fillbiome|forceload|pardon\\-ip|playsound|stopsound|stopwatch|unpublish|whitelist|datapack|function|gamemode|gamerule|particle|save\\-all|save\\-off|schedule|setblock|spectate|teleport|transfer|waypoint|banlist|bossbar|compute|enchant|execute|publish|save\\-on|teammsg|tellraw|trigger|version|weather|ban\\-ip|damage|dialog|effect|locate|pardon|random|recipe|reload|return|rotate|summon|clear|clone|debug|place|swing|title|data|deop|fill|give|help|item|kick|kill|list|loot|perf|ride|seed|stop|team|tell|test|tick|time|ban|jfr|msg|say|tag|me|op|tm|tp|xp|w)\\b",
+      "end": "(?=;)|$",
+      "beginCaptures": {
+        "1": {
+          "name": "support.function.command.seam"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#command-body"
+        }
+      ]
+    },
+    "command-result": {
+      "comment": "`result of <command>` and `success of <command>`: the command runs to the end of the line.",
+      "name": "meta.command.seam",
+      "begin": "\\b(result|success)\\s+(of)\\s+(defaultgamemode|setidletimeout|setworldspawn|spreadplayers|fetchprofile|advancement|worldborder|difficulty|experience|posteffect|scoreboard|spawnpoint|attribute|fillbiome|forceload|pardon\\-ip|playsound|stopsound|stopwatch|unpublish|whitelist|datapack|function|gamemode|gamerule|particle|save\\-all|save\\-off|schedule|setblock|spectate|teleport|transfer|waypoint|banlist|bossbar|compute|enchant|execute|publish|save\\-on|teammsg|tellraw|trigger|version|weather|ban\\-ip|damage|dialog|effect|locate|pardon|random|recipe|reload|return|rotate|summon|clear|clone|debug|place|swing|title|data|deop|fill|give|help|item|kick|kill|list|loot|perf|ride|seed|stop|team|tell|test|tick|time|ban|jfr|msg|say|tag|me|op|tm|tp|xp|w)\\b",
+      "end": "(?=;)|$",
+      "beginCaptures": {
+        "1": {
+          "name": "keyword.operator.word.seam"
+        },
+        "2": {
+          "name": "keyword.operator.word.seam"
+        },
+        "3": {
+          "name": "support.function.command.seam"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#command-body"
+        }
+      ]
+    },
+    "command-body": {
+      "patterns": [
+        {
+          "include": "#splice"
+        },
+        {
+          "include": "#selector"
+        },
+        {
+          "include": "#strings"
+        },
+        {
+          "include": "#coordinates"
+        },
+        {
+          "name": "constant.numeric.seam",
+          "match": "(?<![\\w:.])-?[0-9]+(\\.[0-9]+)?[tsdfLbs]?\\b"
+        },
+        {
+          "name": "entity.name.namespace.resource.seam",
+          "match": "\\b[a-z0-9_.-]+:[a-z0-9_./-]+\\b"
+        }
+      ]
+    },
+    "splice": {
+      "name": "meta.embedded.splice.seam",
+      "begin": "(\\bdyn\\s+)?(\\$\\{)",
+      "end": "\\}",
+      "beginCaptures": {
+        "1": {
+          "name": "keyword.other.dyn.seam"
+        },
+        "2": {
+          "name": "punctuation.section.embedded.begin.seam"
+        }
+      },
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.section.embedded.end.seam"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#expressions"
+        }
+      ]
+    },
+    "declarations": {
+      "patterns": [
+        {
+          "match": "\\b(namespace)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.other.namespace.seam"
+            },
+            "2": {
+              "name": "entity.name.namespace.seam"
+            }
+          }
+        },
+        {
+          "match": "\\b(entity)\\s+([A-Za-z_][A-Za-z0-9_]*)(?:\\s*(:)\\s*([a-z0-9_.-]+:)?([a-z0-9_./-]+))?",
+          "captures": {
+            "1": {
+              "name": "storage.type.class.seam"
+            },
+            "2": {
+              "name": "entity.name.type.class.seam"
+            },
+            "3": {
+              "name": "punctuation.separator.inheritance.seam"
+            },
+            "4": {
+              "name": "entity.name.namespace.resource.seam"
+            },
+            "5": {
+              "name": "entity.other.inherited-class.seam"
+            }
+          }
+        },
+        {
+          "match": "\\b(enum)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "storage.type.enum.seam"
+            },
+            "2": {
+              "name": "entity.name.type.enum.seam"
+            }
+          }
+        },
+        {
+          "match": "\\b(async\\s+)?(fn)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "storage.modifier.async.seam"
+            },
+            "2": {
+              "name": "storage.type.function.seam"
+            },
+            "3": {
+              "name": "entity.name.function.seam"
+            }
+          }
+        },
+        {
+          "match": "\\b(score|nbt|tag|const|let)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "storage.type.seam"
+            },
+            "2": {
+              "name": "variable.other.declaration.seam"
+            }
+          }
+        }
+      ]
+    },
+    "expressions": {
+      "patterns": [
+        {
+          "include": "#comments"
+        },
+        {
+          "include": "#strings"
+        },
+        {
+          "include": "#splice"
+        },
+        {
+          "include": "#selector"
+        },
+        {
+          "include": "#coordinates"
+        },
+        {
+          "include": "#numbers"
+        },
+        {
+          "include": "#keywords"
+        },
+        {
+          "include": "#types"
+        },
+        {
+          "include": "#builtins"
+        },
+        {
+          "include": "#class-names"
+        },
+        {
+          "include": "#operators"
+        }
+      ]
+    },
+    "strings": {
+      "name": "string.quoted.double.seam",
+      "begin": "\"",
+      "end": "\"",
+      "patterns": [
+        {
+          "name": "constant.character.escape.seam",
+          "match": "\\\\[\"\\\\n]"
+        },
+        {
+          "include": "#splice"
+        }
+      ]
+    },
+    "selector": {
+      "name": "variable.language.selector.seam",
+      "begin": "@[aepnrs]\\b(\\[)?",
+      "end": "(?<=\\])|(?<!\\[)(?=[^\\[])",
+      "beginCaptures": {
+        "1": {
+          "name": "punctuation.section.selector.begin.seam"
+        }
+      },
+      "patterns": [
+        {
+          "name": "meta.selector.arguments.seam",
+          "begin": "(?<=\\[)",
+          "end": "\\]",
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.section.selector.end.seam"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#strings"
+            },
+            {
+              "include": "#splice"
+            },
+            {
+              "include": "#numbers"
+            },
+            {
+              "include": "#coordinates"
+            },
+            {
+              "include": "#operators"
+            },
+            {
+              "name": "variable.parameter.selector.seam",
+              "match": "\\b(distance|dx|dy|dz|x|y|z|x_rotation|y_rotation|limit|sort|level|gamemode|name|team|type|tag|scores|advancements|predicate|nbt)\\b"
+            },
+            {
+              "name": "entity.name.type.class.seam",
+              "match": "\\b[A-Z][A-Za-z0-9_]*\\b"
+            }
+          ]
+        }
+      ]
+    },
+    "coordinates": {
+      "patterns": [
+        {
+          "name": "constant.numeric.coordinate.relative.seam",
+          "match": "(?<![\\w])~(-?[0-9]+(\\.[0-9]+)?)?"
+        },
+        {
+          "name": "constant.numeric.coordinate.local.seam",
+          "match": "(?<![\\w])\\^(-?[0-9]+(\\.[0-9]+)?)?"
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.time.seam",
+          "match": "\\b[0-9]+[tsd]\\b"
+        },
+        {
+          "name": "constant.numeric.float.seam",
+          "match": "\\b[0-9]+\\.[0-9]+\\b"
+        },
+        {
+          "name": "constant.numeric.integer.seam",
+          "match": "\\b[0-9]+\\b"
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.seam",
+          "match": "\\b(if|else|for|while|match|return|break|continue|await|until|start|cancel)\\b"
+        },
+        {
+          "name": "keyword.other.declaration.seam",
+          "match": "\\b(namespace|entity|fn|async|tick|load|score|nbt|tag|const|let|enum|dyn)\\b"
+        },
+        {
+          "name": "keyword.other.row.seam",
+          "match": "\\b(as|at|in|positioned|anchored|summon|attach|detach)\\b"
+        },
+        {
+          "name": "keyword.other.contract.seam",
+          "match": "\\b(requires|ensures|invariant|assume|cost|old)\\b"
+        },
+        {
+          "name": "variable.language.this.seam",
+          "match": "\\bthis\\b"
+        },
+        {
+          "name": "constant.language.boolean.seam",
+          "match": "\\b(true|false)\\b"
+        },
+        {
+          "name": "constant.language.anchor.seam",
+          "match": "\\b(eyes|feet)\\b"
+        },
+        {
+          "name": "keyword.operator.word.seam",
+          "match": "\\b(result|success)\\s+(of)\\b"
+        }
+      ]
+    },
+    "types": {
+      "name": "support.type.seam",
+      "match": "\\b(int|float|bool|string|Query)\\b"
+    },
+    "builtins": {
+      "name": "support.function.builtin.seam",
+      "match": "\\b(alive|count|exists|min|max|abs|swap|float|int|sqrt|sin|cos|pow|floor|ceil|round|truncate|avg|len)\\b(?=\\s*\\()"
+    },
+    "class-names": {
+      "name": "entity.name.type.class.seam",
+      "match": "\\b[A-Z][A-Za-z0-9_]*\\b"
+    },
+    "operators": {
+      "patterns": [
+        {
+          "name": "keyword.operator.assignment.seam",
+          "match": "(\\+=|-=|\\*=|/=|%=|=(?!=))"
+        },
+        {
+          "name": "keyword.operator.comparison.seam",
+          "match": "(==|!=|<=|>=|<|>)"
+        },
+        {
+          "name": "keyword.operator.logical.seam",
+          "match": "(&&|\\|\\||!)"
+        },
+        {
+          "name": "keyword.operator.arithmetic.seam",
+          "match": "(\\+|-|\\*|/|%)"
+        },
+        {
+          "name": "keyword.operator.range.seam",
+          "match": "\\.\\."
+        },
+        {
+          "name": "keyword.operator.arrow.seam",
+          "match": "(->|=>)"
+        },
+        {
+          "name": "keyword.operator.optional.seam",
+          "match": "\\?"
+        }
+      ]
+    }
+  }
+}

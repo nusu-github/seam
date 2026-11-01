@@ -29,6 +29,9 @@ jobs:
           for f in examples/*.seam tools/programs/*.seam; do
             cargo run -q -p seam-cli -- check "$f"
           done
+      # The editor grammar names the same commands as the embedded tree (#49).
+      - name: Grammar in step with the command tree
+        run: python3 tools/gamedata.py grammar --check
 
   msrv:
     name: Minimum supported Rust version

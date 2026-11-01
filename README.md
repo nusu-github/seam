@@ -37,6 +37,13 @@ https://github.com/nusu-github/seam seam-cli` fetches the same archive,
 and `cargo run -p seam-cli --` runs it from the checkout without
 installing.
 
+The same release carries `seam-language-<version>.vsix`, a VS Code
+extension with syntax highlighting for `.seam` files
+([editors/vscode](editors/vscode/README.md)): in VS Code, Extensions, the
+`...` menu, "Install from VSIX...", or `code --install-extension
+seam-language-<version>.vsix`. It is a grammar only; the diagnostics come
+from `seam check`.
+
 ### A first program
 
 A Seam program is a file of vanilla commands, functions and entity classes.

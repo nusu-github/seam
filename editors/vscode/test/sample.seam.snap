@@ -1,0 +1,803 @@
+>// Every construct once, for the grammar snapshot (vscode-tmgrammar-snap).
+#^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ source.seam comment.line.double-slash.seam
+>/* a block
+#^^ source.seam comment.block.seam
+#  ^^^^^^^^^ source.seam comment.block.seam
+>   comment */
+#^^^^^^^^^^^ source.seam comment.block.seam
+#           ^^ source.seam comment.block.seam
+>namespace sample
+#^^^^^^^^^ source.seam keyword.other.namespace.seam
+#         ^ source.seam
+#          ^^^^^^ source.seam entity.name.namespace.seam
+>
+>const BASE_DAMAGE = 5
+#^^^^^ source.seam storage.type.seam
+#     ^ source.seam
+#      ^^^^^^^^^^^ source.seam variable.other.declaration.seam
+#                 ^ source.seam
+#                  ^ source.seam keyword.operator.assignment.seam
+#                   ^ source.seam
+#                    ^ source.seam constant.numeric.integer.seam
+>const PI = 3.5
+#^^^^^ source.seam storage.type.seam
+#     ^ source.seam
+#      ^^ source.seam variable.other.declaration.seam
+#        ^ source.seam
+#         ^ source.seam keyword.operator.assignment.seam
+#          ^ source.seam
+#           ^^^ source.seam constant.numeric.float.seam
+>const NAME = "boss"
+#^^^^^ source.seam storage.type.seam
+#     ^ source.seam
+#      ^^^^ source.seam variable.other.declaration.seam
+#          ^ source.seam
+#           ^ source.seam keyword.operator.assignment.seam
+#            ^ source.seam
+#             ^ source.seam string.quoted.double.seam
+#              ^^^^ source.seam string.quoted.double.seam
+#                  ^ source.seam string.quoted.double.seam
+>score gametime: int
+#^^^^^ source.seam storage.type.seam
+#     ^ source.seam
+#      ^^^^^^^^ source.seam variable.other.declaration.seam
+#              ^^ source.seam
+#                ^^^ source.seam support.type.seam
+>nbt speed: float = 1.5
+#^^^ source.seam storage.type.seam
+#   ^ source.seam
+#    ^^^^^ source.seam variable.other.declaration.seam
+#         ^^ source.seam
+#           ^^^^^ source.seam support.type.seam
+#                ^ source.seam
+#                 ^ source.seam keyword.operator.assignment.seam
+#                  ^ source.seam
+#                   ^^^ source.seam constant.numeric.float.seam
+>nbt title: string = "x\"y"
+#^^^ source.seam storage.type.seam
+#   ^ source.seam
+#    ^^^^^ source.seam variable.other.declaration.seam
+#         ^^ source.seam
+#           ^^^^^^ source.seam support.type.seam
+#                 ^ source.seam
+#                  ^ source.seam keyword.operator.assignment.seam
+#                   ^ source.seam
+#                    ^ source.seam string.quoted.double.seam
+#                     ^ source.seam string.quoted.double.seam
+#                      ^^ source.seam string.quoted.double.seam constant.character.escape.seam
+#                        ^ source.seam string.quoted.double.seam
+#                         ^ source.seam string.quoted.double.seam
+>
+>enum Phase { Idle, Charge = 5, Laser, Exhausted }
+#^^^^ source.seam storage.type.enum.seam
+#    ^ source.seam
+#     ^^^^^ source.seam entity.name.type.enum.seam
+#          ^^^ source.seam
+#             ^^^^ source.seam entity.name.type.class.seam
+#                 ^^ source.seam
+#                   ^^^^^^ source.seam entity.name.type.class.seam
+#                         ^ source.seam
+#                          ^ source.seam keyword.operator.assignment.seam
+#                           ^ source.seam
+#                            ^ source.seam constant.numeric.integer.seam
+#                             ^^ source.seam
+#                               ^^^^^ source.seam entity.name.type.class.seam
+#                                    ^^ source.seam
+#                                      ^^^^^^^^^ source.seam entity.name.type.class.seam
+#                                               ^^^ source.seam
+>
+>entity Boss : minecraft:zombie {
+#^^^^^^ source.seam storage.type.class.seam
+#      ^ source.seam
+#       ^^^^ source.seam entity.name.type.class.seam
+#           ^ source.seam
+#            ^ source.seam punctuation.separator.inheritance.seam
+#             ^ source.seam
+#              ^^^^^^^^^^ source.seam entity.name.namespace.resource.seam
+#                        ^^^^^^ source.seam entity.other.inherited-class.seam
+#                              ^^^ source.seam
+>    score hp: int = 500
+#^^^^ source.seam
+#    ^^^^^ source.seam storage.type.seam
+#         ^ source.seam
+#          ^^ source.seam variable.other.declaration.seam
+#            ^^ source.seam
+#              ^^^ source.seam support.type.seam
+#                 ^ source.seam
+#                  ^ source.seam keyword.operator.assignment.seam
+#                   ^ source.seam
+#                    ^^^ source.seam constant.numeric.integer.seam
+>    score phase: Phase = Phase.Idle
+#^^^^ source.seam
+#    ^^^^^ source.seam storage.type.seam
+#         ^ source.seam
+#          ^^^^^ source.seam variable.other.declaration.seam
+#               ^^ source.seam
+#                 ^^^^^ source.seam entity.name.type.class.seam
+#                      ^ source.seam
+#                       ^ source.seam keyword.operator.assignment.seam
+#                        ^ source.seam
+#                         ^^^^^ source.seam entity.name.type.class.seam
+#                              ^ source.seam
+#                               ^^^^ source.seam entity.name.type.class.seam
+>    tag   enraged
+#^^^^ source.seam
+#    ^^^ source.seam storage.type.seam
+#       ^^^ source.seam
+#          ^^^^^^^ source.seam variable.other.declaration.seam
+>    invariant hp >= 0
+#^^^^ source.seam
+#    ^^^^^^^^^ source.seam keyword.other.contract.seam
+#             ^^^^ source.seam
+#                 ^^ source.seam keyword.operator.comparison.seam
+#                   ^ source.seam
+#                    ^ source.seam constant.numeric.integer.seam
+>
+>    fn hit(dmg: int)
+#^^^^ source.seam
+#    ^^ source.seam storage.type.function.seam
+#      ^ source.seam
+#       ^^^ source.seam entity.name.function.seam
+#          ^^^^^^ source.seam
+#                ^^^ source.seam support.type.seam
+#                   ^^ source.seam
+>        requires dmg > 0
+#^^^^^^^^ source.seam
+#        ^^^^^^^^ source.seam keyword.other.contract.seam
+#                ^^^^^ source.seam
+#                     ^ source.seam keyword.operator.comparison.seam
+#                      ^ source.seam
+#                       ^ source.seam constant.numeric.integer.seam
+>        ensures  hp == old(hp) - dmg || hp == 0
+#^^^^^^^^ source.seam
+#        ^^^^^^^ source.seam keyword.other.contract.seam
+#               ^^^^^ source.seam
+#                    ^^ source.seam keyword.operator.comparison.seam
+#                      ^ source.seam
+#                       ^^^ source.seam keyword.other.contract.seam
+#                          ^^^^^ source.seam
+#                               ^ source.seam keyword.operator.arithmetic.seam
+#                                ^^^^^ source.seam
+#                                     ^^ source.seam keyword.operator.logical.seam
+#                                       ^^^^ source.seam
+#                                           ^^ source.seam keyword.operator.comparison.seam
+#                                             ^ source.seam
+#                                              ^ source.seam constant.numeric.integer.seam
+>    {
+#^^^^^^ source.seam
+>        hp = max(hp - dmg, 0)
+#^^^^^^^^^^^ source.seam
+#           ^ source.seam keyword.operator.assignment.seam
+#            ^ source.seam
+#             ^^^ source.seam support.function.builtin.seam
+#                ^^^^ source.seam
+#                    ^ source.seam keyword.operator.arithmetic.seam
+#                     ^^^^^^ source.seam
+#                           ^ source.seam constant.numeric.integer.seam
+#                            ^^ source.seam
+>        if hp < 100 && !enraged {
+#^^^^^^^^ source.seam
+#        ^^ source.seam keyword.control.seam
+#          ^^^^ source.seam
+#              ^ source.seam keyword.operator.comparison.seam
+#               ^ source.seam
+#                ^^^ source.seam constant.numeric.integer.seam
+#                   ^ source.seam
+#                    ^^ source.seam keyword.operator.logical.seam
+#                      ^ source.seam
+#                       ^ source.seam keyword.operator.logical.seam
+#                        ^^^^^^^^^^ source.seam
+>            enraged = true
+#^^^^^^^^^^^^^^^^^^^^ source.seam
+#                    ^ source.seam keyword.operator.assignment.seam
+#                     ^ source.seam
+#                      ^^^^ source.seam constant.language.boolean.seam
+>            start phase2()
+#^^^^^^^^^^^^ source.seam
+#            ^^^^^ source.seam keyword.control.seam
+#                 ^^^^^^^^^^ source.seam
+>        }
+#^^^^^^^^^^ source.seam
+>        if let a = this.attacker at a {
+#^^^^^^^^ source.seam
+#        ^^ source.seam keyword.control.seam
+#          ^ source.seam
+#           ^^^ source.seam storage.type.seam
+#              ^ source.seam
+#               ^ source.seam variable.other.declaration.seam
+#                ^ source.seam
+#                 ^ source.seam keyword.operator.assignment.seam
+#                  ^ source.seam
+#                   ^^^^ source.seam variable.language.this.seam
+#                       ^^^^^^^^^^ source.seam
+#                                 ^^ source.seam keyword.other.row.seam
+#                                   ^^^^^ source.seam
+>            particle minecraft:angry_villager ~ ~2 ~ 0 0 0 0 5
+#^^^^^^^^^^^^ source.seam meta.command.seam
+#            ^^^^^^^^ source.seam meta.command.seam support.function.command.seam
+#                    ^ source.seam meta.command.seam
+#                     ^^^^^^^^^^^^^^^^^^^^^^^^ source.seam meta.command.seam entity.name.namespace.resource.seam
+#                                             ^ source.seam meta.command.seam
+#                                              ^ source.seam meta.command.seam constant.numeric.coordinate.relative.seam
+#                                               ^ source.seam meta.command.seam
+#                                                ^^ source.seam meta.command.seam constant.numeric.coordinate.relative.seam
+#                                                  ^ source.seam meta.command.seam
+#                                                   ^ source.seam meta.command.seam constant.numeric.coordinate.relative.seam
+#                                                    ^ source.seam meta.command.seam
+#                                                     ^ source.seam meta.command.seam constant.numeric.seam
+#                                                      ^ source.seam meta.command.seam
+#                                                       ^ source.seam meta.command.seam constant.numeric.seam
+#                                                        ^ source.seam meta.command.seam
+#                                                         ^ source.seam meta.command.seam constant.numeric.seam
+#                                                          ^ source.seam meta.command.seam
+#                                                           ^ source.seam meta.command.seam constant.numeric.seam
+#                                                            ^ source.seam meta.command.seam
+#                                                             ^ source.seam meta.command.seam constant.numeric.seam
+>        }
+#^^^^^^^^^^ source.seam
+>        match phase {
+#^^^^^^^^ source.seam
+#        ^^^^^ source.seam keyword.control.seam
+#             ^^^^^^^^^ source.seam
+>            Idle => { phase = Phase.Charge }
+#^^^^^^^^^^^^ source.seam
+#            ^^^^ source.seam entity.name.type.class.seam
+#                ^ source.seam
+#                 ^ source.seam keyword.operator.assignment.seam
+#                  ^ source.seam keyword.operator.comparison.seam
+#                   ^^^^^^^^^ source.seam
+#                            ^ source.seam keyword.operator.assignment.seam
+#                             ^ source.seam
+#                              ^^^^^ source.seam entity.name.type.class.seam
+#                                   ^ source.seam
+#                                    ^^^^^^ source.seam entity.name.type.class.seam
+#                                          ^^^ source.seam
+>            Charge, Laser => { say busy }
+#^^^^^^^^^^^^ source.seam
+#            ^^^^^^ source.seam entity.name.type.class.seam
+#                  ^^ source.seam
+#                    ^^^^^ source.seam entity.name.type.class.seam
+#                         ^ source.seam
+#                          ^ source.seam keyword.operator.assignment.seam
+#                           ^ source.seam keyword.operator.comparison.seam
+#                            ^^^^^^^^^^^^^^ source.seam
+>            _ => { phase = Phase.Idle }
+#^^^^^^^^^^^^^^ source.seam
+#              ^ source.seam keyword.operator.assignment.seam
+#               ^ source.seam keyword.operator.comparison.seam
+#                ^^^^^^^^^ source.seam
+#                         ^ source.seam keyword.operator.assignment.seam
+#                          ^ source.seam
+#                           ^^^^^ source.seam entity.name.type.class.seam
+#                                ^ source.seam
+#                                 ^^^^ source.seam entity.name.type.class.seam
+#                                     ^^^ source.seam
+>        }
+#^^^^^^^^^^ source.seam
+>    }
+#^^^^^^ source.seam
+>
+>    fn burst() at this in minecraft:overworld {
+#^^^^ source.seam
+#    ^^ source.seam storage.type.function.seam
+#      ^ source.seam
+#       ^^^^^ source.seam entity.name.function.seam
+#            ^^^ source.seam
+#               ^^ source.seam keyword.other.row.seam
+#                 ^ source.seam
+#                  ^^^^ source.seam variable.language.this.seam
+#                      ^ source.seam
+#                       ^^ source.seam keyword.other.row.seam
+#                         ^^^^^^^^^^^^^^^^^^^^^^^ source.seam
+>        anchored eyes {
+#^^^^^^^^ source.seam
+#        ^^^^^^^^ source.seam keyword.other.row.seam
+#                ^ source.seam
+#                 ^^^^ source.seam constant.language.anchor.seam
+#                     ^^^ source.seam
+>            particle minecraft:flame ^ ^ ^${BASE_DAMAGE} 1 1 1 0 50
+#^^^^^^^^^^^^ source.seam meta.command.seam
+#            ^^^^^^^^ source.seam meta.command.seam support.function.command.seam
+#                    ^ source.seam meta.command.seam
+#                     ^^^^^^^^^^^^^^^ source.seam meta.command.seam entity.name.namespace.resource.seam
+#                                    ^ source.seam meta.command.seam
+#                                     ^ source.seam meta.command.seam constant.numeric.coordinate.local.seam
+#                                      ^ source.seam meta.command.seam
+#                                       ^ source.seam meta.command.seam constant.numeric.coordinate.local.seam
+#                                        ^ source.seam meta.command.seam
+#                                         ^ source.seam meta.command.seam constant.numeric.coordinate.local.seam
+#                                          ^^ source.seam meta.command.seam meta.embedded.splice.seam punctuation.section.embedded.begin.seam
+#                                            ^^^^^^^^^^^ source.seam meta.command.seam meta.embedded.splice.seam entity.name.type.class.seam
+#                                                       ^ source.seam meta.command.seam meta.embedded.splice.seam punctuation.section.embedded.end.seam
+#                                                        ^ source.seam meta.command.seam
+#                                                         ^ source.seam meta.command.seam constant.numeric.seam
+#                                                          ^ source.seam meta.command.seam
+#                                                           ^ source.seam meta.command.seam constant.numeric.seam
+#                                                            ^ source.seam meta.command.seam
+#                                                             ^ source.seam meta.command.seam constant.numeric.seam
+#                                                              ^ source.seam meta.command.seam
+#                                                               ^ source.seam meta.command.seam constant.numeric.seam
+#                                                                ^ source.seam meta.command.seam
+#                                                                 ^^ source.seam meta.command.seam constant.numeric.seam
+>        }
+#^^^^^^^^^^ source.seam
+>        positioned ~ ~1 ~ {
+#^^^^^^^^ source.seam
+#        ^^^^^^^^^^ source.seam keyword.other.row.seam
+#                  ^ source.seam
+#                   ^ source.seam constant.numeric.coordinate.relative.seam
+#                    ^ source.seam
+#                     ^^ source.seam constant.numeric.coordinate.relative.seam
+#                       ^ source.seam
+#                        ^ source.seam constant.numeric.coordinate.relative.seam
+#                         ^^^ source.seam
+>            tellraw @a "HP: ${hp} / ${BASE_DAMAGE}"
+#^^^^^^^^^^^^ source.seam meta.command.seam
+#            ^^^^^^^ source.seam meta.command.seam support.function.command.seam
+#                   ^ source.seam meta.command.seam
+#                    ^^ source.seam meta.command.seam variable.language.selector.seam
+#                      ^ source.seam meta.command.seam
+#                       ^ source.seam meta.command.seam string.quoted.double.seam
+#                        ^^^^ source.seam meta.command.seam string.quoted.double.seam
+#                            ^^ source.seam meta.command.seam string.quoted.double.seam meta.embedded.splice.seam punctuation.section.embedded.begin.seam
+#                              ^^ source.seam meta.command.seam string.quoted.double.seam meta.embedded.splice.seam
+#                                ^ source.seam meta.command.seam string.quoted.double.seam meta.embedded.splice.seam punctuation.section.embedded.end.seam
+#                                 ^^^ source.seam meta.command.seam string.quoted.double.seam
+#                                    ^^ source.seam meta.command.seam string.quoted.double.seam meta.embedded.splice.seam punctuation.section.embedded.begin.seam
+#                                      ^^^^^^^^^^^ source.seam meta.command.seam string.quoted.double.seam meta.embedded.splice.seam entity.name.type.class.seam
+#                                                 ^ source.seam meta.command.seam string.quoted.double.seam meta.embedded.splice.seam punctuation.section.embedded.end.seam
+#                                                  ^ source.seam meta.command.seam string.quoted.double.seam
+>            tellraw @a[distance <= 10] {"text":"near"}
+#^^^^^^^^^^^^ source.seam meta.command.seam
+#            ^^^^^^^ source.seam meta.command.seam support.function.command.seam
+#                   ^ source.seam meta.command.seam
+#                    ^^ source.seam meta.command.seam variable.language.selector.seam
+#                      ^ source.seam meta.command.seam variable.language.selector.seam punctuation.section.selector.begin.seam
+#                       ^^^^^^^^ source.seam meta.command.seam variable.language.selector.seam meta.selector.arguments.seam variable.parameter.selector.seam
+#                               ^ source.seam meta.command.seam variable.language.selector.seam meta.selector.arguments.seam
+#                                ^^ source.seam meta.command.seam variable.language.selector.seam meta.selector.arguments.seam keyword.operator.comparison.seam
+#                                  ^ source.seam meta.command.seam variable.language.selector.seam meta.selector.arguments.seam
+#                                   ^^ source.seam meta.command.seam variable.language.selector.seam meta.selector.arguments.seam constant.numeric.integer.seam
+#                                     ^ source.seam meta.command.seam variable.language.selector.seam meta.selector.arguments.seam punctuation.section.selector.end.seam
+#                                      ^^ source.seam meta.command.seam
+#                                        ^ source.seam meta.command.seam string.quoted.double.seam
+#                                         ^^^^ source.seam meta.command.seam string.quoted.double.seam
+#                                             ^ source.seam meta.command.seam string.quoted.double.seam
+#                                              ^ source.seam meta.command.seam
+#                                               ^ source.seam meta.command.seam string.quoted.double.seam
+#                                                ^^^^ source.seam meta.command.seam string.quoted.double.seam
+#                                                    ^ source.seam meta.command.seam string.quoted.double.seam
+#                                                     ^ source.seam meta.command.seam
+>        }
+#^^^^^^^^^^ source.seam
+>        scoreboard players set @s hp 0
+#^^^^^^^^ source.seam meta.command.seam
+#        ^^^^^^^^^^ source.seam meta.command.seam support.function.command.seam
+#                  ^^^^^^^^^^^^^ source.seam meta.command.seam
+#                               ^^ source.seam meta.command.seam variable.language.selector.seam
+#                                 ^^^^ source.seam meta.command.seam
+#                                     ^ source.seam meta.command.seam constant.numeric.seam
+>        tp @s ~ ~5 ~
+#^^^^^^^^ source.seam meta.command.seam
+#        ^^ source.seam meta.command.seam support.function.command.seam
+#          ^ source.seam meta.command.seam
+#           ^^ source.seam meta.command.seam variable.language.selector.seam
+#             ^ source.seam meta.command.seam
+#              ^ source.seam meta.command.seam constant.numeric.coordinate.relative.seam
+#               ^ source.seam meta.command.seam
+#                ^^ source.seam meta.command.seam constant.numeric.coordinate.relative.seam
+#                  ^ source.seam meta.command.seam
+#                   ^ source.seam meta.command.seam constant.numeric.coordinate.relative.seam
+>        execute as @e[type=zombie,tag=x] run kill @s
+#^^^^^^^^ source.seam meta.command.seam
+#        ^^^^^^^ source.seam meta.command.seam support.function.command.seam
+#               ^^^^ source.seam meta.command.seam
+#                   ^^ source.seam meta.command.seam variable.language.selector.seam
+#                     ^ source.seam meta.command.seam variable.language.selector.seam punctuation.section.selector.begin.seam
+#                      ^^^^ source.seam meta.command.seam variable.language.selector.seam meta.selector.arguments.seam variable.parameter.selector.seam
+#                          ^ source.seam meta.command.seam variable.language.selector.seam meta.selector.arguments.seam keyword.operator.assignment.seam
+#                           ^^^^^^^ source.seam meta.command.seam variable.language.selector.seam meta.selector.arguments.seam
+#                                  ^^^ source.seam meta.command.seam variable.language.selector.seam meta.selector.arguments.seam variable.parameter.selector.seam
+#                                     ^ source.seam meta.command.seam variable.language.selector.seam meta.selector.arguments.seam keyword.operator.assignment.seam
+#                                      ^ source.seam meta.command.seam variable.language.selector.seam meta.selector.arguments.seam variable.parameter.selector.seam
+#                                       ^ source.seam meta.command.seam variable.language.selector.seam meta.selector.arguments.seam punctuation.section.selector.end.seam
+#                                        ^^^^^^^^^^ source.seam meta.command.seam
+#                                                  ^^ source.seam meta.command.seam variable.language.selector.seam
+>        `kill @s`
+#^^^^^^^^ source.seam
+#        ^ source.seam markup.raw.inline.seam punctuation.definition.raw.begin.seam
+#         ^^^^^^^ source.seam markup.raw.inline.seam
+#                ^ source.seam markup.raw.inline.seam punctuation.definition.raw.end.seam
+>        ```
+#^^^^^^^^^^^^ source.seam markup.raw.block.seam punctuation.definition.raw.begin.seam
+>        bossbar add sample:boss "Boss"
+#^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ source.seam markup.raw.block.seam
+>        $data get storage sample:seam $(path)
+#^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ source.seam markup.raw.block.seam
+>        ```
+#^^^^^^^^^^^^ source.seam markup.raw.block.seam punctuation.definition.raw.end.seam
+>    }
+#^^^^^^ source.seam
+>
+>    async fn phase2() {
+#^^^^ source.seam
+#    ^^^^^^ source.seam storage.modifier.async.seam
+#          ^^ source.seam storage.type.function.seam
+#            ^ source.seam
+#             ^^^^^^ source.seam entity.name.function.seam
+#                   ^^^^^ source.seam
+>        tellraw @a "The boss is enraged"
+#^^^^^^^^ source.seam meta.command.seam
+#        ^^^^^^^ source.seam meta.command.seam support.function.command.seam
+#               ^ source.seam meta.command.seam
+#                ^^ source.seam meta.command.seam variable.language.selector.seam
+#                  ^ source.seam meta.command.seam
+#                   ^ source.seam meta.command.seam string.quoted.double.seam
+#                    ^^^^^^^^^^^^^^^^^^^ source.seam meta.command.seam string.quoted.double.seam
+#                                       ^ source.seam meta.command.seam string.quoted.double.seam
+>        await 40t
+#^^^^^^^^ source.seam
+#        ^^^^^ source.seam keyword.control.seam
+#             ^ source.seam
+#              ^^^ source.seam constant.numeric.time.seam
+>        for i in 0..3 {
+#^^^^^^^^ source.seam
+#        ^^^ source.seam keyword.control.seam
+#           ^^^ source.seam
+#              ^^ source.seam keyword.other.row.seam
+#                ^ source.seam
+#                 ^ source.seam constant.numeric.integer.seam
+#                  ^^ source.seam keyword.operator.range.seam
+#                    ^ source.seam constant.numeric.integer.seam
+#                     ^^^ source.seam
+>            burst()
+#^^^^^^^^^^^^^^^^^^^^ source.seam
+>            await 10t
+#^^^^^^^^^^^^ source.seam
+#            ^^^^^ source.seam keyword.control.seam
+#                 ^ source.seam
+#                  ^^^ source.seam constant.numeric.time.seam
+>        }
+#^^^^^^^^^^ source.seam
+>        await until hp == 0
+#^^^^^^^^ source.seam
+#        ^^^^^ source.seam keyword.control.seam
+#             ^ source.seam
+#              ^^^^^ source.seam keyword.control.seam
+#                   ^^^^ source.seam
+#                       ^^ source.seam keyword.operator.comparison.seam
+#                         ^ source.seam
+#                          ^ source.seam constant.numeric.integer.seam
+>        kill @s
+#^^^^^^^^ source.seam meta.command.seam
+#        ^^^^ source.seam meta.command.seam support.function.command.seam
+#            ^ source.seam meta.command.seam
+#             ^^ source.seam meta.command.seam variable.language.selector.seam
+>    }
+#^^^^^^ source.seam
+>}
+#^^ source.seam
+>
+>entity Elite : Boss {
+#^^^^^^ source.seam storage.type.class.seam
+#      ^ source.seam
+#       ^^^^^ source.seam entity.name.type.class.seam
+#            ^^^ source.seam
+#               ^^^^ source.seam entity.name.type.class.seam
+#                   ^^^ source.seam
+>    fn aura() at this {
+#^^^^ source.seam
+#    ^^ source.seam storage.type.function.seam
+#      ^ source.seam
+#       ^^^^ source.seam entity.name.function.seam
+#           ^^^ source.seam
+#              ^^ source.seam keyword.other.row.seam
+#                ^ source.seam
+#                 ^^^^ source.seam variable.language.this.seam
+#                     ^^^ source.seam
+>        summon Boss {
+#^^^^^^^^ source.seam
+#        ^^^^^^ source.seam keyword.other.row.seam
+#              ^ source.seam
+#               ^^^^ source.seam entity.name.type.class.seam
+#                   ^^^ source.seam
+>            tellraw @a "A boss has appeared"
+#^^^^^^^^^^^^ source.seam meta.command.seam
+#            ^^^^^^^ source.seam meta.command.seam support.function.command.seam
+#                   ^ source.seam meta.command.seam
+#                    ^^ source.seam meta.command.seam variable.language.selector.seam
+#                      ^ source.seam meta.command.seam
+#                       ^ source.seam meta.command.seam string.quoted.double.seam
+#                        ^^^^^^^^^^^^^^^^^^^ source.seam meta.command.seam string.quoted.double.seam
+#                                           ^ source.seam meta.command.seam string.quoted.double.seam
+>        }
+#^^^^^^^^^^ source.seam
+>        attach Elite { hp += 1 }
+#^^^^^^^^ source.seam
+#        ^^^^^^ source.seam keyword.other.row.seam
+#              ^ source.seam
+#               ^^^^^ source.seam entity.name.type.class.seam
+#                    ^^^^^^ source.seam
+#                          ^^ source.seam keyword.operator.assignment.seam
+#                            ^ source.seam
+#                             ^ source.seam constant.numeric.integer.seam
+#                              ^^^ source.seam
+>        detach Elite
+#^^^^^^^^ source.seam
+#        ^^^^^^ source.seam keyword.other.row.seam
+#              ^ source.seam
+#               ^^^^^ source.seam entity.name.type.class.seam
+>    }
+#^^^^^^ source.seam
+>}
+#^^ source.seam
+>
+>fn spawn_boss() at {
+#^^ source.seam storage.type.function.seam
+#  ^ source.seam
+#   ^^^^^^^^^^ source.seam entity.name.function.seam
+#             ^^^ source.seam
+#                ^^ source.seam keyword.other.row.seam
+#                  ^^^ source.seam
+>    summon Boss
+#^^^^ source.seam
+#    ^^^^^^ source.seam keyword.other.row.seam
+#          ^ source.seam
+#           ^^^^ source.seam entity.name.type.class.seam
+>}
+#^^ source.seam
+>
+>fn pulse() at
+#^^ source.seam storage.type.function.seam
+#  ^ source.seam
+#   ^^^^^ source.seam entity.name.function.seam
+#        ^^^ source.seam
+#           ^^ source.seam keyword.other.row.seam
+>    assume count(@e[Boss, distance <= 10]) <= 8
+#^^^^ source.seam
+#    ^^^^^^ source.seam keyword.other.contract.seam
+#          ^ source.seam
+#           ^^^^^ source.seam support.function.builtin.seam
+#                ^ source.seam
+#                 ^^ source.seam variable.language.selector.seam
+#                   ^ source.seam variable.language.selector.seam punctuation.section.selector.begin.seam
+#                    ^^^^ source.seam variable.language.selector.seam meta.selector.arguments.seam entity.name.type.class.seam
+#                        ^^ source.seam variable.language.selector.seam meta.selector.arguments.seam
+#                          ^^^^^^^^ source.seam variable.language.selector.seam meta.selector.arguments.seam variable.parameter.selector.seam
+#                                  ^ source.seam variable.language.selector.seam meta.selector.arguments.seam
+#                                   ^^ source.seam variable.language.selector.seam meta.selector.arguments.seam keyword.operator.comparison.seam
+#                                     ^ source.seam variable.language.selector.seam meta.selector.arguments.seam
+#                                      ^^ source.seam variable.language.selector.seam meta.selector.arguments.seam constant.numeric.integer.seam
+#                                        ^ source.seam variable.language.selector.seam meta.selector.arguments.seam punctuation.section.selector.end.seam
+#                                         ^^ source.seam
+#                                           ^^ source.seam keyword.operator.comparison.seam
+#                                             ^ source.seam
+#                                              ^ source.seam constant.numeric.integer.seam
+>    cost <= 150
+#^^^^ source.seam
+#    ^^^^ source.seam keyword.other.contract.seam
+#        ^ source.seam
+#         ^^ source.seam keyword.operator.comparison.seam
+#           ^ source.seam
+#            ^^^ source.seam constant.numeric.integer.seam
+>{
+#^^ source.seam
+>    for b in @e[Boss, distance <= 10] at b { b.hit(BASE_DAMAGE) }
+#^^^^ source.seam
+#    ^^^ source.seam keyword.control.seam
+#       ^^^ source.seam
+#          ^^ source.seam keyword.other.row.seam
+#            ^ source.seam
+#             ^^ source.seam variable.language.selector.seam
+#               ^ source.seam variable.language.selector.seam punctuation.section.selector.begin.seam
+#                ^^^^ source.seam variable.language.selector.seam meta.selector.arguments.seam entity.name.type.class.seam
+#                    ^^ source.seam variable.language.selector.seam meta.selector.arguments.seam
+#                      ^^^^^^^^ source.seam variable.language.selector.seam meta.selector.arguments.seam variable.parameter.selector.seam
+#                              ^ source.seam variable.language.selector.seam meta.selector.arguments.seam
+#                               ^^ source.seam variable.language.selector.seam meta.selector.arguments.seam keyword.operator.comparison.seam
+#                                 ^ source.seam variable.language.selector.seam meta.selector.arguments.seam
+#                                  ^^ source.seam variable.language.selector.seam meta.selector.arguments.seam constant.numeric.integer.seam
+#                                    ^ source.seam variable.language.selector.seam meta.selector.arguments.seam punctuation.section.selector.end.seam
+#                                     ^ source.seam
+#                                      ^^ source.seam keyword.other.row.seam
+#                                        ^^^^^^^^^^^ source.seam
+#                                                   ^^^^^^^^^^^ source.seam entity.name.type.class.seam
+#                                                              ^^^^ source.seam
+>    while gametime % 2 == 0 { break }
+#^^^^ source.seam
+#    ^^^^^ source.seam keyword.control.seam
+#         ^^^^^^^^^^ source.seam
+#                   ^ source.seam keyword.operator.arithmetic.seam
+#                    ^ source.seam
+#                     ^ source.seam constant.numeric.integer.seam
+#                      ^ source.seam
+#                       ^^ source.seam keyword.operator.comparison.seam
+#                         ^ source.seam
+#                          ^ source.seam constant.numeric.integer.seam
+#                           ^^^ source.seam
+#                              ^^^^^ source.seam keyword.control.seam
+#                                   ^^^ source.seam
+>    let q = @e[Boss, limit = 1]
+#^^^^ source.seam
+#    ^^^ source.seam storage.type.seam
+#       ^ source.seam
+#        ^ source.seam variable.other.declaration.seam
+#         ^ source.seam
+#          ^ source.seam keyword.operator.assignment.seam
+#           ^ source.seam
+#            ^^ source.seam variable.language.selector.seam
+#              ^ source.seam variable.language.selector.seam punctuation.section.selector.begin.seam
+#               ^^^^ source.seam variable.language.selector.seam meta.selector.arguments.seam entity.name.type.class.seam
+#                   ^^ source.seam variable.language.selector.seam meta.selector.arguments.seam
+#                     ^^^^^ source.seam variable.language.selector.seam meta.selector.arguments.seam variable.parameter.selector.seam
+#                          ^ source.seam variable.language.selector.seam meta.selector.arguments.seam
+#                           ^ source.seam variable.language.selector.seam meta.selector.arguments.seam keyword.operator.assignment.seam
+#                            ^ source.seam variable.language.selector.seam meta.selector.arguments.seam
+#                             ^ source.seam variable.language.selector.seam meta.selector.arguments.seam constant.numeric.integer.seam
+#                              ^ source.seam variable.language.selector.seam meta.selector.arguments.seam punctuation.section.selector.end.seam
+>    if exists(q) { continue }
+#^^^^ source.seam
+#    ^^ source.seam keyword.control.seam
+#      ^ source.seam
+#       ^^^^^^ source.seam support.function.builtin.seam
+#             ^^^^^^ source.seam
+#                   ^^^^^^^^ source.seam keyword.control.seam
+#                           ^^^ source.seam
+>}
+#^^ source.seam
+>
+>tick {
+#^^^^ source.seam keyword.other.declaration.seam
+#    ^^^ source.seam
+>    gametime = result of time query gametime
+#^^^^^^^^^^^^^ source.seam
+#             ^ source.seam keyword.operator.assignment.seam
+#              ^ source.seam
+#               ^^^^^^ source.seam meta.command.seam keyword.operator.word.seam
+#                     ^ source.seam meta.command.seam
+#                      ^^ source.seam meta.command.seam keyword.operator.word.seam
+#                        ^ source.seam meta.command.seam
+#                         ^^^^ source.seam meta.command.seam support.function.command.seam
+#                             ^^^^^^^^^^^^^^^ source.seam meta.command.seam
+>    score ok = success of execute if entity @e[Boss]
+#^^^^ source.seam
+#    ^^^^^ source.seam storage.type.seam
+#         ^ source.seam
+#          ^^ source.seam variable.other.declaration.seam
+#            ^ source.seam
+#             ^ source.seam keyword.operator.assignment.seam
+#              ^ source.seam
+#               ^^^^^^^ source.seam meta.command.seam keyword.operator.word.seam
+#                      ^ source.seam meta.command.seam
+#                       ^^ source.seam meta.command.seam keyword.operator.word.seam
+#                         ^ source.seam meta.command.seam
+#                          ^^^^^^^ source.seam meta.command.seam support.function.command.seam
+#                                 ^^^^^^^^^^^ source.seam meta.command.seam
+#                                            ^^ source.seam meta.command.seam variable.language.selector.seam
+#                                              ^ source.seam meta.command.seam variable.language.selector.seam punctuation.section.selector.begin.seam
+#                                               ^^^^ source.seam meta.command.seam variable.language.selector.seam meta.selector.arguments.seam entity.name.type.class.seam
+#                                                   ^ source.seam meta.command.seam variable.language.selector.seam meta.selector.arguments.seam punctuation.section.selector.end.seam
+>    nbt f: float = float(gametime) / 2.0
+#^^^^ source.seam
+#    ^^^ source.seam storage.type.seam
+#       ^ source.seam
+#        ^ source.seam variable.other.declaration.seam
+#         ^^ source.seam
+#           ^^^^^ source.seam support.type.seam
+#                ^ source.seam
+#                 ^ source.seam keyword.operator.assignment.seam
+#                  ^ source.seam
+#                   ^^^^^ source.seam support.type.seam
+#                        ^^^^^^^^^^^ source.seam
+#                                   ^ source.seam keyword.operator.arithmetic.seam
+#                                    ^ source.seam
+#                                     ^^^ source.seam constant.numeric.float.seam
+>    score i = int(sqrt(f))
+#^^^^ source.seam
+#    ^^^^^ source.seam storage.type.seam
+#         ^ source.seam
+#          ^ source.seam variable.other.declaration.seam
+#           ^ source.seam
+#            ^ source.seam keyword.operator.assignment.seam
+#             ^ source.seam
+#              ^^^ source.seam support.type.seam
+#                 ^ source.seam
+#                  ^^^^ source.seam support.function.builtin.seam
+#                      ^^^^^ source.seam
+>    time = 5
+#^^^^^^^^^ source.seam
+#         ^ source.seam keyword.operator.assignment.seam
+#          ^ source.seam
+#           ^ source.seam constant.numeric.integer.seam
+>    swap(gametime, i)
+#^^^^ source.seam
+#    ^^^^ source.seam support.function.builtin.seam
+#        ^^^^^^^^^^^^^^ source.seam
+>    for p in @a at p { pulse() }
+#^^^^ source.seam
+#    ^^^ source.seam keyword.control.seam
+#       ^^^ source.seam
+#          ^^ source.seam keyword.other.row.seam
+#            ^ source.seam
+#             ^^ source.seam variable.language.selector.seam
+#               ^ source.seam
+#                ^^ source.seam keyword.other.row.seam
+#                  ^^^^^^^^^^^^^^^ source.seam
+>    if let b = @e[Boss, limit = 1] { kill ${b} } else { say none }
+#^^^^ source.seam
+#    ^^ source.seam keyword.control.seam
+#      ^ source.seam
+#       ^^^ source.seam storage.type.seam
+#          ^ source.seam
+#           ^ source.seam variable.other.declaration.seam
+#            ^ source.seam
+#             ^ source.seam keyword.operator.assignment.seam
+#              ^ source.seam
+#               ^^ source.seam variable.language.selector.seam
+#                 ^ source.seam variable.language.selector.seam punctuation.section.selector.begin.seam
+#                  ^^^^ source.seam variable.language.selector.seam meta.selector.arguments.seam entity.name.type.class.seam
+#                      ^^ source.seam variable.language.selector.seam meta.selector.arguments.seam
+#                        ^^^^^ source.seam variable.language.selector.seam meta.selector.arguments.seam variable.parameter.selector.seam
+#                             ^ source.seam variable.language.selector.seam meta.selector.arguments.seam
+#                              ^ source.seam variable.language.selector.seam meta.selector.arguments.seam keyword.operator.assignment.seam
+#                               ^ source.seam variable.language.selector.seam meta.selector.arguments.seam
+#                                ^ source.seam variable.language.selector.seam meta.selector.arguments.seam constant.numeric.integer.seam
+#                                 ^ source.seam variable.language.selector.seam meta.selector.arguments.seam punctuation.section.selector.end.seam
+#                                  ^^^^^^^^ source.seam
+#                                          ^^ source.seam meta.embedded.splice.seam punctuation.section.embedded.begin.seam
+#                                            ^ source.seam meta.embedded.splice.seam
+#                                             ^ source.seam meta.embedded.splice.seam punctuation.section.embedded.end.seam
+#                                              ^^^ source.seam
+#                                                 ^^^^ source.seam keyword.control.seam
+#                                                     ^^^^^^^^^^^^^^ source.seam
+>    execute store result score ${i} run scoreboard players get ${gametime}
+#^^^^ source.seam meta.command.seam
+#    ^^^^^^^ source.seam meta.command.seam support.function.command.seam
+#           ^^^^^^^^^^^^^^^^^^^^ source.seam meta.command.seam
+#                               ^^ source.seam meta.command.seam meta.embedded.splice.seam punctuation.section.embedded.begin.seam
+#                                 ^ source.seam meta.command.seam meta.embedded.splice.seam
+#                                  ^ source.seam meta.command.seam meta.embedded.splice.seam punctuation.section.embedded.end.seam
+#                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ source.seam meta.command.seam
+#                                                               ^^ source.seam meta.command.seam meta.embedded.splice.seam punctuation.section.embedded.begin.seam
+#                                                                 ^^^^^^^^ source.seam meta.command.seam meta.embedded.splice.seam
+#                                                                         ^ source.seam meta.command.seam meta.embedded.splice.seam punctuation.section.embedded.end.seam
+>    summon zombie ~ ~ ~ {CustomName:"${hp * 2}"}
+#^^^^ source.seam meta.command.seam
+#    ^^^^^^ source.seam meta.command.seam support.function.command.seam
+#          ^^^^^^^^ source.seam meta.command.seam
+#                  ^ source.seam meta.command.seam constant.numeric.coordinate.relative.seam
+#                   ^ source.seam meta.command.seam
+#                    ^ source.seam meta.command.seam constant.numeric.coordinate.relative.seam
+#                     ^ source.seam meta.command.seam
+#                      ^ source.seam meta.command.seam constant.numeric.coordinate.relative.seam
+#                       ^^^^^^^^^^^^^ source.seam meta.command.seam
+#                                    ^ source.seam meta.command.seam string.quoted.double.seam
+#                                     ^^ source.seam meta.command.seam string.quoted.double.seam meta.embedded.splice.seam punctuation.section.embedded.begin.seam
+#                                       ^^^ source.seam meta.command.seam string.quoted.double.seam meta.embedded.splice.seam
+#                                          ^ source.seam meta.command.seam string.quoted.double.seam meta.embedded.splice.seam keyword.operator.arithmetic.seam
+#                                           ^ source.seam meta.command.seam string.quoted.double.seam meta.embedded.splice.seam
+#                                            ^ source.seam meta.command.seam string.quoted.double.seam meta.embedded.splice.seam constant.numeric.integer.seam
+#                                             ^ source.seam meta.command.seam string.quoted.double.seam meta.embedded.splice.seam punctuation.section.embedded.end.seam
+#                                              ^ source.seam meta.command.seam string.quoted.double.seam
+#                                               ^ source.seam meta.command.seam
+>    say dyn ${i}
+#^^^^ source.seam meta.command.seam
+#    ^^^ source.seam meta.command.seam support.function.command.seam
+#       ^ source.seam meta.command.seam
+#        ^^^^ source.seam meta.command.seam meta.embedded.splice.seam keyword.other.dyn.seam
+#            ^^ source.seam meta.command.seam meta.embedded.splice.seam punctuation.section.embedded.begin.seam
+#              ^ source.seam meta.command.seam meta.embedded.splice.seam
+#               ^ source.seam meta.command.seam meta.embedded.splice.seam punctuation.section.embedded.end.seam
+>}
+#^^ source.seam
+>
+>load {
+#^^^^ source.seam keyword.other.declaration.seam
+#    ^^^ source.seam
+>    scoreboard objectives add sample dummy
+#^^^^ source.seam meta.command.seam
+#    ^^^^^^^^^^ source.seam meta.command.seam support.function.command.seam
+#              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ source.seam meta.command.seam
+>}
+#^^ source.seam
+>

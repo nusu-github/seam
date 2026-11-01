@@ -1608,3 +1608,47 @@ the stale-function trap stays open for every rename. Clearing the whole
 `--merge` rule makes unnecessary but a first build on an old layout
 would still meet. A `seam import` of a pack into Seam source: not asked
 for yet; `--merge` keeps the pack as it is, which is the cheaper path in.
+
+## D32. Editor support starts with a grammar-only VS Code extension in the repository (2026-11-01)
+
+Context. Nobody edits a language without highlighting, and the language
+server (#29) comes after v0.3.0. A TextMate grammar costs a day and
+serves every editor that reads one (#49).
+
+Decisions.
+
+- `editors/vscode/` holds the extension: `package.json` (language id
+  `seam`, extension `.seam`, scope `source.seam`),
+  `syntaxes/seam.tmLanguage.json`, `language-configuration.json` (`//`
+  and `/* */` comments, brackets, auto-closing pairs), a README, a
+  LICENSE copy and `.vscodeignore`. Its version follows the workspace
+  version.
+- The grammar colours comments, strings, numbers, time literals,
+  coordinates, the keyword groups (control, declarations, contracts, the
+  row words), `enum` and `match`, selectors with their arguments,
+  `${...}` splices as embedded expressions, and vanilla command lines:
+  a line whose first word is a command name not followed by an
+  assignment operator or directly by `(`, `.` or `[` is `meta.command`
+  to the end of the line with the name as `support.function.command`;
+  `result of` and `success of` take a command the same way; backtick
+  lines and blocks are raw text. The two command patterns are written by
+  `tools/gamedata.py grammar` from the embedded command tree, and CI
+  checks that they are in step (`--check`), so the editor and the
+  compiler never disagree on what a command is.
+- Distribution: the release workflow runs the snapshot test
+  (`vscode-tmgrammar-snap` over `test/sample.seam`), packages the
+  extension with `vsce` and attaches `seam-language-<version>.vsix` to
+  the release next to the binaries. CI stays Rust and Python; Node runs
+  in the release workflow only. The Marketplace waits for a publisher
+  account (the author's call).
+- Semantic tokens, diagnostics in the editor and completion are the
+  language server's (#29).
+
+Consequences. README (Install), `.gitignore` (the extension's build
+files), the release workflow (a `vsix` job, the checksums include the
+`.vsix`), the CI workflow (the grammar check).
+
+Alternatives. Waiting for the language server: a year without
+highlighting. A grammar outside the repository: the command list would
+drift from the compiler's tree. Hand-listing the command names in the
+grammar: the same drift, which the generator avoids.

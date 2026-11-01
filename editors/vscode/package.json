@@ -1,0 +1,56 @@
+{
+  "name": "seam-language",
+  "displayName": "Seam",
+  "description": "Syntax highlighting for Seam, a language that compiles to Minecraft Java Edition data packs",
+  "version": "0.1.2",
+  "publisher": "nusu-github",
+  "license": "BSD-2-Clause",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/nusu-github/seam.git",
+    "directory": "editors/vscode"
+  },
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "keywords": [
+    "minecraft",
+    "mcfunction",
+    "data pack",
+    "seam"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "seam",
+        "aliases": [
+          "Seam",
+          "seam"
+        ],
+        "extensions": [
+          ".seam"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "seam",
+        "scopeName": "source.seam",
+        "path": "./syntaxes/seam.tmLanguage.json"
+      }
+    ]
+  },
+  "scripts": {
+    "test": "vscode-tmgrammar-snap \"test/*.seam\"",
+    "update-snapshots": "vscode-tmgrammar-snap --updateSnapshot \"test/*.seam\"",
+    "package": "vsce package"
+  },
+  "devDependencies": {
+    "@vscode/vsce": "^3.2.0",
+    "vscode-tmgrammar-test": "^0.1.3"
+  }
+}

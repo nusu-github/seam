@@ -1,3 +1,8 @@
 /target
 *.snap.new
 /server
+
+# The VS Code extension (editors/vscode) is packaged by the release workflow.
+/editors/vscode/node_modules/
+/editors/vscode/package-lock.json
+*.vsix
