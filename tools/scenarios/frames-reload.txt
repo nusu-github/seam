@@ -1,0 +1,21 @@
+# examples/fact.seam: a recursion cut short by the chain limit leaves its
+# frames on the stack; `load` clears them (#46, design 3.5)
+gamerule max_command_sequence_length 200
+!expect is now set to 200
+# A depth the limit cuts: fact(100) needs far more than 200 operations
+scoreboard players set #fact.n recursion.seam 100
+function recursion:fact
+execute if data storage recursion:seam/stack frames[0]
+!expect Test passed
+reload
+!wait 1
+execute if data storage recursion:seam/stack frames[0]
+!expect Test failed
+# With the default limit a call completes and leaves no frame behind
+gamerule max_command_sequence_length 65536
+scoreboard players set #fact.n recursion.seam 5
+execute store result score #r recursion.seam run function recursion:fact
+scoreboard players get #r recursion.seam
+!expect has 120
+execute if data storage recursion:seam/stack frames[0]
+!expect Test failed

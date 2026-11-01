@@ -104,6 +104,7 @@ scoreboard players set #hanoi.$returned hanoi.seam 0
 # hanoi:load  {}
 scoreboard objectives add hanoi.seam dummy
 scoreboard players set #$c12 hanoi.seam 12
+data remove storage hanoi:seam/stack frames
 execute unless score #h0 hanoi.seam = #h0 hanoi.seam run scoreboard players set #h0 hanoi.seam 0
 execute unless score #h1 hanoi.seam = #h1 hanoi.seam run scoreboard players set #h1 hanoi.seam 0
 execute unless score #h2 hanoi.seam = #h2 hanoi.seam run scoreboard players set #h2 hanoi.seam 0
@@ -376,6 +377,7 @@ scoreboard players set #hanoi.$returned hanoi.seam 0
 ==> data/hanoi/function/load.mcfunction <==
 # hanoi:load  {}
 scoreboard objectives add hanoi.seam dummy
+data remove storage hanoi:seam/stack frames
 execute unless score #h0 hanoi.seam = #h0 hanoi.seam run scoreboard players set #h0 hanoi.seam 0
 execute unless score #h1 hanoi.seam = #h1 hanoi.seam run scoreboard players set #h1 hanoi.seam 0
 execute unless score #h2 hanoi.seam = #h2 hanoi.seam run scoreboard players set #h2 hanoi.seam 0

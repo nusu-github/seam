@@ -1170,7 +1170,7 @@ impl Lowerer<'_> {
         let framed = fx
             .reference
             .is_some_and(|caller| self.same_cycle(caller, reference));
-        let storage = format!("{}:seam/stack", self.program.namespace);
+        let storage = self.stack_storage();
         let saved = if framed {
             fx.live_registers(store)
         } else {

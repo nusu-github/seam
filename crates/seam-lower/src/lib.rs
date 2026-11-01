@@ -892,6 +892,12 @@ impl<'a> Lowerer<'a> {
         }
     }
 
+    /// `<ns>:seam/stack`: the storage that holds the recursion frames, the
+    /// list `frames` (design 3.5).
+    pub(crate) fn stack_storage(&self) -> String {
+        format!("{}:seam/stack", self.program.namespace)
+    }
+
     /// `load` and `tick`: the compiler's runtime, then the user's blocks.
     fn entry_points(&mut self) {
         let module = self.module;
@@ -925,6 +931,15 @@ impl<'a> Lowerer<'a> {
             load_commands.push(Command::raw(format!(
                 "scoreboard players set #$c{value} {} {value}",
                 self.objective
+            )));
+        }
+        // A recursion cut short by the chain limit never reaches the pops
+        // after its calls, so its frames stay on the stack with a stale
+        // result (3.5); `load` clears them (#46).
+        if !self.cycles.is_empty() {
+            load_commands.push(Command::raw(format!(
+                "data remove storage {} frames",
+                self.stack_storage()
             )));
         }
         // A changed program cancels every coroutine instance: the saved
