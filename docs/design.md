@@ -416,9 +416,9 @@ and strings (limited, see 3.6). Every variable declares where it lives.
   with a literal (`execute if data storage <id> {<path>:"..."}`), and
   display through a `tellraw` whose `storage` component the program writes,
   or through the place splice `${s}`, `storage <id> <path>`. Splicing the
-  text itself into a command is `dyn ${s}` (3.6); a splice inside the
-  quoted text of a `tellraw` puts the place's text in the string today,
-  and lowering it to a text component is [#16](https://github.com/nusu-github/seam/issues/16). Two strings cannot be
+  text itself into a command is `dyn ${s}` (3.6); a place splice inside
+  the quoted text of a `tellraw` is rejected (3.11), and lowering it to a
+  text component is [#16](https://github.com/nusu-github/seam/issues/16). Two strings cannot be
   compared, and there is no concatenation in this version (D18): a macro
   inserts a value verbatim, so a quote in it would break the line.
 - `int` semantics (D3): division and modulo are floor-based, matching
@@ -903,9 +903,13 @@ ${hp * 100 / max_hp}` reaches the world without a macro, and
 be spliced: bind it with `if let` first. An `nbt` variable splices
 `storage <id> <path>` once `nbt` values exist (3.4). `dyn ${x}` splices the
 *value* through a macro instead (3.6). The command tree says where a place
-may land; this version only substitutes the text, so a splice inside a
-quoted text argument (`tellraw @a "HP: ${hp}"`) lands as text; the text
-component lowering is [#16](https://github.com/nusu-github/seam/issues/16).
+may land; this version only substitutes the text, so a place inside a
+quoted text argument (`tellraw @a "HP: ${hp}"`) would land as `@s hp` for
+the player to read. The checker rejects a run-time value spliced inside
+double quotes unless it is `dyn`; a constant folds to its text and an
+entity to its selector, which a text component takes in a string. The
+text component lowering, which would display the value without a macro,
+is [#16](https://github.com/nusu-github/seam/issues/16).
 
 ## 4. Compilation pipeline (sketch)
 
@@ -1096,8 +1100,8 @@ issue.
 10. **Resolved by D10.** Constructors with field defaults, `result of` and
     `success of`, `if let ... at`, `result` in `ensures`, and `anchored`
     blocks are in the syntax.
-11. **Text in commands.** A splice inside a quoted text argument lands as
-    text today (3.11); lowering it to a text component, without a macro,
+11. **Text in commands.** A place spliced inside a quoted text argument
+    is rejected (3.11); lowering it to a text component, without a macro,
     is [#16](https://github.com/nusu-github/seam/issues/16).
 12. **Enumerations, `match` and arrays of scores.** `enum` and `match`
     over a score, lowered to a `matches` chain or a dispatch tree, are
