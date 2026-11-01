@@ -2,7 +2,7 @@
   "name": "seam-language",
   "displayName": "Seam",
   "description": "Syntax highlighting for Seam, a language that compiles to Minecraft Java Edition data packs",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "publisher": "nusu-github",
   "license": "BSD-2-Clause",
   "repository": {
