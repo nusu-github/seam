@@ -1622,3 +1622,34 @@ fn a_kill_of_the_executor_drops_its_record() {
     );
     assert_eq!(function(others, "hero/g"), vec!["kill @s"]);
 }
+
+#[test]
+fn return_result_of_is_the_games_return_run() {
+    // D33: `return result of <command>` at the top of a function is one
+    // `return run <command>`; `success of`, a `function` command, and a
+    // return inside a block go through a register as `return expr` does.
+    insta::assert_snapshot!(function("fn f() -> int { return result of time query gametime }\n", "f").join("\n"), @"return run time query gametime");
+    insta::assert_snapshot!(function("fn g() -> bool { return success of execute if entity @e[type=zombie] }\n", "g").join("\n"), @"
+    execute store success score #g.$t0 t.seam run execute if entity @e[type=zombie]
+    return run scoreboard players get #g.$t0 t.seam
+    ");
+    insta::assert_snapshot!(function("fn k() -> int { return 7 }\nfn c() -> int { return result of function t:k }\n", "c").join("\n"), @"
+    scoreboard players set #c.$t0 t.seam 0
+    execute store result score #c.$t0 t.seam run function t:k
+    return run scoreboard players get #c.$t0 t.seam
+    ");
+    insta::assert_snapshot!(function("fn h(x: int) -> int { if x > 0 { return result of time query gametime }\n return 0 }\n", "h.0").join("\n"), @"
+    execute store result score #h.$ret t.seam run time query gametime
+    scoreboard players set #h.$returned t.seam 1
+    return 1
+    ");
+    // `return run` has the command's own cost: one line.
+    assert_eq!(
+        function(
+            "fn f() -> int { return result of time query gametime }\n",
+            "f"
+        )
+        .len(),
+        1
+    );
+}

@@ -1106,10 +1106,12 @@ impl<'a> Parser<'a> {
             Token::Return => {
                 let span = self.span();
                 self.pos += 1;
+                // `return result of <command>` and `return success of
+                // <command>` (syntax 6, D33): the game's `return run`.
                 let value = if self.at_statement_end() {
                     None
                 } else {
-                    Some(self.expr()?)
+                    Some(self.rhs()?)
                 };
                 self.end_statement()?;
                 Ok(Stmt::Return(value, span))

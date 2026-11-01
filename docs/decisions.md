@@ -1652,3 +1652,46 @@ Alternatives. Waiting for the language server: a year without
 highlighting. A grammar outside the repository: the command list would
 drift from the compiler's tree. Hand-listing the command names in the
 grammar: the same drift, which the generator avoids.
+
+## D33. `return result of <command>` is the game's `return run`; the migration page (2026-11-01)
+
+Context. `return` is the language's keyword, so a pasted `return run
+<command>` had no spelling: `result of` was allowed only on the right of
+an assignment, and the two-line `score r = result of ...; return r` cost a
+register and a command (#30). The migration path needed a page of its
+own, and the Modrinth survey (#52) gave the order of what a pasted pack
+meets.
+
+Decisions.
+
+- `return` takes the right-side forms: `return result of <command>` and
+  `return success of <command>`, typed `int` and `bool`. At the top of a
+  function, `return result of <command>` lowers to one `return run
+  <command>`, the game's own form, with the command's cost. `return
+  success of`, a `function` command (whose missing `return` would leave
+  the result unset where `result of` presets 0), a command that needs
+  commands after it (a capture's untagging), and a return inside a block
+  (which sets the flag of 3.5) store the result in a register first, as
+  `return expr` does. `return fail` keeps no spelling: a function that
+  ends with no result is not a value the language has.
+- `docs/migration.md`: one pack from two directories (`--merge`, D31),
+  the stable names (`<ns>:x`, `<ns>:<class>/<method>`, the generated
+  names that are not for calling, the row in each function's header
+  line), calling Seam from vanilla (provide the row with `execute`, wrap
+  arguments), calling vanilla from Seam (another namespace passes with
+  cost `?`), lifting one function at a time (a fence first, then `#` to
+  `//`, `$` to `${}`/`dyn`, `return run` to `return result of`, forks to
+  `for`/`if let`, scores to fields, tags to blocks, `schedule` to
+  `await`), what does not lift, and what a pasted pack meets first, with
+  the survey's numbers. No `seam import`: `--merge` keeps the pack as it
+  is, which is the cheaper path in; an importer waits for a request.
+
+Consequences. Syntax 6 and 6.1, design 3.5, README (the documents list),
+`docs/migration.md`. The parser's `return` reads `rhs`; the lowering's
+`Stmt::Return` gains the fast path. No existing snapshot changes.
+
+Alternatives. `return run` as a statement form: two spellings of one
+thing, and a vanilla `return` inside a Seam body would read as a
+statement that the checker cannot type. A `#` line comment inside
+function bodies: `#` starts score holder names and function tags in the
+commands the body is made of, and the lexer's help already says `//`.
