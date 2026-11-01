@@ -254,8 +254,8 @@ export default defineConfig({
       {
         text: 'LLMs',
         items: [
-          { text: 'llms.txt (Index)', link: '/llms.txt', target: '_blank' },
-          { text: 'llms-full.txt (Full Bundle)', link: '/llms-full.txt', target: '_blank' }
+          { text: 'llms.txt (Index)', link: `${base}llms.txt`, target: '_blank' },
+          { text: 'llms-full.txt (Full Bundle)', link: `${base}llms-full.txt`, target: '_blank' }
         ]
       },
       {
