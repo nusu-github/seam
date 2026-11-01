@@ -94,14 +94,23 @@ items are collected in section 7.
 - `/reload` reloads the provider registries, which are among the
   reloadable registries (reported by a review); reopening the world is not
   needed.
-- The 26.3 command tree, `commands/data.json` in `misode/mcmeta` (branch
-  `26.3-summary`), describes every vanilla command and the parser of each
-  argument. The compiler embeds its root names and nothing else of it yet
-  (3.11); parsing the arguments against the tree is
-  [#13](https://github.com/nusu-github/seam/issues/13). The server jar's
-  own data generator (`--reports`) writes the same tree (verified on
-  2026-11-01: the two are structurally identical) and is the source #13
-  will embed.
+- The 26.3 command tree describes every vanilla command and the parser of
+  each argument. The compiler embeds it, with the registries it checks ids
+  against, as written by the data generator of the game's own server jar
+  (`java -DbundlerMainClass=net.minecraft.data.Main -jar server.jar
+  --reports`; `tools/gamedata.py` runs it and writes
+  `crates/seam-mc/data/<version>/`; the tree is structurally identical to
+  `commands/data.json` of `misode/mcmeta`, verified on 2026-11-01). Of the
+  tree the compiler uses the root names today (3.11); parsing the
+  arguments against it is [#13](https://github.com/nusu-github/seam/issues/13).
+  Brigadier cannot record a redirect to the root, so `execute run` and
+  `return run` appear as literals with neither children nor a redirect.
+  The code-defined registries in the data are `attribute`, `block`,
+  `entity_type`, `item`, `mob_effect`, `particle_type` and
+  `point_of_interest_type`; the data-driven ones (enchantments, damage
+  types, biomes, ...) are not in the generator's report and are never
+  checked. A weekly workflow compares the embedded version with Mojang's
+  manifest and fails when a newer release exists (D1).
 - Provider registries: `context_int_provider` and `context_float_provider`.
   Operations in both: `add`, `mul`, `sub`, `div`, `mod`, `pow`, `min`, `max`,
   `avg`, `abs`, `negate`. Int only: `floor_div`, `floor_mod`, `from_float`.

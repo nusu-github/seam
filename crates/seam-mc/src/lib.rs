@@ -9,6 +9,8 @@
 //!   rendered inline (design 3.4, 6.1).
 //! - [`range`]: score ranges, `..n`, `n..`, `a..b`.
 //! - [`selector`]: the vanilla selector keys and the entity type argument.
+//! - [`tree`]: the command tree and the registries of the game, embedded
+//!   from the server jar's data generator (design 3.11, #13).
 //! - [`command`]: the vanilla command names and what a command line needs
 //!   from its context (design 3.11).
 //!
@@ -21,6 +23,7 @@ pub mod provider;
 pub mod range;
 pub mod selector;
 pub mod snbt;
+pub mod tree;
 
 pub use place::{Nbt, Score};
 pub use provider::{Cmp, Provider};

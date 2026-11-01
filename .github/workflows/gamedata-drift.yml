@@ -1,0 +1,24 @@
+name: Game data drift
+
+# The compiler embeds the command tree and the registries of one game
+# version (crates/seam-mc/data). This job fails when Mojang's manifest
+# names a newer release, so that the update is noticed: run the scenarios
+# on the new version, then `tools/gamedata.py generate` and raise
+# `max_format` (design D1, #13).
+
+on:
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+jobs:
+  check:
+    name: Latest release against the embedded data
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Compare
+        run: python tools/gamedata.py check-latest
