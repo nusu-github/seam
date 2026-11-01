@@ -53,13 +53,14 @@ spelling.
 
 Keywords: `anchored`, `as`, `assume`, `async`, `at`, `attach`, `await`,
 `break`, `cancel`, `const`, `continue`, `cost`, `detach`, `dyn`, `else`,
-`ensures`, `entity`, `false`, `fn`, `for`, `if`, `in`, `invariant`, `let`,
-`load`, `namespace`, `nbt`, `old`, `positioned`, `requires`, `return`,
-`score`, `start`, `summon`, `tag`, `this`, `tick`, `true`, `until`, `while`.
+`ensures`, `entity`, `enum`, `false`, `fn`, `for`, `if`, `in`,
+`invariant`, `let`, `load`, `match`, `namespace`, `nbt`, `old`,
+`positioned`, `requires`, `return`, `score`, `start`, `summon`, `tag`,
+`this`, `tick`, `true`, `until`, `while`.
 
-Reserved for later: `enum`, `event`, `import`, `item`, `match`, `on`,
-`pub`, `self`, `struct`, `type`, `yield`. The issues that would take them:
-`enum` and `match` [#17](https://github.com/nusu-github/seam/issues/17), `import` and `pub` [#9](https://github.com/nusu-github/seam/issues/9), `item`
+Reserved for later: `event`, `import`, `item`, `on`, `pub`, `self`,
+`struct`, `type`, `yield`. The issues that would take them: `import` and
+`pub` [#9](https://github.com/nusu-github/seam/issues/9), `item`
 [#25](https://github.com/nusu-github/seam/issues/25), `on` and `event` [#7](https://github.com/nusu-github/seam/issues/7), `struct` [#24](https://github.com/nusu-github/seam/issues/24).
 
 `alive`, `count`, `exists`, `min`, `max`, `abs`, `swap`, `float`, `int`,
@@ -67,8 +68,8 @@ Reserved for later: `enum`, `event`, `import`, `item`, `match`, `on`,
 `result`, `success`, `of`, `eyes`, `feet` and `Query` are names, not
 keywords; they are built in or contextual.
 
-Operators and punctuation: `( ) { } [ ] , : ; . .. -> ? ! = += -= *= /= %=
-== != < <= > >= + - * / % && || ~ ^` and the backtick.
+Operators and punctuation: `( ) { } [ ] , : ; . .. -> => ? ! = += -= *= /=
+%= == != < <= > >= + - * / % && || ~ ^` and the backtick.
 
 ## 2. Program structure
 
@@ -100,10 +101,11 @@ entity Boss : minecraft:zombie {
   `minecraft:zombie`; a bare name is always a class. Without a parent the
   class matches any entity type and consists of its tag alone.
 - Fields declare their location (design 3.3): `score name` holds an `int`;
-  `score name: bool` a boolean; `tag name` is a boolean that compiles to an
-  entity tag; `nbt name: type` lives in storage keyed by the entity's id
-  (design 3.4, D16). `score hp: int = 500` gives a default;
-  a field without one starts at 0 or `false`. A `tag` has no initializer.
+  `score name: bool` a boolean; `score name: Phase` an enum (section 9);
+  `tag name` is a boolean that compiles to an entity tag; `nbt name: type`
+  lives in storage keyed by the entity's id (design 3.4, D16).
+  `score hp: int = 500` gives a default; a field without one starts at 0,
+  `false`, or the enum's first variant. A `tag` has no initializer.
 - `invariant expr` may appear any number of times. In debug builds it is
   checked on entry to and exit from every method, and at every resume of an
   async method.
@@ -164,7 +166,17 @@ Top-level `score` and `nbt` declarations are globals: a `score` global is a
 score holder in the compiler's objective, an `nbt` global is a storage
 path. An initializer is optional and runs on `load`. `const` is known at
 compile time; its type is inferred from the initializer or written as
-`const NAME: type = expr`.
+`const NAME: type = expr`. An enum (section 9) lives in any of the three:
+`score phase: Phase = Phase.Idle`, `const START: Phase = Phase.Idle`.
+
+```
+enum Phase { Idle, Charge = 5, Laser, Exhausted }
+```
+
+`enum Name { variants }` declares an enum at the top level: its variants
+are names with values, a value written as `= n` (an integer, possibly
+negative) or the previous value plus one, the first 0; every value is
+distinct. `enum` names share the namespace of classes.
 
 ## 6. Statements
 
@@ -177,6 +189,7 @@ compile time; its type is inferred from the initializer or written as
 | swap, min, max | `swap(x, y)` (a statement; both arguments are places), `x = min(x, y)`, `x = max(x, y)` |
 | call | `hit(5)`, `b.hit(5)`, `pulse()` |
 | conditional | `if expr { } else if expr { } else { }` |
+| match | `match expr { Idle => { } Charge, Laser => { } _ => { } }`, `match n { 0..10 => { } 10 => { } _ => { } }` |
 | binding | `if let b = expr { } else { }`, `if let b = expr at b { }` |
 | query loop | `for b in expr { }`, `for b in expr at b { }` |
 | integer loop | `for i in a..b { }` (half-open, `b` excluded) |
@@ -208,6 +221,19 @@ compile time; its type is inferred from the initializer or written as
   design 3.4; the declarations make it visible.
 - `place` is a local, a global, a field (`hp`, `this.hp`) or a field of a
   bound name (`b.hp`).
+- `match expr { arms }` runs the one arm whose pattern holds for the
+  value, an `int` or an enum (design 3.4, D27). An arm is one or more
+  patterns, `,` between them, then `=>` and a block. A pattern is a
+  variant, bare (`Idle`) or qualified (`Phase.Idle`), an integer (`5`,
+  `-1`), a half-open range (`0..10`, as in `for i in 0..10`), or `_` for
+  everything the other arms leave. The arms are disjoint, so their order
+  carries no meaning, and an overlap is an error; a `match` over an enum
+  without `_` names every variant; a `match` over an `int` without `_`
+  does nothing when no arm holds. Each arm is a block of its own:
+  `return`, `break` and `continue` propagate out of it as out of an `if`,
+  and the executor and position are unchanged. `await` inside an arm is
+  not supported in this version. A `match` on a constant keeps only the
+  arm it selects.
 - `for b in q at b { }`, `if let b = r at b { }` and `at this { }` are the
   ways to obtain `at this`; `for b in q { }` keeps the enclosing position,
   which is then `some`, no longer the executor's (design 3.2). `at b` and
@@ -452,6 +478,7 @@ Precedence, lowest first:
 | a class name `Boss` | the class's type filter and tag | `type=zombie,tag=<ns>.Boss` (design 3.10) |
 | a `tag` field `enraged`, negated `!enraged` | the entity tag | `tag=enraged`, `tag=!enraged` |
 | a `score` field with a comparison `hp <= 100` | a score range | `scores={hp=..100}` |
+| an enum field with a variant `phase == Idle`, `phase == Phase.Idle` | the variant's value | `scores={phase=0}` |
 | a vanilla numeric key with a comparison `distance <= 10`, `level >= 5`, `5 <= distance <= 10` | a range | `distance=..10`, `level=5..`, `distance=5..10` |
 | `key = value` | passed through | `limit=1`, `sort=nearest`, `gamemode=creative`, `nbt={...}`, `predicate=ns:id`, `team=red`, `name="x"` |
 
@@ -460,7 +487,8 @@ Precedence, lowest first:
   means `..99`.
 - A score field takes `==`, `<`, `<=`, `>` and `>=`; `hp == 100` is
   `scores={hp=100}`. `!=` is not available on scores, because vanilla has no
-  negated score range. A tag field is written bare or with `!`. A vanilla key
+  negated score range. An enum field takes `==` with a variant, written
+  bare or qualified. A tag field is written bare or with `!`. A vanilla key
   takes `=`, and `= !value` where vanilla allows negation.
 - In `name <= 10` the name on the left is the key. In a double comparison
   the key is the name in the middle, so a constant bound is written
@@ -481,12 +509,19 @@ Precedence, lowest first:
 | `bool` | `true`, `false` | `score`, `nbt`, `const` |
 | `float` | 32-bit float in NBT | `nbt`, `const` |
 | `string` | text; literals, copies, `len`, equality with a literal and display are plain, splices are `dyn`, concatenation is not in the first version (D16, D18) | `nbt`, `const` |
+| `Phase` (an `enum`) | one of its variants, an `int` underneath; assignment, `==` and `!=` with a variant or a value of the same enum, `match`, the selector comparison `phase == Idle`, and `int(e)` for its value; no arithmetic, no ordering (D27) | `score`, `nbt`, `const` |
 | `Boss` | exactly one entity, as the executor | none, context only |
 | `Boss?` | zero or one entity: `@p`, `limit = 1`, a filtered `@s`; a relation is `Entity?` | none, bound with `if let` |
 | `Query<Boss>` | zero or more entities, re-evaluated at use | none, bound with `for` |
 
 `Entity` and `Player` are built-in classes; vanilla entity types are
 available as `minecraft:zombie` and the like in parent position.
+
+A variant is written `Phase.Idle`. The bare name `Idle` is allowed only
+where the enum is already known: as a `match` pattern and on the right of
+a selector comparison. `phase = Idle` is an error whose help gives the
+full name. A place of an enum type without an initializer starts at the
+first variant.
 
 ## 10. Grammar
 
@@ -495,12 +530,15 @@ position before a `}`. Tokens in capitals are lexical.
 
 ```
 program     = "namespace" ident NL { item } ;
-item        = entity | function | global | constant | entry ;
+item        = entity | function | global | constant | enum | entry ;
+
+enum        = "enum" ident "{" variant { "," variant } [ "," ] "}" ;
+variant     = ident [ "=" [ "-" ] INT ] ;
 
 entity      = "entity" ident [ ":" parent ] "{" { member } "}" ;
 parent      = ident | resource ;
 member      = field NL | "invariant" expr NL | function ;
-field       = "score" ident [ ":" ( "int" | "bool" ) ] [ "=" expr ]
+field       = "score" ident [ ":" ( "int" | "bool" | ident ) ] [ "=" expr ]
             | "tag" ident
             | "nbt" ident ":" type [ "=" expr ] ;
 
@@ -520,6 +558,7 @@ stmt        = ( "score" | "nbt" | "const" ) ident [ ":" type ] "=" rhs NL
             | "let" ident "=" expr NL
             | place assign_op rhs NL
             | "if" expr block { "else" "if" expr block } [ "else" block ]
+            | "match" expr "{" arm { arm } "}"
             | "if" "let" ident "=" expr [ "at" ident ] block [ "else" block ]
             | "for" ident "in" expr [ "at" ident ] block
             | "for" ident "in" expr ".." expr block
@@ -541,6 +580,8 @@ stmt        = ( "score" | "nbt" | "const" ) ident [ ":" type ] "=" rhs NL
             | COMMAND NL                        (* 6.1 *)
             | RAW NL | RAWBLOCK NL              (* 6.2 *)
             | expr NL ;
+arm         = pattern { "," pattern } "=>" block ;
+pattern     = "_" | ident [ "." ident ] | [ "-" ] INT [ ".." [ "-" ] INT ] ;
 assign_op   = "=" | "+=" | "-=" | "*=" | "/=" | "%=" ;
 rhs         = expr | ( "result" | "success" ) "of" COMMAND ;
 place       = ident | "this" "." ident | ident "." ident ;
@@ -570,7 +611,8 @@ sel_value   = ident | resource | INT | FLOAT | STRING | "!" sel_value
             | NBT ;                           (* `{...}` passed through *)
 
 type        = "int" | "float" | "bool" | "string"
-            | ident [ "?" ] | "Query" "<" ident ">" ;
+            | ident                               (* an enum, or a class *)
+            | ident "?" | "Query" "<" ident ">" ; (* a class *)
 resource    = ident [ ":" ident { "/" ident } ] ;
 coord       = REL | LOCAL | [ "-" ] ( INT | FLOAT ) ;
 ```

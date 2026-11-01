@@ -14,6 +14,51 @@ use seam_mc::parse::Part;
 use seam_mir::mir::Cond;
 use seam_syntax::ast::AssignOp;
 
+/// Whether a vanilla line could write the score `name`: it names it as a
+/// word of its own (`scoreboard players set @s phase 5`,
+/// `execute store result score @s phase run ...`), or calls a `function`,
+/// whose lines are not seen here.
+fn command_may_write(text: &str, name: &str) -> bool {
+    seam_mc::command::words(text)
+        .iter()
+        .any(|word| word.text == name || word.text == "function")
+}
+
+/// The variable or field a place expression names: `x`, `hp`, `this.hp`
+/// and `b.hp` all name their last identifier.
+fn place_name(expr: &Expr) -> Option<&str> {
+    match expr {
+        Expr::Name(ident) => Some(&ident.name),
+        Expr::Field { name, .. } => Some(&name.name),
+        _ => None,
+    }
+}
+
+/// `score matches low..high`, or `matches low` for one value.
+fn matches_range(score: &Score, low: i32, high: i32) -> Cond {
+    let range = if low == high {
+        low.to_string()
+    } else {
+        format!("{low}..{high}")
+    };
+    Cond::score_matches(score, range)
+}
+
+/// Inclusive intervals sorted and joined where they touch or overlap.
+fn merged(mut intervals: Vec<(i32, i32)>) -> Vec<(i32, i32)> {
+    intervals.sort_unstable();
+    let mut out: Vec<(i32, i32)> = Vec::new();
+    for (low, high) in intervals {
+        match out.last_mut() {
+            Some((_, last)) if i64::from(low) <= i64::from(*last) + 1 => {
+                *last = (*last).max(high);
+            }
+            _ => out.push((low, high)),
+        }
+    }
+    out
+}
+
 /// A line the compiler does not take apart, emitted as written: an
 /// unchecked line (syntax 6.2), or a macro line the tree rejects. Marked
 /// opaque when the compiler cannot count what it runs: a `function` call
@@ -254,9 +299,12 @@ impl Lowerer<'_> {
                 exprs.push(place);
                 exprs.push(value);
             }
-            Stmt::Expr(expr) | Stmt::If { cond: expr, .. } | Stmt::While { cond: expr, .. } => {
-                exprs.push(expr)
-            }
+            Stmt::Expr(expr)
+            | Stmt::If { cond: expr, .. }
+            | Stmt::While { cond: expr, .. }
+            | Stmt::Match {
+                scrutinee: expr, ..
+            } => exprs.push(expr),
             Stmt::IfLet { value, .. } => exprs.push(value),
             Stmt::ForQuery { query, .. } => exprs.push(query),
             Stmt::ForRange { from, to, .. } => {
@@ -445,6 +493,11 @@ impl Lowerer<'_> {
                     }
                 }
             }
+            Stmt::Match {
+                scrutinee,
+                arms,
+                span,
+            } => self.match_stmt(fx, scrutinee, arms, *span),
             Stmt::IfLet {
                 name,
                 value,
@@ -882,6 +935,220 @@ impl Lowerer<'_> {
                 }
                 Ok(())
             }
+        }
+    }
+
+    /// `match` (design 3.4, D27): one `execute if score <value> matches
+    /// <range> run <body>` per contiguous run of an arm's values, the body
+    /// inlined when it is one command and a sub-function otherwise, as an
+    /// `if` body is; `_` is the `unless` chain over every listed range. A
+    /// constant value is folded: only the arm it selects is lowered, in
+    /// place. The value is read once: when an arm could change it (an
+    /// assignment, a call of a declared function, a command), it is copied
+    /// to a temporary first, so that the later arms still test the original.
+    fn match_stmt(
+        &mut self,
+        fx: &mut FnLower,
+        scrutinee: &Expr,
+        arms: &[Arm],
+        span: Span,
+    ) -> Lowered<()> {
+        let subject = match self.checked.types.get(&scrutinee.span()) {
+            Some(Ty::Enum(id)) => Some(*id),
+            _ => None,
+        };
+        let mut intervals: Vec<Vec<(i32, i32)>> = Vec::new();
+        let mut wildcard: Option<usize> = None;
+        for (index, arm) in arms.iter().enumerate() {
+            let mut own = Vec::new();
+            for pattern in &arm.patterns {
+                match self.checked.symbols.pattern_interval(subject, pattern) {
+                    Some(interval) => own.push(interval),
+                    None => wildcard = Some(index),
+                }
+            }
+            intervals.push(merged(own));
+        }
+        if let Some(value) = self.const_int(scrutinee) {
+            let chosen = (0..arms.len())
+                .find(|index| {
+                    intervals[*index]
+                        .iter()
+                        .any(|(low, high)| *low <= value && value <= *high)
+                })
+                .or(wildcard);
+            return match chosen {
+                Some(index) => self.block(fx, &arms[index].body),
+                None => Ok(()),
+            };
+        }
+        let marks = fx.marks();
+        let score = match self.value(fx, scrutinee)? {
+            expr::Value::Score(score) => score,
+            expr::Value::Const(value) => {
+                let temp = fx.temp();
+                fx.emit(set(&temp, value));
+                temp
+            }
+            expr::Value::Test(test) => {
+                let temp = fx.temp();
+                self.store_test(fx, &temp, &test);
+                temp
+            }
+            expr::Value::Nbt(place, _) => self.nbt_into_score(fx, &place),
+            expr::Value::Float(_) | expr::Value::Str(_) => {
+                return Err(self.error(span, "`match` takes an `int` or an enum", "here"));
+            }
+        };
+        // A place is read once: an arm that could write it makes the
+        // chain test a copy. A computed value is a temporary already.
+        let written = place_name(scrutinee)
+            .is_some_and(|name| arms.iter().any(|arm| self.block_may_write(&arm.body, name)));
+        let score = if written {
+            let temp = fx.temp();
+            fx.emit(operation(&temp, "=", &score));
+            temp
+        } else {
+            score
+        };
+        let row = self.row_here(fx);
+        let all: Vec<(i32, i32)> = merged(intervals.iter().flatten().copied().collect());
+        for (index, arm) in arms.iter().enumerate() {
+            let commands = self.body(fx, &arm.body)?;
+            if commands.is_empty() {
+                continue;
+            }
+            let conditions: Vec<Vec<Modifier>> = if wildcard == Some(index) {
+                vec![
+                    all.iter()
+                        .map(|(low, high)| Modifier::Unless(matches_range(&score, *low, *high)))
+                        .collect(),
+                ]
+            } else {
+                intervals[index]
+                    .iter()
+                    .map(|(low, high)| vec![Modifier::If(matches_range(&score, *low, *high))])
+                    .collect()
+            };
+            self.guarded(fx, conditions, commands, row.clone());
+        }
+        self.propagate(fx, marks);
+        Ok(())
+    }
+
+    /// A body under one of several alternative conditions: one command is
+    /// written once per condition, as `wrap` inlines it; several become a
+    /// sub-function called once per condition.
+    fn guarded(
+        &mut self,
+        fx: &mut FnLower,
+        conditions: Vec<Vec<Modifier>>,
+        commands: Vec<Command>,
+        row: Row,
+    ) {
+        if commands.len() == 1 || conditions.len() == 1 {
+            for modifiers in conditions {
+                wrap(self, fx, modifiers, commands.clone(), row.clone());
+            }
+            return;
+        }
+        let id = self.sub(fx, row, commands);
+        for modifiers in conditions {
+            let mut command = Command::new(Body::Call(id));
+            command.modifiers = modifiers;
+            fx.emit(command);
+        }
+    }
+
+    /// Whether a block could change the variable or field `name` that the
+    /// enclosing statement reads: an assignment to that name (through any
+    /// entity), a `swap` of it, a call of a declared function, a vanilla
+    /// command, a constructor or a class change, at any depth.
+    fn block_may_write(&self, block: &Block, name: &str) -> bool {
+        block.stmts.iter().any(|stmt| match stmt {
+            Stmt::Assign { place, .. } => place_name(place) == Some(name),
+            // A vanilla line writes a score by naming its objective, or
+            // through a function it calls.
+            Stmt::Command(command, _) => command_may_write(&command.text, name),
+            Stmt::Unchecked(lines, _) => lines.iter().any(|line| command_may_write(line, name)),
+            Stmt::Summon { .. }
+            | Stmt::Attach { .. }
+            | Stmt::Detach { .. }
+            | Stmt::Start(_)
+            | Stmt::Cancel(_) => true,
+            Stmt::Expr(expr) | Stmt::Return(Some(expr), _) => self.expr_may_write(expr, name),
+            Stmt::Local { init, .. } => self.expr_may_write(init, name),
+            Stmt::If {
+                cond,
+                then,
+                otherwise,
+            } => {
+                self.expr_may_write(cond, name)
+                    || self.block_may_write(then, name)
+                    || otherwise
+                        .as_ref()
+                        .is_some_and(|block| self.block_may_write(block, name))
+            }
+            Stmt::IfLet {
+                then, otherwise, ..
+            } => {
+                self.block_may_write(then, name)
+                    || otherwise
+                        .as_ref()
+                        .is_some_and(|block| self.block_may_write(block, name))
+            }
+            Stmt::Match {
+                scrutinee, arms, ..
+            } => {
+                self.expr_may_write(scrutinee, name)
+                    || arms.iter().any(|arm| self.block_may_write(&arm.body, name))
+            }
+            Stmt::ForQuery { body, .. }
+            | Stmt::ForRange { body, .. }
+            | Stmt::While { body, .. }
+            | Stmt::AtThis(body)
+            | Stmt::Positioned(_, body)
+            | Stmt::In(_, body)
+            | Stmt::Anchored(_, body) => self.block_may_write(body, name),
+            Stmt::Let { .. }
+            | Stmt::Return(None, _)
+            | Stmt::Break(_)
+            | Stmt::Continue(_)
+            | Stmt::AwaitTime(..)
+            | Stmt::AwaitUntil(_)
+            | Stmt::AwaitCall(_) => false,
+        })
+    }
+
+    /// Whether an expression calls a declared function, swaps `name`, or
+    /// runs a command.
+    fn expr_may_write(&self, expr: &Expr, name: &str) -> bool {
+        match expr {
+            Expr::Call { callee, args, span } => {
+                self.checked.fn_at(*span).is_some()
+                    || (matches!(&**callee, Expr::Name(callee) if callee.name == "swap")
+                        && args.iter().any(|arg| place_name(arg) == Some(name)))
+                    || self.expr_may_write(callee, name)
+                    || args.iter().any(|arg| self.expr_may_write(arg, name))
+            }
+            Expr::CommandResult { .. } => true,
+            Expr::Field { base, .. } => self.expr_may_write(base, name),
+            Expr::Index { base, index, .. } => {
+                self.expr_may_write(base, name) || self.expr_may_write(index, name)
+            }
+            Expr::Unary { expr: inner, .. } | Expr::Old(inner, _) | Expr::Dyn(inner, _) => {
+                self.expr_may_write(inner, name)
+            }
+            Expr::Binary { lhs, rhs, .. } => {
+                self.expr_may_write(lhs, name) || self.expr_may_write(rhs, name)
+            }
+            Expr::Int(..)
+            | Expr::Float(..)
+            | Expr::Bool(..)
+            | Expr::Str(..)
+            | Expr::Name(_)
+            | Expr::This(_)
+            | Expr::Selector { .. } => false,
         }
     }
 

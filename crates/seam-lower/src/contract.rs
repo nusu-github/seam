@@ -21,6 +21,7 @@ use serde_json::json;
 use super::expr::Value;
 use super::*;
 use seam_base::types::Ty;
+use seam_mir::mir::Cond;
 
 /// The clause a check comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,6 +63,22 @@ impl<'a> Lowerer<'a> {
             for field in &symbols.class(*c).fields {
                 if field.kind == FieldKind::Score {
                     out.push((*c, field.name.clone()));
+                }
+            }
+        }
+        out
+    }
+
+    /// The score fields of enum type of the class chain, base class first,
+    /// with their enum.
+    fn enum_fields_of(&self, class: ClassId) -> Vec<(String, EnumId)> {
+        let symbols = &self.checked.symbols;
+        let chain = symbols.classes.ancestors(class);
+        let mut out = Vec::new();
+        for c in chain.iter().rev() {
+            for field in &symbols.class(*c).fields {
+                if let (FieldKind::Score, Ty::Enum(id)) = (field.kind, &field.ty) {
+                    out.push((field.name.clone(), *id));
                 }
             }
         }
@@ -329,7 +346,65 @@ impl<'a> Lowerer<'a> {
                 .with(Modifier::Unless(set_cond(&score)));
             fx.emit(command);
         }
+        self.enum_checks(fx, class)
+    }
+
+    /// On entry, every enum field of the executor must hold a value inside
+    /// the hull of its variants, `matches <min>..<max>` (design 3.7, D27):
+    /// a value another pack or a command wrote. An enum whose values are
+    /// not contiguous is checked against the hull only.
+    fn enum_checks(&mut self, fx: &mut FnLower, class: ClassId) -> Lowered<()> {
+        let fields = self.enum_fields_of(class);
+        if fields.is_empty() {
+            return Ok(());
+        }
+        let report = self.enum_report(class, &fields)?;
+        for (field, id) in &fields {
+            let (low, high) = self.checked.symbols.enum_info(*id).hull();
+            let score = Score::new("@s", field.clone());
+            let range = if low == high {
+                low.to_string()
+            } else {
+                format!("{low}..{high}")
+            };
+            let command = Command::new(Body::ReturnRun(Box::new(Command::new(Body::Call(report)))))
+                .with(Modifier::Unless(Cond::score_matches(&score, range)));
+            fx.emit(command);
+        }
         Ok(())
+    }
+
+    /// `_dbg/<class>.enum`, shared by the methods of the class.
+    fn enum_report(&mut self, class: ClassId, fields: &[(String, EnumId)]) -> Lowered<FnId> {
+        if let Some(id) = self.enum_reports.get(&class) {
+            return Ok(*id);
+        }
+        let name = self.checked.symbols.class(class).name.clone();
+        let path = format!("_dbg/{}.enum", name.to_lowercase());
+        let row = Row {
+            this: This::Entity(class),
+            at: At::None,
+            dim: In::Any,
+        };
+        let id = self.add_function(path, row);
+        let mut parts = vec![
+            json!(""),
+            json!({"text": "[seam] ", "color": "red"}),
+            json!({"text": format!("{name}: an enum field holds a value outside its variants")}),
+        ];
+        for (index, (field, enum_id)) in fields.iter().enumerate() {
+            let separator = if index == 0 { ": " } else { ", " };
+            let enum_name = self.checked.symbols.enum_info(*enum_id).name.clone();
+            parts.push(json!({"text": format!("{separator}{field}: {enum_name} = ")}));
+            parts.push(json!({"score": {"name": "@s", "objective": field}}));
+        }
+        let commands = vec![
+            Command::raw(format!("tellraw @a {}", serde_json::Value::Array(parts))),
+            Command::new(Body::ReturnFail),
+        ];
+        self.set_commands(id, commands);
+        self.enum_reports.insert(class, id);
+        Ok(id)
     }
 
     /// `if score @s f = @s f` for every score field of the executor that
@@ -577,17 +652,19 @@ impl<'a> Lowerer<'a> {
             json!({"text": format!("{headline} failed")}),
         ];
         let mut mentioned: Vec<String> = Vec::new();
+        // An enum value is printed as its number, then named by one line
+        // per variant that matches (design 3.7, D27).
+        let mut enums: Vec<(String, Score, EnumId)> = Vec::new();
         for sub in values(expr) {
             let label = render_expr(sub);
             if mentioned.contains(&label) {
                 continue;
             }
-            if !matches!(
-                self.checked.types.get(&sub.span()),
-                Some(Ty::Int | Ty::Bool)
-            ) {
-                continue;
-            }
+            let enum_id = match self.checked.types.get(&sub.span()) {
+                Some(Ty::Int | Ty::Bool) => None,
+                Some(Ty::Enum(id)) => Some(*id),
+                _ => continue,
+            };
             let Value::Score(score) = self.value(&mut rx, sub)? else {
                 continue;
             };
@@ -595,11 +672,24 @@ impl<'a> Lowerer<'a> {
             mentioned.push(label.clone());
             parts.push(json!({"text": format!("{separator}{label} = ")}));
             parts.push(json!({"score": {"name": score.holder, "objective": score.objective}}));
+            if let Some(id) = enum_id {
+                enums.push((label, score, id));
+            }
         }
         rx.emit(Command::raw(format!(
             "tellraw @a {}",
             serde_json::Value::Array(parts)
         )));
+        for (label, score, id) in enums {
+            let info = self.checked.symbols.enum_info(id).clone();
+            for (variant, value) in &info.variants {
+                let text = json!([{"text": format!("  {label} = {}.{variant}", info.name)}]);
+                rx.emit(
+                    Command::raw(format!("tellraw @a {text}"))
+                        .with(Modifier::If(Cond::score_matches(&score, value.to_string()))),
+                );
+            }
+        }
         rx.emit(Command::new(Body::ReturnFail));
         let commands = std::mem::take(&mut rx.out);
         self.set_commands(id, commands);

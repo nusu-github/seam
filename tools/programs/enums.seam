@@ -1,0 +1,43 @@
+// Enums and `match` (#17): a state machine on a score field, matched by
+// variant. The scenario `enums.txt` runs each arm once, finds the state
+// through a selector, matches integer ranges, and, in a debug build, sees
+// the hull check abandon a method when the field holds a stray value.
+namespace en
+
+enum Phase { Idle, Charge = 5, Laser, Exhausted }
+
+score steps: int
+score last: int
+
+entity Mob : minecraft:marker {
+    score phase: Phase = Phase.Idle
+
+    fn step() {
+        steps += 1
+        match phase {
+            Idle => { phase = Phase.Charge; last = 1 }
+            Charge, Laser => { phase = Phase.Exhausted; last = 2 }
+            _ => { phase = Phase.Idle; last = 3 }
+        }
+    }
+}
+
+fn spawn() at {
+    summon Mob
+}
+
+fn tick_all() {
+    for m in @e[Mob] { m.step() }
+}
+
+fn count_idle() {
+    steps = count(@e[Mob, phase == Idle])
+}
+
+fn ranges(n: int) {
+    match n {
+        0..10 => { last = 10 }
+        10 => { last = 11 }
+        _ => { last = 12 }
+    }
+}

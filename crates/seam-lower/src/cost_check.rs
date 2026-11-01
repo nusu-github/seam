@@ -144,6 +144,9 @@ impl Lowerer<'_> {
                         .as_ref()
                         .and_then(|block| self.opaque_in_block(&block.stmts))
                 }),
+                Stmt::Match { arms, .. } => arms
+                    .iter()
+                    .find_map(|arm| self.opaque_in_block(&arm.body.stmts)),
                 Stmt::ForQuery { body, .. }
                 | Stmt::ForRange { body, .. }
                 | Stmt::While { body, .. }

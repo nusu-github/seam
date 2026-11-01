@@ -38,11 +38,25 @@ impl Checker {
     /// The constant value of an expression, if it folds: a `const` local
     /// by its binding, a global `const` by its declaration.
     pub(super) fn fold(&self, cx: &FnCtx, expr: &Expr) -> Option<Const> {
-        fold(expr, &|name| match cx.lookup(name) {
-            Some(Binding::Local { value, .. }) => value.clone(),
-            Some(Binding::World { .. }) => None,
-            None => self.symbols.const_named(name).and_then(|c| c.value.clone()),
-        })
+        fold(
+            expr,
+            &|name| match cx.lookup(name) {
+                Some(Binding::Local { value, .. }) => value.clone(),
+                Some(Binding::World { .. }) => None,
+                None => self.symbols.const_named(name).and_then(|c| c.value.clone()),
+            },
+            &|prefix, variant| self.variant_value(cx, prefix, variant),
+        )
+    }
+
+    /// The value of `Enum.Variant`, when `prefix` names an enum that no
+    /// binding in scope shadows and `variant` is one of its variants.
+    pub(super) fn variant_value(&self, cx: &FnCtx, prefix: &str, variant: &str) -> Option<Const> {
+        if cx.lookup(prefix).is_some() {
+            return None;
+        }
+        let id = self.symbols.enum_named(prefix)?;
+        self.symbols.enum_info(id).value(variant).map(Const::Int)
     }
 
     /// Type an expression and require a type.
@@ -193,7 +207,7 @@ impl Checker {
                 (left == right && left.is_numeric()).then(|| left.clone())
             }
             BinaryOp::Eq | BinaryOp::Ne => (left == right
-                && matches!(left, Ty::Int | Ty::Float | Ty::Bool | Ty::Str))
+                && matches!(left, Ty::Int | Ty::Float | Ty::Bool | Ty::Str | Ty::Enum(_)))
             .then_some(Ty::Bool),
             BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge => {
                 (left == right && left.is_numeric()).then_some(Ty::Bool)
@@ -210,6 +224,10 @@ impl Checker {
             if left.is_numeric() && right.is_numeric() {
                 diagnostic =
                     diagnostic.with_help("convert one side with `float(...)` or `int(...)`");
+            } else if matches!(left, Ty::Enum(_)) || matches!(right, Ty::Enum(_)) {
+                diagnostic = diagnostic.with_help(
+                    "an enum takes `==`, `!=` and `match`; `int(e)` gives its value for arithmetic",
+                );
             }
             self.error(diagnostic);
         }
@@ -291,6 +309,36 @@ impl Checker {
             );
             return None;
         }
+        if let Some(id) = self.symbols.enum_named(&ident.name) {
+            let first = self
+                .symbols
+                .enum_info(id)
+                .variants
+                .first()
+                .map(|(variant, _)| variant.clone())
+                .unwrap_or_default();
+            self.error(
+                Diagnostic::error(format!("`{}` is an enum, not a value", ident.name))
+                    .with_label(ident.span, "enum")
+                    .with_help(format!("name a variant: `{}.{first}`", ident.name)),
+            );
+            return None;
+        }
+        // A bare variant name is for `match` arms and selector comparisons,
+        // where the enum is known; anywhere else it is written in full.
+        let owners = self.symbols.enums_with_variant(&ident.name);
+        if let Some(info) = owners.first() {
+            let name = info.name.clone();
+            self.error(
+                Diagnostic::error(format!("unknown name `{}`", ident.name))
+                    .with_label(ident.span, "unknown")
+                    .with_help(format!(
+                        "`{0}` is a variant of `{name}`: write `{name}.{0}` (the bare name is for `match` arms and selector comparisons)",
+                        ident.name
+                    )),
+            );
+            return None;
+        }
         let is_function = self.symbols.free_fn_named(&ident.name).is_some()
             || BUILTIN_FUNCTIONS.contains(&ident.name.as_str())
             || matches!(row.this, This::Entity(class) if self.symbols.method(class, &ident.name).is_some());
@@ -321,6 +369,31 @@ impl Checker {
     }
 
     fn field(&mut self, cx: &mut FnCtx, row: &Row, base: &Expr, name: &Ident) -> Option<Ty> {
+        // `Phase.Idle`: a variant of an enum that nothing in scope shadows.
+        if let Expr::Name(prefix) = base
+            && cx.lookup(&prefix.name).is_none()
+            && let Some(id) = self.symbols.enum_named(&prefix.name)
+        {
+            let info = self.symbols.enum_info(id);
+            if info.value(&name.name).is_some() {
+                return Some(Ty::Enum(id));
+            }
+            let mut diagnostic = Diagnostic::error(format!(
+                "`{}` is not a variant of `{}`",
+                name.name, prefix.name
+            ))
+            .with_label(name.span, "unknown variant");
+            if let Some(candidate) = seam_mc::distance::nearest(
+                &name.name,
+                info.variants.iter().map(|(variant, _)| variant.as_str()),
+                3,
+            ) {
+                diagnostic =
+                    diagnostic.with_help(format!("did you mean `{}.{candidate}`?", prefix.name));
+            }
+            self.error(diagnostic);
+            return None;
+        }
         let base_ty = self.expr(cx, row, base)?;
         let Ty::Entity(class, multiplicity) = base_ty else {
             let given = self.render(&base_ty);
@@ -755,12 +828,12 @@ impl Checker {
                     return None;
                 }
                 match &types[0] {
-                    Some(Ty::Float) => Some(Ty::Int),
+                    Some(Ty::Float | Ty::Enum(_)) => Some(Ty::Int),
                     Some(other) => {
                         let given = self.render(other);
                         self.error_at(
                             span,
-                            format!("`int` converts a `float`, but this is `{given}`"),
+                            format!("`int` converts a `float` or an enum, but this is `{given}`"),
                             "call",
                         );
                         None
@@ -884,7 +957,7 @@ impl Checker {
                     }
                 },
                 SelectorArg::Compare { key, op, value } => {
-                    let value_ty = self.expr(cx, row, value);
+                    let value_ty = self.selector_value(cx, row, class, key, value);
                     self.selector_key(class, key, Some(*op), &[value_ty], &mut needs_at);
                 }
                 SelectorArg::Between {
@@ -961,6 +1034,31 @@ impl Checker {
         Some(Ty::Entity(class, multiplicity))
     }
 
+    /// The value a score field is compared with in a selector: a bare
+    /// variant name, when the field is an enum and the name one of its
+    /// variants, is that variant (its value folded for the lowering);
+    /// anything else is an expression.
+    fn selector_value(
+        &mut self,
+        cx: &mut FnCtx,
+        row: &Row,
+        class: ClassId,
+        key: &Ident,
+        value: &Expr,
+    ) -> Option<Ty> {
+        if let Expr::Name(ident) = value
+            && cx.lookup(&ident.name).is_none()
+            && let Some(field) = self.symbols.field(class, &key.name)
+            && let Ty::Enum(id) = field.ty
+            && let Some(variant) = self.symbols.enum_info(id).value(&ident.name)
+        {
+            self.types.insert(value.span(), Ty::Enum(id));
+            self.consts.insert(value.span(), Const::Int(variant));
+            return Some(Ty::Enum(id));
+        }
+        self.expr(cx, row, value)
+    }
+
     /// A numeric selector key: a score field of the class, or a vanilla key.
     fn selector_key(
         &mut self,
@@ -986,6 +1084,30 @@ impl Checker {
                     "`!=` is not available on scores: vanilla has no negated score range",
                     "here",
                 );
+            }
+            if let Ty::Enum(_) = field.ty {
+                if op != Some(BinaryOp::Eq) {
+                    self.error_at(
+                        key.span,
+                        format!(
+                            "`{name}` is an enum field, which a selector compares with `==` only"
+                        ),
+                        "here",
+                    );
+                }
+                for ty in values.iter().flatten() {
+                    if *ty != field.ty {
+                        let (wanted, given) = (self.render(&field.ty), self.render(ty));
+                        self.error_at(
+                            key.span,
+                            format!(
+                                "`{name}` is compared with a `{wanted}`, but this is `{given}`"
+                            ),
+                            "score",
+                        );
+                    }
+                }
+                return;
             }
             for ty in values.iter().flatten() {
                 if *ty != Ty::Int {
@@ -1446,6 +1568,11 @@ impl Checker {
                 }) => true,
                 Some(_) => false,
                 None => self.symbols.const_named(&ident.name).is_some(),
+            },
+            // `Phase.Idle`
+            Expr::Field { base, name } => match &**base {
+                Expr::Name(prefix) => self.variant_value(cx, &prefix.name, &name.name).is_some(),
+                _ => false,
             },
             Expr::Unary { expr: inner, .. } => self.is_constant(cx, inner),
             Expr::Binary { lhs, rhs, .. } => self.is_constant(cx, lhs) && self.is_constant(cx, rhs),

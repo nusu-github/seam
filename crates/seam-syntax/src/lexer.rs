@@ -155,6 +155,10 @@ pub enum Token {
     Attach,
     #[token("detach")]
     Detach,
+    #[token("enum")]
+    Enum,
+    #[token("match")]
+    Match,
 
     // Literals and names
     #[token("true")]
@@ -213,6 +217,8 @@ pub enum Token {
     DotDot,
     #[token("->")]
     Arrow,
+    #[token("=>")]
+    FatArrow,
     #[token("?")]
     Question,
     #[token("!")]

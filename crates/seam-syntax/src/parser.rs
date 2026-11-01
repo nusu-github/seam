@@ -248,6 +248,9 @@ fn spelling(token: &Token) -> &'static str {
         Token::Continue => "continue",
         Token::Attach => "attach",
         Token::Detach => "detach",
+        Token::Enum => "enum",
+        Token::Match => "match",
+        Token::FatArrow => "=>",
         Token::True => "true",
         Token::False => "false",
         Token::LParen => "(",
@@ -583,6 +586,7 @@ impl<'a> Parser<'a> {
                         | Token::Score
                         | Token::Nbt
                         | Token::Const
+                        | Token::Enum
                         | Token::Tick
                         | Token::Load
                 )
@@ -634,6 +638,7 @@ impl<'a> Parser<'a> {
             Some(Token::Score) => self.global(Location::Score).map(Item::Global),
             Some(Token::Nbt) => self.global(Location::Nbt).map(Item::Global),
             Some(Token::Const) => self.const_decl().map(Item::Const),
+            Some(Token::Enum) => self.enum_decl().map(Item::Enum),
             Some(Token::Tick) => {
                 self.pos += 1;
                 self.block().map(Item::Tick)
@@ -658,7 +663,7 @@ impl<'a> Parser<'a> {
                     _ => None,
                 };
                 let failed = self.error_here(
-                    "an item: `entity`, `fn`, `score`, `nbt`, `const`, `tick` or `load`",
+                    "an item: `entity`, `fn`, `score`, `nbt`, `const`, `enum`, `tick` or `load`",
                 );
                 if let Some(help) = help
                     && let Some((_, diagnostic)) = self.diagnostics.last_mut()
@@ -901,6 +906,50 @@ impl<'a> Parser<'a> {
         })
     }
 
+    /// `enum Phase { Idle, Charge = 5, Laser, }`
+    fn enum_decl(&mut self) -> Parsed<EnumDecl> {
+        let start = self.expect(&Token::Enum, "`enum`")?;
+        let name = self.expect_ident("the enum's name")?;
+        self.expect(&Token::LBrace, "`{`")?;
+        let mut variants = Vec::new();
+        while !self.at_end() && !self.at(&Token::RBrace) {
+            let variant_name = self.expect_ident("a variant name")?;
+            let mut span = variant_name.span;
+            let value = if self.eat(&Token::Assign).is_some() {
+                let negative = self.eat(&Token::Minus).is_some();
+                let Some(Token::Int(value)) = self.peek().cloned() else {
+                    return Err(self.error_here("the variant's value, an integer"));
+                };
+                span = span.merge(self.span());
+                self.pos += 1;
+                Some(if negative { -value } else { value })
+            } else {
+                None
+            };
+            variants.push(Variant {
+                name: variant_name,
+                value,
+                span,
+            });
+            if self.eat(&Token::Comma).is_none() && !self.at(&Token::RBrace) {
+                return Err(self.error_here("`,` or `}`"));
+            }
+        }
+        let end = self.expect(&Token::RBrace, "`}`")?;
+        if variants.is_empty() {
+            return Err(self.error(
+                start.merge(end),
+                "an `enum` needs at least one variant",
+                "empty",
+            ));
+        }
+        Ok(EnumDecl {
+            name,
+            variants,
+            span: start.merge(end),
+        })
+    }
+
     fn const_decl(&mut self) -> Parsed<ConstDecl> {
         let start = self.span();
         self.pos += 1;
@@ -1024,6 +1073,7 @@ impl<'a> Parser<'a> {
                 Ok(Stmt::Let { name, init })
             }
             Token::If => self.if_statement(),
+            Token::Match => self.match_statement(),
             Token::For => self.for_statement(),
             Token::While => {
                 self.pos += 1;
@@ -1435,6 +1485,85 @@ impl<'a> Parser<'a> {
             then,
             otherwise,
         })
+    }
+
+    /// `match expr { pattern, pattern => block ... }`
+    fn match_statement(&mut self) -> Parsed<Stmt> {
+        let start = self.expect(&Token::Match, "`match`")?;
+        let scrutinee = self.expr()?;
+        self.expect(&Token::LBrace, "`{`")?;
+        let mut arms = Vec::new();
+        while !self.at_end() && !self.at(&Token::RBrace) {
+            if self.eat(&Token::Semi).is_some() || self.eat(&Token::Comma).is_some() {
+                continue;
+            }
+            let arm_start = self.span();
+            let mut patterns = vec![self.pattern()?];
+            while self.eat(&Token::Comma).is_some() {
+                patterns.push(self.pattern()?);
+            }
+            self.expect(&Token::FatArrow, "`=>`")?;
+            let body = self.block()?;
+            arms.push(Arm {
+                patterns,
+                body,
+                span: arm_start.merge(self.prev_span()),
+            });
+        }
+        let end = self.expect(&Token::RBrace, "`}`")?;
+        if arms.is_empty() {
+            return Err(self.error(
+                start.merge(end),
+                "a `match` needs at least one arm",
+                "empty",
+            ));
+        }
+        Ok(Stmt::Match {
+            scrutinee,
+            arms,
+            span: start.merge(end),
+        })
+    }
+
+    /// `_`, `Idle`, `Phase.Idle`, `5`, `-1`, `0..10`, `-5..5`
+    fn pattern(&mut self) -> Parsed<Pattern> {
+        let start = self.span();
+        let negative = self.eat(&Token::Minus).is_some();
+        match self.peek().cloned() {
+            Some(Token::Int(value)) => {
+                self.pos += 1;
+                let low = if negative { -value } else { value };
+                if self.eat(&Token::DotDot).is_some() {
+                    let high_negative = self.eat(&Token::Minus).is_some();
+                    let Some(Token::Int(high)) = self.peek().cloned() else {
+                        return Err(self.error_here("the end of the range, an integer"));
+                    };
+                    self.pos += 1;
+                    let high = if high_negative { -high } else { high };
+                    return Ok(Pattern::Range(low, high, start.merge(self.prev_span())));
+                }
+                Ok(Pattern::Int(low, start.merge(self.prev_span())))
+            }
+            Some(Token::Ident(name)) if !negative => {
+                let first = self.expect_ident("a pattern")?;
+                if name == "_" {
+                    return Ok(Pattern::Wildcard(first.span));
+                }
+                if self.at(&Token::Dot) && self.adjacent(self.pos) {
+                    self.pos += 1;
+                    let variant = self.expect_ident("a variant name after `.`")?;
+                    return Ok(Pattern::Variant {
+                        enum_name: Some(first),
+                        name: variant,
+                    });
+                }
+                Ok(Pattern::Variant {
+                    enum_name: None,
+                    name: first,
+                })
+            }
+            _ => Err(self.error_here("a pattern: a variant, an integer, a range `a..b`, or `_`")),
+        }
     }
 
     fn else_branch(&mut self) -> Parsed<Option<Block>> {
@@ -1981,6 +2110,66 @@ mod tests {
             Stmt::Command(text, _) => &text.text,
             other => panic!("expected a command, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn enums_and_matches_parse() {
+        let module =
+            parse_text("namespace t\nenum Phase { Idle, Charge = 5, Laser, Last = -1, }\n")
+                .unwrap();
+        let Item::Enum(decl) = &module.items[0] else {
+            panic!("an enum")
+        };
+        assert_eq!(decl.name.name, "Phase");
+        let values: Vec<(&str, Option<i64>)> = decl
+            .variants
+            .iter()
+            .map(|v| (v.name.name.as_str(), v.value))
+            .collect();
+        assert_eq!(
+            values,
+            [
+                ("Idle", None),
+                ("Charge", Some(5)),
+                ("Laser", None),
+                ("Last", Some(-1))
+            ]
+        );
+        let stmts = body(
+            "match phase {\n  Idle => { say a }\n  Phase.Charge, Laser => { say b }\n  _ => { say c }\n}\nmatch n { 0..10 => { say d } -5, 10 => { say e } }",
+        );
+        assert_eq!(stmts.len(), 2);
+        let Stmt::Match { arms, .. } = &stmts[0] else {
+            panic!("a match")
+        };
+        assert_eq!(arms.len(), 3);
+        assert!(matches!(
+            &arms[0].patterns[0],
+            Pattern::Variant { enum_name: None, name } if name.name == "Idle"
+        ));
+        assert!(matches!(
+            &arms[1].patterns[0],
+            Pattern::Variant { enum_name: Some(e), name } if e.name == "Phase" && name.name == "Charge"
+        ));
+        assert_eq!(arms[1].patterns.len(), 2);
+        assert!(matches!(arms[2].patterns[0], Pattern::Wildcard(_)));
+        let Stmt::Match { arms, .. } = &stmts[1] else {
+            panic!("a match")
+        };
+        assert!(matches!(arms[0].patterns[0], Pattern::Range(0, 10, _)));
+        assert!(matches!(arms[1].patterns[0], Pattern::Int(-5, _)));
+        assert!(matches!(arms[1].patterns[1], Pattern::Int(10, _)));
+        assert!(
+            errors("match n { }")
+                .iter()
+                .any(|m| m.contains("at least one arm"))
+        );
+        assert!(
+            parse_text("namespace t\nenum E { }\n")
+                .unwrap_err()
+                .iter()
+                .any(|d| d.message.contains("at least one variant"))
+        );
     }
 
     #[test]

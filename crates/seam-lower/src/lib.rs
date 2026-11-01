@@ -25,7 +25,7 @@ mod stmt;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use seam_base::ctx::{At, ClassId, In, Row, This};
+use seam_base::ctx::{At, ClassId, EnumId, In, Row, This};
 use seam_base::diag::Diagnostic;
 use seam_base::source::Span;
 use seam_base::types::{Location, Ty};
@@ -465,6 +465,9 @@ struct Lowerer<'a> {
     invariant_reports: HashMap<(ClassId, usize), FnId>,
     /// The report function of each class for an unset score field.
     unset_reports: HashMap<ClassId, FnId>,
+    /// The report function of each class for an enum field outside its
+    /// variants (design 3.7, D27).
+    enum_reports: HashMap<ClassId, FnId>,
     /// The call graph, and the cycle of it each recursive function belongs
     /// to.
     call_graph: recursion::CallGraph,
@@ -506,6 +509,7 @@ impl<'a> Lowerer<'a> {
             objectives,
             invariant_reports: HashMap::new(),
             unset_reports: HashMap::new(),
+            enum_reports: HashMap::new(),
             call_graph: recursion::CallGraph::default(),
             cycles: HashMap::new(),
             runtime_id: None,
@@ -818,10 +822,10 @@ impl<'a> Lowerer<'a> {
                                 (None, Some(expr::Value::Str(text))) => snbt::string(&text),
                                 _ => {
                                     self.unsupported(expr.span(), "a non-constant field default");
-                                    nbt::zero_of(&field.ty).to_owned()
+                                    self.default_text(&field.ty)
                                 }
                             },
-                            None => nbt::zero_of(&field.ty).to_owned(),
+                            None => self.default_text(&field.ty),
                         };
                         nbt_defaults.push((field.name.clone(), text));
                         continue;
@@ -834,7 +838,7 @@ impl<'a> Lowerer<'a> {
                                 0
                             }
                         },
-                        None => 0,
+                        None => self.default_int(&field.ty),
                     };
                     commands.push(Command::raw(format!(
                         "scoreboard players set @s {} {value}",
@@ -979,24 +983,30 @@ impl<'a> Lowerer<'a> {
                 self.storage
             )));
         }
-        let globals: Vec<(String, Option<Expr>)> = module
+        let globals: Vec<(String, Option<Expr>, Ty)> = module
             .items
             .iter()
             .filter_map(|item| match item {
                 Item::Global(decl) if decl.location == Location::Score => {
-                    Some((decl.name.name.clone(), decl.init.clone()))
+                    let ty = self
+                        .checked
+                        .symbols
+                        .global_named(&decl.name.name)
+                        .map_or(Ty::Int, |global| global.ty.clone());
+                    Some((decl.name.name.clone(), decl.init.clone(), ty))
                 }
                 _ => None,
             })
             .collect();
         let mut fx = FnLower::new("load", None, &self.objective, &self.storage);
-        for (name, init) in globals {
+        for (name, init, ty) in globals {
             let target = fx.register(format!("#{name}"));
             match init {
                 // Only when unset, so that the state survives `/reload`.
                 None => fx.emit(Command::raw(format!(
-                    "execute unless score {0} = {0} run scoreboard players set {0} 0",
-                    target.render()
+                    "execute unless score {0} = {0} run scoreboard players set {0} {1}",
+                    target.render(),
+                    self.default_int(&ty)
                 ))),
                 Some(expr) => {
                     let _ = self.lower_into(&mut fx, &target, &expr);
@@ -1027,7 +1037,7 @@ impl<'a> Lowerer<'a> {
                 None => fx.emit(Command::raw(format!(
                     "execute unless data {0} run data modify {0} set value {1}",
                     place.render(),
-                    nbt::zero_of(&ty)
+                    self.default_text(&ty)
                 ))),
             }
         }
@@ -1059,6 +1069,30 @@ impl<'a> Lowerer<'a> {
     /// An `int` or `bool` constant, as the checker folded it.
     pub(crate) fn const_int(&self, expr: &Expr) -> Option<i32> {
         self.checked.const_int(expr.span())
+    }
+
+    /// The value a score of `ty` starts with when no initializer is given:
+    /// 0, or an enum's first variant (design 3.4).
+    fn default_int(&self, ty: &Ty) -> i32 {
+        match ty {
+            Ty::Enum(id) => self
+                .checked
+                .symbols
+                .enum_info(*id)
+                .variants
+                .first()
+                .map_or(0, |(_, value)| *value),
+            _ => 0,
+        }
+    }
+
+    /// The SNBT an `nbt` place of `ty` starts with when no initializer is
+    /// given: the type's zero, or an enum's first variant.
+    fn default_text(&self, ty: &Ty) -> String {
+        match ty {
+            Ty::Enum(_) => self.default_int(ty).to_string(),
+            _ => nbt::zero_of(ty).to_owned(),
+        }
     }
 
     /// The `nbt` place a name denotes: an `nbt` local or an `nbt` global.

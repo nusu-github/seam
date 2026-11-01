@@ -11,10 +11,18 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ClassId(pub usize);
 
-/// The entity classes of a program and their parent links.
+/// Index of an `enum` in a [`Classes`] table, which keeps the names of
+/// the program's enums next to its classes so that a type renders from
+/// the one table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct EnumId(pub usize);
+
+/// The entity classes of a program and their parent links, and the names
+/// of its enums.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Classes {
     entries: Vec<ClassEntry>,
+    enums: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -71,6 +79,15 @@ impl Classes {
     /// `sub <: sup`, reflexive.
     pub fn is_subclass(&self, sub: ClassId, sup: ClassId) -> bool {
         self.ancestors(sub).contains(&sup)
+    }
+
+    pub fn add_enum(&mut self, name: impl Into<String>) -> EnumId {
+        self.enums.push(name.into());
+        EnumId(self.enums.len() - 1)
+    }
+
+    pub fn enum_name(&self, id: EnumId) -> &str {
+        &self.enums[id.0]
     }
 }
 

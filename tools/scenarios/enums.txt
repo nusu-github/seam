@@ -1,0 +1,53 @@
+# Enums and match (#17), on a debug build: each arm runs once, the selector finds the state, ranges match, and the hull check rejects a stray value
+forceload add -32 -32 32 32
+!wait 1
+datapack list
+!expect seam-enums
+kill @e[type=marker,tag=en.Mob]
+scoreboard players set #last en.seam 0
+function en:spawn
+scoreboard players get @e[type=marker,tag=en.Mob,limit=1] phase
+!expect has 0
+# Idle -> Charge -> Exhausted -> Idle, one arm per call
+function en:tick_all
+scoreboard players get #last en.seam
+!expect has 1
+scoreboard players get @e[type=marker,tag=en.Mob,limit=1] phase
+!expect has 5
+function en:tick_all
+scoreboard players get #last en.seam
+!expect has 2
+scoreboard players get @e[type=marker,tag=en.Mob,limit=1] phase
+!expect has 7
+function en:tick_all
+scoreboard players get #last en.seam
+!expect has 3
+scoreboard players get @e[type=marker,tag=en.Mob,limit=1] phase
+!expect has 0
+# A selector comparison with a variant
+function en:count_idle
+scoreboard players get #steps en.seam
+!expect has 1
+# Integer ranges: 0..10 excludes 10
+scoreboard players set #ranges.n en.seam 5
+function en:ranges
+scoreboard players get #last en.seam
+!expect has 10
+scoreboard players set #ranges.n en.seam 10
+function en:ranges
+scoreboard players get #last en.seam
+!expect has 11
+scoreboard players set #ranges.n en.seam -3
+function en:ranges
+scoreboard players get #last en.seam
+!expect has 12
+# A value outside the variants: the debug build abandons the method before its body
+scoreboard players set @e[type=marker,tag=en.Mob,limit=1] phase 9
+scoreboard players set #last en.seam 0
+scoreboard players set #steps en.seam 0
+function en:tick_all
+scoreboard players get #last en.seam
+!expect has 0
+scoreboard players get #steps en.seam
+!expect has 0
+kill @e[type=marker,tag=en.Mob]

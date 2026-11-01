@@ -61,6 +61,11 @@ impl Checker {
                 };
                 meet(&after_then, &after_else)
             }
+            Stmt::Match {
+                scrutinee,
+                arms,
+                span,
+            } => self.match_stmt(cx, row, scrutinee, arms, *span),
             Stmt::IfLet {
                 name,
                 value,
@@ -451,6 +456,237 @@ impl Checker {
                 None
             }
         }
+    }
+
+    /// `match` (design 3.4, D27): the value matched is an `int` or an enum;
+    /// the patterns are of its type and pairwise disjoint, so that the
+    /// order of the arms carries no meaning; an enum `match` without `_`
+    /// names every variant. Each body is a block of its own, and the row
+    /// after the statement is what holds after every arm, and after none
+    /// when an `int` match has no `_`. An `await` inside an arm is not
+    /// supported in this version.
+    fn match_stmt(
+        &mut self,
+        cx: &mut FnCtx,
+        row: Row,
+        scrutinee: &Expr,
+        arms: &[Arm],
+        span: Span,
+    ) -> Row {
+        let ty = self.expr(cx, &row, scrutinee);
+        let subject = match &ty {
+            Some(Ty::Enum(id)) => Some(Some(*id)),
+            Some(Ty::Int) => Some(None),
+            Some(other) => {
+                let given = self.render(other);
+                let mut diagnostic = Diagnostic::error(format!(
+                    "`match` takes an `int` or an enum, but this is `{given}`"
+                ))
+                .with_label(scrutinee.span(), "value matched");
+                if *other == Ty::Bool {
+                    diagnostic = diagnostic.with_help("use `if` for a `bool`");
+                }
+                self.error(diagnostic);
+                None
+            }
+            None => None,
+        };
+        // The inclusive intervals the arms cover so far, each with the span
+        // of the pattern that covers it.
+        let mut covered: Vec<(i32, i32, Span)> = Vec::new();
+        let mut wildcard: Option<Span> = None;
+        let mut rows: Vec<Row> = Vec::new();
+        for arm in arms {
+            if arm.body.awaits() {
+                self.error(
+                    Diagnostic::error(
+                        "`await` inside a `match` arm is not supported in this version",
+                    )
+                    .with_label(arm.span, "this arm awaits")
+                    .with_help(
+                        "move the arm's body into an `async fn` and `await` that call after the `match`, or write the arms as `if` chains",
+                    ),
+                );
+            }
+            for pattern in &arm.patterns {
+                if let Pattern::Wildcard(at) = pattern {
+                    match wildcard {
+                        Some(first) => self.error(
+                            Diagnostic::error("`_` appears twice in one `match`")
+                                .with_label(*at, "second `_`")
+                                .with_label(first, "first `_`"),
+                        ),
+                        None => wildcard = Some(*at),
+                    }
+                    continue;
+                }
+                let Some(subject) = subject else {
+                    continue;
+                };
+                let Some((low, high)) = self.pattern_interval(subject, pattern) else {
+                    continue;
+                };
+                if let Some((_, _, other)) =
+                    covered.iter().find(|(lo, hi, _)| low <= *hi && *lo <= high)
+                {
+                    self.error(
+                        Diagnostic::error("this pattern overlaps an earlier arm")
+                            .with_label(pattern.span(), "covered twice")
+                            .with_label(*other, "also here")
+                            .with_note(
+                                "the arms of a `match` are disjoint, so that their order carries no meaning",
+                            ),
+                    );
+                    continue;
+                }
+                covered.push((low, high, pattern.span()));
+            }
+            rows.push(self.block(cx, row.clone(), &arm.body));
+        }
+        match subject {
+            Some(Some(id)) if wildcard.is_none() => {
+                let info = self.symbols.enum_info(id);
+                let missing: Vec<String> = info
+                    .variants
+                    .iter()
+                    .filter(|(_, value)| {
+                        !covered.iter().any(|(lo, hi, _)| lo <= value && value <= hi)
+                    })
+                    .map(|(name, _)| format!("`{name}`"))
+                    .collect();
+                if !missing.is_empty() {
+                    let name = info.name.clone();
+                    self.error(
+                        Diagnostic::error(format!(
+                            "this `match` over `{name}` does not cover {}",
+                            missing.join(", ")
+                        ))
+                        .with_label(span, "not exhaustive")
+                        .with_help("add an arm for each, or a `_` arm"),
+                    );
+                }
+            }
+            // An `int` match without `_` may match nothing.
+            Some(None) if wildcard.is_none() => rows.push(row.clone()),
+            _ => {}
+        }
+        let mut result = rows.pop().unwrap_or(row);
+        for other in &rows {
+            result = meet(&result, other);
+        }
+        result
+    }
+
+    /// The inclusive interval of values a pattern covers, against the type
+    /// of the value matched: the enum, or `None` for an `int`.
+    fn pattern_interval(
+        &mut self,
+        subject: Option<EnumId>,
+        pattern: &Pattern,
+    ) -> Option<(i32, i32)> {
+        match pattern {
+            Pattern::Wildcard(_) => None,
+            Pattern::Variant { enum_name, name } => {
+                let Some(id) = subject else {
+                    self.error(
+                        Diagnostic::error(format!(
+                            "`{}` is a variant, but the value matched is an `int`",
+                            name.name
+                        ))
+                        .with_label(pattern.span(), "variant")
+                        .with_help("match integers with numbers and ranges: `0`, `1..10`"),
+                    );
+                    return None;
+                };
+                let info = self.symbols.enum_info(id).clone();
+                if let Some(prefix) = enum_name
+                    && self.symbols.enum_named(&prefix.name) != Some(id)
+                {
+                    self.error_at(
+                        prefix.span,
+                        format!(
+                            "`{}` is not the enum of the value matched, `{}`",
+                            prefix.name, info.name
+                        ),
+                        "other enum",
+                    );
+                    return None;
+                }
+                match info.value(&name.name) {
+                    Some(value) => Some((value, value)),
+                    None => {
+                        let mut diagnostic = Diagnostic::error(format!(
+                            "`{}` is not a variant of `{}`",
+                            name.name, info.name
+                        ))
+                        .with_label(name.span, "unknown variant");
+                        if let Some(candidate) = seam_mc::distance::nearest(
+                            &name.name,
+                            info.variants.iter().map(|(variant, _)| variant.as_str()),
+                            3,
+                        ) {
+                            diagnostic =
+                                diagnostic.with_help(format!("did you mean `{candidate}`?"));
+                        }
+                        self.error(diagnostic);
+                        None
+                    }
+                }
+            }
+            Pattern::Int(value, at) => {
+                if let Some(id) = subject {
+                    self.enum_takes_variants(id, *at);
+                    return None;
+                }
+                match i32::try_from(*value) {
+                    Ok(value) => Some((value, value)),
+                    Err(_) => {
+                        self.error_at(*at, "this value is outside the 32-bit range", "value");
+                        None
+                    }
+                }
+            }
+            Pattern::Range(low, high, at) => {
+                if let Some(id) = subject {
+                    self.enum_takes_variants(id, *at);
+                    return None;
+                }
+                if high <= low {
+                    self.error(
+                        Diagnostic::error(format!(
+                            "`{low}..{high}` holds no value: the end of a range is excluded, as in `for`"
+                        ))
+                        .with_label(*at, "empty range"),
+                    );
+                    return None;
+                }
+                match (i32::try_from(*low), i32::try_from(high - 1)) {
+                    (Ok(low), Ok(high)) => Some((low, high)),
+                    _ => {
+                        self.error_at(*at, "this range reaches outside the 32-bit range", "range");
+                        None
+                    }
+                }
+            }
+        }
+    }
+
+    fn enum_takes_variants(&mut self, id: EnumId, at: Span) {
+        let info = self.symbols.enum_info(id);
+        let (name, first) = (
+            info.name.clone(),
+            info.variants
+                .first()
+                .map(|(variant, _)| variant.clone())
+                .unwrap_or_default(),
+        );
+        self.error(
+            Diagnostic::error(format!(
+                "a `{name}` is matched by its variants, not by numbers"
+            ))
+            .with_label(at, "number")
+            .with_help(format!("write the variant, `{first}` or `{name}.{first}`")),
+        );
     }
 
     fn assign(&mut self, cx: &mut FnCtx, row: &Row, place: &Expr, op: AssignOp, value: &Expr) {

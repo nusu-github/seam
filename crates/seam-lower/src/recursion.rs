@@ -116,6 +116,14 @@ impl Lowerer<'_> {
                     self.callees_in_block(&block.stmts, out);
                 }
             }
+            Stmt::Match {
+                scrutinee, arms, ..
+            } => {
+                self.callees_in_expr(scrutinee, out);
+                for arm in arms {
+                    self.callees_in_block(&arm.body.stmts, out);
+                }
+            }
             Stmt::IfLet {
                 value,
                 then,
@@ -248,6 +256,9 @@ pub(super) fn returns_inside_blocks(stmts: &[Stmt], nested: bool) -> bool {
                     .as_ref()
                     .is_some_and(|b| returns_inside_blocks(&b.stmts, true))
         }
+        Stmt::Match { arms, .. } => arms
+            .iter()
+            .any(|arm| returns_inside_blocks(&arm.body.stmts, true)),
         Stmt::ForQuery { body, .. }
         | Stmt::ForRange { body, .. }
         | Stmt::While { body, .. }
