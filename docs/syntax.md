@@ -161,7 +161,7 @@ enum Phase {
 }
 ```
 
-- **Global variables (`score` / `nbt`):** Declared at the top level. A `score` global lives in holder `#<name>` of `<ns>.seam`; an `nbt` global lives in storage `<ns>:seam` at `g.<name>`. Initializers run in `<ns>:load`; uninitialized globals are set to their zero default only if unset, preserving their value across `/reload`.
+- **Global variables (`score` / `nbt`):** Declared at the top level. A `score` global lives in holder `#<name>` of `<ns>.seam`; an `nbt` global lives in storage `<ns>:seam` at `g.<name>`. Initializers run in `<ns>:load` (and may be any expression or `result of <command>` / `success of <command>` on a `score` global); uninitialized globals are set to their zero default only if unset, preserving their value across `/reload`.
 - **Constants (`const`):** Evaluated at compile time. The type annotation `: <type>` is optional and inferred from the initializer.
 - **Enumerations (`enum`):** Backed by `int`. Variants default to `0` for the first variant and increment by `1` unless assigned `= <int>` (which may be negative). All variant values in an enum must be distinct.
 
@@ -285,7 +285,9 @@ bossbar set boss_fight:boss max 500
 ````
 
 Each line inside an unchecked block is emitted verbatim after stripping common
-leading indentation and counts `1` toward the function's `chain` cost.
+leading indentation and counts `1` toward the function's `chain` cost (unless
+the line calls `function` or forks via `execute`, which marks the function's
+cost unknown `+ ?` and prevents declaring `cost <= N`).
 
 ---
 
@@ -473,7 +475,7 @@ stmt        = ( "score" | "nbt" | "const" ) ident [ ":" type ] "=" rhs NL
             | "break" NL | "continue" NL
             | "swap" "(" place "," place ")" NL
             | "anchored" ( "eyes" | "feet" ) block
-            | "return" [ expr ] NL
+            | "return" [ rhs ] NL
             | "await" TIME NL
             | "await" "until" expr NL
             | "await" call NL
@@ -511,9 +513,7 @@ sel_key     = ident | "tag" | "nbt" ;
 sel_value   = ident | resource | [ "-" ] ( INT | FLOAT ) | STRING | "!" sel_value
             | NBT ;
 
-type        = "int" | "float" | "bool" | "string"
-            | ident
-            | ident "?" | "Query" "<" ident ">" ;
+type        = "int" | "float" | "bool" | "string" | ident ;
 resource    = ident [ ":" ident { "/" ident } ] ;
 coord       = REL | LOCAL | [ "-" ] ( INT | FLOAT ) ;
 ```

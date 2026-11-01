@@ -120,8 +120,11 @@ fn pulse() as Boss at this {
 }
 ````
 
-Everything inside ` ``` ... ``` ` is emitted verbatim and counts 1 command per
-line. Build and test: the pack behaves identically to before.
+Everything inside ` ``` ... ``` ` is emitted verbatim. Each plain command line
+counts `1` toward `chain` cost, while a line that calls `function` or forks via
+`execute` (like the `execute ... run function` line above) marks the function's
+cost as unknown (`+ ?`) until lifted. Build and test: the pack behaves
+identically to before.
 
 Next, move lines out of the backtick fence one by one so the compiler can
 type-check and optimize them:
@@ -154,6 +157,9 @@ splices:
   ```
   The compiler generates the helper macro function and `with storage` arguments
   automatically.
+
+> [!TIP]
+> **Macro cache awareness:** Minecraft caches up to 8 distinct argument combinations per macro function (`MacroFunction.MAX_CACHE_ENTRIES`). `dyn ${expr}` is fast when argument values repeat across calls, but splicing a value that takes a new value every tick (such as a continuously varying `float`) misses the cache and re-parses the command on every call (~18× a scoreboard operation). Prefer entity movement (`tp @s`) or fixed steps when running in hot per-tick loops.
 
 ### Step 3: `return run` → `return result of`
 

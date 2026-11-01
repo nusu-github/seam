@@ -499,6 +499,7 @@ overflow, while `boss/hit` becomes the contract wrapper:
 
 ```mcfunction
 # ns:boss/hit        { this: Boss }
+execute unless score @s hp = @s hp run return run function ns:_dbg/boss.unset
 execute unless score #boss.hit.dmg ns.seam matches 1.. run return run function ns:_dbg/boss.hit.requires
 execute unless score @s hp matches 0.. run return run function ns:_dbg/boss.invariant
 scoreboard players operation #boss.hit.$old.hp ns.seam = @s hp
@@ -512,6 +513,10 @@ execute if score @s hp = @s hp unless score @s hp matches 0.. run function ns:_d
 execute store success score #boss.hit.$ok ns.seam store result score @s hp run compute default integer {type:"minecraft:max",inputs:[{type:"minecraft:sub",left:{type:"minecraft:score",target:"this",score:"hp"},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#boss.hit.dmg"},score:"ns.seam"}},0]}
 execute if score #boss.hit.$ok ns.seam matches 0 run function ns:_dbg/boss.hit.arith
 execute if score @s hp matches ..99 run tag @s add enraged
+
+# ns:_dbg/boss.unset
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"Boss: a score field of this entity is unset; `summon Boss` sets them"},{"text":": hp = "},{"score":{"name":"@s","objective":"hp"}}]
+return fail
 
 # ns:_dbg/boss.hit.arith
 tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"boss/hit.body: max(hp - dmg, 0) overflowed or divided by zero; the result is 0"}]

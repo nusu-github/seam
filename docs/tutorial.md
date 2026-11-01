@@ -99,6 +99,10 @@ player. In Seam, every function and block tracks its execution context row:
 - **`at`** — whether an execution position is established (`at` for any position, `at this` for the executor's own position and rotation).
 - **`in`** — which dimension the command runs in.
 
+As a rule of thumb:
+- Write **`at this`** on entity methods and `as <Class>` functions (like `fn midas() as Entity at this`) when their commands should run at the executing entity's own position and rotation (`@s`).
+- Write bare **`at`** on free functions that have no executor (like `fn spawn() at` in the next section) when they only need *some* position supplied by the caller (for example via `at e { spawn() }` or `positioned x y z { spawn() }`).
+
 Every vanilla command is checked against the embedded Java Edition 26.3 command
 tree: using `~` or `^` coordinates, `@p`, or `distance` requires `at`; using
 `@s` requires `this`.
@@ -145,7 +149,7 @@ entity King : minecraft:slime {
 
 fn spawn() at {
     summon King {
-        data merge entity @s {Size:3,CustomName:'"Slime King"'}
+        data merge entity @s {Size:3,CustomName:"Slime King"}
     }
 }
 
@@ -171,8 +175,11 @@ Here is how each piece maps to the game:
 - **`this.attacker`** accesses Minecraft's `execute on attacker` relation.
   Because an entity might have taken fall damage with no attacker,
   `this.attacker` has the optional type `Entity?` and must be unwrapped with
-  `if let a = this.attacker`. Inside that block, `@s` (and `~` thanks to `at a`)
-  refers to the attacker.
+  `if let a = this.attacker`. Inside that block, **both `@s` and `this` switch
+  to the attacker `a`** (and `~` measures from `a` thanks to `at a`). If you
+  also need the outer `King` inside the block, capture it beforehand with
+  `let me = this` (or copy a scalar field into a local `score` variable before
+  entering a loop).
 
 Build the pack, run `/execute positioned ~ ~ ~5 run function slime_king:spawn`
 in game, and hit the slime: you are launched into the air, and at half health
@@ -285,7 +292,7 @@ and game-time timestamps so coroutines survive chunk unloads and cancel cleanly
 if the program changes on `/reload`.
 
 > [!NOTE]
-> **Why is `at this` inside the loop?** Because `schedule` drops the execution context across ticks and the entity is moving upward during flight, its position changes after every `await`. Wrapping the particle commands in `at this { ... }` re-anchors `~ ~ ~` to where the entity is on the current tick, not where it launched from.
+> **Why is `at this` needed in `rocket.seam`?** Every `await` on an entity coroutine wakes with `execute as @e[...] at @s`, so resumption after a top-level `await` automatically provides `at: this`. However, an `async fn` signature only declares `as Entity` (not `at this`), so `launch` enters with `at: none`. Because the first iteration of `for i in 0..3` runs before any `await` (and a range loop's exit context merges its entry context with its body's context), `at` remains `none` outside a top-level `await`, and `at this { ... }` establishes the entity's current position for the positional commands.
 
 ## 5. Contracts and `--debug` builds
 

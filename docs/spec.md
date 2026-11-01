@@ -222,7 +222,9 @@ Relations correspond to Minecraft's `execute on` relations:
   enclosing fork's variable) and reference `me` inside. Reading or writing
   `me.field`, calling `me.method()`, or splicing `${me}` into a vanilla command
   identifies the captured entity by a unique per-entity ID score and scans its
-  class once per use.
+  class once per use. (If an inner loop only needs to read a scalar field of the
+  outer entity, copying it to a local variable before the loop—e.g.
+  `score my_atk = this.atk`—avoids the per-iteration selector scan.)
 - **Constructors (`summon`).** `summon Boss { ... }` requires `at` and summons
   an entity of `Boss`'s vanilla type at the current position, applies the tags
   of `Boss` and its ancestors, initializes all `score` and `nbt` fields to their
@@ -455,9 +457,11 @@ unknown external call (`+ ?`), or a total exceeding `N`, is a compile error.
     when it finishes. The callee is inlined into the caller's state machine;
     awaiting a coroutine on a different entity (`await b.f()`) or recursive
     `await` chains are compile errors.
-- **Locals across `await`.** Only `score` locals (and parameters) may be live
-  across an `await`. An `nbt` local variable used after an `await` (or inside a
-  loop that awaits) is a compile error.
+- **Locals across `await`.** Only `score` locals and `score`-backed parameters
+  (`int`, `bool`, `enum`) may be live across an `await`. An `nbt` local variable
+  or an NBT-passed parameter (`float`, `string`) used after an `await` (or
+  inside a loop that awaits) is a compile error because those locations live in
+  shared storage rather than per-entity scores.
 - **Single instance per owner.** At most one instance of a given coroutine may
   run per entity (or globally for a global coroutine) at a time. Calling
   `start` while an instance is already running is a contract violation in
@@ -630,8 +634,10 @@ an assignment operator or `(`, `.`, `[`) is a vanilla command
     `dyn ${hp}`, because the game would print the literal holder name `@s hp`.
 - **Unchecked commands ([Syntax Reference 6.2](syntax.md#_6-2-unchecked-commands)).**
   Single-line backticks (`` `...` ``) and triple-backtick blocks (` ``` ... ``` `)
-  are inline assembly: emitted verbatim with a cost of 1 per line and no
-  parsing, row inference, or splice expansion.
+  are inline assembly: emitted verbatim with no command-tree parsing, row
+  inference, or splice expansion. Each line counts `1` toward `chain` cost
+  unless it calls `function` or forks via `execute`, which marks the chain cost
+  unknown (`+ ?`; see [3.9](#_3-9-cost-model)).
 - **Boundary of guarantees.** A checked vanilla command is guaranteed to parse
   against the 26.3 command tree, satisfy its inferred context row, resolve
   same-namespace function calls, and count accurately toward `chain` cost. It

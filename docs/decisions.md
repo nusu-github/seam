@@ -1727,7 +1727,10 @@ Decisions.
   - The old section 6 (Open questions) of `design.md` is retired except
     for the benchmark weights moved to `internals.md`: open proposals live
     in GitHub Issues, and decided items live in `spec.md`, `internals.md`
-    and `decisions.md`.
+    and `decisions.md`. `docs/tutorial.md`, `docs/migration.md`, and
+    `docs/syntax.md` are likewise rewritten into user-facing guides and
+    scannable tables (retiring D33's Modrinth survey statistics from
+    `docs/migration.md`, which remain on record in #52).
 - The documentation site is built with VitePress (`docs/.vitepress/config.mts`,
   landing page at `docs/index.md`):
   - Syntax highlighting loads `editors/vscode/syntaxes/seam.tmLanguage.json`
