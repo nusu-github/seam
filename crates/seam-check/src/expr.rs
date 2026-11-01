@@ -1077,14 +1077,21 @@ impl Checker {
                         && !self.is_constant(cx, &splice.expr)
                         && inside_quotes(&command.text, splice.start) =>
                 {
+                    let shown = match &splice.expr {
+                        Expr::Name(ident) => format!("`{}`", ident.name),
+                        Expr::Field { name, .. } => format!("`{}`", name.name),
+                        _ => "the expression".to_owned(),
+                    };
                     self.error(
                         Diagnostic::error(
                             "`${...}` inside quoted text splices the place of the value, not the value",
                         )
                         .with_label(splice.expr.span(), "a run-time value")
-                        .with_note("the string would read `@s hp` where the value was meant")
+                        .with_note(format!(
+                            "the string would hold the place of {shown}, a score holder and an objective, where the value was meant"
+                        ))
                         .with_help(
-                            "`dyn ${...}` puts the value in through a macro; or write a text component, `{\"score\":{\"name\":\"@s\",\"objective\":\"hp\"}}`",
+                            "`dyn ${...}` puts the value in through a macro; or write a text component with a `score` or `storage` entry for it",
                         ),
                     );
                 }

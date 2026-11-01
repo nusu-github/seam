@@ -296,6 +296,47 @@ fn spelling(token: &Token) -> &'static str {
     }
 }
 
+/// The vanilla command nearest to `name`, when it is at most two edits
+/// away: insertions, deletions, substitutions and adjacent transpositions.
+/// The command table is sorted, so a tie goes to the alphabetically first.
+fn closest_command(name: &str) -> Option<&'static str> {
+    let mut best: Option<(usize, &'static str)> = None;
+    for candidate in seam_mc::command::VANILLA_COMMANDS {
+        let distance = edit_distance(name, candidate);
+        if distance <= 2 && best.is_none_or(|(nearest, _)| distance < nearest) {
+            best = Some((distance, candidate));
+        }
+    }
+    best.map(|(_, command)| command)
+}
+
+/// Optimal string alignment distance: Levenshtein with adjacent
+/// transpositions counted as one edit.
+fn edit_distance(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    let mut rows = vec![vec![0usize; b.len() + 1]; a.len() + 1];
+    for (i, row) in rows.iter_mut().enumerate() {
+        row[0] = i;
+    }
+    for (j, cell) in rows[0].iter_mut().enumerate() {
+        *cell = j;
+    }
+    for i in 1..=a.len() {
+        for j in 1..=b.len() {
+            let substitution = usize::from(a[i - 1] != b[j - 1]);
+            let mut distance = (rows[i - 1][j] + 1)
+                .min(rows[i][j - 1] + 1)
+                .min(rows[i - 1][j - 1] + substitution);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                distance = distance.min(rows[i - 2][j - 2] + 1);
+            }
+            rows[i][j] = distance;
+        }
+    }
+    rows[a.len()][b.len()]
+}
+
 fn describe(token: &Token) -> String {
     match token {
         Token::Ident(name) => format!("`{name}`"),
@@ -635,8 +676,31 @@ impl<'a> Parser<'a> {
                 self.pos += 1;
                 self.block().map(Item::Load)
             }
-            _ => Err(self
-                .error_here("an item: `entity`, `fn`, `score`, `nbt`, `const`, `tick` or `load`")),
+            _ => {
+                // `function hit(...)` at item level: the vanilla word for the
+                // language's `fn` (#48).
+                let help = match (self.peek(), self.peek_at(1)) {
+                    (Some(Token::Ident(word)), next) if word == "function" => {
+                        let name = match next {
+                            Some(Token::Ident(name)) => name.clone(),
+                            _ => "name".to_owned(),
+                        };
+                        Some(format!(
+                            "`fn {name}(...)` declares a function; `function` is the vanilla command that calls one"
+                        ))
+                    }
+                    _ => None,
+                };
+                let failed = self.error_here(
+                    "an item: `entity`, `fn`, `score`, `nbt`, `const`, `tick` or `load`",
+                );
+                if let Some(help) = help
+                    && let Some((_, diagnostic)) = self.diagnostics.last_mut()
+                {
+                    diagnostic.help = Some(help);
+                }
+                Err(failed)
+            }
         }
     }
 
@@ -1110,8 +1174,51 @@ impl<'a> Parser<'a> {
             Token::Ident(name) if is_vanilla_command(&name) && !self.operator_follows() => {
                 self.command_statement()
             }
+            // A word that is not a command, followed on its line by more
+            // words rather than by what makes a language statement: a
+            // misspelled command, most likely (#48).
+            Token::Ident(name) if !is_vanilla_command(&name) && self.words_follow() => {
+                let span = self.span();
+                let help = match closest_command(&name) {
+                    Some(command) => format!("did you mean `{command}`?"),
+                    None => "a statement starts with a vanilla command, a keyword, a call or an assignment".to_owned(),
+                };
+                self.diagnostics.push((
+                    span.start,
+                    Diagnostic::error(format!("unknown command `{name}`"))
+                        .with_label(span, "not a command of 26.3")
+                        .with_help(help),
+                ));
+                Err(Failed)
+            }
             _ => self.expression_statement(),
         }
+    }
+
+    /// Whether the token after the current one is on the same line and is
+    /// none of the tokens that make a language statement of a leading
+    /// name: an assignment operator, `(`, `.` or `[`, however spaced, or
+    /// the end of the statement.
+    fn words_follow(&self) -> bool {
+        if self.starts_line(self.pos + 1) {
+            return false;
+        }
+        !matches!(
+            self.peek_at(1),
+            None | Some(
+                Token::Assign
+                    | Token::PlusAssign
+                    | Token::MinusAssign
+                    | Token::StarAssign
+                    | Token::SlashAssign
+                    | Token::PercentAssign
+                    | Token::LParen
+                    | Token::Dot
+                    | Token::LBracket
+                    | Token::Semi
+                    | Token::RBrace
+            )
+        )
     }
 
     /// Whether the token after the current one, on the same line, makes the
@@ -1419,6 +1526,11 @@ impl<'a> Parser<'a> {
                 self.pos += 1;
                 self.end_statement()?;
                 Ok(Stmt::AwaitTime(ticks, span))
+            }
+            // `await 40`: a number without its unit (#48).
+            Some(Token::Int(_) | Token::Float(_)) => {
+                let span = self.span();
+                Err(self.error(span, "a wait needs a unit: `40t`, `2s` or `1d`", "no unit"))
             }
             _ => {
                 let call = self.call_expr("`await`")?;
@@ -1948,6 +2060,61 @@ mod tests {
     }
 
     #[test]
+    fn an_unknown_command_names_the_nearest_one() {
+        let diagnostics = parse_text("namespace t\nfn f() {\nkil @s\n}\n").unwrap_err();
+        assert_eq!(diagnostics[0].message, "unknown command `kil`");
+        assert_eq!(diagnostics[0].help.as_deref(), Some("did you mean `kill`?"));
+        let diagnostics = parse_text("namespace t\nfn f() {\ntellrwa @a \"hi\"\n}\n").unwrap_err();
+        assert_eq!(
+            diagnostics[0].help.as_deref(),
+            Some("did you mean `tellraw`?")
+        );
+        let diagnostics = parse_text("namespace t\nfn f() {\nfrobnicate @s now\n}\n").unwrap_err();
+        assert_eq!(diagnostics[0].message, "unknown command `frobnicate`");
+        assert!(
+            diagnostics[0]
+                .help
+                .as_deref()
+                .is_some_and(|help| help.starts_with("a statement starts with")),
+            "{diagnostics:?}"
+        );
+        // A name followed by what makes a language statement is not a command,
+        // however it is spaced; a name alone on its line is an expression.
+        assert_eq!(
+            errors("x = 5\nf(1)\nb.hit(5)\nhit (5)\nx"),
+            Vec::<String>::new()
+        );
+        assert_eq!(edit_distance("kil", "kill"), 1);
+        assert_eq!(edit_distance("tellrwa", "tellraw"), 1);
+        assert_eq!(edit_distance("abc", "abc"), 0);
+        assert_eq!(edit_distance("", "say"), 3);
+    }
+
+    #[test]
+    fn a_wait_without_a_unit_gets_the_hint() {
+        assert_eq!(
+            errors("await 40"),
+            vec!["a wait needs a unit: `40t`, `2s` or `1d`".to_owned()]
+        );
+        assert_eq!(errors("await 2.5"), errors("await 40"));
+    }
+
+    #[test]
+    fn function_at_item_level_points_at_fn() {
+        let diagnostics = parse_text("namespace t\nfunction hit(x: int) { say hi }\n").unwrap_err();
+        assert!(
+            diagnostics[0].message.starts_with("expected an item"),
+            "{diagnostics:?}"
+        );
+        assert_eq!(
+            diagnostics[0].help.as_deref(),
+            Some(
+                "`fn hit(...)` declares a function; `function` is the vanilla command that calls one"
+            )
+        );
+    }
+
+    #[test]
     fn let_with_a_literal_gets_help() {
         let source = "namespace t\nfn f() {\nlet x = 5\n}\n";
         let Err(diagnostics) = parse_text(source) else {
@@ -2000,9 +2167,12 @@ mod tests {
         assert_eq!(body("f(\n 1,\n 2)\n").len(), 1);
         assert_eq!(body("a\n(b)").len(), 2);
         assert_eq!(body("x = 1; y = 2").len(), 2);
+        // Two words on a line are a misspelled command (#48), not a
+        // statement that forgot its line break.
+        assert_eq!(errors("foo bar"), vec!["unknown command `foo`".to_owned()]);
         assert_eq!(
-            errors("foo bar"),
-            vec!["expected a line break or `;`, found `bar`".to_owned()]
+            errors("x = 1 2"),
+            vec!["expected a line break or `;`, found `2`".to_owned()]
         );
     }
 
