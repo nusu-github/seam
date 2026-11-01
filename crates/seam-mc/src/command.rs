@@ -518,6 +518,29 @@ fn default_applies(parts: &[Part], key: &str, arg: Option<&str>) -> bool {
     }
 }
 
+/// Whether a line is a `kill` of the executor itself, as a whole statement
+/// (D30, #22): `kill` with no target, or with exactly `@s`. A `kill` under
+/// an `execute` prefix is not one: the prefix may make it conditional or
+/// run it as another entity. A filtered `@s[...]` is not one either: it
+/// may not match.
+pub fn kills_executor(line: &str) -> bool {
+    let Ok(parsed) = crate::parse::parse(line, &[]) else {
+        return false;
+    };
+    let parts = &parsed.parts;
+    if parts.first().and_then(Part::literal) != Some("kill") {
+        return false;
+    }
+    match parts
+        .iter()
+        .filter_map(Part::arg)
+        .find(|arg| arg.name == "targets")
+    {
+        None => true,
+        Some(arg) => &line[arg.range.clone()] == "@s",
+    }
+}
+
 /// The paths of this program's functions that a line names after a
 /// `function` word: `ns:boss/hit` gives `boss/hit` when `ns` is the
 /// program's namespace. Read from the words, so that a line with `${...}`
@@ -781,6 +804,19 @@ mod tests {
             needs_in(line, &parsed, std::slice::from_ref(&(3..5))).moves,
             None
         );
+    }
+
+    #[test]
+    fn a_kill_of_the_executor_is_a_whole_statement() {
+        assert!(kills_executor("kill"));
+        assert!(kills_executor("kill @s"));
+        assert!(!kills_executor("kill @s[tag=x]"));
+        assert!(!kills_executor("kill @e[tag=x]"));
+        assert!(!kills_executor("execute as @e[tag=x] run kill @s"));
+        assert!(!kills_executor(
+            "execute if score @s hp matches ..0 run kill @s"
+        ));
+        assert!(!kills_executor("say kill"));
     }
 
     #[test]

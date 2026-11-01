@@ -468,6 +468,9 @@ struct Lowerer<'a> {
     /// The report function of each class for an enum field outside its
     /// variants (design 3.7, D27).
     enum_reports: HashMap<ClassId, FnId>,
+    /// `<class>/drop` of each class with `nbt` fields: removes the
+    /// executor's record before a `kill` of it (design 3.4, D30).
+    drops: HashMap<ClassId, FnId>,
     /// The call graph, and the cycle of it each recursive function belongs
     /// to.
     call_graph: recursion::CallGraph,
@@ -510,6 +513,7 @@ impl<'a> Lowerer<'a> {
             invariant_reports: HashMap::new(),
             unset_reports: HashMap::new(),
             enum_reports: HashMap::new(),
+            drops: HashMap::new(),
             call_graph: recursion::CallGraph::default(),
             cycles: HashMap::new(),
             runtime_id: None,
@@ -1374,6 +1378,76 @@ impl<'a> Lowerer<'a> {
             hash = hash.wrapping_mul(0x0100_0000_01b3);
         }
         format!("{hash:016x}")
+    }
+
+    /// `<class>/drop`: removes the executor's record, one `data remove` per
+    /// `nbt` field of the class and its ancestors, through the macro
+    /// `<class>/drop.m0` that names the record by the executor's id; an
+    /// entity without an id has no record and skips the macro. `None` for
+    /// a class without `nbt` fields, and for a player's, whose record
+    /// outlives a death (design 3.4, D30). Created the first time a `kill`
+    /// of the executor needs it.
+    fn drop_function(&mut self, class: ClassId) -> Option<FnId> {
+        let symbols = &self.checked.symbols;
+        if symbols.classes.is_subclass(class, symbols.player()) {
+            return None;
+        }
+        let fields: Vec<String> = symbols
+            .classes
+            .ancestors(class)
+            .iter()
+            .rev()
+            .flat_map(|c| {
+                symbols
+                    .class(*c)
+                    .fields
+                    .iter()
+                    .filter(|field| field.kind == FieldKind::Nbt)
+                    .map(|field| field.name.clone())
+            })
+            .collect();
+        if fields.is_empty() {
+            return None;
+        }
+        if let Some(id) = self.drops.get(&class) {
+            return Some(*id);
+        }
+        let class_path = symbols.class(class).name.to_lowercase();
+        let row = Row {
+            this: This::Entity(class),
+            at: At::None,
+            dim: In::Any,
+        };
+        let id_score = Score::new("@s", self.scoped("id"));
+        self.objectives.insert(id_score.objective.clone());
+        let prefix = format!("{class_path}.drop.m0");
+        let macro_id = self.add_function(format!("{class_path}/drop.m0"), row.clone());
+        let record = format!("{}:seam/e/$(id0)", self.program.namespace);
+        let lines: Vec<Command> = fields
+            .iter()
+            .map(|name| {
+                let mut line = Command::raw(format!("data remove storage {record} {name}"));
+                line.macro_line = true;
+                line
+            })
+            .collect();
+        self.set_commands(macro_id, lines);
+        let id = self.add_function(format!("{class_path}/drop"), row);
+        let commands = vec![
+            Command::raw(format!(
+                "execute store result storage {} {prefix}.id0 int 1 run scoreboard players get {}",
+                self.args_storage,
+                id_score.render()
+            )),
+            Command::new(Body::CallWith(
+                macro_id,
+                format!("{} {prefix}", self.args_storage),
+            ))
+            .with(Modifier::If(contract::set_cond(&id_score))),
+        ];
+        self.set_commands(id, commands);
+        self.drops.insert(class, id);
+        Some(id)
     }
 
     /// `_rt/id`: the next id from the counter `#$id` into the executor's

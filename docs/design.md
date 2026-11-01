@@ -191,6 +191,11 @@ items are collected in section 7.
   result (1..5 stored 5), and `store success` stores 1. Score holder
   names and NBT path keys accept `$`; objective names and tags do not
   (`[0-9A-Za-z_.+-]`); dots are accepted in both.
+- A storage whose tags are all removed is not written to
+  `world/data/<ns>/command_storage.dat`, while a storage with a tag left
+  is (verified on a 26.3 server, 2026-11-01, `tools/scenarios/mages.txt`
+  and the file after the save): a record emptied by `<class>/drop` (3.4)
+  costs nothing on disk.
 - The execution position is a value, not a reference to the executor:
   `tp @s ~ ~5 ~` inside a function moves the entity and leaves the
   position where `execute at` took it, so a `~` on the next line measures
@@ -380,7 +385,9 @@ because the filter can reject the executor.
   at the unchanged position; a debug build checks the invariants after it,
   as after a constructor. It does nothing to an entity that is one
   already, so a `tick` can attach every player. `detach T` removes the
-  tags of `T` and of its subclasses. The checker rejects an `attach` whose
+  tags of `T` and of its subclasses, and keeps the scores and the `nbt`
+  record, which a later `attach` finds again; a `kill` of the executor
+  drops the record first (3.4, D30). The checker rejects an `attach` whose
   executor's class has another vanilla type, since it could never apply.
 - A query is lazy. `let q = @e[Boss]` names the selector and each use
   re-evaluates it. A snapshot is made explicitly by tagging.
@@ -491,8 +498,22 @@ and strings (limited, see 3.6). Every variable declares where it lives.
   statement, not per field, `seam cost` shows it, and the use site needs
   no `dyn`: the declaration `nbt name: type` on an entity is the visible
   choice. A debug build does not check that an `nbt` field is set.
-  Records of entities that no longer exist stay in storage until a sweep
-  exists ([#22](https://github.com/nusu-github/seam/issues/22)).
+  A record lives as long as the program does not kill its entity (D30,
+  #22): a `kill` of the executor as a whole statement (`kill`, `kill @s`,
+  `kill ${this}`, `kill ${b}` where `b` is the executor, inside a fork or
+  at the end of a coroutine) first calls `<class>/drop`, which removes
+  the `nbt` fields of the class and its ancestors through the macro
+  `<class>/drop.m0` (`$data remove storage <ns>:seam/e/$(id0) <field>`
+  per field; an entity without an id has no record and skips it), so
+  that the record is gone before the entity is. A `kill` under an
+  `execute` prefix, of a filtered `@s[...]`, or of a query
+  (`kill @e[Boss]`) drops nothing: write `for b in @e[Boss] { kill @s }`
+  to drop each record. A player's record is never dropped, since a
+  player's death is not its end; `detach` keeps the record too (D21), so
+  that `attach` finds the state again. The records of deaths the program
+  does not see (a mob killed by a player, a discarded entity) stay until
+  the runtime sweep of v0.3.0 (#22), whose facts are not measured yet
+  (section 7).
 - `float` is a 32-bit float and can only live in `nbt`. Its arithmetic is
   a float provider (verified on 26.3, `tools/scenarios/facts-float.txt`):
   an assignment is one `data modify storage <id> <path> set compute
@@ -1376,8 +1397,9 @@ issue.
 15. **Items.** `item` declarations over data components, holding tests
     and item events are [#25](https://github.com/nusu-github/seam/issues/25).
 16. **Parts and records.** Child entities whose lifetime follows an owner
-    are [#26](https://github.com/nusu-github/seam/issues/26); the sweep of the records of entities that no longer
-    exist is [#22](https://github.com/nusu-github/seam/issues/22).
+    are [#26](https://github.com/nusu-github/seam/issues/26). A `kill` of the executor drops its record (3.4, D30,
+    settled 2026-11-01); the sweep of the records of deaths the program
+    does not see is [#22](https://github.com/nusu-github/seam/issues/22), for v0.3.0.
 17. **Library.** Fixed-point, random providers and interpolation as a
     standard library are [#27](https://github.com/nusu-github/seam/issues/27).
 18. **Checker refinements.** The warning for a `~` after `tp` has moved
@@ -1438,7 +1460,10 @@ the move takes the new position (3.2, `tools/scenarios/moved.txt`); that
 `/compute float <p> 0` fails on a result that is not finite and succeeds
 on every finite one, which the float watch of debug builds rests on
 (2.2 and 3.4, `tools/scenarios/facts-nonfinite.txt`, and
-`tools/scenarios/overflow.txt` for the generated code); and,
+`tools/scenarios/overflow.txt` for the generated code); that a storage
+whose tags are all removed is not saved, so an emptied record costs
+nothing on disk (3.4, D30, `tools/scenarios/mages.txt`, read back from
+`world/data/<ns>/command_storage.dat`); and,
 for the command parser
 (`tools/scenarios/facts-parse.txt`), that an absolute block coordinate
 with a fraction is rejected ("Invalid integer") while `~1.5` and `^1.5`

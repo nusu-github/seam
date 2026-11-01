@@ -328,6 +328,13 @@ Edition 26.3, the game's own description of its command syntax:
   requires `this`), and the strings a text component resolves against
   the executor, the values of `selector`, of the `name` of a `score`, of
   `entity` and of `block`; other quoted text is text.
+- A `kill` of the executor as a whole statement (`kill`, `kill @s`,
+  `kill ${this}`, or `kill ${b}` where `b` is the executor) first drops the
+  entity's `nbt` record, when its class has `nbt` fields and is not a
+  player's: one call of `<class>/drop` before the `kill`. `kill @e[...]`,
+  a filtered `kill @s[...]` and a `kill` under an `execute` prefix drop
+  nothing; write `for b in @e[Boss] { kill @s }` to drop each record
+  (design 3.4).
 - A command that moves the executor (`tp` or `teleport` with `@s` or no
   target, `ride @s mount`, `spreadplayers` on `@s`) does not move the
   position of an `at this` block, which was taken when the block was

@@ -18,6 +18,17 @@ entity Mage : minecraft:zombie {
         let me = this
         for b in @e[Mage] { b.mana = me.mana }
     }
+
+    // A `kill` of the executor drops its record first (#22, D30): as
+    // `kill @s`, as `kill ${this}`, and inside a fork (`cull` below);
+    // `kill @e[...]` drops nothing.
+    fn die() {
+        kill @s
+    }
+
+    fn vanish() {
+        kill ${this}
+    }
 }
 
 fn spawn() at {
@@ -27,5 +38,11 @@ fn spawn() at {
 fn tick_cast() {
     for m in @e[Mage] {
         if m.mana > 0.25 { m.cast() }
+    }
+}
+
+fn cull() {
+    for m in @e[Mage] {
+        kill @s
     }
 }

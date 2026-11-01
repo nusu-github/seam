@@ -922,6 +922,15 @@ impl Lowerer<'_> {
             }
             Stmt::Command(command, span) => {
                 let (text, after) = self.splice(fx, command, *span)?;
+                // A `kill` of the executor drops its record first (design
+                // 3.4, D30): the fields are static per class, so one
+                // function per class removes them through a macro.
+                if seam_mc::command::kills_executor(&text)
+                    && let Some(class) = fx.this
+                    && let Some(drop) = self.drop_function(class)
+                {
+                    fx.emit(Command::new(Body::Call(drop)));
+                }
                 let line = self.vanilla_line(text);
                 fx.emit(line);
                 for command in after {

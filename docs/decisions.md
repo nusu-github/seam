@@ -1507,3 +1507,59 @@ unwatched: the int watch exists for the same reason, and `0.0` from an
 overflow is the silent failure the debug build is for. Watching every
 float assignment, `-f` and `float(i)` included: the extra commands buy
 nothing, since those cannot produce a result that is not finite.
+
+## D30. A `kill` of the executor drops its record; the sweep waits for v0.3.0 (2026-11-01)
+
+Context. Every entity with `nbt` fields owns a record, the storage
+`<ns>:seam/e/<id>` (D18), and 3.4 said that the records of entities that
+no longer exist stay until a sweep exists (#22). A server that summons
+and kills such entities for weeks grows `command_storage.dat` without
+bound. The sweep for deaths the program does not see needs facts that
+are not measured (whether a dead mob's scores vanish and an unloaded
+one's stay, D21) and a mark-and-delete design with a grace period.
+
+Decisions.
+
+- Eager removal where the program sees the death: a `kill` of the
+  executor as a whole statement (`kill`, `kill @s`, `kill ${this}`,
+  `kill ${b}` where `b` is the executor, inside a fork or at the end of
+  a coroutine), when the executor's class or an ancestor has `nbt`
+  fields and the class is not a player's, first calls `<class>/drop`:
+  it writes the executor's id into the macro arguments and, when the
+  entity has an id, calls `<class>/drop.m0 with storage`, whose lines
+  are `$data remove storage <ns>:seam/e/$(id0) <field>`, one per field.
+  The record layout (one storage per record, the fields at its root)
+  does not change: a change would make the state of existing worlds
+  unreadable before the migration of #32 exists.
+- What drops nothing: a `kill` under an `execute` prefix (it may be
+  conditional, or run as another entity), a filtered `kill @s[...]` (it
+  may not match), and a `kill` of a query (`kill @e[Boss]`); the
+  documented form is `for b in @e[Boss] { kill @s }`. A player's record
+  is never dropped: a player's death is not its end. `detach` keeps the
+  record, as D21 (c) kept the scores, so that `attach` finds the state
+  again.
+- The runtime sweep is v0.3.0 (#22 stays open for it): its facts are
+  listed in section 7, and its design, a mark with a game-time stamp and
+  a delete after a grace period, is not for this version.
+- Verified on a 26.3 server (`tools/programs/mages.seam`,
+  `tools/scenarios/mages.txt`): `kill @s`, `kill ${this}` and a `kill
+  @s` inside `for m in @e[Mage]` leave `data get storage <ns>:seam/e/<id>`
+  at `{}`, while a vanilla `kill @e[...]` leaves the record; after the
+  server saved, the emptied storages were gone from
+  `world/data/<ns>/command_storage.dat` and the kept ones were there, so
+  a record whose fields are all removed costs nothing on disk.
+
+Consequences. Design 3.3, 3.4, 6 and 7 and syntax 6.1 describe it;
+`Lowerer` keeps `<class>/drop` per class, made the first time a `kill`
+needs it; `seam cost` counts the call. The `mages` snapshot gains
+`mage/drop`, `mage/drop.m0` and the new functions; every other snapshot
+is unchanged.
+
+Alternatives. A root key per record so that removal is one command: the
+layout change would strand the state of existing worlds, and the macro
+already removes every field in one call. Dropping on `kill @e[...]`:
+the query's members are not the executor, and their records would need
+a fork of their own; the `for` form says that. Dropping a player's
+record on death or `detach`: a player comes back, and D21 chose to keep
+scores across `detach` for the same reason. The sweep now: unmeasured
+facts and a grace-period design the version does not need.
