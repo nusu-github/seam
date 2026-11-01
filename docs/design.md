@@ -839,9 +839,11 @@ Costs are symbolic: `cost(pulse) = 3 + 5*n` with
 `n = |@e[Boss, distance <= 10]|` for the worked example of section 5.
 Variables are selector cardinalities and loop bounds; `assume` clauses
 bind them. A vanilla command that calls a `function` or forks through
-`execute` has an unknown cost, and a `cost` clause over it is an error
-(3.7). Async segments are costed separately (3.8). The compiler prints
-the cost of every entry point together with the lowering it chose.
+`execute` has an unknown cost: the line itself counts as one, the total
+of every function that reaches it is printed with `+ ?` (`6 + ?`), and a
+`cost` clause over such a function is an error (3.7). Async segments are
+costed separately (3.8). The compiler prints the cost of every entry
+point together with the lowering it chose.
 
 ### 3.10 Compiler-owned runtime
 

@@ -64,6 +64,11 @@ pub struct Command {
     /// A macro line: written with a leading `$`, its `$(name)` parts
     /// substituted from the arguments of `function ... with` (3.6).
     pub macro_line: bool,
+    /// A command whose cost the compiler cannot count (design 3.11): a
+    /// `function` of another pack, whose lines it does not see, or a
+    /// vanilla `execute` whose forks it does not follow. The cost model
+    /// counts the line itself and marks the total unknown (#47).
+    pub opaque: bool,
 }
 
 impl Command {
@@ -72,6 +77,7 @@ impl Command {
             modifiers: Vec::new(),
             body,
             macro_line: false,
+            opaque: false,
         }
     }
 
@@ -86,6 +92,7 @@ impl Command {
             modifiers,
             body: Body::None,
             macro_line: false,
+            opaque: false,
         }
     }
 

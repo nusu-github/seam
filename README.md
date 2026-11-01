@@ -88,7 +88,10 @@ seam build examples/01_gaze.seam -o <world>/datapacks/gaze
 The compiler writes the pack and prints the chain cost of every function.
 This is the number of commands the game counts against its
 `max_command_sequence_length` limit when the function runs, as measured on
-a server; `|@a|` stands for the number of players the selector matches.
+a server; `|@a|` stands for the number of players the selector matches,
+and `+ ?` marks a cost the compiler cannot count: a `function` of another
+pack, whose lines it does not see, or a vanilla `execute` whose forks it
+does not follow (a `cost <= n` clause over such a function is an error).
 
 ```
 cost gaze:midas = 3

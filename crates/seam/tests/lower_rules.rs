@@ -57,6 +57,26 @@ fn lowering_errors(body: &str) -> Vec<String> {
     }
 }
 
+/// The chain cost of function `path`, as `seam cost` prints it, for
+/// `HEADER` plus `body` in a release build.
+fn cost_of(body: &str, path: &str) -> String {
+    let source = format!("{HEADER}{body}");
+    let file = SourceFile::new("t.seam", source);
+    let module = parse(&file).unwrap_or_else(|d| panic!("{}", diag::render(&file, &d)));
+    let checked = check(&module).unwrap_or_else(|d| panic!("{}", diag::render(&file, &d)));
+    let program = lower(&module, &checked, Profile::Release)
+        .unwrap_or_else(|d| panic!("{}", diag::render(&file, &d)));
+    let id = program
+        .functions
+        .iter()
+        .position(|f| f.path == path)
+        .unwrap_or_else(|| panic!("no function {path}"));
+    match seam::cost::chain_cost(&program, seam::mir::FnId(id)) {
+        Ok(cost) => cost.to_string(),
+        Err(error) => format!("unbounded ({error})"),
+    }
+}
+
 #[test]
 fn arithmetic_is_destination_driven() {
     insta::assert_snapshot!(function("fn f() as Boss { hp = hp - 3 }\n", "f").join("\n"), @"scoreboard players remove @s hp 3");
@@ -381,6 +401,33 @@ fn coroutines_check_contracts_at_start_and_resume() {
     scoreboard players set @s hp 2
     tag @s remove t.co.elite.rage
     ");
+}
+
+#[test]
+fn a_cost_the_compiler_cannot_count_is_marked() {
+    // The line counts as one; what it runs is unknown (design 3.9, #47).
+    assert_eq!(cost_of("fn f() { function other:thing }\n", "f"), "2 + ?");
+    assert_eq!(cost_of("fn f() { `function other:thing` }\n", "f"), "2 + ?");
+    assert_eq!(
+        cost_of("fn f() { execute as @e[tag=x] run say hi }\n", "f"),
+        "2 + ?"
+    );
+    // The mark survives the calls that reach the line.
+    assert_eq!(
+        cost_of(
+            "fn g() { function other:thing }\nfn f() { say hi; g() }\n",
+            "f"
+        ),
+        "4 + ?"
+    );
+    // A vanilla `execute` that does not fork is counted as written.
+    assert_eq!(
+        cost_of(
+            "fn f() { execute if score #x t.seam matches 1 run say hi }\n",
+            "f"
+        ),
+        "2"
+    );
 }
 
 #[test]
