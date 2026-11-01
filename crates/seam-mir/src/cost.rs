@@ -12,7 +12,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use crate::mir::{Body, Command, FnId, Modifier, Program};
+use crate::mir::{Body, Command, Cond, FnId, Modifier, Program};
 
 /// `constant + Σ coefficient · |selector| · |selector| … [+ ?]`
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -79,8 +79,14 @@ impl Cost {
         out
     }
 
-    /// The cost of running this once per entity matched by `selector`.
+    /// The cost of running this once per entity matched by `selector`. A
+    /// selector that matches at most one entity (`@s`, `@p`, `limit=1`)
+    /// forks nothing, so the cost is unchanged; a key that is no selector
+    /// (`on passengers`) is a variable.
     pub fn times(&self, selector: &str) -> Cost {
+        if selector.starts_with('@') && seam_mc::selector::at_most_one(selector) {
+            return self.clone();
+        }
         let mut out = Cost {
             unknown: self.unknown,
             ..Cost::default()
@@ -161,32 +167,43 @@ fn function_cost(program: &Program, id: FnId, stack: &mut Vec<FnId>) -> Result<C
 
 /// One per modifier, whether or not its condition holds, plus the body
 /// once per context the forks produce: one for a command, one plus the
-/// callee for a call, nothing for a chain with no `run` part. An opaque
-/// command counts as one and marks the total unknown.
+/// callee for a call, nothing for a chain with no `run` part and nothing
+/// for a `return` (measured: `tools/scenarios/facts-parse.txt`). An
+/// `if function` of this program is a call per context the modifiers
+/// before it produce, one plus the callee's lines, and counts nothing per
+/// line. An opaque command counts as one and marks the total unknown.
 fn command_cost(
     program: &Program,
     command: &Command,
     stack: &mut Vec<FnId>,
 ) -> Result<Cost, CostError> {
-    let mut total = Cost::constant(command.modifiers.len() as u64);
-    total.unknown = u32::from(command.opaque);
+    let mut total = Cost {
+        unknown: u32::from(command.opaque),
+        ..Cost::default()
+    };
     let mut contexts = Cost::constant(1);
     for modifier in &command.modifiers {
-        if let Modifier::As(selector) = modifier {
+        if let Some(selector) = modifier.fork() {
             contexts = contexts.times(selector);
+        }
+        match modifier {
+            Modifier::If(Cond::Call(id)) | Modifier::Unless(Cond::Call(id)) => {
+                let mut call = Cost::constant(1);
+                call.add(&function_cost(program, *id, stack)?);
+                total.add(&contexts.mul(&call));
+            }
+            _ => total.constant += 1,
         }
     }
     let body = match &command.body {
-        Body::Call(id) | Body::CallWith(id, _) => {
+        Body::Call(id) | Body::CallWith(id, _) | Body::CallArgs(id, _) => {
             let mut body = Cost::constant(1);
             body.add(&function_cost(program, *id, stack)?);
             body
         }
-        Body::ReturnRun(inner) => command_cost(program, inner, stack)?,
-        Body::None => Cost::default(),
-        Body::Raw(_) | Body::ScoreSet { .. } | Body::Return(_) | Body::ReturnFail => {
-            Cost::constant(1)
-        }
+        Body::ReturnRun(inner) | Body::Execute(inner) => command_cost(program, inner, stack)?,
+        Body::None | Body::Return(_) | Body::ReturnFail => Cost::default(),
+        Body::Raw(_) | Body::ScoreSet { .. } => Cost::constant(1),
     };
     total.add(&contexts.mul(&body));
     Ok(total)
@@ -306,5 +323,80 @@ mod tests {
         assert_eq!(Cost::default().to_string(), "0");
         assert_eq!(Cost::constant(0).times("@a").to_string(), "0");
         assert_eq!(Cost::constant(1).times("@a").to_string(), "|@a|");
+    }
+
+    #[test]
+    fn a_single_selector_forks_nothing() {
+        assert_eq!(Cost::constant(2).times("@s").to_string(), "2");
+        assert_eq!(Cost::constant(2).times("@p").to_string(), "2");
+        assert_eq!(
+            Cost::constant(2).times("@e[tag=x,limit=1]").to_string(),
+            "2"
+        );
+        assert_eq!(
+            Cost::constant(2).times("@e[tag=x]").to_string(),
+            "2*|@e[tag=x]|"
+        );
+    }
+
+    #[test]
+    fn vanilla_forks_and_calls_are_counted() {
+        use crate::mir::{Cond, Function, Modifier};
+        let mut program = Program::new("t", Classes::new());
+        let callee = program.add_function(Function {
+            path: "g".into(),
+            row: Row::EMPTY,
+            commands: vec![Command::raw("say a"), Command::raw("say b")],
+        });
+        // `execute at @a positioned as @e[tag=x] run say hi`: two
+        // modifiers, the body once per player per entity.
+        let forks =
+            Command::raw("say hi")
+                .with(Modifier::At("@a".into()))
+                .with(Modifier::Vanilla {
+                    text: "positioned as @e[tag=x]".into(),
+                    fork: Some("@e[tag=x]".into()),
+                });
+        // `execute as @a if function t:g run say hi`: the `if function` is
+        // a call per player, one plus the callee's two, after the fork;
+        // the body runs per player too.
+        let call_in_if = Command::raw("say hi")
+            .with(Modifier::As("@a".into()))
+            .with(Modifier::If(Cond::Call(callee)));
+        // `execute on passengers run function t:g`.
+        let passengers = Command::new(Body::Call(callee)).with(Modifier::On("passengers".into()));
+        // `execute as @a run execute at @s run say hi`: the inner line's
+        // modifier and body once per player.
+        let nested = Command::new(Body::Execute(Box::new(
+            Command::raw("say hi").with(Modifier::At("@s".into())),
+        )))
+        .with(Modifier::As("@a".into()));
+        let f = program.add_function(Function {
+            path: "f".into(),
+            row: Row::EMPTY,
+            commands: vec![forks, call_in_if, passengers, nested],
+        });
+        assert_eq!(
+            chain_cost(&program, f).unwrap().to_string(),
+            "6 + 6*|@a| + |@a|*|@e[tag=x]| + 3*|on passengers|"
+        );
+    }
+
+    #[test]
+    fn a_return_costs_nothing() {
+        let mut program = Program::new("t", Classes::new());
+        let id = program.add_function(Function {
+            path: "f".into(),
+            row: Row::EMPTY,
+            commands: vec![
+                Command::raw("say hi"),
+                Command::new(Body::Return(1)),
+                Command::new(Body::ReturnFail)
+                    .with(Modifier::If(crate::mir::Cond::Entity("@s".into()))),
+                Command::new(Body::ReturnRun(Box::new(Command::raw("say bye")))),
+            ],
+        });
+        // The call, `say hi`, the `if`, `say bye`.
+        assert_eq!(chain_cost(&program, id).unwrap().to_string(), "4");
     }
 }

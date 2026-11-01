@@ -408,9 +408,16 @@ fn a_cost_the_compiler_cannot_count_is_marked() {
     // The line counts as one; what it runs is unknown (design 3.9, #47).
     assert_eq!(cost_of("fn f() { function other:thing }\n", "f"), "2 + ?");
     assert_eq!(cost_of("fn f() { `function other:thing` }\n", "f"), "2 + ?");
+    assert_eq!(cost_of("fn f() { function #t:things }\n", "f"), "2 + ?");
+    // An unchecked line is not taken apart, so its fork is unknown too; a
+    // checked one is counted (D25).
+    assert_eq!(
+        cost_of("fn f() { `execute as @e[tag=x] run say hi` }\n", "f"),
+        "2 + ?"
+    );
     assert_eq!(
         cost_of("fn f() { execute as @e[tag=x] run say hi }\n", "f"),
-        "2 + ?"
+        "2 + |@e[tag=x]|"
     );
     // A `result of` over such a line is marked too: the call, the zeroing
     // set, and the stored line (its `store` modifier and the line).
@@ -426,13 +433,14 @@ fn a_cost_the_compiler_cannot_count_is_marked() {
         ),
         "4 + ?"
     );
-    // A vanilla `execute` that does not fork is counted as written.
+    // A vanilla `execute` that does not fork is counted as the game counts
+    // it: the call, the `if`, the command.
     assert_eq!(
         cost_of(
             "fn f() { execute if score #x t.seam matches 1 run say hi }\n",
             "f"
         ),
-        "2"
+        "3"
     );
 }
 
@@ -760,7 +768,22 @@ fn vanilla_function_calls_and_forks_make_a_budget_unknown() {
             .any(|m| m.contains("the cost of `f` is unknown")),
         "{errors:?}"
     );
+    // A checked fork is counted, so it needs a bound like any selector; an
+    // unchecked one is unknown (D25).
     let errors = lowering_errors("fn f() cost <= 5 { execute as @e[tag=x] run say hi }\n");
+    assert!(
+        errors
+            .iter()
+            .any(|m| m.contains("nothing bounds |@e[tag=x]|")),
+        "{errors:?}"
+    );
+    assert_eq!(
+        lowering_errors(
+            "fn f() cost <= 5 assume count(@e[tag=x]) <= 3 { execute as @e[tag=x] run say hi }\n"
+        ),
+        Vec::<String>::new()
+    );
+    let errors = lowering_errors("fn f() cost <= 5 { `execute as @e[tag=x] run say hi` }\n");
     assert!(
         errors
             .iter()
@@ -771,6 +794,66 @@ fn vanilla_function_calls_and_forks_make_a_budget_unknown() {
         lowering_errors("fn f() cost <= 5 { execute if score #x t.seam matches 1 run say hi }\n"),
         Vec::<String>::new()
     );
+    // A call of this program's function is followed into the budget.
+    assert_eq!(
+        lowering_errors("fn g() { say a; say b }\nfn f() cost <= 5 { function t:g }\n"),
+        Vec::<String>::new()
+    );
+    let errors =
+        lowering_errors("fn g() { say a; say b; say c }\nfn f() cost <= 4 { function t:g }\n");
+    assert!(
+        errors
+            .iter()
+            .any(|m| m.contains("costs up to 5 commands per chain")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn a_vanilla_execute_is_taken_apart_and_emitted_as_written() {
+    // The forks of a checked `execute` are counted and the line is emitted
+    // as written (D25): the modifiers, a nested chain, a `store` wrapped
+    // around a chain, and a `function` of this program in the body or in
+    // an `if`.
+    let body = "fn g() { say a; say b }\nfn f() as Boss {\n execute as @e[tag=x] at @s positioned as @e[tag=y] run execute align xyz run say hi\n execute if function t:g run function t:g\n execute as @a store result score #r t.seam run function t:g\n score r = result of execute as @a run time query gametime\n function t:g {a:1}\n execute on passengers run say hi\n}\n";
+    insta::assert_snapshot!(function(body, "f").join("\n"), @"
+    execute as @e[tag=x] at @s positioned as @e[tag=y] run execute align xyz run say hi
+    execute if function t:g run function t:g
+    execute as @a store result score #r t.seam run function t:g
+    execute store result score #f.r t.seam run execute as @a run time query gametime
+    function t:g {a:1}
+    execute on passengers run say hi
+    ");
+    // The call, then per line: 3 modifiers and the inner line's 2 per x
+    // per y (`at @s` forks nothing); 1 + g's 2 + the call's 3; 2 + 3 per
+    // player; the `store`, the `as` and 1 per player; the call's 3; 1 and
+    // 1 per passenger.
+    assert_eq!(
+        cost_of(body, "f"),
+        "18 + 4*|@a| + 2*|@e[tag=x]|*|@e[tag=y]| + |on passengers|"
+    );
+    // A method is named by its class in lower case.
+    assert_eq!(
+        cost_of("fn f() as Boss { function t:boss/hit }\n", "f"),
+        "3"
+    );
+    assert_eq!(
+        cost_of(
+            "fn f() { execute as @e[tag=t.Boss] run function t:boss/hit }\n",
+            "f"
+        ),
+        "2 + 2*|@e[tag=t.Boss]|"
+    );
+    // A single-entity selector forks nothing.
+    assert_eq!(
+        cost_of(
+            "fn f() { execute as @e[tag=x,limit=1] at @s run say hi }\n",
+            "f"
+        ),
+        "4"
+    );
+    // Recursion through a vanilla call is seen.
+    assert!(cost_of("fn f() { function t:f }\n", "f").starts_with("unbounded (recursion through"),);
 }
 
 #[test]

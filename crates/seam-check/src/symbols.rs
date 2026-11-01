@@ -138,6 +138,36 @@ impl Symbols {
         }
     }
 
+    /// The function whose data pack path is `path`: a free function by its
+    /// name, a method as `<class>/<method>` with the class name in lower
+    /// case, which is how the lowering names them (design 3.10).
+    pub fn function_at_path(&self, path: &str) -> Option<FnRef> {
+        if let Some(index) = self.free_fn_named(path) {
+            return Some(FnRef::Free(index));
+        }
+        let (class_part, method_name) = path.split_once('/')?;
+        let (class, info) = self
+            .info
+            .iter()
+            .enumerate()
+            .find(|(_, info)| !info.builtin && info.name.to_lowercase() == class_part)?;
+        let index = info
+            .methods
+            .iter()
+            .position(|method| method.name == method_name)?;
+        Some(FnRef::Method(ClassId(class), index))
+    }
+
+    /// The data pack paths of every declared function, for suggestions.
+    pub fn function_paths(&self) -> Vec<String> {
+        let mut paths: Vec<String> = self.functions.iter().map(|f| f.name.clone()).collect();
+        for info in self.info.iter().filter(|info| !info.builtin) {
+            let class = info.name.to_lowercase();
+            paths.extend(info.methods.iter().map(|m| format!("{class}/{}", m.name)));
+        }
+        paths
+    }
+
     pub fn free_fn_named(&self, name: &str) -> Option<usize> {
         self.functions
             .iter()

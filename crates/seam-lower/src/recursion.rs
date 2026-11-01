@@ -159,6 +159,16 @@ impl Lowerer<'_> {
                 for splice in &command.splices {
                     self.callees_in_expr(&splice.expr, out);
                 }
+                // A `function` of this program named in the line is a call
+                // too (design 3.11), so that recursion through it gets its
+                // frames.
+                for path in
+                    seam_mc::command::own_function_calls(&command.text, &self.program.namespace)
+                {
+                    if let Some(reference) = self.checked.symbols.function_at_path(&path) {
+                        out.push(reference);
+                    }
+                }
             }
             Stmt::AwaitTime(..)
             | Stmt::Unchecked(..)

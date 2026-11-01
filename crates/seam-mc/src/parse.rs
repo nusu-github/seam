@@ -33,9 +33,63 @@ pub struct Arg {
     pub range: Range<usize>,
 }
 
+/// One word group of a parsed command: a literal of the tree, or an
+/// argument.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Part {
+    Literal {
+        text: String,
+        range: Range<usize>,
+        /// Whether the literal is a direct child of the `execute` node: a
+        /// subcommand keyword (`as`, `if`, `run`, ...), as opposed to the
+        /// `as` of `positioned as` or the `score` of `if score`.
+        subcommand: bool,
+    },
+    Arg(Arg),
+}
+
+impl Part {
+    pub fn range(&self) -> Range<usize> {
+        match self {
+            Part::Literal { range, .. } => range.clone(),
+            Part::Arg(arg) => arg.range.clone(),
+        }
+    }
+
+    /// The literal's text, if the part is one.
+    pub fn literal(&self) -> Option<&str> {
+        match self {
+            Part::Literal { text, .. } => Some(text),
+            Part::Arg(_) => None,
+        }
+    }
+
+    pub fn arg(&self) -> Option<&Arg> {
+        match self {
+            Part::Arg(arg) => Some(arg),
+            Part::Literal { .. } => None,
+        }
+    }
+}
+
+/// A command line read against the tree: its literals and arguments in
+/// order. A `tp` keeps its own spelling, not that of the `teleport` it
+/// redirects to.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Parsed {
-    pub args: Vec<Arg>,
+    pub parts: Vec<Part>,
+}
+
+impl Parsed {
+    pub fn args(&self) -> impl Iterator<Item = &Arg> {
+        self.parts.iter().filter_map(Part::arg)
+    }
+
+    /// The literals before the first argument: `scoreboard players set`,
+    /// `effect clear`, `kill`.
+    pub fn leading_literals(&self) -> impl Iterator<Item = &str> {
+        self.parts.iter().map_while(|part| part.literal())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -90,18 +144,22 @@ pub fn parse(line: &str, unchecked: &[Range<usize>]) -> Result<Parsed, Error> {
     let tree = tree();
     let walker = Walker {
         tree,
+        execute: tree.root.child("execute").expect("the tree has `execute`"),
         words: &words,
         unchecked,
         registries: registries(),
         line_end: line.len(),
     };
-    let mut args = Vec::new();
-    walker.walk(&tree.root, 0, String::new(), &mut args)?;
-    Ok(Parsed { args })
+    let mut parts = Vec::new();
+    walker.walk(&tree.root, 0, String::new(), &mut parts)?;
+    Ok(Parsed { parts })
 }
 
 struct Walker<'a> {
     tree: &'static Tree,
+    /// The `execute` node, whose direct literal children are the
+    /// subcommand keywords.
+    execute: &'static Node,
     words: &'a [Word<'a>],
     unchecked: &'a [Range<usize>],
     registries: &'static Registries,
@@ -111,7 +169,13 @@ struct Walker<'a> {
 impl Walker<'_> {
     /// The command from word `i` on, at `node`, whose children (its own, or
     /// those of the node it redirects to) take the next word.
-    fn walk(&self, node: &Node, i: usize, path: String, args: &mut Vec<Arg>) -> Result<(), Error> {
+    fn walk(
+        &self,
+        node: &Node,
+        i: usize,
+        path: String,
+        parts: &mut Vec<Part>,
+    ) -> Result<(), Error> {
         if node.continues_at_root() {
             // `execute run`, `return run`: a whole command follows.
             if i == self.words.len() {
@@ -123,7 +187,12 @@ impl Walker<'_> {
             let word = self.words[i];
             return match self.tree.root.child(word.text) {
                 Some(child) if child.kind == NodeKind::Literal => {
-                    self.walk(child, i + 1, word.text.to_owned(), args)
+                    parts.push(Part::Literal {
+                        text: word.text.to_owned(),
+                        range: word.range(),
+                        subcommand: false,
+                    });
+                    self.walk(child, i + 1, word.text.to_owned(), parts)
                 }
                 _ => Err(self.unknown_command(word)),
             };
@@ -142,7 +211,12 @@ impl Walker<'_> {
         if let Some(child) = following.child(word.text)
             && child.kind == NodeKind::Literal
         {
-            return self.walk(child, i + 1, join(&path, word.text), args);
+            parts.push(Part::Literal {
+                text: word.text.to_owned(),
+                range: word.range(),
+                subcommand: std::ptr::eq(following, self.execute),
+            });
+            return self.walk(child, i + 1, join(&path, word.text), parts);
         }
         let mut furthest: Option<Error> = None;
         let mut keep = |error: Error| {
@@ -158,12 +232,12 @@ impl Walker<'_> {
             any_argument = true;
             match self.consume(child, name, i, &path) {
                 Ok((count, arg)) => {
-                    let mark = args.len();
-                    args.push(arg);
-                    match self.walk(child, i + count, join(&path, &format!("<{name}>")), args) {
+                    let mark = parts.len();
+                    parts.push(Part::Arg(arg));
+                    match self.walk(child, i + count, join(&path, &format!("<{name}>")), parts) {
                         Ok(()) => return Ok(()),
                         Err(error) => {
-                            args.truncate(mark);
+                            parts.truncate(mark);
                             keep(error);
                         }
                     }
@@ -247,7 +321,8 @@ impl Walker<'_> {
         let unchecked = self.is_unchecked(&range);
         if coordinates && !unchecked {
             let local_allowed = matches!(parser, "minecraft:vec3" | "minecraft:block_pos");
-            self.coordinates(&self.words[i..i + available], name, local_allowed)?;
+            let whole = matches!(parser, "minecraft:block_pos" | "minecraft:column_pos");
+            self.coordinates(&self.words[i..i + available], name, local_allowed, whole)?;
         }
         if available < count {
             return Err(Error::new(
@@ -270,7 +345,17 @@ impl Walker<'_> {
     }
 
     /// `~`, `~1.5`, `^`, `^2` and plain numbers, all world or all local.
-    fn coordinates(&self, words: &[Word], name: &str, local_allowed: bool) -> Result<(), Error> {
+    /// `whole` is a block or column position, whose absolute coordinates
+    /// the game reads as integers (`1.5` is "Invalid integer" on 26.3,
+    /// `tools/scenarios/facts-parse.txt`); `~1.5` and `^1.5` it reads as
+    /// doubles.
+    fn coordinates(
+        &self,
+        words: &[Word],
+        name: &str,
+        local_allowed: bool,
+        whole: bool,
+    ) -> Result<(), Error> {
         let mut local = None;
         for word in words {
             let text = word.text;
@@ -289,6 +374,14 @@ impl Walker<'_> {
                 return Err(Error::new(
                     word.range(),
                     format!("`{text}` is not a coordinate"),
+                ));
+            }
+            if whole && number == text && number.contains('.') {
+                return Err(Error::new(
+                    word.range(),
+                    format!(
+                        "`{text}` has a fraction, which <{name}> does not take: a block position is whole numbers, or `~{text}`"
+                    ),
                 ));
             }
             if number.is_empty() && !text.starts_with(['~', '^']) {
@@ -926,15 +1019,16 @@ mod tests {
     fn whole_commands_parse_by_shape() {
         let parsed = ok("scoreboard players set @s hp 0");
         assert_eq!(
-            parsed
-                .args
-                .iter()
-                .map(|a| a.name.as_str())
-                .collect::<Vec<_>>(),
+            parsed.args().map(|a| a.name.as_str()).collect::<Vec<_>>(),
             ["targets", "objective", "score"]
         );
-        assert_eq!(parsed.args[0].parser, "minecraft:score_holder");
-        assert_eq!(parsed.args[0].range, 23..25);
+        let first = parsed.args().next().unwrap();
+        assert_eq!(first.parser, "minecraft:score_holder");
+        assert_eq!(first.range, 23..25);
+        assert_eq!(
+            parsed.leading_literals().collect::<Vec<_>>(),
+            ["scoreboard", "players", "set"]
+        );
         ok("kill");
         ok("kill @e[type=zombie,tag=hoist.Unit,scores={hp=95}]");
         ok("tellraw @a \"The boss is enraged\"");
@@ -1058,6 +1152,13 @@ mod tests {
         ok("gamemode creative @s");
         let e = err("setblock ~ ^1 ~ stone");
         assert!(e.message.contains("cannot be mixed"), "{}", e.message);
+        // A block position is integers, except after `~` or `^` (26.3,
+        // `tools/scenarios/facts-parse.txt`).
+        let e = err("setblock 1.5 -60 0 minecraft:stone");
+        assert!(e.message.contains("has a fraction"), "{}", e.message);
+        ok("setblock ~1.5 -60 0 minecraft:stone");
+        ok("setblock ^ ^ ^1.5 minecraft:stone");
+        ok("tp @s 1.5 -60 0");
         let e = err("scoreboard players set @s hp x");
         assert!(e.message.contains("is not an integer"), "{}", e.message);
         let e = err("scoreboard players operation @s hp ** @s hp");

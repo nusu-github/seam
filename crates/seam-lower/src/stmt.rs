@@ -9,14 +9,17 @@ use super::expr::{CallMode, Place, Value, World, add, operation, set};
 use super::*;
 use super::{MacroArg, Marks};
 use seam_base::types::Ty;
+use seam_mc::execute::{Fork, Subcommand};
+use seam_mc::parse::Part;
 use seam_mir::mir::Cond;
 use seam_syntax::ast::AssignOp;
 
-/// A vanilla command line, emitted as written after its splices, and
-/// marked opaque when the compiler cannot count what it runs: a
-/// `function` of another pack, or an `execute` that forks (design 3.11,
+/// A line the compiler does not take apart, emitted as written: an
+/// unchecked line (syntax 6.2), or a macro line the tree rejects. Marked
+/// opaque when the compiler cannot count what it runs: a `function` call
+/// whose lines it does not see, or an `execute` that forks (design 3.11,
 /// #47). The cost model then prints `+ ?`.
-pub(super) fn vanilla_line(text: String) -> Command {
+pub(super) fn unchecked_line(text: String) -> Command {
     let opaque = seam_mc::command::opaque(&text).is_some();
     let mut command = Command::raw(text);
     command.opaque = opaque;
@@ -24,6 +27,139 @@ pub(super) fn vanilla_line(text: String) -> Command {
 }
 
 impl Lowerer<'_> {
+    /// A vanilla command line, emitted as written after its splices and
+    /// taken apart for the cost model (design 3.11): the subcommands of an
+    /// `execute` become modifiers, so that its forks are counted, and a
+    /// `function` of this program becomes a call, so that the callee is
+    /// followed. A `function` of another pack stays opaque. A line the tree
+    /// rejects (a macro line whose `$(...)` stands where a number goes) is
+    /// kept whole, as an unchecked line is.
+    pub(super) fn vanilla_line(&self, text: String) -> Command {
+        match seam_mc::parse::parse(&text, &[]) {
+            Ok(parsed) => self.structured(&text, &parsed.parts),
+            Err(_) => unchecked_line(text),
+        }
+    }
+
+    /// The command of `parts`, a whole line or what follows a `run`.
+    fn structured(&self, line: &str, parts: &[Part]) -> Command {
+        let text = &line[parts[0].range().start..parts[parts.len() - 1].range().end];
+        let Some(chain) = seam_mc::execute::chain(parts) else {
+            return self.plain(line, parts, text);
+        };
+        if chain.subcommands.is_empty() {
+            // `execute run <command>`: nothing to count apart.
+            return Command::raw(text);
+        }
+        let modifiers = chain
+            .subcommands
+            .iter()
+            .map(|sub| self.modifier(line, sub))
+            .collect();
+        let mut command = Command::modifiers_only(modifiers);
+        if let Some(rest) = chain.run {
+            let inner = self.structured(line, rest);
+            if inner.modifiers.is_empty() {
+                command.body = inner.body;
+                command.opaque = inner.opaque;
+            } else {
+                command.body = Body::Execute(Box::new(inner));
+            }
+        }
+        command
+    }
+
+    /// One subcommand of a vanilla `execute` as a modifier.
+    fn modifier(&self, line: &str, sub: &Subcommand) -> Modifier {
+        let rest = sub.rest(line).to_owned();
+        match (sub.keyword(), sub.second()) {
+            ("as", _) => Modifier::As(rest),
+            ("at", _) => Modifier::At(rest),
+            ("on", _) => Modifier::On(rest),
+            ("in", _) => Modifier::In(rest),
+            ("anchored", _) => Modifier::Anchored(rest),
+            ("summon", _) => Modifier::Summon(rest),
+            ("positioned", None) => Modifier::Positioned(rest),
+            ("if", _) => Modifier::If(self.cond(line, sub)),
+            ("unless", _) => Modifier::Unless(self.cond(line, sub)),
+            ("store", Some(kind)) if sub.parts.get(2).and_then(Part::literal) == Some("score") => {
+                let mut args = sub.args();
+                let holder = args.next().map(|a| line[a.range.clone()].to_owned());
+                let objective = args.next().map(|a| line[a.range.clone()].to_owned());
+                match (kind, holder, objective) {
+                    ("result", Some(holder), Some(objective)) => {
+                        Modifier::StoreResultScore { holder, objective }
+                    }
+                    ("success", Some(holder), Some(objective)) => {
+                        Modifier::StoreSuccessScore { holder, objective }
+                    }
+                    _ => self.vanilla_modifier(line, sub),
+                }
+            }
+            _ => self.vanilla_modifier(line, sub),
+        }
+    }
+
+    fn vanilla_modifier(&self, line: &str, sub: &Subcommand) -> Modifier {
+        let fork = sub.fork().map(|fork| match fork {
+            Fork::Selector(arg) => line[arg.range.clone()].to_owned(),
+            Fork::Passengers => "on passengers".to_owned(),
+        });
+        Modifier::Vanilla {
+            text: sub.text(line).to_owned(),
+            fork,
+        }
+    }
+
+    /// The condition of an `if` or `unless`: a `function` of this program
+    /// is followed, everything else is kept as written.
+    fn cond(&self, line: &str, sub: &Subcommand) -> Cond {
+        if sub.second() == Some("function")
+            && let Some(arg) = sub.args().next()
+            && sub.parts.len() == 3
+            && let Some(id) = self.vanilla_callee(&line[arg.range.clone()])
+        {
+            return Cond::Call(id);
+        }
+        Cond::Raw(sub.rest(line).to_owned())
+    }
+
+    /// A command that is not an `execute`: a `function` of this program is
+    /// a call, a `function` of another pack an opaque line, `return run` is
+    /// followed into its command, anything else is kept as written.
+    fn plain(&self, line: &str, parts: &[Part], text: &str) -> Command {
+        match (parts[0].literal(), parts.get(1)) {
+            (Some("function"), Some(Part::Arg(arg))) => {
+                let Some(id) = self.vanilla_callee(&line[arg.range.clone()]) else {
+                    let mut command = Command::raw(text);
+                    command.opaque = true;
+                    return command;
+                };
+                let after = line[arg.range.end..parts[parts.len() - 1].range().end].trim_start();
+                Command::new(if after.is_empty() {
+                    Body::Call(id)
+                } else {
+                    Body::CallArgs(id, after.to_owned())
+                })
+            }
+            (Some("return"), Some(part)) if part.literal() == Some("run") && parts.len() > 2 => {
+                Command::new(Body::ReturnRun(Box::new(
+                    self.structured(line, &parts[2..]),
+                )))
+            }
+            _ => Command::raw(text),
+        }
+    }
+
+    /// The function of this program that a `function` argument names.
+    fn vanilla_callee(&self, id: &str) -> Option<FnId> {
+        let path = id
+            .strip_prefix(self.program.namespace.as_str())?
+            .strip_prefix(':')?;
+        let reference = self.checked.symbols.function_at_path(path)?;
+        self.fn_ids.get(&reference).copied()
+    }
+
     pub(super) fn block(&mut self, fx: &mut FnLower, block: &Block) -> Lowered<()> {
         fx.push();
         let mut result = Ok(());
@@ -733,7 +869,8 @@ impl Lowerer<'_> {
             }
             Stmt::Command(command, span) => {
                 let (text, after) = self.splice(fx, command, *span)?;
-                fx.emit(vanilla_line(text));
+                let line = self.vanilla_line(text);
+                fx.emit(line);
                 for command in after {
                     fx.emit(command);
                 }
@@ -741,7 +878,7 @@ impl Lowerer<'_> {
             }
             Stmt::Unchecked(lines, _) => {
                 for line in lines {
-                    fx.emit(vanilla_line(line.clone()));
+                    fx.emit(unchecked_line(line.clone()));
                 }
                 Ok(())
             }

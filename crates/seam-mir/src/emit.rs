@@ -107,7 +107,11 @@ pub fn render_function(program: &Program, id: FnId, function: &Function) -> Stri
 
 pub fn render_command(program: &Program, command: &Command) -> String {
     let prefix = if command.macro_line { "$" } else { "" };
-    let modifiers: Vec<String> = command.modifiers.iter().map(render_modifier).collect();
+    let modifiers: Vec<String> = command
+        .modifiers
+        .iter()
+        .map(|modifier| render_modifier(program, modifier))
+        .collect();
     if let Body::None = command.body {
         return format!("{prefix}execute {}", modifiers.join(" "));
     }
@@ -119,7 +123,7 @@ pub fn render_command(program: &Program, command: &Command) -> String {
 }
 
 /// One `execute` subcommand as text.
-pub fn render_modifier(modifier: &Modifier) -> String {
+pub fn render_modifier(program: &Program, modifier: &Modifier) -> String {
     match modifier {
         Modifier::As(selector) => format!("as {selector}"),
         Modifier::At(selector) => format!("at {selector}"),
@@ -128,19 +132,20 @@ pub fn render_modifier(modifier: &Modifier) -> String {
         Modifier::In(dimension) => format!("in {dimension}"),
         Modifier::Anchored(anchor) => format!("anchored {anchor}"),
         Modifier::Summon(entity) => format!("summon {entity}"),
-        Modifier::If(cond) => format!("if {}", render_cond(cond)),
-        Modifier::Unless(cond) => format!("unless {}", render_cond(cond)),
+        Modifier::If(cond) => format!("if {}", render_cond(program, cond)),
+        Modifier::Unless(cond) => format!("unless {}", render_cond(program, cond)),
         Modifier::StoreResultScore { holder, objective } => {
             format!("store result score {holder} {objective}")
         }
         Modifier::StoreSuccessScore { holder, objective } => {
             format!("store success score {holder} {objective}")
         }
+        Modifier::Vanilla { text, .. } => text.clone(),
     }
 }
 
 /// The condition of an `if` or `unless` as text.
-pub fn render_cond(cond: &Cond) -> String {
+pub fn render_cond(program: &Program, cond: &Cond) -> String {
     match cond {
         Cond::ScoreMatches {
             holder,
@@ -162,6 +167,7 @@ pub fn render_cond(cond: &Cond) -> String {
         Cond::Entity(selector) => format!("entity {selector}"),
         Cond::Predicate(id) => format!("predicate {id}"),
         Cond::Function(id) => format!("function {id}"),
+        Cond::Call(id) => format!("function {}", program.resource(*id)),
         Cond::Raw(text) => text.clone(),
     }
 }
@@ -179,6 +185,8 @@ fn render_body(program: &Program, body: &Body) -> String {
         Body::CallWith(id, with) => {
             format!("function {} with storage {with}", program.resource(*id))
         }
+        Body::CallArgs(id, args) => format!("function {} {args}", program.resource(*id)),
+        Body::Execute(inner) => render_command(program, inner),
         Body::Return(value) => format!("return {value}"),
         Body::ReturnFail => "return fail".to_owned(),
         Body::ReturnRun(command) => format!("return run {}", render_command(program, command)),

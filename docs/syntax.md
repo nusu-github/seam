@@ -284,28 +284,39 @@ Edition 26.3, the game's own description of its command syntax:
   `#tags` always pass. A command the compiler cannot express otherwise
   goes in an unchecked command (6.2), which hands it to the game as
   written.
-- Its row requirement is inferred from the text. `@s` anywhere requires
-  `this`. Relative or local coordinates, `@p`, `@n`, and the selector
-  arguments `distance`, `dx`, `dy`, `dz` and `sort = nearest` require
-  `at`. A command that acts on the executor when its target is left out
-  (`kill`, `clear`, `gamemode <mode>`, `tp <destination>`, `effect clear`,
-  `team join`, `trigger`, `spectate`, `transfer`) requires `this`, and one
-  that acts at the executor's position when its position is left out
-  (`summon <type>`, `particle <effect>`, `setworldspawn`, `spawnpoint`,
-  `locate`, `place`) requires `at` (design 3.11). An `execute` prefix
-  provides what it establishes to the rest of its own line: after `as`,
-  the `@s` of the command after `run` needs nothing from the function;
-  after `at` or `positioned`, neither does a `~`; what the prefix's own
-  arguments need (`execute as @e[distance=..5]`) is still required.
-  Quoted text does not count, except the strings a text component
-  resolves against the executor: the values of `selector`, of the `name`
-  of a `score`, of `entity` and of `block`.
+- Its row requirement is inferred from the parsed arguments. A selector
+  argument `@s` requires `this`. Relative or local coordinates, `@p`,
+  `@n`, and the selector arguments `distance`, `dx`, `dy`, `dz` and
+  `sort = nearest` require `at`. A command that acts on the executor when
+  its target is left out (`kill`, `clear`, `gamemode <mode>`,
+  `tp <destination>`, `effect clear`, `team join`, `trigger`, `spectate`,
+  `transfer`) requires `this`, and one that acts at the executor's
+  position when its position is left out (`summon <type>`,
+  `particle <effect>`, `setworldspawn`, `spawnpoint`, `locate`, `place`)
+  requires `at` (design 3.11). An `execute` prefix provides what it
+  establishes to the rest of its own line: after `as`, the `@s` of the
+  command after `run` needs nothing from the function; after `at` or
+  `positioned`, neither does a `~`; what the prefix's own arguments need
+  (`execute as @e[distance=..5]`) is still required. Quoted text counts
+  where the game reads it: the selectors of a message (`say "@s"`
+  requires `this`), and the strings a text component resolves against
+  the executor, the values of `selector`, of the `name` of a `score`, of
+  `entity` and of `block`; other quoted text is text.
 - Names the program declares are their own objective and tag names
   (design 3.10), so `hp` in `scoreboard players set @s hp 0` and `enraged`
   in `tag @s add enraged` work as written, and so do the objectives and
-  tags of other packs; the compiler translates none of them. Resolving a
-  `function` argument to a function of this program is
-  [#13](https://github.com/nusu-github/seam/issues/13).
+  tags of other packs; the compiler translates none of them.
+- A `function` argument in the program's namespace names a function of
+  this program, `function ns:f` for `fn f` and `function ns:boss/hit` for
+  `Boss.hit`: it must be declared (the generated functions are not for
+  calling), and its row must be provided where it runs, by the calling
+  function's row or by the line's `execute` prefix, so
+  `function ns:boss/hit` needs an executor unless it runs under
+  `execute as ...` or in a function `as Boss`. `schedule function` runs
+  the function as the server, so a function with a row cannot be
+  scheduled this way. The call is followed into the cost and the call
+  graph. `function other:f` and `function #ns:tag` name other packs'
+  functions and pass unread.
 - A field name is the name of its objective, shared by every class that
   declares it; two classes that declare the same field name must agree on
   its kind and type (a checker rule still to be written).
@@ -321,24 +332,29 @@ Edition 26.3, the game's own description of its command syntax:
   text, `@s hp`, so the checker rejects it. The text component form, which
   would display the value without a macro, is [#16](https://github.com/nusu-github/seam/issues/16).
 - The command counts as the game counts it (design 3.9): one per
-  `execute` modifier and one for the command itself. A command that calls
-  a `function` or forks through `execute as`, `at`, `on` or `facing` has
-  an unknown cost, so a `cost` clause over it is an error. A checked
+  `execute` modifier and one for the command itself, with every fork
+  (`as`, `at`, `positioned as`, `rotated as`, `facing entity`,
+  `on passengers`) multiplying what follows it by the selector's count,
+  and a `function` or `if function` of this program followed into its
+  callee. A command that calls a `function` of another pack has an
+  unknown cost (`+ ?`), so a `cost` clause over it is an error. A checked
   command is parsed and its requirement counted; it can still add a class
-  tag, reset a field or change the executor, which the language's
-  guarantees do not follow (design 3.11).
-- `execute` is allowed. In this version its modifiers are not followed: the
-  requirement is inferred from the whole line as above, and the context
-  inside `run` is not checked again.
+  tag, reset a field or run a function of the program as another class
+  through `execute as`, which the language's guarantees do not follow
+  (design 3.11).
+- `execute` is allowed and taken apart: each subcommand provides to the
+  rest of the line what it establishes, forks are counted, and the
+  command after `run` (a nested `execute` included) is read the same way.
 - A statement that starts with a language keyword is a language statement
   even when the word is also a command: `return` is the language's keyword,
   so `return run` and `return fail` are not available. `tag` and `tick` at
   the start of a statement are commands, because their language uses never
   appear inside a body. `summon` followed by the name of an entity class
   declared in the file is the constructor; any other `summon` is the vanilla
-  command. `function ns:other` calls a function of another pack;
-  a function of this program is called as `other()`. `schedule` is
-  allowed, but `await` is the intended way to wait.
+  command. `function other:f` calls a function of another pack;
+  a function of this program is called as `f()`, or as `function ns:f`
+  when a vanilla line needs it. `schedule` is allowed, but `await` is the
+  intended way to wait.
 - A vanilla command may not contain a backtick, and may not be a macro
   line (`$...`); `dyn` generates those. A comment cannot follow a command
   on the same line: `//` and `/*` inside the command are part of its text,

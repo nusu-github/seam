@@ -616,6 +616,50 @@ fn commands_are_read_against_the_command_tree() {
     );
 }
 
+#[test]
+fn a_function_argument_naming_this_program_is_resolved() {
+    // The second phase of #13 (D25): a `function` in this namespace must
+    // be declared, and its row must be provided where it runs.
+    let output = rendered("fn f() { function t:boss/hti }\n");
+    assert!(
+        output.contains("error: `t:boss/hti` names no function of this program")
+            && output.contains("help: did you mean `t:boss/hit`?"),
+        "{output}"
+    );
+    rejects(
+        "fn f() { function t:boss/new }\n",
+        "names no function of this program",
+    );
+    let output = rendered("fn f() { function t:boss/hit }\n");
+    assert!(
+        output.contains(
+            "error: `function t:boss/hit` needs an executor: `Boss.hit` is declared `as Boss`, but `f` has none"
+        ),
+        "{output}"
+    );
+    rejects(
+        "fn f() as Boss { function t:boss/burst }\n",
+        "`function t:boss/burst` needs a position: `Boss.burst` is declared `at`, but `f` has none",
+    );
+    // The prefix of the line provides, and so does the function's row; a
+    // splice provides what its type says.
+    accepts("fn f() { execute as @e[tag=t.Boss] run function t:boss/hit }\n");
+    accepts("fn f() { execute as @e[tag=t.Boss] at @s run function t:boss/burst }\n");
+    accepts("fn f() as Boss at this { function t:boss/burst }\n");
+    accepts("fn f() { for b in @e[Boss] { execute as ${b} at ${b} run function t:boss/burst } }\n");
+    accepts("fn g() { say hi }\nfn f() { execute if function t:g run function t:g }\n");
+    accepts("fn g() { say hi }\nfn f() { schedule function t:g 1t }\n");
+    // `schedule` runs the function as the server, whatever the prefix.
+    rejects(
+        "fn f() as Boss at this { schedule function t:boss/hit 1t }\n",
+        "`function t:boss/hit` needs an executor: `Boss.hit` is declared `as Boss`, but it runs apart from this line",
+    );
+    // Other namespaces and tags are other packs' functions.
+    accepts("fn f() { function other:boss/hit }\n");
+    accepts("fn f() { function #t:things }\n");
+    accepts("fn f() { function minecraft:boss/hit }\n");
+}
+
 /// The parser rejects the program with a message containing `expected`.
 fn parse_fails(body: &str, expected: &str) {
     let source = format!("{BOSS}{body}");

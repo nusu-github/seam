@@ -36,17 +36,6 @@ impl Lowerer<'_> {
         span: Span,
     ) {
         let name = self.program.function(id).path.clone();
-        if let Some((what, where_)) = self.opaque_command(reference) {
-            self.errors.push(
-                Diagnostic::error(format!(
-                    "the cost of `{name}` is unknown: a vanilla command {what}"
-                ))
-                .with_label(span, "this budget cannot be checked")
-                .with_label(where_, "this command")
-                .with_help("call the function from Seam, or fork with `for`, so that the compiler sees the cost"),
-            );
-            return;
-        }
         let cost = match chain_cost(&self.program, id) {
             Ok(cost) => cost,
             Err(CostError::Recursive(inner)) => {
@@ -61,6 +50,23 @@ impl Lowerer<'_> {
                 return;
             }
         };
+        if cost.unknown > 0 {
+            let (what, where_) = match self.opaque_command(reference) {
+                Some((what, where_)) => (what, Some(where_)),
+                None => ("has a cost the compiler does not see".to_owned(), None),
+            };
+            let mut diagnostic = Diagnostic::error(format!(
+                "the cost of `{name}` is unknown: a vanilla command {what}"
+            ))
+            .with_label(span, "this budget cannot be checked");
+            if let Some(where_) = where_ {
+                diagnostic = diagnostic.with_label(where_, "this command");
+            }
+            self.errors.push(diagnostic.with_help(
+                "a function of another pack has no cost the compiler can count: keep the `cost` clause on functions that do not reach it",
+            ));
+            return;
+        }
         let bounds = self.assumed_bounds(decl, &name, this);
         let mut total: i128 = i128::from(cost.constant);
         let mut unbounded: Vec<String> = Vec::new();
@@ -105,16 +111,67 @@ impl Lowerer<'_> {
     }
 
     /// The first vanilla command, in the function or anything it calls,
-    /// whose cost the compiler cannot know: one that calls a `function`,
-    /// whose lines are outside the program, or an `execute` that forks
-    /// through `as`, `at`, `on` or `facing`, whose contexts are not in the
-    /// cost. The command tree is not followed inside `execute` (3.11), so
-    /// the words are matched as written.
+    /// whose cost the compiler cannot know, for the label of the error:
+    /// a checked line that calls a `function` of another pack (the one
+    /// thing the lowering keeps opaque, 3.11), or an unchecked line that
+    /// calls or forks. The cost itself decides; this names the line.
     fn opaque_command(&self, reference: FnRef) -> Option<(String, Span)> {
         self.call_graph
             .reachable(reference)
             .into_iter()
-            .find_map(|callee| opaque_in_block(&self.decl_of(callee).body.stmts))
+            .find_map(|callee| self.opaque_in_block(&self.decl_of(callee).body.stmts))
+    }
+
+    /// The first command of a block, or of a block inside it, whose cost
+    /// is unknown, with what makes it so.
+    fn opaque_in_block(&self, stmts: &[Stmt]) -> Option<(String, Span)> {
+        for stmt in stmts {
+            let found = match stmt {
+                Stmt::Command(command, span) => {
+                    self.foreign_call(&command.text).map(|what| (what, *span))
+                }
+                Stmt::Unchecked(lines, span) => lines
+                    .iter()
+                    .find_map(|line| opaque_text(line))
+                    .map(|what| (what, *span)),
+                Stmt::If {
+                    then, otherwise, ..
+                }
+                | Stmt::IfLet {
+                    then, otherwise, ..
+                } => self.opaque_in_block(&then.stmts).or_else(|| {
+                    otherwise
+                        .as_ref()
+                        .and_then(|block| self.opaque_in_block(&block.stmts))
+                }),
+                Stmt::ForQuery { body, .. }
+                | Stmt::ForRange { body, .. }
+                | Stmt::While { body, .. }
+                | Stmt::AtThis(body)
+                | Stmt::Positioned(_, body)
+                | Stmt::In(_, body)
+                | Stmt::Anchored(_, body) => self.opaque_in_block(&body.stmts),
+                Stmt::Summon { body, .. } | Stmt::Attach { body, .. } => body
+                    .as_ref()
+                    .and_then(|block| self.opaque_in_block(&block.stmts)),
+                _ => None,
+            };
+            if found.is_some() {
+                return found;
+            }
+        }
+        None
+    }
+
+    /// Whether a checked line calls a `function` of another pack: a
+    /// `function` word followed by an id outside this namespace, or a tag.
+    fn foreign_call(&self, text: &str) -> Option<String> {
+        let own = format!("{}:", self.program.namespace);
+        let words = seam_mc::command::words(text);
+        words
+            .windows(2)
+            .any(|pair| pair[0].text == "function" && !pair[1].text.starts_with(&own))
+            .then(|| "calls a `function` whose lines the compiler does not see".to_owned())
     }
 
     /// `count(<query>) <= k` and its spellings in the function's `assume`
@@ -175,45 +232,7 @@ impl Lowerer<'_> {
     }
 }
 
-/// The first command of a block, or of a block inside it, whose cost is
-/// unknown, with what makes it so.
-fn opaque_in_block(stmts: &[Stmt]) -> Option<(String, Span)> {
-    for stmt in stmts {
-        let found = match stmt {
-            Stmt::Command(command, span) => opaque_text(&command.text).map(|what| (what, *span)),
-            Stmt::Unchecked(lines, span) => lines
-                .iter()
-                .find_map(|line| opaque_text(line))
-                .map(|what| (what, *span)),
-            Stmt::If {
-                then, otherwise, ..
-            }
-            | Stmt::IfLet {
-                then, otherwise, ..
-            } => opaque_in_block(&then.stmts).or_else(|| {
-                otherwise
-                    .as_ref()
-                    .and_then(|block| opaque_in_block(&block.stmts))
-            }),
-            Stmt::ForQuery { body, .. }
-            | Stmt::ForRange { body, .. }
-            | Stmt::While { body, .. }
-            | Stmt::AtThis(body)
-            | Stmt::Positioned(_, body)
-            | Stmt::In(_, body)
-            | Stmt::Anchored(_, body) => opaque_in_block(&body.stmts),
-            Stmt::Summon { body, .. } | Stmt::Attach { body, .. } => body
-                .as_ref()
-                .and_then(|block| opaque_in_block(&block.stmts)),
-            _ => None,
-        };
-        if found.is_some() {
-            return found;
-        }
-    }
-    None
-}
-
+/// What makes an unchecked line's cost unknown.
 fn opaque_text(text: &str) -> Option<String> {
     use seam_mc::command::Opaque;
     Some(match seam_mc::command::opaque(text)? {
