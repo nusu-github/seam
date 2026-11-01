@@ -1312,3 +1312,77 @@ output instead of JSON: the `_dbg` reports already write JSON through
 serde_json, and 26.3 reads both. Re-serialising the author's component
 around a splice in component position: it would normalise their text
 for no gain.
+
+## D27. `enum` and `match`, with one lowering (2026-11-01)
+
+Context. A state was `score phase: int` next to `const IDLE = 0`,
+`const CHARGE = 1`, compared by hand in an `if`/`else if` chain, and
+nothing stopped `phase = 7`. `enum` and `match` were reserved for this
+(#17); the survey of D22 asked for them without a formatting or dispatch
+machinery of their own.
+
+Decisions.
+
+- Syntax: `enum Phase { Idle, Charge = 5, Laser, Exhausted }` at the top
+  level, the values explicit or counting on from the previous one, the
+  first 0, every value distinct; `match phase { Idle => { } Charge, Laser
+  => { } _ => { } }` as a statement, with variant, integer, half-open
+  range (`0..10`, as `for` writes it) and `_` patterns, several per arm.
+  `enum` and `match` become keywords and `=>` a token.
+- Types: an enum is a type of its own that lives wherever an `int` does
+  (`score`, `nbt`, `const`). Its operations are assignment, `==`/`!=`
+  with a variant or a value of the same enum, `match`, the selector
+  comparison (`phase == Idle` lowers to `scores={phase=0}`) and `int(e)`;
+  arithmetic, ordering and `Phase(n)` are errors. A variant is written
+  `Phase.Idle`; the bare name is accepted only where the enum is known,
+  in `match` arms and on the right of a selector comparison, and
+  `phase = Idle` is an error whose help gives the full name. A place
+  without an initialiser starts at the first variant, whatever its value.
+  An enum has no `?` or `Query<...>` form.
+- Rules: the arms are pairwise disjoint in enum and `int` matches alike
+  (an overlap is an error), so the order carries no meaning; an enum
+  `match` without `_` names every variant; an `int` `match` may omit `_`
+  and then does nothing when no arm holds; `_` appears at most once; a
+  `bool` is not matched (`if` is). `await` inside an arm is an error in
+  this version: the coroutine cutter is extended with the region IR
+  (#3).
+- Lowering, one: the value as a score (an `nbt` value through a
+  temporary, a computed one too), then one `execute if score <value>
+  matches <range> run <body>` per contiguous run of an arm's values, the
+  body inlined when it is one command (written once per run) and a
+  sub-function otherwise, called once per run; `_` is the `unless` chain
+  over every listed range. A constant value is folded: only the arm it
+  selects is lowered, in place. The value is read once: when an arm could
+  change it (an assignment to that name through any entity, a `swap` of
+  it, a call of a declared function, a vanilla line that names it as a
+  word or calls a `function`, a constructor, a class change), it is
+  copied to a temporary first, so that the later arms still test the
+  original; a `match` whose arms only read, or write other names, costs
+  no copy. No `return run`, no dispatch tree: the chain cost is static
+  and `seam cost` prints it as it does any chain; the tree waits for the
+  benchmark of #1.
+- Debug builds: on method entry an enum field is checked against the
+  hull of its variants (`matches <min>..<max>`, `_dbg/<class>.enum`; a
+  non-contiguous enum is checked against the hull only), and a report
+  that prints an enum value prints its number and then one line per
+  variant that matches, naming it.
+- Verified on a 26.3 server (`tools/programs/enums.seam`,
+  `tools/scenarios/enums.txt`, a debug build): each arm runs once as the
+  state advances `Idle`, `Charge`, `Exhausted`, `Idle`; `@e[Mob, phase ==
+  Idle]` finds the state; `0..10` excludes 10; a field set to 9 from
+  outside makes the method abandon before its body.
+
+Consequences. Syntax 1, 3, 5, 6, 8, 9 and 10, design 3.4, 3.7 and 6
+describe it; `Ty::Enum` joins the type language and `Classes` keeps the
+enum names so that a type renders from one table. Every existing
+snapshot is unchanged. Left for later: `match` as an expression, a
+dispatch tree above a threshold, `await` inside an arm, and a conversion
+from an `int` if migration asks for it.
+
+Alternatives. Variants as plain constants (`const IDLE = 0`): nothing
+would stop `phase = 7` or `phase + 1`, and `match` could not be checked
+for coverage. A dispatch tree now: the benchmark that decides the
+threshold (#1) has not run, and the chain is right for the small enums
+a state machine has. Allowing `phase = Idle` by inference from the left
+side: the language has no bidirectional inference anywhere else, and
+one spelling keeps the diagnostics simple.

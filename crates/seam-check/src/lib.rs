@@ -15,7 +15,7 @@ use std::collections::{HashMap, HashSet};
 use petgraph::algo::astar;
 use petgraph::graph::{DiGraph, NodeIndex};
 
-use seam_base::ctx::{At, ClassId, In, Mismatch, Row, This};
+use seam_base::ctx::{At, ClassId, EnumId, In, Mismatch, Row, This};
 use seam_base::diag::Diagnostic;
 use seam_base::source::Span;
 use seam_base::types::{Location, Ty};
@@ -62,19 +62,28 @@ pub enum Const {
 /// arithmetic is 32-bit with floor division and modulo and folds only when
 /// it does not overflow; a `float` folds as a literal or its negation; a
 /// string as a literal. `name` gives the value of a constant binding, or
-/// `None` for any other name. Nothing else folds.
-pub(crate) fn fold(expr: &Expr, name: &dyn Fn(&str) -> Option<Const>) -> Option<Const> {
+/// `None` for any other name; `member` the value of `Enum.Variant`, or
+/// `None` for any other `a.b`. Nothing else folds.
+pub(crate) fn fold(
+    expr: &Expr,
+    name: &dyn Fn(&str) -> Option<Const>,
+    member: &dyn Fn(&str, &str) -> Option<Const>,
+) -> Option<Const> {
     match expr {
         Expr::Int(value, _) => i32::try_from(*value).ok().map(Const::Int),
         Expr::Bool(value, _) => Some(Const::Int(i32::from(*value))),
         Expr::Float(value, _) => Some(Const::Float(*value)),
         Expr::Str(text, _) => Some(Const::Str(text.clone())),
         Expr::Name(ident) => name(&ident.name),
+        Expr::Field { base, name: field } => match &**base {
+            Expr::Name(prefix) => member(&prefix.name, &field.name),
+            _ => None,
+        },
         Expr::Unary {
             op: UnaryOp::Neg,
             expr: inner,
             ..
-        } => match fold(inner, name)? {
+        } => match fold(inner, name, member)? {
             Const::Int(value) => value.checked_neg().map(Const::Int),
             Const::Float(value) => Some(Const::Float(-value)),
             Const::Str(_) => None,
@@ -83,12 +92,14 @@ pub(crate) fn fold(expr: &Expr, name: &dyn Fn(&str) -> Option<Const>) -> Option<
             op: UnaryOp::Not,
             expr: inner,
             ..
-        } => match fold(inner, name)? {
+        } => match fold(inner, name, member)? {
             Const::Int(value) => Some(Const::Int(i32::from(value == 0))),
             _ => None,
         },
         Expr::Binary { op, lhs, rhs, .. } => {
-            let (Const::Int(l), Const::Int(r)) = (fold(lhs, name)?, fold(rhs, name)?) else {
+            let (Const::Int(l), Const::Int(r)) =
+                (fold(lhs, name, member)?, fold(rhs, name, member)?)
+            else {
                 return None;
             };
             match op {
@@ -411,7 +422,7 @@ impl Checker {
                     }
                 }
                 Item::Global(decl) => self.global(decl),
-                Item::Const(_) => {}
+                Item::Const(_) | Item::Enum(_) => {}
                 Item::Tick(block) => self.entry("tick", block),
                 Item::Load(block) => self.entry("load", block),
             }

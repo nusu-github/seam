@@ -1454,3 +1454,82 @@ fn a_splice_in_a_text_component_becomes_a_component() {
         ]
     );
 }
+
+#[test]
+fn match_lowers_to_a_matches_chain() {
+    // One `execute if score ... matches` per contiguous run of an arm's
+    // values, the body inlined or a sub-function as an `if` body is, `_`
+    // as the `unless` chain over the listed ranges (D27).
+    let header = "enum Phase { Idle, Charge = 5, Laser, Exhausted }\nentity Mob : minecraft:zombie {\n score phase: Phase = Phase.Idle\n score n: int\n}\n";
+    let body = format!(
+        "{header}fn step() as Mob {{\n match phase {{\n  Idle => {{ say idle }}\n  Charge, Laser => {{ say busy; n = 1 }}\n  _ => {{ say rest }}\n }}\n}}\n"
+    );
+    insta::assert_snapshot!(function(&body, "step").join("\n"), @"
+    execute if score @s phase matches 0 run say idle
+    execute if score @s phase matches 5..6 run function t:step.0
+    execute unless score @s phase matches 0 unless score @s phase matches 5..6 run say rest
+    ");
+    insta::assert_snapshot!(function(&body, "step.0").join("\n"), @"
+    say busy
+    scoreboard players set @s n 1
+    ");
+    // The value is read once: an arm that writes it makes a copy first,
+    // so that the later arms still test the original.
+    let body = format!(
+        "{header}fn next() as Mob {{\n match phase {{\n  Idle => {{ phase = Phase.Charge }}\n  Charge => {{ phase = Phase.Laser }}\n  Laser, Exhausted => {{ phase = Phase.Idle }}\n }}\n}}\n"
+    );
+    insta::assert_snapshot!(function(&body, "next").join("\n"), @"
+    scoreboard players operation #next.$t0 t.seam = @s phase
+    execute if score #next.$t0 t.seam matches 0 run scoreboard players set @s phase 5
+    execute if score #next.$t0 t.seam matches 5 run scoreboard players set @s phase 6
+    execute if score #next.$t0 t.seam matches 6..7 run scoreboard players set @s phase 0
+    ");
+    // An `int` match: a one-command arm is written once per run of its
+    // values; without `_` nothing runs for the rest.
+    let body = "score k: int\nfn f() {\n match k {\n  0..10, 20 => { say low }\n  10..20 => { say mid; say more }\n }\n}\n";
+    insta::assert_snapshot!(function(body, "f").join("\n"), @"
+    execute if score #k t.seam matches 0..9 run say low
+    execute if score #k t.seam matches 20 run say low
+    execute if score #k t.seam matches 10..19 run function t:f.0
+    ");
+    // A constant is folded: only the arm it selects is lowered, in place.
+    let body =
+        "const K = 7\nfn f() {\n match K {\n  7 => { say seven }\n  _ => { say other }\n }\n}\n";
+    assert_eq!(function(body, "f"), ["say seven"]);
+    // The first variant is the default of a field without an initializer;
+    // a selector compares with the variant's value.
+    let header2 =
+        "enum Mode { Off = 3, On }\nentity Lamp : minecraft:marker {\n score mode: Mode\n}\n";
+    let lines = function(
+        &format!("{header2}fn f() at {{ summon Lamp }}\n"),
+        "lamp/new",
+    );
+    assert!(
+        lines.contains(&"scoreboard players set @s mode 3".to_owned()),
+        "{lines:?}"
+    );
+    assert_eq!(
+        function(
+            &format!("{header2}fn f() {{ kill ${{@e[Lamp, mode == On]}} }}\n"),
+            "f"
+        ),
+        ["kill @e[type=marker,tag=t.Lamp,scores={mode=4}]"]
+    );
+    // A debug build checks an enum field against the hull of its variants
+    // on entry to a method, and names the variant in a report.
+    let with_methods = "enum Phase { Idle, Charge = 5, Laser, Exhausted }\nentity Mob : minecraft:zombie {\n score phase: Phase = Phase.Idle\n score n: int\n fn step() requires n > 0 { match phase { _ => { say x } } }\n fn check() requires phase == Phase.Idle { say x }\n}\n";
+    let dbg = debug(with_methods, "mob/step");
+    assert!(
+        dbg.contains(
+            &"execute unless score @s phase matches 0..7 run return run function t:_dbg/mob.enum"
+                .to_owned()
+        ),
+        "{dbg:?}"
+    );
+    let report = debug(with_methods, "_dbg/mob.check.requires");
+    assert!(
+        report.iter().any(|line| line
+            == "execute if score @s phase matches 5 run tellraw @a [{\"text\":\"  phase = Phase.Charge\"}]"),
+        "{report:?}"
+    );
+}

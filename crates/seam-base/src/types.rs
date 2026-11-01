@@ -1,6 +1,6 @@
 //! Value types, locations and multiplicities (`docs/design.md` 3.3 and 3.4).
 
-use crate::ctx::{ClassId, Classes};
+use crate::ctx::{ClassId, Classes, EnumId};
 
 /// Where a value lives.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -30,6 +30,9 @@ pub enum Ty {
     Float,
     Bool,
     Str,
+    /// A declared `enum`: an `int` whose values are its variants (design
+    /// 3.4, D27). Lives where an `int` does.
+    Enum(EnumId),
     Entity(ClassId, Multiplicity),
     /// The type of a call that returns nothing.
     Unit,
@@ -40,7 +43,7 @@ impl Ty {
     /// contexts, not data, and live nowhere.
     pub fn allowed_in(&self, location: Location) -> bool {
         match self {
-            Ty::Int | Ty::Bool => true,
+            Ty::Int | Ty::Bool | Ty::Enum(_) => true,
             Ty::Float | Ty::Str => location != Location::Score,
             Ty::Entity(..) | Ty::Unit => false,
         }
@@ -57,6 +60,7 @@ impl Ty {
             Ty::Float => "float".to_owned(),
             Ty::Bool => "bool".to_owned(),
             Ty::Str => "string".to_owned(),
+            Ty::Enum(id) => classes.enum_name(*id).to_owned(),
             Ty::Unit => "nothing".to_owned(),
             Ty::Entity(class, multiplicity) => {
                 let name = classes.name(*class);

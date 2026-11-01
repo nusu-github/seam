@@ -1,0 +1,187 @@
+---
+source: crates/seam/tests/examples.rs
+expression: packs(path)
+input_file: tools/programs/enums.seam
+---
+######## release
+
+==> data/en/function/count_idle.mcfunction <==
+# en:count_idle  {}
+execute store result score #count_idle.$t0 en.seam if entity @e[type=marker,tag=en.Mob,scores={phase=0}]
+scoreboard players operation #steps en.seam = #count_idle.$t0 en.seam
+
+==> data/en/function/load.mcfunction <==
+# en:load  {}
+scoreboard objectives add en.seam dummy
+scoreboard objectives add phase dummy
+execute unless score #steps en.seam = #steps en.seam run scoreboard players set #steps en.seam 0
+execute unless score #last en.seam = #last en.seam run scoreboard players set #last en.seam 0
+
+==> data/en/function/mob/attach.mcfunction <==
+# en:mob/attach  { this: Mob }
+tag @s add en.Mob
+execute unless score @s phase = @s phase run scoreboard players set @s phase 0
+
+==> data/en/function/mob/new.mcfunction <==
+# en:mob/new  { this: Mob, at: this }
+tag @s add en.Mob
+scoreboard players set @s phase 0
+
+==> data/en/function/mob/step.0.mcfunction <==
+# en:mob/step.0  { this: Mob }
+scoreboard players set @s phase 5
+scoreboard players set #last en.seam 1
+
+==> data/en/function/mob/step.1.mcfunction <==
+# en:mob/step.1  { this: Mob }
+scoreboard players set @s phase 7
+scoreboard players set #last en.seam 2
+
+==> data/en/function/mob/step.2.mcfunction <==
+# en:mob/step.2  { this: Mob }
+scoreboard players set @s phase 0
+scoreboard players set #last en.seam 3
+
+==> data/en/function/mob/step.mcfunction <==
+# en:mob/step  { this: Mob }
+scoreboard players add #steps en.seam 1
+scoreboard players operation #mob.step.$t0 en.seam = @s phase
+execute if score #mob.step.$t0 en.seam matches 0 run function en:mob/step.0
+execute if score #mob.step.$t0 en.seam matches 5..6 run function en:mob/step.1
+execute unless score #mob.step.$t0 en.seam matches 0 unless score #mob.step.$t0 en.seam matches 5..6 run function en:mob/step.2
+
+==> data/en/function/ranges.mcfunction <==
+# en:ranges  {}
+execute if score #ranges.n en.seam matches 0..9 run scoreboard players set #last en.seam 10
+execute if score #ranges.n en.seam matches 10 run scoreboard players set #last en.seam 11
+execute unless score #ranges.n en.seam matches 0..10 run scoreboard players set #last en.seam 12
+
+==> data/en/function/spawn.mcfunction <==
+# en:spawn  { at }
+execute summon marker run function en:mob/new
+
+==> data/en/function/tick_all.mcfunction <==
+# en:tick_all  {}
+execute as @e[type=marker,tag=en.Mob] run function en:mob/step
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "en:load"
+  ]
+}
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "en (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}
+
+######## debug
+
+==> data/en/function/_dbg/mob.enum.mcfunction <==
+# en:_dbg/mob.enum  { this: Mob }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"Mob: an enum field holds a value outside its variants"},{"text":": phase: Phase = "},{"score":{"name":"@s","objective":"phase"}}]
+return fail
+
+==> data/en/function/_dbg/mob.step.arith.mcfunction <==
+# en:_dbg/mob.step.arith  { this: Mob }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"mob/step: steps + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/en/function/_dbg/mob.unset.mcfunction <==
+# en:_dbg/mob.unset  { this: Mob }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"Mob: a score field of this entity is unset; `summon Mob` sets them"},{"text":": phase = "},{"score":{"name":"@s","objective":"phase"}}]
+return fail
+
+==> data/en/function/count_idle.mcfunction <==
+# en:count_idle  {}
+execute store result score #count_idle.$t0 en.seam if entity @e[type=marker,tag=en.Mob,scores={phase=0}]
+scoreboard players operation #steps en.seam = #count_idle.$t0 en.seam
+
+==> data/en/function/load.mcfunction <==
+# en:load  {}
+scoreboard objectives add en.seam dummy
+scoreboard objectives add phase dummy
+execute unless score #steps en.seam = #steps en.seam run scoreboard players set #steps en.seam 0
+execute unless score #last en.seam = #last en.seam run scoreboard players set #last en.seam 0
+
+==> data/en/function/mob/attach.mcfunction <==
+# en:mob/attach  { this: Mob }
+tag @s add en.Mob
+execute unless score @s phase = @s phase run scoreboard players set @s phase 0
+
+==> data/en/function/mob/new.mcfunction <==
+# en:mob/new  { this: Mob, at: this }
+tag @s add en.Mob
+scoreboard players set @s phase 0
+
+==> data/en/function/mob/step.0.mcfunction <==
+# en:mob/step.0  { this: Mob }
+scoreboard players set @s phase 5
+scoreboard players set #last en.seam 1
+
+==> data/en/function/mob/step.1.mcfunction <==
+# en:mob/step.1  { this: Mob }
+scoreboard players set @s phase 7
+scoreboard players set #last en.seam 2
+
+==> data/en/function/mob/step.2.mcfunction <==
+# en:mob/step.2  { this: Mob }
+scoreboard players set @s phase 0
+scoreboard players set #last en.seam 3
+
+==> data/en/function/mob/step.mcfunction <==
+# en:mob/step  { this: Mob }
+execute unless score @s phase = @s phase run return run function en:_dbg/mob.unset
+execute unless score @s phase matches 0..7 run return run function en:_dbg/mob.enum
+execute store success score #mob.step.$ok en.seam store result score #steps en.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#steps"},score:"en.seam"},1]}
+execute if score #mob.step.$ok en.seam matches 0 run function en:_dbg/mob.step.arith
+scoreboard players operation #mob.step.$t0 en.seam = @s phase
+execute if score #mob.step.$t0 en.seam matches 0 run function en:mob/step.0
+execute if score #mob.step.$t0 en.seam matches 5..6 run function en:mob/step.1
+execute unless score #mob.step.$t0 en.seam matches 0 unless score #mob.step.$t0 en.seam matches 5..6 run function en:mob/step.2
+
+==> data/en/function/ranges.mcfunction <==
+# en:ranges  {}
+execute if score #ranges.n en.seam matches 0..9 run scoreboard players set #last en.seam 10
+execute if score #ranges.n en.seam matches 10 run scoreboard players set #last en.seam 11
+execute unless score #ranges.n en.seam matches 0..10 run scoreboard players set #last en.seam 12
+
+==> data/en/function/spawn.mcfunction <==
+# en:spawn  { at }
+execute summon marker run function en:mob/new
+
+==> data/en/function/tick_all.mcfunction <==
+# en:tick_all  {}
+execute as @e[type=marker,tag=en.Mob] run function en:mob/step
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "en:load"
+  ]
+}
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "en (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}

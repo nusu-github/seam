@@ -604,6 +604,7 @@ fn block_span(stmt: &Stmt) -> Span {
         | Stmt::Attach { span, .. }
         | Stmt::Detach { span, .. } => *span,
         Stmt::If { cond, .. } | Stmt::While { cond, .. } => cond.span(),
+        Stmt::Match { span, .. } => *span,
         Stmt::ForRange { name, .. } => name.span,
         Stmt::Local { name, .. } | Stmt::Let { name, .. } => name.span,
         Stmt::Assign { value, .. } => value.span(),
@@ -711,6 +712,14 @@ fn names_in_stmt(stmt: &Stmt, out: &mut HashSet<String>) {
             names_in_block(&then.stmts, out);
             if let Some(block) = otherwise {
                 names_in_block(&block.stmts, out);
+            }
+        }
+        Stmt::Match {
+            scrutinee, arms, ..
+        } => {
+            names_in_expr(scrutinee, out);
+            for arm in arms {
+                names_in_block(&arm.body.stmts, out);
             }
         }
         Stmt::IfLet {

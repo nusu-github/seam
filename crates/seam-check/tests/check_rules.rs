@@ -288,7 +288,10 @@ fn declarations_are_checked_once() {
         "entity X : minecraft:zombie { nbt data: Boss }\n",
         "an `nbt` field holds a value, not an entity",
     );
-    rejects("score g: float\n", "a `score` holds an `int` or a `bool`");
+    rejects(
+        "score g: float\n",
+        "a `score` holds an `int`, a `bool` or an enum",
+    );
     rejects(
         "const K: int = 1.5\n",
         "`K` is declared `int`, but the initializer is `float`",
@@ -680,6 +683,112 @@ fn a_function_argument_naming_this_program_is_resolved() {
     accepts("fn f() { function other:boss/hit }\n");
     accepts("fn f() { function #t:things }\n");
     accepts("fn f() { function minecraft:boss/hit }\n");
+}
+
+#[test]
+fn enums_live_in_scores_and_match_covers_them() {
+    // D27: an enum is an `int` whose values are its variants; `match` arms
+    // are disjoint and, without `_`, exhaustive; bare variant names belong
+    // to `match` arms and selector comparisons.
+    let header = "enum Phase { Idle, Charge = 5, Laser }\nentity Mob : minecraft:zombie {\n score phase: Phase = Phase.Idle\n fn step() {\n match phase { Idle => { phase = Phase.Charge } Charge, Laser => { phase = Phase.Idle } }\n }\n}\n";
+    accepts(header);
+    accepts(&format!(
+        "{header}fn f() {{ kill ${{@e[Mob, phase == Idle]}} }}\n"
+    ));
+    accepts(&format!(
+        "{header}fn f() {{ kill ${{@e[Mob, phase == Phase.Laser]}} }}\n"
+    ));
+    accepts(&format!(
+        "{header}fn g() as Mob {{ if phase == Phase.Idle {{ phase = Phase.Laser }} }}\n"
+    ));
+    let output = rendered(&format!("{header}fn g() as Mob {{ phase = Charge }}\n"));
+    assert!(
+        output.contains("unknown name `Charge`") && output.contains("write `Phase.Charge`"),
+        "{output}"
+    );
+    rejects(
+        &format!("{header}fn g() as Mob {{ phase = Phase.Chrage }}\n"),
+        "`Chrage` is not a variant of `Phase`",
+    );
+    rejects(
+        &format!("{header}fn g() as Mob {{ phase = 5 }}\n"),
+        "cannot assign `int` to a `Phase`",
+    );
+    // No arithmetic and no ordering; `int(e)` gives the value.
+    accepts(&format!(
+        "{header}fn g() as Mob {{ score n = int(phase) + 1 }}\n"
+    ));
+    rejects(
+        &format!("{header}fn g() as Mob {{ phase = phase + 1 }}\n"),
+        "`+` cannot combine `Phase` and `int`",
+    );
+    rejects(
+        &format!("{header}fn g() as Mob {{ if phase < Phase.Laser {{ kill @s }} }}\n"),
+        "`<` cannot combine `Phase` and `Phase`",
+    );
+    rejects(
+        &format!("{header}fn g() as Mob {{ kill ${{@e[Mob, phase <= Laser]}} }}\n"),
+        "compares with `==` only",
+    );
+    // Exhaustiveness and disjointness.
+    rejects(
+        &format!("{header}fn g() as Mob {{ match phase {{ Idle => {{ kill @s }} }} }}\n"),
+        "does not cover `Charge`, `Laser`",
+    );
+    accepts(&format!(
+        "{header}fn g() as Mob {{ match phase {{ Idle => {{ kill @s }} _ => {{ }} }} }}\n"
+    ));
+    rejects(
+        &format!(
+            "{header}fn g() as Mob {{ match phase {{ Idle => {{ kill @s }} Phase.Idle, Laser => {{ }} Charge => {{ }} }} }}\n"
+        ),
+        "overlaps an earlier arm",
+    );
+    rejects(
+        &format!("{header}fn g() as Mob {{ match phase {{ 0 => {{ kill @s }} _ => {{ }} }} }}\n"),
+        "matched by its variants, not by numbers",
+    );
+    rejects(
+        &format!("{header}fn g() as Mob {{ match phase {{ Idl => {{ kill @s }} _ => {{ }} }} }}\n"),
+        "`Idl` is not a variant of `Phase`",
+    );
+    rejects(
+        "score n: int\nfn g() { match n { 0..10 => { say a } 5 => { say b } } }\n",
+        "overlaps an earlier arm",
+    );
+    rejects(
+        "score n: int\nfn g() { match n { 10..10 => { say a } } }\n",
+        "holds no value",
+    );
+    rejects(
+        "score n: int\nfn g() { match n { Idle => { say a } } }\n",
+        "is a variant, but the value matched is an `int`",
+    );
+    accepts("score n: int\nfn g() { match n { 0..10 => { say a } 10, -1 => { say b } } }\n");
+    rejects(
+        "fn g() as Boss { match enraged { _ => { } } }\n",
+        "`match` takes an `int` or an enum, but this is `bool`",
+    );
+    rejects(
+        &format!("{header}async fn g() as Mob {{ match phase {{ _ => {{ await 1t }} }} }}\n"),
+        "`await` inside a `match` arm is not supported",
+    );
+    // An enum lives wherever an `int` does; it has no multiplicity.
+    accepts(&format!(
+        "{header}score g: Phase = Phase.Laser\nconst P: Phase = Phase.Charge\nnbt q: Phase = Phase.Idle\nfn f() {{ g = P; q = g }}\n"
+    ));
+    rejects(
+        &format!("{header}fn f() {{ score x: Phase? = Phase.Idle }}\n"),
+        "has no `?` or `Query<...>` form",
+    );
+    rejects(
+        "enum E { A, B = 0 }\n",
+        "`B` and `A` have the same value, 0",
+    );
+    rejects(
+        "enum E { A }\nentity E : minecraft:zombie { }\n",
+        "`E` is already declared",
+    );
 }
 
 /// The parser rejects the program with a message containing `expected`.

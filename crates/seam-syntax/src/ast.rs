@@ -42,8 +42,26 @@ pub enum Item {
     Fn(FnDecl),
     Global(GlobalDecl),
     Const(ConstDecl),
+    Enum(EnumDecl),
     Tick(Block),
     Load(Block),
+}
+
+/// `enum Phase { Idle, Charge = 5, Laser }` (syntax 9, design 3.4).
+#[derive(Clone, Debug, PartialEq)]
+pub struct EnumDecl {
+    pub name: Ident,
+    pub variants: Vec<Variant>,
+    pub span: Span,
+}
+
+/// One variant: its name, and its value when written (`Charge = 5`); an
+/// unwritten value is the previous one plus one, the first 0.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Variant {
+    pub name: Ident,
+    pub value: Option<i64>,
+    pub span: Span,
 }
 
 /// `entity Boss : minecraft:zombie { ... }`
@@ -217,6 +235,13 @@ pub enum Stmt {
         cond: Expr,
         body: Block,
     },
+    /// `match phase { Idle => { } Charge, Laser => { } _ => { } }` (syntax
+    /// 6, design 3.4): arms of disjoint patterns over an `int` or an enum.
+    Match {
+        scrutinee: Expr,
+        arms: Vec<Arm>,
+        span: Span,
+    },
     /// `at this { ... }`
     AtThis(Block),
     /// `positioned ~ ~1 ~ { ... }`
@@ -265,6 +290,41 @@ pub enum Stmt {
     Unchecked(Vec<String>, Span),
 }
 
+/// One arm of a `match`: its patterns, any of which selects the body.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Arm {
+    pub patterns: Vec<Pattern>,
+    pub body: Block,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Pattern {
+    /// `_`: everything the other arms leave.
+    Wildcard(Span),
+    /// `Idle`, or `Phase.Idle`.
+    Variant {
+        enum_name: Option<Ident>,
+        name: Ident,
+    },
+    /// `5`, `-1`
+    Int(i64, Span),
+    /// `0..10`: half-open, as `for i in 0..10` is.
+    Range(i64, i64, Span),
+}
+
+impl Pattern {
+    pub fn span(&self) -> Span {
+        match self {
+            Pattern::Wildcard(span) | Pattern::Int(_, span) | Pattern::Range(_, _, span) => *span,
+            Pattern::Variant { enum_name, name } => match enum_name {
+                Some(prefix) => prefix.span.merge(name.span),
+                None => name.span,
+            },
+        }
+    }
+}
+
 impl Stmt {
     /// Whether the statement is an `await`, or contains one at any depth.
     pub fn awaits(&self) -> bool {
@@ -276,6 +336,7 @@ impl Stmt {
             | Stmt::IfLet {
                 then, otherwise, ..
             } => then.awaits() || otherwise.as_ref().is_some_and(Block::awaits),
+            Stmt::Match { arms, .. } => arms.iter().any(|arm| arm.body.awaits()),
             Stmt::ForQuery { body, .. }
             | Stmt::ForRange { body, .. }
             | Stmt::While { body, .. }

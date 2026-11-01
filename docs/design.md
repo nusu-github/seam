@@ -402,6 +402,32 @@ and strings (limited, see 3.6). Every variable declares where it lives.
   (`score x = ...`, `nbt f = ...`), so an assignment between two variables is
   a visible move. The compiler never chooses a location, so the generated
   commands read like the source.
+- An `enum` is an `int` whose values are its variants (D27,
+  [#17](https://github.com/nusu-github/seam/issues/17)):
+  `enum Phase { Idle, Charge = 5, Laser }` gives `Idle` 0, `Charge` 5,
+  `Laser` 6, each value distinct. It lives wherever an `int` does, and a
+  place of it without an initializer starts at the first variant. Its
+  operations are assignment, `==` and `!=` with a variant or a value of
+  the same enum, `match`, the selector comparison (`phase == Idle` is
+  `scores={phase=0}`) and `int(e)`; no arithmetic, no ordering, no
+  conversion from an `int` (a value another pack writes is checked by a
+  debug build, 3.7). A variant is written `Phase.Idle`; the bare name is
+  for `match` arms and selector comparisons, where the enum is known.
+  `match` on an enum or an `int` lowers to one
+  `execute if score <value> matches <range> run <body>` per contiguous
+  run of an arm's values, the body inlined when it is one command and a
+  sub-function otherwise, as an `if` body is, and `_` to the `unless`
+  chain over the listed ranges; the arms are disjoint, so the order
+  carries no meaning, an enum `match` without `_` is exhaustive, and the
+  chain cost is static (one per arm's range plus the bodies). The value
+  is read once: when an arm could change it (an assignment, a call, a
+  command), it is copied to a temporary first. A `match` on a constant
+  keeps only the arm it selects, in place. A dispatch tree over the
+  arms (6.1, `index_tree`) is not built in this version; the choice
+  comes after the benchmark of
+  [#1](https://github.com/nusu-github/seam/issues/1). `await` inside an
+  arm is not supported in this version: the coroutine cutter is extended
+  with the region IR ([#3](https://github.com/nusu-github/seam/issues/3)).
 - Where `nbt` lives (D16, D18): a global at `g.<name>` and a local at
   `f.<function>.<name>` of the storage `<ns>:seam`, with the `float`
   temporaries at `f.<function>.$f<n>`; a field of an entity at `<name>` of
@@ -622,7 +648,12 @@ build, and strips only the reports, is [#34](https://github.com/nusu-github/seam
   `summon <Class>` did not make. A debug build checks on entry to every
   method that each score field of the class chain is set,
   `execute unless score @s f = @s f run return run function _dbg/<class>.unset`,
-  and the report names the class and shows the fields. The providers carry
+  and the report names the class and shows the fields. An enum field is
+  checked against the hull of its variants as well,
+  `execute unless score @s phase matches <min>..<max> run return run function _dbg/<class>.enum`
+  (an enum whose values are not contiguous is checked against the hull
+  only), and a report that prints an enum value prints its number, then
+  one line per variant that matches, naming it (D27). The providers carry
   no `fallback`: a leaf that fails inside a predicate turns the predicate
   false, which would report the wrong clause or skip a branch silently
   (D17).
@@ -1280,9 +1311,11 @@ issue.
     rejected. Formatting syntax is not planned; concatenation is
     [#10](https://github.com/nusu-github/seam/issues/10).
 12. **Enumerations, `match` and arrays of scores.** `enum` and `match`
-    over a score, lowered to a `matches` chain or a dispatch tree, are
-    [#17](https://github.com/nusu-github/seam/issues/17); fixed-length `score` arrays indexed by a dispatch tree
-    are [#23](https://github.com/nusu-github/seam/issues/23).
+    over a score are decided in D27 and implemented (3.4), as a
+    `matches` chain; the dispatch tree waits for the benchmark of
+    [#1](https://github.com/nusu-github/seam/issues/1). Fixed-length
+    `score` arrays indexed by a dispatch tree are
+    [#23](https://github.com/nusu-github/seam/issues/23).
 13. **Compile-time evaluation.** `const for`, `const if` and the folding
     of float arithmetic and the float built-ins on `const` values are
     [#18](https://github.com/nusu-github/seam/issues/18).

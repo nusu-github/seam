@@ -3,7 +3,7 @@
 //! matter.
 
 use super::{Const, fold};
-use seam_base::ctx::{At, ClassId, Classes, In, Row, This};
+use seam_base::ctx::{At, ClassId, Classes, EnumId, In, Row, This};
 use seam_base::diag::Diagnostic;
 use seam_base::source::Span;
 use seam_base::types::{Location, Multiplicity, Ty};
@@ -64,6 +64,41 @@ pub enum FnRef {
     Method(ClassId, usize),
 }
 
+/// A declared `enum`: its variants in declaration order with their values
+/// (design 3.4, D27).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EnumInfo {
+    pub name: String,
+    /// The index in `Module::items` of the declaration.
+    pub item: usize,
+    pub variants: Vec<(String, i32)>,
+    pub span: Span,
+}
+
+impl EnumInfo {
+    pub fn value(&self, variant: &str) -> Option<i32> {
+        self.variants
+            .iter()
+            .find(|(name, _)| name == variant)
+            .map(|(_, value)| *value)
+    }
+
+    /// The name of the variant with `value`, if any.
+    pub fn variant_named(&self, value: i32) -> Option<&str> {
+        self.variants
+            .iter()
+            .find(|(_, v)| *v == value)
+            .map(|(name, _)| name.as_str())
+    }
+
+    /// The lowest and the highest value: the hull a debug build checks a
+    /// field against (design 3.7).
+    pub fn hull(&self) -> (i32, i32) {
+        let values = self.variants.iter().map(|(_, v)| *v);
+        (values.clone().min().unwrap_or(0), values.max().unwrap_or(0))
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Symbols {
     pub classes: Classes,
@@ -72,6 +107,8 @@ pub struct Symbols {
     pub functions: Vec<FnInfo>,
     pub globals: Vec<VarInfo>,
     pub consts: Vec<VarInfo>,
+    /// One entry per enum, parallel to the enums of `classes`.
+    pub enums: Vec<EnumInfo>,
 }
 
 /// The `execute on` relations, readable as fields of any entity.
@@ -129,6 +166,50 @@ impl Symbols {
             .iter()
             .position(|class| class.name == name)
             .map(ClassId)
+    }
+
+    pub fn enum_named(&self, name: &str) -> Option<EnumId> {
+        self.enums
+            .iter()
+            .position(|info| info.name == name)
+            .map(EnumId)
+    }
+
+    pub fn enum_info(&self, id: EnumId) -> &EnumInfo {
+        &self.enums[id.0]
+    }
+
+    /// The inclusive interval a checked pattern covers, against the enum
+    /// of the value matched or `None` for an `int`; `None` for `_` (and
+    /// for a pattern the checker rejected).
+    pub fn pattern_interval(
+        &self,
+        subject: Option<EnumId>,
+        pattern: &Pattern,
+    ) -> Option<(i32, i32)> {
+        match pattern {
+            Pattern::Wildcard(_) => None,
+            Pattern::Variant { name, .. } => {
+                let value = self.enum_info(subject?).value(&name.name)?;
+                Some((value, value))
+            }
+            Pattern::Int(value, _) => {
+                let value = i32::try_from(*value).ok()?;
+                Some((value, value))
+            }
+            Pattern::Range(low, high, _) => {
+                Some((i32::try_from(*low).ok()?, i32::try_from(high - 1).ok()?))
+            }
+        }
+    }
+
+    /// The enums that have a variant named `variant`, for the help of a
+    /// bare variant name written where the enum is not known.
+    pub fn enums_with_variant(&self, variant: &str) -> Vec<&EnumInfo> {
+        self.enums
+            .iter()
+            .filter(|info| info.value(variant).is_some())
+            .collect()
     }
 
     pub fn function(&self, reference: FnRef) -> &FnInfo {
@@ -237,6 +318,15 @@ pub fn resolve_type(symbols: &Symbols, ty: &TypeExpr) -> Result<Ty, String> {
         TypeExpr::Optional(name) => (name, Multiplicity::Optional),
         TypeExpr::Query(name) => (name, Multiplicity::Many),
     };
+    if let Some(id) = symbols.enum_named(&name.name) {
+        return match multiplicity {
+            Multiplicity::One => Ok(Ty::Enum(id)),
+            _ => Err(format!(
+                "`{}` is an enum, a value: it has no `?` or `Query<...>` form",
+                name.name
+            )),
+        };
+    }
     match symbols.class_named(&name.name) {
         Some(class) => Ok(Ty::Entity(class, multiplicity)),
         None => Err(format!("unknown type `{}`", name.name)),
@@ -254,6 +344,14 @@ fn const_type(symbols: &Symbols, expr: &Expr) -> Result<Ty, Span> {
             .const_named(&name.name)
             .map(|c| c.ty.clone())
             .ok_or(name.span),
+        // `Phase.Idle`: a variant of a declared enum.
+        Expr::Field { base, name } => match &**base {
+            Expr::Name(prefix) => match symbols.enum_named(&prefix.name) {
+                Some(id) if symbols.enum_info(id).value(&name.name).is_some() => Ok(Ty::Enum(id)),
+                _ => Err(name.span),
+            },
+            other => Err(other.span()),
+        },
         Expr::Unary {
             op: UnaryOp::Neg,
             expr: inner,
@@ -443,11 +541,73 @@ pub fn collect(module: &Module) -> (Symbols, Vec<Diagnostic>) {
     });
     debug_assert_eq!(player, symbols.player());
 
+    // Enums first: a field or a constant may be of one.
+    for (index, item) in module.items.iter().enumerate() {
+        let Item::Enum(decl) = item else { continue };
+        if symbols.enum_named(&decl.name.name).is_some() {
+            errors.push(error(
+                decl.name.span,
+                format!("`{}` is already declared", decl.name.name),
+                "second declaration",
+            ));
+            continue;
+        }
+        let mut variants: Vec<(String, i32)> = Vec::new();
+        let mut next: i64 = 0;
+        for variant in &decl.variants {
+            let value = variant.value.unwrap_or(next);
+            next = value + 1;
+            let Ok(value) = i32::try_from(value) else {
+                errors.push(error(
+                    variant.span,
+                    format!(
+                        "`{}` has a value outside the 32-bit range",
+                        variant.name.name
+                    ),
+                    "value",
+                ));
+                continue;
+            };
+            if variants.iter().any(|(name, _)| *name == variant.name.name) {
+                errors.push(error(
+                    variant.name.span,
+                    format!("variant `{}` is declared twice", variant.name.name),
+                    "second",
+                ));
+                continue;
+            }
+            if let Some((other, _)) = variants.iter().find(|(_, v)| *v == value) {
+                errors.push(
+                    error(
+                        variant.span,
+                        format!(
+                            "`{}` and `{other}` have the same value, {value}",
+                            variant.name.name
+                        ),
+                        "same value",
+                    )
+                    .with_help("every variant of an enum has a value of its own"),
+                );
+                continue;
+            }
+            variants.push((variant.name.name.clone(), value));
+        }
+        symbols.classes.add_enum(decl.name.name.clone());
+        symbols.enums.push(EnumInfo {
+            name: decl.name.name.clone(),
+            item: index,
+            variants,
+            span: decl.span,
+        });
+    }
+
     // Classes first, so that parents and fields may refer to later ones.
     let mut declared: Vec<(ClassId, &EntityDecl)> = Vec::new();
     for (index, item) in module.items.iter().enumerate() {
         let Item::Entity(decl) = item else { continue };
-        if symbols.class_named(&decl.name.name).is_some() {
+        if symbols.class_named(&decl.name.name).is_some()
+            || symbols.enum_named(&decl.name.name).is_some()
+        {
             errors.push(error(
                 decl.name.span,
                 format!("`{}` is already declared", decl.name.name),
@@ -533,12 +693,12 @@ pub fn collect(module: &Module) -> (Symbols, Vec<Diagnostic>) {
                 FieldKind::Score => match &field.ty {
                     None => Ty::Int,
                     Some(ty) => match resolve_type(&symbols, ty) {
-                        Ok(ty @ (Ty::Int | Ty::Bool)) => ty,
+                        Ok(ty @ (Ty::Int | Ty::Bool | Ty::Enum(_))) => ty,
                         Ok(_) => {
                             errors.push(
                                 error(
                                     field.name.span,
-                                    "a `score` field holds an `int` or a `bool`",
+                                    "a `score` field holds an `int`, a `bool` or an enum",
                                     "field",
                                 )
                                 .with_help("use `nbt` for other types"),
@@ -641,12 +801,12 @@ pub fn collect(module: &Module) -> (Symbols, Vec<Diagnostic>) {
                 let ty = match (decl.location, &decl.ty) {
                     (Location::Score, None) => Ty::Int,
                     (Location::Score, Some(ty)) => match resolve_type(&symbols, ty) {
-                        Ok(ty @ (Ty::Int | Ty::Bool)) => ty,
+                        Ok(ty @ (Ty::Int | Ty::Bool | Ty::Enum(_))) => ty,
                         Ok(_) => {
                             errors.push(
                                 error(
                                     decl.name.span,
-                                    "a `score` holds an `int` or a `bool`",
+                                    "a `score` holds an `int`, a `bool` or an enum",
                                     "variable",
                                 )
                                 .with_help("use `nbt` for other types"),
@@ -741,9 +901,14 @@ pub fn collect(module: &Module) -> (Symbols, Vec<Diagnostic>) {
                         }
                     },
                 };
-                let value = fold(&decl.init, &|name| {
-                    symbols.const_named(name).and_then(|c| c.value.clone())
-                });
+                let value = fold(
+                    &decl.init,
+                    &|name| symbols.const_named(name).and_then(|c| c.value.clone()),
+                    &|prefix, variant| {
+                        let id = symbols.enum_named(prefix)?;
+                        symbols.enum_info(id).value(variant).map(Const::Int)
+                    },
+                );
                 symbols.consts.push(VarInfo {
                     name: decl.name.name.clone(),
                     item: index,
