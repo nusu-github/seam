@@ -1085,6 +1085,15 @@ field's objective and a `tag` field's tag are the bare names (3.10), so
 `scoreboard players set @s hp 0` and `tag @s add enraged` name them as
 written, and a name the program does not declare passes through.
 
+The output directory belongs to the compiler (D31, #50): `seam build`
+clears `data/<ns>/function/` before it writes, warning of the files of
+an earlier build that it does not write again, so that a renamed
+function leaves no callable old name; a hand-written pack is kept in its
+own directory and given as `--merge <pack-dir>`, whose files are copied
+into the output byte for byte next to the generated ones (its
+`pack.mcmeta` is ignored; a tag file at a generated path merges its
+`values`; any other path the compiler writes is an error).
+
 A `function` argument in the program's own namespace names a function of
 this program (D25): it must be one the program declares, since the
 compiler owns `data/<ns>/function/` (D22) and the generated names

@@ -117,7 +117,7 @@ The `seam` binary has three commands for everyday use.
 | Command | What it does |
 |---|---|
 | `seam check <file>` | parses, checks and lowers the file as a release build and prints the diagnostics; this also verifies every `cost <= n` clause in the file |
-| `seam build <file> -o <dir>` | writes the data pack and prints the costs; `--debug` adds run-time checks of the `requires`, `ensures` and `invariant` clauses, whose reports go to chat |
+| `seam build <file> -o <dir>` | writes the data pack and prints the costs; `--debug` adds run-time checks of the `requires`, `ensures` and `invariant` clauses, whose reports go to chat; `--merge <pack-dir>` (repeatable) copies a hand-written pack laid out as `data/...` into the output next to the generated files, merging the `values` of a tag file both write and refusing any other shared path. The output directory belongs to the compiler: `data/<ns>/function/` is cleared before each build, with a warning naming the files of an earlier build that are not written again, so keep hand-written files in a `--merge` directory |
 | `seam cost <file>` | prints the chain cost of every function; `--debug` for the debug build |
 
 Where to read next:
@@ -157,7 +157,7 @@ to that point.
 | `crates/seam-mir` | `mir` (the command graph), `cost` (chain cost, symbolic in selector cardinalities), `emit` (the data pack and its writer), `examples` (the hand-built program of the design document's worked example, used as a test oracle) | `seam-base`, `seam-mc`, `serde_json` |
 | `crates/seam-lower` | the checked program to the command graph; `contract` adds the checks of a debug build, `coroutine` the state machines, `provider` the `compute` and predicate forms | all of the above |
 | `crates/seam` | the facade: every stage re-exported under its design-document name (`seam::syntax`, `seam::check`, `seam::lower`, `seam::emit`, ...), and the end-to-end tests | all of the above |
-| `crates/seam-cli` | the `seam` binary: `check`, `build`, `cost`, `example` | `seam`, `clap` |
+| `crates/seam-cli` | the `seam` binary: `check`, `build` (with `--merge`), `cost`, `example` | `seam`, `clap`, `serde_json` |
 
 The pipeline runs end to end: the parser builds the AST, the checker
 verifies names, context requirements, types, multiplicities, contracts and

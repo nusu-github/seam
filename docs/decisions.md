@@ -1563,3 +1563,48 @@ a fork of their own; the `for` form says that. Dropping a player's
 record on death or `detach`: a player comes back, and D21 chose to keep
 scores across `detach` for the same reason. The sweep now: unmeasured
 facts and a grace-period design the version does not need.
+
+## D31. The output directory belongs to the compiler; `--merge` brings a hand-written pack (2026-11-01)
+
+Context. `seam build` wrote its files and nothing else: a function
+renamed between two builds kept its old `.mcfunction` in the output,
+callable and stale, and an author with an existing pack (predicates,
+loot tables, advancements, hand-written functions) had to copy files
+after every build to ship one pack (#50). The migration path of #30
+needs one subsystem in Seam next to the rest as it was.
+
+Decisions.
+
+- `seam build <file> -o <out> --merge <pack-dir>`, repeatable. The
+  directory is laid out as a data pack root (`data/...`); its files are
+  copied into `<out>` byte for byte, structures and other binary files
+  included. Its `pack.mcmeta` is ignored with a warning: the generated
+  one wins. A path the compiler also writes is an error, except a tag
+  file (`data/*/tags/**/*.json`), whose `values` are appended to the
+  generated ones, each once. Two merged directories may not write one
+  path either. Everything is read and checked before anything is
+  written, so a collision leaves the output untouched.
+- `<out>/data/<ns>/function/` is cleared before the build writes it, and
+  the files of an earlier build that this build does not write again are
+  listed in a warning. Nothing else under `<out>` is touched: the rest
+  of the output (another namespace, a predicate directory) is the
+  author's or a merged pack's. Hand-written functions in the program's
+  namespace go in a `--merge` directory, which the clearing precedes and
+  the copy follows.
+- `seam check` does not read `--merge` directories: a `function <ns>:x`
+  that names a merged function passes as any undeclared name does (D25
+  resolves only the program's own functions), with cost `?` (D22).
+- `Datapack` stays the generated text files; the CLI copies and checks.
+
+Consequences. README (the `build` row), design 3.11, `docs/migration.md`
+(#30). A CLI test builds `examples/boss.seam` with
+`tools/packs/seam-test-tick`, merges the `tick` and `load` tags,
+rejects a collision and a doubly merged path, and clears a stale
+function while keeping a predicate.
+
+Alternatives. Leaving the output as it was (write only), documented:
+the stale-function trap stays open for every rename. Clearing the whole
+`<out>`: it would delete an author's files put there by hand, which the
+`--merge` rule makes unnecessary but a first build on an old layout
+would still meet. A `seam import` of a pack into Seam source: not asked
+for yet; `--merge` keeps the pack as it is, which is the cheaper path in.
