@@ -45,7 +45,7 @@ import mcserver  # noqa: E402  (java(), sha1(), MANIFEST, USER_AGENT)
 # `minecraft:resource*` parser, or through the id part of an item stack, a
 # block state or a particle. Data-driven registries (enchantments, damage
 # types, biomes, ...) are not in the generator's registries.json and are
-# never checked (design 3.11).
+# never checked (spec 3.11).
 REGISTRIES = [
     "minecraft:attribute",
     "minecraft:block",

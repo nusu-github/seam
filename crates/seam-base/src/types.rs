@@ -1,4 +1,4 @@
-//! Value types, locations and multiplicities (`docs/design.md` 3.3 and 3.4).
+//! Value types, locations and multiplicities (`docs/spec.md` 3.3 and 3.4).
 
 use crate::ctx::{ClassId, Classes, EnumId};
 

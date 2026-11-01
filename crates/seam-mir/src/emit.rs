@@ -1,4 +1,4 @@
-//! The data pack (`docs/design.md` section 4, step 5).
+//! The data pack (`docs/internals.md` section 1, step 5).
 
 use std::collections::BTreeMap;
 use std::path::Path;

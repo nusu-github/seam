@@ -140,10 +140,12 @@ Where to read next:
   pack over, one function at a time, and how the two call each other.
 - [docs/syntax.md](docs/syntax.md): the surface syntax, with a grammar. The
   reference when you write.
-- [docs/design.md](docs/design.md): what each construct means, why it is
-  lowered the way it is, and which facts about the game it rests on. The
-  reference when you want to know why a program is rejected or what a
-  construct costs.
+- [docs/spec.md](docs/spec.md): what each construct means, what the checker
+  requires, and what a construct costs. The reference when you want to know
+  why a program is rejected or what a construct does.
+- [docs/internals.md](docs/internals.md): how the compiler lowers Seam to
+  Java Edition 26.3 commands, the game facts it rests on, and the benchmark
+  weights.
 - [Issues](https://github.com/nusu-github/seam/issues): the features
   deferred from version 1 and the known limitations.
 
@@ -192,32 +194,34 @@ to that point.
 | `crates/seam-mc` | the text forms of Minecraft Java Edition 26.3, independent of the language: SNBT literals, score and storage paths, number providers and value-check predicates as trees rendered inline, score ranges, the selector keys, the vanilla command names, the embedded command tree and registries, the parse of a command line against them, and the scan that finds what a command line needs from its context | `serde_json` |
 | `crates/seam-syntax` | tokens, the AST, the parser of `docs/syntax.md` | `seam-base`, `seam-mc`, `logos` |
 | `crates/seam-check` | the checker: names, context requirements, types, multiplicities, contracts, the async rules; its result records the target of every call and the value of every constant for the lowering | `seam-base`, `seam-mc`, `seam-syntax`, `petgraph` |
-| `crates/seam-mir` | `mir` (the command graph), `cost` (chain cost, symbolic in selector cardinalities), `emit` (the data pack and its writer), `examples` (the hand-built program of the design document's worked example, used as a test oracle) | `seam-base`, `seam-mc`, `serde_json` |
+| `crates/seam-mir` | `mir` (the command graph), `cost` (chain cost, symbolic in selector cardinalities), `emit` (the data pack and its writer), `examples` (the hand-built program of `docs/internals.md`'s worked example, used as a test oracle) | `seam-base`, `seam-mc`, `serde_json` |
 | `crates/seam-lower` | the checked program to the command graph; `contract` adds the checks of a debug build, `coroutine` the state machines, `provider` the `compute` and predicate forms | all of the above |
-| `crates/seam` | the facade: every stage re-exported under its design-document name (`seam::syntax`, `seam::check`, `seam::lower`, `seam::emit`, ...), and the end-to-end tests | all of the above |
+| `crates/seam` | the facade: every stage re-exported under its pipeline stage name (`seam::syntax`, `seam::check`, `seam::lower`, `seam::emit`, ...), and the end-to-end tests | all of the above |
 | `crates/seam-cli` | the `seam` binary: `check`, `build` (with `--merge`), `cost`, `example` | `seam`, `clap`, `serde_json` |
 
 The pipeline runs end to end: the parser builds the AST, the checker
 verifies names, context requirements, types, multiplicities, contracts and
 the async rules, and the lowering turns the checked program into the
-command graph that the emitter writes as a data pack. Section 4 of
-`docs/design.md` sketches the same pipeline from the language's side.
+command graph that the emitter writes as a data pack. Section 1 of
+[docs/internals.md](docs/internals.md) sketches the same pipeline.
 
-The design document is the specification, and the code cites it by section
-number wherever it implements a rule. A change to what the compiler
-accepts or emits changes `docs/design.md` or `docs/syntax.md` in the same
-pull request, and a decision taken against alternatives gets an entry in
+The specification ([docs/spec.md](docs/spec.md)) and internals document
+([docs/internals.md](docs/internals.md)) define the compiler's rules, and
+the code cites them by section number wherever it implements a rule. A
+change to what the compiler accepts or emits changes `docs/spec.md`,
+`docs/internals.md` or `docs/syntax.md` in the same pull request, and a
+decision taken against alternatives gets an entry in
 [docs/decisions.md](docs/decisions.md). The open work is tracked in the
 [issues](https://github.com/nusu-github/seam/issues): the features deferred
 from version 1, the proposals from the design reviews, the optimization
 plan, and the facts still to verify on the server.
 
 Two things exist for testing rather than for use. The hand-built program in
-`seam-mir`'s `examples` module is the worked example of the design document
-written out command by command; a test checks that the lowering of
-`examples/boss.seam` reproduces it exactly, and `seam example boss` writes
-it as a pack for inspection. The golden tests use
-[insta](https://insta.rs): the expected commands of
+`seam-mir`'s `examples` module is the worked example of
+[docs/internals.md](docs/internals.md) written out command by command; a
+test checks that the lowering of `examples/boss.seam` reproduces it
+exactly, and `seam example boss` writes it as a pack for inspection. The
+golden tests use [insta](https://insta.rs): the expected commands of
 `crates/seam/tests/lower_rules.rs` are inline snapshots next to the source
 that produces them, and `crates/seam/tests/examples.rs` pins the release and
 debug pack of every program in `examples/` and `tools/programs/`. After an
@@ -229,23 +233,29 @@ change the output leaves every snapshot untouched.
 CI runs `cargo fmt --all --check`, `cargo clippy --workspace --all-targets
 -- -D warnings`, `cargo test --workspace`, `seam check` over every
 program in `examples/` and `tools/programs/`, and `cargo check` on the
-minimum supported Rust version, 1.88. A tag `v*` runs the release
+minimum supported Rust version, 1.88. Changes under `docs/` also build and
+deploy the VitePress documentation site (with Shiki highlighting from
+`editors/vscode/syntaxes/seam.tmLanguage.json` and generated `llms.txt` /
+`llms-full.txt` bundles) to GitHub Pages. A tag `v*` runs the release
 workflow, which builds the binary for the four platforms of the Install
-section and attaches the archives and their checksums to the tag's
-release, created as a draft when it does not exist yet. Locally:
+section, packages the VS Code extension and offline HTML/LLM documentation
+archive (`seam-docs-<tag>.zip`), and attaches them and their checksums to
+the tag's release, created as a draft when it does not exist yet. Locally:
 
 ```
 cargo test --workspace
 cargo run -p seam-cli -- check examples/boss.seam
+npm --prefix docs run dev
 ```
 
 ## Verifying against the game
 
 The compiler embeds a model of Java Edition 26.3: what each `execute`
 modifier costs, how wide a float provider computes, which selector keys
-keep a query in its dimension, and so on. Section 2.2 of `docs/design.md`
-lists these facts, and section 7 says which of them have been run on a
-server. Three things in this repository exist to check them.
+keep a query in its dimension, and so on. Section 2 of
+[docs/internals.md](docs/internals.md) lists these facts, and section 6
+says which of them have been run on a server. Three things in this
+repository exist to check them.
 
 [tools/mcserver.py](tools/mcserver.py) drives a headless 26.3 dedicated
 server. `setup` downloads the server jar named by Mojang's version manifest
@@ -283,13 +293,13 @@ second `--pack`, as its header says. The driver stops the server at the
 end.
 
 [tools/programs/](tools/programs/) holds the probe programs that verified
-the facts of section 2.2, and [tools/packs/](tools/packs/) the hand-written
+the facts of section 2, and [tools/packs/](tools/packs/) the hand-written
 probe packs that have no Seam source.
 
 [bench/](bench/README.md) is a data pack that measures the cost of each
 lowering alternative the compiler can choose between, to fill the weight
-table it chooses by (section 6.1 of the design); `bench/results.md` holds
-the measurements of 2026-10-31.
+table it chooses by (section 5 of [docs/internals.md](docs/internals.md));
+`bench/results.md` holds the measurements of 2026-10-31.
 
 ## License
 

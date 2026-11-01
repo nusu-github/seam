@@ -1,4 +1,4 @@
-//! The lowering reproduces the worked example of `docs/design.md` section 5
+//! The lowering reproduces the worked example of `docs/internals.md` section 4
 //! from source, and lowers the complete example of the syntax document.
 
 use seam::check::check;

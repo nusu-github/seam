@@ -7,7 +7,7 @@ Three criteria, applied in this order whenever a choice was open: does it
 look like vanilla Minecraft, is it a programming-language convention, and is
 it natural English. The places where the criteria disagreed and a judgement
 was made are listed in [decisions.md](decisions.md) under D7. The meaning of
-every construct is in [design.md](design.md); this document only fixes the
+every construct is in [spec.md](spec.md); this document only fixes the
 spelling.
 
 ## 1. Lexical structure
@@ -59,12 +59,6 @@ Keywords: `anchored`, `as`, `assume`, `async`, `at`, `attach`, `await`,
 `positioned`, `requires`, `return`, `score`, `start`, `summon`, `tag`,
 `this`, `tick`, `true`, `until`, `while`.
 
-Planned for later, and not yet rejected as names: `event`, `import`,
-`item`, `on`, `pub`, `self`, `struct`, `type`, `yield`. The issues that
-would take them: `import` and
-`pub` [#9](https://github.com/nusu-github/seam/issues/9), `item`
-[#25](https://github.com/nusu-github/seam/issues/25), `on` and `event` [#7](https://github.com/nusu-github/seam/issues/7), `struct` [#24](https://github.com/nusu-github/seam/issues/24).
-
 `alive`, `count`, `exists`, `min`, `max`, `abs`, `swap`, `float`, `int`,
 `len`, `wrapping_add`, `wrapping_sub`, `wrapping_mul`, `sqrt`, `sin`, `cos`, `pow`, `floor`, `ceil`, `round`, `truncate`, `avg`,
 `result`, `success`, `of`, `eyes`, `feet` and `Query` are names, not
@@ -75,19 +69,18 @@ Operators and punctuation: `( ) { } [ ] , : ; . .. -> => ? ! = += -= *= /=
 
 ## 2. Program structure
 
-```
+```seam
 namespace boss_fight
 ```
 
 A file starts with its data pack namespace. Everything else is an item:
-an entity declaration, a function, a global, a constant, or an entry point.
-Items may appear in any order; names are resolved across the whole file.
-Several files and `import` are reserved for a later version
-([#9](https://github.com/nusu-github/seam/issues/9)).
+an entity declaration, a function, a global, a constant, an enum, or an
+entry point (`tick`, `load`). Items may appear in any order; names are
+resolved across the whole file.
 
 ## 3. Entities
 
-```
+```seam
 entity Boss : minecraft:zombie {
     score hp: int
     score phase: int
@@ -102,10 +95,10 @@ entity Boss : minecraft:zombie {
   class, or a vanilla entity type written with its namespace, such as
   `minecraft:zombie`; a bare name is always a class. Without a parent the
   class matches any entity type and consists of its tag alone.
-- Fields declare their location (design 3.3): `score name` holds an `int`;
+- Fields declare their location ([spec.md](spec.md#33-entities-classes-and-multiplicity)): `score name` holds an `int`;
   `score name: bool` a boolean; `score name: Phase` an enum (section 9);
   `tag name` is a boolean that compiles to an entity tag; `nbt name: type`
-  lives in storage keyed by the entity's id (design 3.4, D16).
+  lives in storage keyed by the entity's id ([spec.md](spec.md#34-values-and-locations), D16).
   `score hp: int = 500` gives a default; a field without one starts at 0,
   `false`, or the enum's first variant. A `tag` has no initializer.
 - `invariant expr` may appear any number of times. In debug builds it is
@@ -121,7 +114,7 @@ entity Boss : minecraft:zombie {
 
 ## 4. Functions
 
-```
+```seam
 fn pulse() at
     assume count(@e[Boss, distance <= 10]) <= 8
     cost <= 150
@@ -130,13 +123,13 @@ fn pulse() at
 }
 ```
 
-```
+```ebnf
 [ async ] fn name ( params ) [ -> type ] [ row ] { clause } block
 ```
 
 - Parameters are `name: type`, separated by commas.
 - `-> type` declares a return value; `return expr` supplies it.
-- The row (design 3.2) comes after the parameters, in this order:
+- The row ([spec.md](spec.md#32-context-rows)) comes after the parameters, in this order:
   `as Class` (free functions only), then `at` or `at this`, then
   `in <dimension>`. A function without a row requires nothing. `tick` and
   `load` cannot have a row. A method that writes a bare `at` gets a warning,
@@ -153,11 +146,11 @@ fn pulse() at
   with the given assumptions is a compile error.
 - `async fn` marks a function that may `await`. It may have `requires`,
   `invariant` through its class, `assume` and `cost`; it may not have
-  `ensures`. The other restrictions are in design 3.8.
+  `ensures`. The other restrictions are in [spec.md](spec.md#38-multi-tick-control-flow-flat-async).
 
 ## 5. Globals and constants
 
-```
+```seam
 score kills: int
 score round_active: bool
 nbt  log: string
@@ -171,7 +164,7 @@ compile time; its type is inferred from the initializer or written as
 `const NAME: type = expr`. An enum (section 9) lives in any of the three:
 `score phase: Phase = Phase.Idle`, `const START: Phase = Phase.Idle`.
 
-```
+```seam
 enum Phase { Idle, Charge = 5, Laser, Exhausted }
 ```
 
@@ -211,7 +204,7 @@ distinct. `enum` names share the namespace of classes.
   an error whose help says to write `score x = 5` or `const x = 5`.
   `let me = this` keeps a name for the current executor, so that a fork can
   still reach it; using the name inside the fork is a capture through the
-  id score `<ns>.id` (design 3.3, D18): an id for the executor before the
+  id score `<ns>.id` ([spec.md](spec.md#33-entities-classes-and-multiplicity), D18): an id for the executor before the
   fork, and a fork over its class filtered by that id at each use.
 - Inside `for b in q { }` and `if let b = r { }` the executor is `b`, and
   `this` names it too. `return` is not allowed inside `for b in q { }`
@@ -219,13 +212,13 @@ distinct. `enum` names share the namespace of classes.
   one; the body of an `if let` runs for one entity, so a `return` may
   leave it, as it may leave the `else`. `await` is allowed in none of
   those bodies, nor inside `at this`, `positioned`, `in`, `anchored` or
-  `attach` blocks (design 3.5 and 3.8). Assigning between
+  `attach` blocks ([spec.md](spec.md#35-functions-calls-and-forks) and [3.8](spec.md#38-multi-tick-control-flow-flat-async)). Assigning between
   variables of different locations is allowed and is the explicit move of
-  design 3.4; the declarations make it visible.
+  [spec.md](spec.md#34-values-and-locations); the declarations make it visible.
 - `place` is a local, a global, a field (`hp`, `this.hp`) or a field of a
   bound name (`b.hp`).
 - `match expr { arms }` runs the one arm whose pattern holds for the
-  value, an `int` or an enum (design 3.4, D27). An arm is one or more
+  value, an `int` or an enum ([spec.md](spec.md#34-values-and-locations), D27). An arm is one or more
   patterns, `,` between them, then `=>` and a block. A pattern is a
   variant, bare (`Idle`) or qualified (`Phase.Idle`), an integer (`5`,
   `-1`), a half-open range (`0..10`, as in `for i in 0..10`), or `_` for
@@ -239,11 +232,11 @@ distinct. `enum` names share the namespace of classes.
   arm it selects.
 - `for b in q at b { }`, `if let b = r at b { }` and `at this { }` are the
   ways to obtain `at this`; `for b in q { }` keeps the enclosing position,
-  which is then `some`, no longer the executor's (design 3.2). `at b` and
+  which is then `some`, no longer the executor's ([spec.md](spec.md#32-context-rows)). `at b` and
   `at this` move the dimension too, so a known `in` is forgotten there,
   except when `q` is a selector with `distance`, `dx`/`dy`/`dz` or
   `x`/`y`/`z`, which matches only in the execution dimension, and in an
-  `at this` block whose `at` already was `this` (design 3.2).
+  `at this` block whose `at` already was `this` ([spec.md](spec.md#32-context-rows)).
 - `if let b = this.attacker` binds an `Entity?`; the `else` branch runs
   when the relation is empty. `if let b = expr at b { }` also takes the
   bound entity's position, as `for b in q at b` does. A class is regained
@@ -251,13 +244,13 @@ distinct. `enum` names share the namespace of classes.
 - `break` leaves the innermost range or `while` loop; `continue` skips the
   rest of the innermost loop body, in a range loop, a `while` loop or a
   `for b in q` fork. `break` cannot stop a fork, whose other iterations run
-  regardless, and neither is allowed in a loop that awaits (design 3.5).
+  regardless, and neither is allowed in a loop that awaits ([spec.md](spec.md#35-functions-calls-and-forks)).
 - `attach Boss { ... }` makes the executor a `Boss` when its vanilla type
   matches and it is not one yet: the class tags, the defaults of the fields
   that are unset, then the block as the new `Boss` at the same position.
   It does nothing to an entity that already is one, so a `tick` may attach
   every player: `for p in @a { attach Adventurer }`. `detach Boss` removes
-  the class and its subclasses. Both need an executor (design 3.3).
+  the class and its subclasses. Both need an executor ([spec.md](spec.md#33-entities-classes-and-multiplicity)).
 - `this.attacker[Player]` narrows a relation to a class, `Player?` here,
   so that `if let p = this.attacker[Player] { }` binds a player.
 - `summon Boss { ... }` creates an entity of a class declared in this file
@@ -275,20 +268,19 @@ distinct. `enum` names share the namespace of classes.
   score` or `execute store success score`. `return result of <command>`
   at the top of a function is the game's `return run <command>`, one
   line; `return success of <command>`, a `function` command, or a return
-  inside a block go through a register, as `return expr` does (design
-  3.5, D33).
+  inside a block go through a register, as `return expr` does ([spec.md](spec.md#35-functions-calls-and-forks), D33).
 - `await 40t` suspends for 40 ticks. `await until expr` polls `expr` every
   tick; the word `until` is there so that the polling cost is visible.
 - `await f(args)` runs another async function inside this coroutine, as
-  its owner, and continues after it ends; the callee is inlined (design
-  3.8), so it may await, loop and `return`. Only `f()` or `this.f()`: to
+  its owner, and continues after it ends; the callee is inlined ([spec.md](spec.md#38-multi-tick-control-flow-flat-async)), so it may await, loop and `return`. Only `f()` or `this.f()`: to
   wait on another entity, `start b.f()`. A chain of `await f()` that
   comes back to its start is an error.
 - `start` runs an async function as a coroutine and returns at once;
   `cancel` stops it. Both take a call expression.
+
 ### 6.1 Vanilla commands
 
-```
+```seam
 particle minecraft:flame ~ ~1 ~ 1 1 1 0 50
 tellraw @a "The boss is enraged"
 scoreboard players set @s hp 0
@@ -329,7 +321,7 @@ Edition 26.3, the game's own description of its command syntax:
   `transfer`) requires `this`, and one that acts at the executor's
   position when its position is left out (`summon <type>`,
   `particle <effect>`, `setworldspawn`, `spawnpoint`, `locate`, `place`)
-  requires `at` (design 3.11). An `execute` prefix provides what it
+  requires `at` ([spec.md](spec.md#311-vanilla-commands-in-source)). An `execute` prefix provides what it
   establishes to the rest of its own line: after `as`, the `@s` of the
   command after `run` needs nothing from the function; after `at` or
   `positioned`, neither does a `~`; what the prefix's own arguments need
@@ -344,7 +336,7 @@ Edition 26.3, the game's own description of its command syntax:
   player's: one call of `<class>/drop` before the `kill`. `kill @e[...]`,
   a filtered `kill @s[...]` and a `kill` under an `execute` prefix drop
   nothing; write `for b in @e[Boss] { kill @s }` to drop each record
-  (design 3.4).
+  ([spec.md](spec.md#33-entities-classes-and-multiplicity)).
 - A command that moves the executor (`tp` or `teleport` with `@s` or no
   target, `ride @s mount`, `spreadplayers` on `@s`) does not move the
   position of an `at this` block, which was taken when the block was
@@ -360,9 +352,9 @@ Edition 26.3, the game's own description of its command syntax:
   statements after an `await` take their position afresh, and a line
   whose own `execute at` provides it is not affected. A selector other
   than `@s` that may include the executor (`tp @e[...]`) is not read
-  (design 3.2).
+  ([spec.md](spec.md#32-context-rows)).
 - Names the program declares are their own objective and tag names
-  (design 3.10), so `hp` in `scoreboard players set @s hp 0` and `enraged`
+  ([spec.md](spec.md#310-entry-points-and-pack-boundaries)), so `hp` in `scoreboard players set @s hp 0` and `enraged`
   in `tag @s add enraged` work as written, and so do the objectives and
   tags of other packs; the compiler translates none of them.
 - A `function` argument in the program's namespace names a function of
@@ -383,9 +375,9 @@ Edition 26.3, the game's own description of its command syntax:
   variable or field its place (`#f.x <ns>.seam`, `@s hp`), an expression
   the place of a temporary that holds it, `this`, a bound name or a query
   its selector, and a captured entity a selector that holds for the one
-  command (design 3.11). A relation cannot be spliced. `dyn ${expr}` puts
+  command ([spec.md](spec.md#311-vanilla-commands-in-source)). A relation cannot be spliced. `dyn ${expr}` puts
   the *value* itself into the text, through a macro: a score, an `nbt`
-  value, a constant, a string (design 3.6); an entity cannot be a `dyn`
+  value, a constant, a string ([spec.md](spec.md#36-dynamic-features-dyn)); an entity cannot be a `dyn`
   splice.
 - In a text component argument (`tellraw`, `title`, `bossbar ... name`,
   `team modify ... displayName`, `scoreboard objectives ... displayname`,
@@ -398,13 +390,13 @@ Edition 26.3, the game's own description of its command syntax:
   as a `storage` component (a `string` plainly; a `float` with its `f`
   suffix, as the game writes the tag, so `${int(f * 100.0)}` shows a
   float as fixed-point), an entity as a `selector` component (its name),
-  a constant as text; `dyn ${expr}` stays the macro's value (design 3.11,
+  a constant as text; `dyn ${expr}` stays the macro's value ([spec.md](spec.md#311-vanilla-commands-in-source),
   D26). The string is JSON: use double quotes and JSON escapes; a splice
   inside a single-quoted SNBT string is an error. Inside quoted text of
   any other argument (`say "HP: ${hp}"`) only a constant, `dyn ${expr}`
   or an entity may be spliced: a place would land as its text, `@s hp`,
   so the checker rejects it.
-- The command counts as the game counts it (design 3.9): one per
+- The command counts as the game counts it ([spec.md](spec.md#39-cost-model)): one per
   `execute` modifier and one for the command itself, with every fork
   (`as`, `at`, `positioned as`, `rotated as`, `facing entity`,
   `on passengers`) multiplying what follows it by the selector's count,
@@ -414,7 +406,7 @@ Edition 26.3, the game's own description of its command syntax:
   command is parsed and its requirement counted; it can still add a class
   tag, reset a field or run a function of the program as another class
   through `execute as`, which the language's guarantees do not follow
-  (design 3.11).
+  ([spec.md](spec.md#311-vanilla-commands-in-source)).
 - `execute` is allowed and taken apart: each subcommand provides to the
   rest of the line what it establishes, forks are counted, and the
   command after `run` (a nested `execute` included) is read the same way.
@@ -441,7 +433,7 @@ Edition 26.3, the game's own description of its command syntax:
 
 Inline assembly: text the compiler hands to the game unread.
 
-````
+````seam
 `kill @s`
 
 ```
@@ -475,7 +467,7 @@ Precedence, lowest first:
 | 6 | unary `-`, `!` |
 | 7 | postfix: call `f(x)`, field `a.b`, method `a.b(x)`, index `a[i]` |
 
-- Integer semantics are those of design 3.4: `/` and `%` are floor-based,
+- Integer semantics are those of [spec.md](spec.md#34-values-and-locations): `/` and `%` are floor-based,
   overflow and division by zero are contract violations. `wrapping_add`
   and friends are built-in functions.
 - `this.attacker`, `this.owner`, `this.vehicle`, `this.target` and the
@@ -490,20 +482,16 @@ Precedence, lowest first:
   `count(query)`, `exists(query)`. On `string`: `len`. In contracts: `old(expr)` and `result`,
   the return value, in `ensures` only; `alive` in `requires` only.
 - `dyn` marks a splice that lowers to a macro function: `dyn ${expr}` in a
-  command puts the value itself into the text (6.1, design 3.6). String
-  concatenation is not in this version (D18,
-  [#10](https://github.com/nusu-github/seam/issues/10)). `dyn` before a
-  whole expression parses, and is reserved for the dynamic expressions of
-  a later version (calls through a function value, dynamic indices); the
-  compiler rejects it today as unsupported. Indexing with `[ ]`
-  narrows a relation when the index is a class name; any other index is
-  reserved for a version with list types ([#11](https://github.com/nusu-github/seam/issues/11), [#23](https://github.com/nusu-github/seam/issues/23)).
+  command puts the value itself into the text (6.1, [spec.md](spec.md#36-dynamic-features-dyn)). `dyn` before a
+  whole expression parses in the grammar and is rejected by the checker.
+  Indexing with `[ ]` narrows a relation when the index is a class name
+  (`this.attacker[Player]`); any other index is rejected by the checker.
 - Selectors are expressions (section 8). A query is lazy: every use
   re-evaluates it.
 
 ## 8. Selectors
 
-```
+```seam
 @e[Boss, enraged, hp <= 100, distance <= 10]
 @e[Boss, !enraged, limit = 1, sort = nearest]
 @a[5 <= distance <= 10]
@@ -513,7 +501,7 @@ Precedence, lowest first:
 
 | Argument | Meaning | Vanilla |
 |---|---|---|
-| a class name `Boss` | the class's type filter and tag | `type=zombie,tag=<ns>.Boss` (design 3.10) |
+| a class name `Boss` | the class's type filter and tag | `type=zombie,tag=<ns>.Boss` ([spec.md](spec.md#310-entry-points-and-pack-boundaries)) |
 | a `tag` field `enraged`, negated `!enraged` | the entity tag | `tag=enraged`, `tag=!enraged` |
 | a `score` field with a comparison `hp <= 100` | a score range | `scores={hp=..100}` |
 | an enum field with a variant `phase == Idle`, `phase == Phase.Idle` | the variant's value | `scores={phase=0}` |
@@ -541,7 +529,7 @@ Precedence, lowest first:
 
 ## 9. Types
 
-| Type | Values | Location (design 3.4) |
+| Type | Values | Location ([spec.md](spec.md#34-values-and-locations)) |
 |---|---|---|
 | `int` | 32-bit integer | `score`, `nbt`, `const` |
 | `bool` | `true`, `false` | `score`, `nbt`, `const` |
@@ -566,7 +554,7 @@ first variant.
 Informal EBNF. `NL` is a statement-ending line break, a `;`, or the
 position before a `}`. Tokens in capitals are lexical.
 
-```
+```ebnf
 program     = "namespace" ident NL { item } ;
 item        = entity | function | global | constant | enum | entry ;
 
@@ -656,17 +644,18 @@ resource    = ident [ ":" ident { "/" ident } ] ;
 coord       = REL | LOCAL | [ "-" ] ( INT | FLOAT ) ;
 ```
 
-## 11. Correspondence with the design document
+## 11. Correspondence with the specification
 
-The design document uses the spellings of this document throughout. The
-one difference is in cost formulas, which write a selector's count as
-`|@e[...]|`, as `seam cost` prints it; in source it is `count(@e[...])`.
-D7 gives the reasons for the spellings that replaced the first sketch's
-placeholders (`spawn f()`, `Boss[]`, `@cost` and `@assume` attributes).
+[spec.md](spec.md) and [internals.md](internals.md) use the spellings of this
+document throughout. The one difference is in cost formulas, which write a
+selector's count as `|@e[...]|`, as `seam cost` prints it; in source it is
+`count(@e[...])`. D7 in [decisions.md](decisions.md) gives the reasons for the
+spellings that replaced the first sketch's placeholders (`spawn f()`,
+`Boss[]`, `@cost` and `@assume` attributes).
 
 ## 12. Complete example
 
-````
+````seam
 namespace boss_fight
 
 const BASE_DAMAGE = 5
@@ -747,8 +736,7 @@ load {
 `burst()` inside `phase2` type-checks because the row after an `await` is
 `{ this: Boss, at: this }`; the same call inside `hit` would be rejected,
 because `hit` has no `at`. `cost <= 150` holds: `pulse` costs
-`3 + 17 * count(@e[Boss, distance <= 10])` as the game counts (design
-3.9): the call, the hoisted argument and the `as`, then seventeen per
+`3 + 17 * count(@e[Boss, distance <= 10])` as the game counts ([spec.md](spec.md#39-cost-model)): the call, the hoisted argument and the `as`, then seventeen per
 boss, because `hit` sets `hp`, tests the `if` with two conditions, starts
 `phase2` and binds the attacker in the same chain; `seam cost` lists the
 parts. The assumption bounds the count by 8, so 139 at most; every build checks

@@ -1,4 +1,4 @@
-//! Chain cost (`docs/design.md` section 3.9): the operations the game
+//! Chain cost (`docs/spec.md` section 3.9): the operations the game
 //! counts against `max_command_sequence_length` for one call of a function,
 //! worst case, symbolic in the cardinalities of the selectors that fork it.
 //!

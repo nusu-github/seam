@@ -1665,10 +1665,10 @@ grammar: the same drift, which the generator avoids.
 
 ## D33. `return result of <command>` is the game's `return run`; the migration page (2026-11-01)
 
-Context. `return` is the language's keyword, so a pasted `return run
-<command>` had no spelling: `result of` was allowed only on the right of
-an assignment, and the two-line `score r = result of ...; return r` cost a
-register and a command (#30). The migration path needed a page of its
+Context. `return` is the language's keyword, so a pasted
+`return run <command>` had no spelling: `result of` was allowed only on the
+right of an assignment, and the two-line `score r = result of ...; return r`
+cost a register and a command (#30). The migration path needed a page of its
 own, and the Modrinth survey (#52) gave the order of what a pasted pack
 meets.
 
@@ -1676,9 +1676,9 @@ Decisions.
 
 - `return` takes the right-side forms: `return result of <command>` and
   `return success of <command>`, typed `int` and `bool`. At the top of a
-  function, `return result of <command>` lowers to one `return run
-  <command>`, the game's own form, with the command's cost. `return
-  success of`, a `function` command (whose missing `return` would leave
+  function, `return result of <command>` lowers to one
+  `return run <command>`, the game's own form, with the command's cost.
+  `return success of`, a `function` command (whose missing `return` would leave
   the result unset where `result of` presets 0), a command that needs
   commands after it (a capture's untagging), and a return inside a block
   (which sets the flag of 3.5) store the result in a register first, as
@@ -1696,7 +1696,7 @@ Decisions.
   the survey's numbers. No `seam import`: `--merge` keeps the pack as it
   is, which is the cheaper path in; an importer waits for a request.
 
-Consequences. Syntax 6 and 6.1, design 3.5, README (the documents list),
+Consequences. Syntax 6 and 6.1, spec 3.5, README (the documents list),
 `docs/migration.md`. The parser's `return` reads `rhs`; the lowering's
 `Stmt::Return` gains the fast path. No existing snapshot changes.
 
@@ -1705,3 +1705,57 @@ thing, and a vanilla `return` inside a Seam body would read as a
 statement that the checker cannot type. A `#` line comment inside
 function bodies: `#` starts score holder names and function tags in the
 commands the body is made of, and the lexer's help already says `//`.
+
+## D34. Split `design.md` into `spec.md` and `internals.md`; VitePress site and LLM bundles (2026-11-01)
+
+Context. `docs/design.md` had grown to 1,570 lines mixing normative
+language rules, concrete register and macro lowering shapes, server
+verification notes, benchmark weights, and open proposals already tracked
+in GitHub Issues. Reading the documentation as raw monolithic Markdown
+files was also difficult for users. Before v0.2.0, the documentation
+needed a clear separation of concerns and a static site generator that
+publishes a rich web site, ships an offline-browsable HTML archive in
+releases, and produces standardized Markdown bundles for LLMs.
+
+Decisions.
+
+- `docs/design.md` is split into two documents:
+  - `docs/spec.md` (Language specification): what a program can write in
+    the current compiler and what it means (sections 1, 2, and 3.1 to
+    3.11), stripped of register/macro ABI details, scenario paths, and
+    speculative future-version notes.
+  - `docs/internals.md` (Compiler internals and game model): the five-stage
+    compilation pipeline, the Java Edition 26.3 game facts and server
+    measurements, the runtime naming and ABI, the lowering of entities,
+    providers, recursion, debug wrappers and coroutine state machines,
+    the worked example, the benchmark cost weights, and the server
+    verification table.
+  - The old section 6 (Open questions) of `design.md` is retired except
+    for the benchmark weights moved to `internals.md`: open proposals live
+    in GitHub Issues, and decided items live in `spec.md`, `internals.md`
+    and `decisions.md`.
+- The documentation site is built with VitePress (`docs/.vitepress/config.mts`,
+  landing page at `docs/index.md`):
+  - Syntax highlighting loads `editors/vscode/syntaxes/seam.tmLanguage.json`
+    directly through Shiki, alongside grammars for `mcfunction` and `ebnf`,
+    so the web site and the VS Code extension share one grammar definition.
+  - Every build emits `llms.txt` (an index following `llmstxt.org`),
+    `llms-full.txt` (the concatenated Markdown of `tutorial.md`,
+    `migration.md`, `syntax.md`, `spec.md` and `internals.md`), and raw
+    `.md` copies into the output directory.
+  - A GitHub Pages workflow (`docs.yml`) deploys the web site on pushes to
+    `main`, and the release workflow (`release.yml`) builds an offline-ready
+    MPA bundle (`npm run build:offline`) packaged as `seam-docs-<tag>.zip`
+    next to the platform binaries and `.vsix`.
+
+Consequences. `docs/spec.md`, `docs/internals.md`, `docs/index.md`,
+`docs/.vitepress/`, `README.md`, `bench/README.md`, crate doc comments,
+`.github/workflows/docs.yml`, `.github/workflows/release.yml`.
+
+Alternatives. `mdBook`: zero Node dependencies and native offline HTML,
+but its visual identity makes the project look like a Rust library rather
+than a standalone language, and its `highlight.js` engine cannot consume
+`seam.tmLanguage.json` directly. Keeping one `design.md`: lowering
+optimizations (such as D19's region IR or macro fusion) would continue to
+churn the language specification, and unimplemented discussions in prose
+drift from the issue tracker.

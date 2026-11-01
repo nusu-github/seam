@@ -1,4 +1,4 @@
-//! Contract checks of debug builds (`docs/design.md` section 3.7).
+//! Contract checks of debug builds (`docs/spec.md` section 3.7, `docs/internals.md` section 3.5).
 //!
 //! A function with contracts becomes a wrapper around its body, which moves
 //! to `<path>.body`. The wrapper checks `requires` and the class invariants

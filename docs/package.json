@@ -1,0 +1,17 @@
+{
+  "name": "seam-docs",
+  "private": true,
+  "version": "0.1.2",
+  "description": "Documentation site and LLM bundle generator for Seam",
+  "license": "BSD-2-Clause",
+  "type": "module",
+  "scripts": {
+    "dev": "vitepress dev",
+    "build": "vitepress build",
+    "build:offline": "node scripts/build-offline.mjs",
+    "preview": "vitepress preview"
+  },
+  "devDependencies": {
+    "vitepress": "^1.6.3"
+  }
+}

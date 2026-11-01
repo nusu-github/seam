@@ -1,4 +1,4 @@
-//! The command graph (`docs/design.md` section 4, step 3).
+//! The command graph (`docs/internals.md` section 1, step 3).
 //!
 //! A [`Program`] is a set of functions. Each [`Function`] is a list of
 //! [`Command`]s, and each command carries its `execute` prefix as structured

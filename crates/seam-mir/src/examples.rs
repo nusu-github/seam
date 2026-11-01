@@ -4,7 +4,7 @@
 use crate::mir::{Body, Command, Cond, Function, Modifier, Program};
 use seam_base::ctx::{At, Classes, Row};
 
-/// The worked example of `docs/design.md` section 5, release build, plus a
+/// The worked example of `docs/internals.md` section 4, release build, plus a
 /// `tick` that runs `pulse` from every player's position.
 pub fn boss() -> Program {
     let mut classes = Classes::new();

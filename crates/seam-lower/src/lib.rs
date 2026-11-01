@@ -1,6 +1,6 @@
-//! Lowering: from a checked module to the command graph (`docs/design.md`
-//! section 4, steps 3 and 4). A [`Profile::Debug`] build adds the contract
-//! wrappers of section 3.7 (`contract`).
+//! Lowering: from a checked module to the command graph (`docs/internals.md`
+//! section 1, steps 3 and 4). A [`Profile::Debug`] build adds the contract
+//! wrappers of `docs/spec.md` section 3.7 (`contract`).
 //!
 //! Every function body becomes a list of commands. Values live in scores:
 //! parameters and locals in `#<function>.<name> <ns>.seam`, temporaries in

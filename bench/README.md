@@ -1,9 +1,8 @@
 # mcppbench: lowering cost benchmark
 
 A data pack for Java Edition 26.3 that measures the lowering alternatives of
-[`docs/design.md`](../docs/design.md) section 6.1, which records the results. The results fill the weight
-table that the compiler uses to choose a lowering (section 3.9 and section 4,
-step 4). Record them in [`results.md`](results.md).
+[`docs/internals.md`](../docs/internals.md) section 5, which records the results. The results fill the weight
+table that the compiler uses to choose a lowering (section 1, step 4). Record them in [`results.md`](results.md).
 
 The pack ran on 2026-10-31 on a 26.3 dedicated server, driven by
 `tools/mcserver.py` with `tools/scenarios/bench-profile.txt` (smoke test and
@@ -280,7 +279,7 @@ iteration, where `#i` = 1.
 
 ## Unverified details
 
-Sources checked on 2026-10-31. Where `report` can detect a problem, the row says how. The run of 2026-10-31 (`results.md`) and the external review recorded in `docs/design.md` section 7 settled the rows marked *Settled*.
+Sources checked on 2026-10-31. Where `report` can detect a problem, the row says how. The run of 2026-10-31 (`results.md`) and the external review recorded in `docs/internals.md` section 2 and section 6 settled the rows marked *Settled*.
 
 | Detail | Status | Affects | How a problem shows |
 |---|---|---|---|

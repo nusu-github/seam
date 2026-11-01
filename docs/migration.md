@@ -2,9 +2,9 @@
 
 This page is for an author with a working data pack who wants one part of
 it in Seam, or all of it eventually, without a day when nothing works. It
-assumes `seam` is installed ([README](../README.md#installing)) and that
+assumes `seam` is installed ([tutorial.md](tutorial.md#0-the-binary)) and that
 you know mcfunction. The syntax reference is [syntax.md](syntax.md); the
-reasons are in [design.md](design.md).
+language specification is in [spec.md](spec.md).
 
 The short version: keep your pack as it is, put the Seam program next to
 it, build both into one pack with `--merge`, call across the boundary by
@@ -16,7 +16,7 @@ the ones that would benefit from a check or a cost.
 `seam build` writes a data pack from one `.seam` file. Your existing pack
 stays in its own directory and comes along at build time:
 
-```
+```sh
 seam build my_program.seam -o <world>/datapacks/my_pack --merge old-pack/
 ```
 
@@ -61,7 +61,7 @@ which tells you what it needs when you call it from outside.
 A Seam function that declares a row needs that context provided by the
 caller, as any mcfunction does:
 
-```
+```mcfunction
 # a method of Boss with `at this`
 execute as @e[type=zombie,tag=<ns>.Boss] at @s run function <ns>:boss/burst
 # a free function `fn f() at`
@@ -78,7 +78,7 @@ storage your pack writes, and call that.
 
 A vanilla command is a statement in Seam, so a call into your pack is one:
 
-```
+```seam
 fn boss_died() as Boss {
     function old_pack:boss/death_effects
     execute as @e[tag=old_pack.minion] run function old_pack:minion/flee
@@ -100,7 +100,7 @@ easy to get wrong (a row), or one that holds state in scores a class
 should own. Paste its lines into a function body between triple
 backticks, as inline assembly:
 
-````
+````seam
 fn pulse() as Boss at this {
     ```
     particle minecraft:flame ~ ~1 ~ 1 1 1 0 50

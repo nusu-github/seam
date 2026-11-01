@@ -1,10 +1,11 @@
 # Seam in fifteen minutes
 
 For someone who writes mcfunction and wants to see what the compiler adds.
-Each step builds one of the programs in [examples/](../examples/README.md)
+Each step builds one of the programs in
+[examples/](https://github.com/nusu-github/seam/tree/main/examples)
 and looks at what came out; nothing here needs a server beyond a world you
-can `/reload`. The reference is [syntax.md](syntax.md); the reasons are in
-[design.md](design.md).
+can `/reload`. The syntax reference is [syntax.md](syntax.md); the language
+semantics are in [spec.md](spec.md).
 
 ## 0. The binary
 
@@ -14,11 +15,11 @@ https://github.com/nusu-github/seam seam-cli` does the same) and put it on
 your `PATH`. The `.vsix` next to it is a VS Code extension with the
 highlighting. Check:
 
-```
+```sh
 seam check examples/01_gaze.seam
 ```
 
-```
+```text
 ok: 3 items in namespace `gaze`, 2 classes, 1 functions
 ```
 
@@ -26,7 +27,7 @@ ok: 3 items in namespace `gaze`, 2 classes, 1 functions
 
 `examples/01_gaze.seam` is three vanilla commands and almost nothing else:
 
-```
+```seam
 namespace gaze
 
 const DISTANCE = 5
@@ -49,13 +50,13 @@ fn midas() as Entity at this {
 Build it into a world and `/reload`: a flame hangs where every player
 looks, and `/function gaze:midas` turns the block you look at into diamond.
 
-```
+```sh
 seam build examples/01_gaze.seam -o <world>/datapacks/gaze
 ```
 
 The compiler printed the generated files and three costs:
 
-```
+```text
 cost gaze:midas = 3
 cost gaze:tick = 4 + |@a|
 cost gaze:load = 2
@@ -71,7 +72,7 @@ context the function needs.
 
 Now delete ` at p` on the `for` line and check again:
 
-```
+```text
 error: `particle minecraft:flame ^ ^ ^${DISTANC…` needs a position, but `tick` has none
    --> examples/01_gaze.seam:18:38
    |
@@ -93,7 +94,7 @@ by the block it stands in. The hand-written `execute as @a run particle
 
 `examples/03_slime_king.seam` keeps state on an entity:
 
-```
+```seam
 entity King : minecraft:slime {
     score health: int = MAX_HEALTH
     tag   split
@@ -145,7 +146,7 @@ the top says `{ this: King, at: this }`.
 `examples/06_bullets.seam` is a bullet hell with its tick cost proved
 before the game starts:
 
-```
+```seam
 entity Bullet : minecraft:armor_stand {
     score life: int = 100
 
@@ -168,7 +169,7 @@ open. The `assume` states the bound the proof rests on, and `cost <= 803`
 asks the compiler to check it. Add one line to `step`, `say step`, and
 check:
 
-```
+```text
 error: `bullet/step` costs up to 9 commands per chain, more than its budget of 8
    --> examples/06_bullets.seam:22:17
    |
@@ -189,7 +190,7 @@ taken on faith either: a debug build (step 5) checks it at run time, and
 
 `examples/02_rocket.seam`:
 
-```
+```seam
 async fn launch() as Entity {
     for i in 0..3 {
         at this {
@@ -232,7 +233,7 @@ a warning for the same reason.
 
 `examples/04_shop.seam`:
 
-```
+```seam
 fn buy(price: int) -> bool
     requires price > 0
     ensures  result && gold == old(gold) - price || !result && gold == old(gold)
@@ -247,7 +248,7 @@ fn buy(price: int) -> bool
 In a release build the clauses cost nothing: `seam build` writes `buy` as
 the four commands you expect. Build with `--debug`:
 
-```
+```sh
 seam build --debug examples/04_shop.seam -o <world>/datapacks/shop
 ```
 
@@ -267,7 +268,7 @@ every float result for an infinity, and report those the same way.
 You do not have to start over. Keep your pack where it is and build the
 Seam program into the same output:
 
-```
+```sh
 seam build my_program.seam -o <world>/datapacks/my_pack --merge old-pack/
 ```
 
@@ -281,12 +282,13 @@ time.
 
 ## 7. Where to read next
 
-- [examples/README.md](../examples/README.md): the ten programs by level,
+- [examples/](https://github.com/nusu-github/seam/tree/main/examples): the ten programs by level,
   each with what to change in its header.
 - [syntax.md](syntax.md): every form, with the grammar.
-- [design.md](design.md): what each construct means, what it costs, and
-  which facts about the game it rests on; section 3.2 for the context
-  rows, 3.9 for the cost model, 3.7 for the contracts.
+- [spec.md](spec.md): what each construct means and what it costs;
+  section 3.2 for context rows, 3.9 for the cost model, 3.7 for contracts.
+- [internals.md](internals.md): how the compiler lowers Seam to 26.3
+  commands, providers, and state machines.
 - [migration.md](migration.md): bringing an existing pack over.
-- The README's "Skip Seam when" section, in case this is not the tool you
-  need.
+- The [index page](index.md#skip-seam-when) (or the repository README), in
+  case this is not the tool you need.

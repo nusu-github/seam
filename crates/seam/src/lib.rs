@@ -1,4 +1,4 @@
-//! The Seam compiler, assembled (see `docs/design.md` section 4).
+//! The Seam compiler, assembled (see `docs/internals.md` section 1).
 //!
 //! Each stage is its own crate; this crate re-exports them under the
 //! module names the design document uses, so that the pipeline reads as

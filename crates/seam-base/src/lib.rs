@@ -3,7 +3,7 @@
 //!
 //! - [`source`]: source files and byte spans.
 //! - [`diag`]: diagnostics, and their plain-text rendering.
-//! - [`ctx`]: context requirement rows (`docs/design.md` 3.2).
+//! - [`ctx`]: context requirement rows (`docs/spec.md` 3.2).
 //! - [`types`]: value types, locations and multiplicities (3.3, 3.4).
 //!
 //! The only dependency is `codespan-reporting`, which draws [`diag::render`].
