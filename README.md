@@ -232,8 +232,8 @@ build also prints for such a violation goes to `tellraw @a`, which only a
 player receives; join the server at `localhost:25599` during a run to see
 it. The scenarios passed on 2026-10-31 (`facts-width.txt`,
 `facts-dimension.txt`, `hoist.txt`, `frames-reload.txt`, `bookshelf.txt`,
-`facts-parse.txt`, `text.txt`, `enums.txt` and `moved.txt` on 2026-11-01;
-`enums.txt` runs on a debug build, `seam build --debug
+`facts-parse.txt`, `text.txt`, `enums.txt`, `moved.txt`, `facts-nonfinite.txt` and `overflow.txt` on 2026-11-01;
+`enums.txt` and `overflow.txt` run on a debug build, `seam build --debug
 tools/programs/enums.seam -o target/seam-enums`). `boss-player.txt`
 needs `tools/packs/seam-test-tick` installed as well, a tick function that
 pulses the boss every tick as a player standing next to it would;

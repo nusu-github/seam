@@ -273,6 +273,36 @@ impl<'a> Lowerer<'a> {
     /// `_dbg/<function>.arith[.<n>]`: the report of a `compute` that failed
     /// in a debug build, printing the expression; the result stored was 0.
     pub(super) fn arith_report(&mut self, fx: &mut FnLower, expr: &Expr) -> Lowered<FnId> {
+        let text = format!(
+            "{} overflowed or divided by zero; the result is 0",
+            render_expr(expr)
+        );
+        self.failed_compute_report(fx, text)
+    }
+
+    /// The report of a float result that is not finite (#40, D29): the
+    /// `data modify` stored `0.0f` and the function went on.
+    pub(super) fn float_report(&mut self, fx: &mut FnLower, expr: &Expr) -> Lowered<FnId> {
+        let text = format!(
+            "{} is not a finite number; 0.0 was stored",
+            render_expr(expr)
+        );
+        self.failed_compute_report(fx, text)
+    }
+
+    /// The report of an `int(f)` whose `from_float` failed (#40, D29): the
+    /// value was not finite or outside 32 bits, and the store left 0.
+    pub(super) fn int_of_float_report(&mut self, fx: &mut FnLower, inner: &Expr) -> Lowered<FnId> {
+        let text = format!(
+            "int({}) has no int value (not finite, or outside 32 bits); the result is 0",
+            render_expr(inner)
+        );
+        self.failed_compute_report(fx, text)
+    }
+
+    /// `_dbg/<function>.arith[.<n>]` with the given text after the
+    /// function's path.
+    fn failed_compute_report(&mut self, fx: &mut FnLower, text: String) -> Lowered<FnId> {
         let mut path = format!("_dbg/{}.arith", fx.prefix);
         if fx.ariths > 0 {
             path.push_str(&format!(".{}", fx.ariths));
@@ -290,11 +320,7 @@ impl<'a> Lowerer<'a> {
         let parts = vec![
             json!(""),
             json!({"text": "[seam] ", "color": "red"}),
-            json!({"text": format!(
-                "{}: {} overflowed or divided by zero; the result is 0",
-                fx.path,
-                render_expr(expr)
-            )}),
+            json!({"text": format!("{}: {text}", fx.path)}),
         ];
         let commands = vec![Command::raw(format!(
             "tellraw @a {}",
@@ -737,7 +763,7 @@ fn symbol(op: BinaryOp) -> &'static str {
 fn render(expr: &Expr, min: u8) -> String {
     match expr {
         Expr::Int(value, _) => value.to_string(),
-        Expr::Float(value, _) => value.to_string(),
+        Expr::Float(value, _) => seam_mc::snbt::float(*value),
         Expr::Bool(value, _) => value.to_string(),
         Expr::Str(text, _) => format!("{text:?}"),
         Expr::Name(ident) => ident.name.clone(),

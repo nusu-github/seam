@@ -1443,3 +1443,67 @@ Following the move in the row (`tp @s` makes `at: this` mean the new
 position): the game does not, and the row would lie about the emitted
 `execute`. Reading `tp @e[...]` for membership: undecidable in general;
 the common case is `@s` and the omitted target.
+
+## D29. A debug build watches float results that are not finite (2026-11-01)
+
+Context. A float result that is not finite (an overflow, a division by
+zero, `sqrt` of a negative) lands as `0.0f` and the `data modify`
+succeeds; `int(f)` of one fails and stores 0 (2.2, measured for #14).
+Design 3.4 left float arithmetic unwatched because it does not fail, but
+a program cannot tell `0.0` from an overflow afterwards, while int
+arithmetic in a debug build is watched (D19). #40 asked for the same
+for floats.
+
+Decisions.
+
+- After each `data modify ... set compute float` of an expression that
+  computes, a debug build evaluates the same provider once more with
+  `execute store success score <fn>.$ok run compute default float <p>
+  0` and calls `_dbg/<fn>.arith[.<n>]` when the flag is 0; the report
+  says "`<expr>` is not a finite number; 0.0 was stored". The provider
+  has no side effects and no random leaf exists yet (#27), so the second
+  evaluation gives the same value. Measured first
+  (`tools/scenarios/facts-nonfinite.txt`): `/compute float <p> 0` fails
+  on Infinity and NaN and succeeds on every finite value, `-3.4E38`
+  included ("rounded to 0"), so the scale 0 keeps a large finite value
+  from failing the int store. Without a scale the command rounds the
+  value itself, and a finite value beyond the int range was not measured
+  with it; the scale 0 makes the question moot.
+- `int(f)` carries `store success` on its own `compute`, since
+  `from_float` fails for a value that is not finite or outside 32 bits;
+  its report says "`int(<expr>)` has no int value (not finite, or
+  outside 32 bits); the result is 0".
+- A float comparison whose side computes evaluates that side into a
+  temporary first, where it is watched, and the predicate reads the
+  `storage` leaf: the predicate would compare the result as `0.0`
+  without a trace. The int rule of 3.4 does the same.
+- What computes: an operator, `sqrt`, `pow`, `avg`, and a negation or
+  another built-in applied to one of those. A copy, a literal, `-f`,
+  `float(i)` (always finite from an int), `floor`, `ceil`, `round`,
+  `truncate`, `abs`, `min`, `max`, `sin` and `cos` of stored values add
+  nothing: they cannot produce a result that is not finite from finite
+  inputs.
+- Release builds are unchanged. The debug cost per watched assignment is
+  one more provider evaluation and one `execute if`.
+- The reports of int and float arithmetic share the `_dbg/<fn>.arith`
+  numbering; a float constant in a report renders as it is written
+  (`2.0`, not `2`).
+- Verified on a 26.3 server (`tools/programs/overflow.seam`,
+  `tools/scenarios/overflow.txt`, a debug build): an overflow, `sqrt`
+  of a negative and a division by zero store `0.0f` with the flag at 0;
+  `int` of an infinite value stores 0 with the flag at 0; a comparison
+  against an infinite side does not take the branch and sets the flag to
+  0; finite results store their value with the flag at 1.
+
+Consequences. Design 2.2 (the scale-0 fact), 3.4 and 7 describe it. The
+release sections of every snapshot are unchanged; the debug sections of
+the programs with float arithmetic gain the watch lines and the report
+functions.
+
+Alternatives. A guard before the store (`execute if predicate` with a
+`float_value_check` that the result is finite): not expressible, the
+predicate compares a result that is not finite as `0.0`. Leaving floats
+unwatched: the int watch exists for the same reason, and `0.0` from an
+overflow is the silent failure the debug build is for. Watching every
+float assignment, `-f` and `float(i)` included: the extra commands buy
+nothing, since those cannot produce a result that is not finite.

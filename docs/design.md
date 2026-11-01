@@ -74,7 +74,12 @@ items are collected in section 7.
   then writes `0.0f` and succeeds. `/compute ... float` on the same
   provider fails with `invalid value (Infinity)`, so an `execute store`
   around it stores 0; `from_float` of it fails the same way; and
-  `float_value_check` compares it as `0.0` ([#40](https://github.com/nusu-github/seam/issues/40)). The context and the
+  `float_value_check` compares it as `0.0` (#40). `/compute ... float <p> 0`
+  fails on such a result too and succeeds on every finite one, however
+  large (`-3.4E38` is "rounded to 0"), so it tells the two apart in one
+  command (verified 2026-11-01, `tools/scenarios/facts-nonfinite.txt`;
+  the debug watch of 3.4 rests on it). A bare number where a provider is
+  expected is read as a registry id, not as a constant. The context and the
   mode are mandatory and there is no scale argument.
 - Predicates compare numbers with `int_value_check` and `float_value_check`:
   fields `value` and `test`, each an inline value or a provider; `test` is a
@@ -505,10 +510,24 @@ and strings (limited, see 3.6). Every variable declares where it lives.
   integers exactly only up to 2^24 (16,777,216; 2.2): `float(s)` of a
   larger score rounds to the nearest representable value, and the spacing
   grows with the magnitude, so a score that counts without bound, such as
-  the game time, is reduced first, `float(t % 1200)`. A debug build does not
-  watch float arithmetic, which does not fail: a result that is not finite
-  lands as `0.0f` (2.2), and `int(f)` or a fixed-point store of one fails
-  and stores 0, unwatched ([#40](https://github.com/nusu-github/seam/issues/40)). Fixed-point is a library
+  the game time, is reduced first, `float(t % 1200)`. A debug build
+  watches float results as it watches int arithmetic (D29, #40): a result
+  that is not finite lands as `0.0f` and the store succeeds (2.2), so
+  after each `data modify ... set compute float` of an expression that
+  computes, the same provider, which has no side effects, is evaluated
+  once more by `execute store success score <fn>.$ok run compute default
+  float <p> 0`, which fails on such a result and succeeds on every finite
+  one (the scale 0 keeps the rounded value inside the int range), and a
+  0 flag calls `_dbg/<fn>.arith[.<n>]`, which prints "`<expr>` is not a
+  finite number; 0.0 was stored"; `int(f)` carries the `store success`
+  on its own `compute`, since `from_float` fails for a value that is not
+  finite or outside 32 bits, and its report says "`int(<expr>)` has no
+  int value (not finite, or outside 32 bits); the result is 0"; a float
+  comparison whose side computes evaluates that side into a temporary
+  first, where it is watched, since the predicate would compare the
+  result as `0.0` without a trace. A copy, a literal, `float(i)` and a
+  predicate over stored values add nothing. A release build is unchanged:
+  one command per assignment, the predicate inline. Fixed-point is a library
   type over `int` ([#27](https://github.com/nusu-github/seam/issues/27)) for values that must be compared cheaply
   or looped on; storing a float expression as fixed-point is one command:
   `execute store result score ... run compute default float <p> 100`.
@@ -1415,7 +1434,11 @@ a Seam method calling `#bs.raycast:run` with macro arguments and a
 it had when it scheduled); the same day, that `tp @s` inside a function
 does not move its execution position, so a `~` after it measures from
 where the executor was when `execute at` ran, while `execute at @s` after
-the move takes the new position (3.2, `tools/scenarios/moved.txt`); and,
+the move takes the new position (3.2, `tools/scenarios/moved.txt`); that
+`/compute float <p> 0` fails on a result that is not finite and succeeds
+on every finite one, which the float watch of debug builds rests on
+(2.2 and 3.4, `tools/scenarios/facts-nonfinite.txt`, and
+`tools/scenarios/overflow.txt` for the generated code); and,
 for the command parser
 (`tools/scenarios/facts-parse.txt`), that an absolute block coordinate
 with a fraction is rejected ("Invalid integer") while `~1.5` and `^1.5`

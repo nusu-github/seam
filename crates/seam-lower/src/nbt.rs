@@ -149,9 +149,68 @@ impl Lowerer<'_> {
                     place.render(),
                     provider.render()
                 )));
+                if self.profile == Profile::Debug && self.is_float_arithmetic(expr) {
+                    self.watch_float(fx, &provider, expr)?;
+                }
                 Ok(())
             }
         }
+    }
+
+    /// The debug watch of a float result (#40, D29): `data modify ... set
+    /// compute float` stores `0.0f` and succeeds when the result is not
+    /// finite (2.2), so the same provider, which has no side effects, is
+    /// evaluated once more by `/compute float`, which fails on it, into the
+    /// `ok` flag; the scale 0 keeps a large finite value inside the int
+    /// range the command stores. A 0 flag calls the report.
+    fn watch_float(&mut self, fx: &mut FnLower, provider: &Provider, expr: &Expr) -> Lowered<()> {
+        let ok = fx.ok_flag();
+        let report = self.float_report(fx, expr)?;
+        fx.emit(
+            Command::raw(format!("compute default float {} 0", provider.render()))
+                .with(Modifier::store_success(&ok)),
+        );
+        fx.emit(Command::new(Body::Call(report)).with(Modifier::If(expr::matches(&ok, "0"))));
+        Ok(())
+    }
+
+    /// Whether a float expression can produce a result that is not finite
+    /// from finite inputs: an operator (an overflow, a division or a
+    /// modulo by zero), `sqrt` (of a negative), `pow` (an overflow, a
+    /// negative base), `avg` (its sum overflows), or a negation or another
+    /// built-in applied to such an expression. A copy, a literal, `-f`,
+    /// `float(i)`, `floor(f)` and the like add nothing to watch.
+    pub(super) fn is_float_arithmetic(&self, expr: &Expr) -> bool {
+        if !self.is_float(expr) {
+            return false;
+        }
+        match expr {
+            Expr::Binary { .. } => true,
+            Expr::Unary {
+                op: UnaryOp::Neg,
+                expr: inner,
+                ..
+            } => self.is_float_arithmetic(inner),
+            Expr::Call { args, span, .. } => match self.builtin_at(*span) {
+                Some("sqrt" | "pow" | "avg") => true,
+                Some("float") | None => false,
+                Some(_) => args.iter().any(|arg| self.is_float_arithmetic(arg)),
+            },
+            _ => false,
+        }
+    }
+
+    /// One side of a float comparison as a provider. In a debug build a
+    /// side that computes is evaluated into a temporary first, where the
+    /// result is watched, since the predicate would compare a result that
+    /// is not finite as `0.0` without a trace (2.2).
+    fn float_operand(&mut self, fx: &mut FnLower, expr: &Expr) -> Lowered<Provider> {
+        if self.profile == Profile::Debug && self.is_float_arithmetic(expr) {
+            let temp = fx.nbt_temp();
+            self.float_into(fx, &temp, expr)?;
+            return Ok(Provider::storage(&temp));
+        }
+        self.float_provider(fx, expr)
     }
 
     /// A string expression into a string place: a literal as a value, a
@@ -261,8 +320,8 @@ impl Lowerer<'_> {
         lhs: &Expr,
         rhs: &Expr,
     ) -> Lowered<expr::Test> {
-        let left = self.float_provider(fx, lhs)?;
-        let right = self.float_provider(fx, rhs)?;
+        let left = self.float_operand(fx, lhs)?;
+        let right = self.float_operand(fx, rhs)?;
         let Some(cmp) = cmp_of(op) else {
             return Err(self.error(lhs.span(), "not a comparison", "here"));
         };

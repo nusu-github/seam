@@ -14,3 +14,39 @@ scoreboard players get #quotient ovf.seam
 # The condition `10 / zero > 2` is a failed evaluation, not a false one: the branch does not run
 scoreboard players get #inside ovf.seam
 !expect has 0
+# Float results that are not finite: the tag is 0.0f, the `ok` flag of the second evaluation is 0
+function ovf:overflow
+data get storage ovf:seam g.inf
+!expect 0.0f
+scoreboard players get #overflow.$ok ovf.seam
+!expect has 0
+function ovf:root
+data get storage ovf:seam g.nan
+!expect 0.0f
+scoreboard players get #root.$ok ovf.seam
+!expect has 0
+function ovf:divide
+data get storage ovf:seam g.zero_div
+!expect 0.0f
+scoreboard players get #divide.$ok ovf.seam
+!expect has 0
+# `int(f)` of an infinite value fails and stores 0
+function ovf:truncate_inf
+scoreboard players get #truncated ovf.seam
+!expect has 0
+scoreboard players get #truncate_inf.$ok ovf.seam
+!expect has 0
+# A comparison with a side that is not finite: the side is evaluated first and reported; the branch does not run
+function ovf:compare
+scoreboard players get #cmp ovf.seam
+!expect has 0
+scoreboard players get #compare.$ok ovf.seam
+!expect has 0
+# Finite results pass the watch
+function ovf:fine
+data get storage ovf:seam g.inf
+!expect 3.0f
+scoreboard players get #truncated ovf.seam
+!expect has 5
+scoreboard players get #fine.$ok ovf.seam
+!expect has 1
