@@ -59,6 +59,7 @@ return run scoreboard players get #fact.$t0 recursion.seam
 ==> data/recursion/function/load.mcfunction <==
 # recursion:load  {}
 scoreboard objectives add recursion.seam dummy
+data remove storage recursion:seam/stack frames
 
 ==> data/recursion/function/odd.0.mcfunction <==
 # recursion:odd.0  {}
@@ -169,6 +170,7 @@ return run scoreboard players get #fact.$t0 recursion.seam
 ==> data/recursion/function/load.mcfunction <==
 # recursion:load  {}
 scoreboard objectives add recursion.seam dummy
+data remove storage recursion:seam/stack frames
 
 ==> data/recursion/function/odd.0.mcfunction <==
 # recursion:odd.0  {}

@@ -18,6 +18,7 @@ return 1
 ==> data/abi/function/load.mcfunction <==
 # abi:load  {}
 scoreboard objectives add abi.seam dummy
+data remove storage abi:seam/stack frames
 execute unless data storage abi:seam g.out run data modify storage abi:seam g.out set value 0.0f
 execute unless data storage abi:seam g.label run data modify storage abi:seam g.label set value ""
 execute unless data storage abi:seam g.grown run data modify storage abi:seam g.grown set value 0.0f
@@ -125,6 +126,7 @@ return 1
 ==> data/abi/function/load.mcfunction <==
 # abi:load  {}
 scoreboard objectives add abi.seam dummy
+data remove storage abi:seam/stack frames
 execute unless data storage abi:seam g.out run data modify storage abi:seam g.out set value 0.0f
 execute unless data storage abi:seam g.label run data modify storage abi:seam g.label set value ""
 execute unless data storage abi:seam g.grown run data modify storage abi:seam g.grown set value 0.0f

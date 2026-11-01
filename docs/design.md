@@ -486,7 +486,13 @@ and strings (limited, see 3.6). Every variable declares where it lives.
   matters because `data modify` re-scans the whole storage on each write
   (MC-258195). Macro parameters only where `dyn` needs literals; recursion
   through `dyn` calls is forbidden because it hides edges from the call
-  graph. Async recursion is forbidden (3.8).
+  graph. Async recursion is forbidden (3.8). A recursion that the game
+  cuts short at `max_command_sequence_length` never reaches the pops after
+  its calls: its frames stay on the stack and the result of the aborted
+  call is stale (measured on a 26.3 server, `tools/scenarios/frames-reload.txt`).
+  Later calls still work, since each pushes and pops its own frame, and
+  `load` clears the list (3.10). `/reload` from inside a recursive call is
+  undefined: that `load` would clear frames the running chain still needs.
 - Arguments are evaluated left to right. When any argument contains a
   call, every argument is evaluated into a temporary of the caller first
   and then moved into the callee's registers, so that `f(1, f(2, 3))`
@@ -846,7 +852,9 @@ the cost of every entry point together with the lowering it chose.
 ### 3.10 Compiler-owned runtime
 
 - `load`: creates every objective the pack uses, initializes constants
-  (`#$c5 ns.seam = 5` for multiplication and division by constants), sets every
+  (`#$c5 ns.seam = 5` for multiplication and division by constants), clears
+  the recursion frames of a program with a recursive cycle
+  (`data remove storage <ns>:seam/stack frames`, 3.5), sets every
   global without an initializer to 0 or `false` when it is unset, so that
   no score is ever read unset and the state survives `/reload`. A global
   with an initializer is set on every load.
@@ -1211,9 +1219,11 @@ Settled: how `execute store result` combines the results of a forking
 command (2.2: the last context's result), and the relative cost of every
 lowering (6.1, `bench/results.md`); on 2026-11-01, the width of the float
 providers and what a result that is not finite becomes (2.2,
-`tools/scenarios/facts-width.txt`), and which selector arguments keep a
+`tools/scenarios/facts-width.txt`), which selector arguments keep a
 query in the execution dimension (2.2 and 3.2,
-`tools/scenarios/facts-dimension.txt`).
+`tools/scenarios/facts-dimension.txt`), and that a recursion cut short by
+the chain limit leaves its frames on the stack until `load` clears them
+(3.5, `tools/scenarios/frames-reload.txt`).
 
 An external review on 2026-10-31 settled the other items that used to be
 listed here from the game's sources: the `schedule` context, the floor

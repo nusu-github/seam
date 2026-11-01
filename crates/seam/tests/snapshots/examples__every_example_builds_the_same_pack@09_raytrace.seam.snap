@@ -71,6 +71,7 @@ scoreboard objectives add raytrace.co.painter.draw.gy dummy
 scoreboard objectives add raytrace.co.painter.draw.pc dummy
 scoreboard objectives add raytrace.co.painter.draw.wake dummy
 scoreboard objectives add raytrace.seam dummy
+data remove storage raytrace:seam/stack frames
 execute unless data storage raytrace:seam {"$build":"5ce56900da33fae2"} run function raytrace:_rt/rebuild
 data modify storage raytrace:seam $build set value "5ce56900da33fae2"
 
@@ -596,6 +597,7 @@ scoreboard objectives add raytrace.co.painter.draw.gy dummy
 scoreboard objectives add raytrace.co.painter.draw.pc dummy
 scoreboard objectives add raytrace.co.painter.draw.wake dummy
 scoreboard objectives add raytrace.seam dummy
+data remove storage raytrace:seam/stack frames
 execute unless data storage raytrace:seam {"$build":"5ce56900da33fae2"} run function raytrace:_rt/rebuild
 data modify storage raytrace:seam $build set value "5ce56900da33fae2"
 
