@@ -1,0 +1,160 @@
+---
+source: crates/seam/tests/examples.rs
+expression: packs(path)
+input_file: tools/programs/text.seam
+---
+######## release
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "tx:load"
+  ]
+}
+
+==> data/tx/function/load.mcfunction <==
+# tx:load  {}
+scoreboard objectives add hp dummy
+scoreboard objectives add tx.seam dummy
+scoreboard players set #$c2 tx.seam 2
+scoreboard players set #hp tx.seam 42
+data modify storage tx:seam g.speed set value 1.5f
+data modify storage tx:seam g.name set value "Steve"
+data modify storage tx:seam g.long_name set value "Steve Rogers"
+data modify storage tx:seam g.weird set value "a {b [c \"d"
+data modify storage tx:seam g.n set value 7
+
+==> data/tx/function/mob/attach.mcfunction <==
+# tx:mob/attach  { this: Mob }
+tag @s add tx.Mob
+execute unless score @s hp = @s hp run scoreboard players set @s hp 9
+
+==> data/tx/function/mob/new.mcfunction <==
+# tx:mob/new  { this: Mob, at: this }
+tag @s add tx.Mob
+scoreboard players set @s hp 9
+
+==> data/tx/function/mob/show.mcfunction <==
+# tx:mob/show  { this: Mob }
+tellraw @a ["Mob ",{"selector":"@s"}," has ",{"score":{"name":"@s","objective":"hp"}}," / 500"]
+
+==> data/tx/function/show.mcfunction <==
+# tx:show  {}
+tellraw @a ["HP: ",{"score":{"name":"#hp","objective":"tx.seam"}}," / 500"]
+tellraw @a ["",{"text":"HP: ","color":"red"},{"score":{"name":"#hp","objective":"tx.seam"}}]
+tellraw @a ["speed ",{"nbt":"g.speed","storage":"tx:seam"}," name ",{"interpret":true,"nbt":"g.name","storage":"tx:seam"}," n ",{"nbt":"g.n","storage":"tx:seam"}]
+execute store result score #show.$t0 tx.seam run compute default integer {type:"minecraft:mul",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#hp"},score:"tx.seam"},2]}
+tellraw @a ["double ",{"score":{"name":"#show.$t0","objective":"tx.seam"}}]
+tellraw @a "max 500"
+scoreboard objectives add tx.shown dummy
+scoreboard objectives modify tx.shown displayname ["hp=",{"score":{"name":"#hp","objective":"tx.seam"}}," speed=",{"nbt":"g.speed","storage":"tx:seam"}," name=",{"interpret":true,"nbt":"g.name","storage":"tx:seam"}," n=",{"nbt":"g.n","storage":"tx:seam"}," max=500"]
+scoreboard objectives add tx.strings dummy
+scoreboard objectives modify tx.strings displayname ["long=",{"interpret":true,"nbt":"g.long_name","storage":"tx:seam"}," weird=",{"interpret":true,"nbt":"g.weird","storage":"tx:seam"}]
+scoreboard objectives add tx.raw dummy
+scoreboard objectives modify tx.raw displayname {"storage":"tx:seam","nbt":"g.name"}
+bossbar add tx:bar "init"
+bossbar set tx:bar name ["Boss ",{"score":{"name":"#hp","objective":"tx.seam"}}]
+execute as @e[type=marker,tag=tx.Mob] run tellraw @a ["a mob: ",{"selector":"@s"}," with ",{"score":{"name":"@s","objective":"hp"}}]
+execute as @e[type=marker,tag=tx.Mob] run function tx:mob/show
+
+==> data/tx/function/spawn.mcfunction <==
+# tx:spawn  { at }
+execute summon marker run function tx:mob/new
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "tx (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}
+
+######## debug
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "tx:load"
+  ]
+}
+
+==> data/tx/function/_dbg/mob.unset.mcfunction <==
+# tx:_dbg/mob.unset  { this: Mob }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"Mob: a score field of this entity is unset; `summon Mob` sets them"},{"text":": hp = "},{"score":{"name":"@s","objective":"hp"}}]
+return fail
+
+==> data/tx/function/_dbg/show.arith.mcfunction <==
+# tx:_dbg/show.arith  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"show: hp * 2 overflowed or divided by zero; the result is 0"}]
+
+==> data/tx/function/load.mcfunction <==
+# tx:load  {}
+scoreboard objectives add hp dummy
+scoreboard objectives add tx.seam dummy
+scoreboard players set #hp tx.seam 42
+data modify storage tx:seam g.speed set value 1.5f
+data modify storage tx:seam g.name set value "Steve"
+data modify storage tx:seam g.long_name set value "Steve Rogers"
+data modify storage tx:seam g.weird set value "a {b [c \"d"
+data modify storage tx:seam g.n set value 7
+
+==> data/tx/function/mob/attach.mcfunction <==
+# tx:mob/attach  { this: Mob }
+tag @s add tx.Mob
+execute unless score @s hp = @s hp run scoreboard players set @s hp 9
+
+==> data/tx/function/mob/new.mcfunction <==
+# tx:mob/new  { this: Mob, at: this }
+tag @s add tx.Mob
+scoreboard players set @s hp 9
+
+==> data/tx/function/mob/show.mcfunction <==
+# tx:mob/show  { this: Mob }
+execute unless score @s hp = @s hp run return run function tx:_dbg/mob.unset
+tellraw @a ["Mob ",{"selector":"@s"}," has ",{"score":{"name":"@s","objective":"hp"}}," / 500"]
+
+==> data/tx/function/show.mcfunction <==
+# tx:show  {}
+tellraw @a ["HP: ",{"score":{"name":"#hp","objective":"tx.seam"}}," / 500"]
+tellraw @a ["",{"text":"HP: ","color":"red"},{"score":{"name":"#hp","objective":"tx.seam"}}]
+tellraw @a ["speed ",{"nbt":"g.speed","storage":"tx:seam"}," name ",{"interpret":true,"nbt":"g.name","storage":"tx:seam"}," n ",{"nbt":"g.n","storage":"tx:seam"}]
+execute store success score #show.$ok tx.seam store result score #show.$t0 tx.seam run compute default integer {type:"minecraft:mul",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#hp"},score:"tx.seam"},2]}
+execute if score #show.$ok tx.seam matches 0 run function tx:_dbg/show.arith
+tellraw @a ["double ",{"score":{"name":"#show.$t0","objective":"tx.seam"}}]
+tellraw @a "max 500"
+scoreboard objectives add tx.shown dummy
+scoreboard objectives modify tx.shown displayname ["hp=",{"score":{"name":"#hp","objective":"tx.seam"}}," speed=",{"nbt":"g.speed","storage":"tx:seam"}," name=",{"interpret":true,"nbt":"g.name","storage":"tx:seam"}," n=",{"nbt":"g.n","storage":"tx:seam"}," max=500"]
+scoreboard objectives add tx.strings dummy
+scoreboard objectives modify tx.strings displayname ["long=",{"interpret":true,"nbt":"g.long_name","storage":"tx:seam"}," weird=",{"interpret":true,"nbt":"g.weird","storage":"tx:seam"}]
+scoreboard objectives add tx.raw dummy
+scoreboard objectives modify tx.raw displayname {"storage":"tx:seam","nbt":"g.name"}
+bossbar add tx:bar "init"
+bossbar set tx:bar name ["Boss ",{"score":{"name":"#hp","objective":"tx.seam"}}]
+execute as @e[type=marker,tag=tx.Mob] run tellraw @a ["a mob: ",{"selector":"@s"}," with ",{"score":{"name":"@s","objective":"hp"}}]
+execute as @e[type=marker,tag=tx.Mob] run function tx:mob/show
+
+==> data/tx/function/spawn.mcfunction <==
+# tx:spawn  { at }
+execute summon marker run function tx:mob/new
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "tx (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}

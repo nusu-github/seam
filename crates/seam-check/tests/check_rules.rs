@@ -518,8 +518,9 @@ fn command_splices_are_expressions() {
 
 #[test]
 fn a_run_time_value_cannot_be_spliced_inside_quoted_text() {
-    // `"HP: @s hp"` is what the player would read (design 3.11, #16).
-    let output = rendered("fn f() as Boss { tellraw @a \"HP: ${hp}\" }\n");
+    // Outside a text component, `"HP: @s hp"` is what the player would
+    // read (design 3.11).
+    let output = rendered("fn f() as Boss { say \"HP: ${hp}\" }\n");
     assert!(
         output.contains(
             "error: `${...}` inside quoted text splices the place of the value, not the value"
@@ -527,29 +528,50 @@ fn a_run_time_value_cannot_be_spliced_inside_quoted_text() {
         "{output}"
     );
     assert!(
-        output.contains("help: `dyn ${...}` puts the value in through a macro"),
+        output.contains("displays a value only in a text component argument"),
         "{output}"
     );
     rejects(
-        "fn f() as Boss { tellraw @a {\"text\":\"HP: ${hp * 2}\"} }\n",
+        "nbt name: string = \"x\"\nfn f() as Boss { give @s diamond[custom_name=\"${name}\"] }\n",
         "inside quoted text",
     );
     rejects(
-        "nbt name: string = \"x\"\nfn f() { tellraw @a {\"text\":\"${name}\"} }\n",
+        "fn f() as Boss at this { summon zombie ~ ~ ~ {CustomName:\"${hp * 2}\"} }\n",
         "inside quoted text",
     );
     // `dyn` puts the value in; a constant folds to its text; an entity is a
     // selector, which a text component takes in a string; outside the
     // quotes a place is what the command wants.
-    accepts("fn f() as Boss { tellraw @a \"HP: dyn ${hp}\" }\n");
-    accepts("const MAX = 500\nfn f() { tellraw @a \"max dyn ${MAX} / ${MAX}\" }\n");
+    accepts("fn f() as Boss { say \"HP: dyn ${hp}\" }\n");
+    accepts("const MAX = 500\nfn f() { say \"max dyn ${MAX} / ${MAX}\" }\n");
+    accepts("fn f() as Boss { say \"${this}\" }\n");
+    accepts(
+        "fn f() as Boss { execute store result bossbar t:bar value run scoreboard players get ${hp} }\n",
+    );
+}
+
+#[test]
+fn a_splice_in_a_text_component_displays_its_value() {
+    // In a text component argument the value is displayed (D26, #16): a
+    // quoted string with splices, a splice in component position, in any
+    // command the tree types as a component.
+    accepts("fn f() as Boss { tellraw @a \"HP: ${hp}\" }\n");
+    accepts("fn f() as Boss { tellraw @a {\"text\":\"HP: ${hp * 2}\"} }\n");
+    accepts("nbt name: string = \"x\"\nfn f() { tellraw @a {\"text\":\"${name}\"} }\n");
+    accepts("fn f() as Boss { tellraw @a [\"\",{\"text\":\"HP: \",\"color\":\"red\"},${hp}] }\n");
+    accepts("fn f() as Boss { title @a actionbar \"HP ${hp}\" }\n");
+    accepts("fn f() as Boss { bossbar set t:bar name \"Boss ${hp}\" }\n");
+    accepts("fn f() as Boss { scoreboard objectives modify hp displayname \"HP ${hp}\" }\n");
+    accepts("fn f() as Boss { team modify red prefix \"[${hp}] \" }\n");
+    accepts("fn f() as Boss { tellraw @a \"${this} and ${@e[Boss]}\" }\n");
     accepts(
         "fn f() as Boss { tellraw @a {\"score\":{\"name\":\"${this}\",\"objective\":\"hp\"}} }\n",
     );
-    accepts("fn f() as Boss { tellraw @a {\"selector\":\"${@e[Boss]}\"} }\n");
-    accepts("fn f() as Boss { tellraw @a {\"text\":\"\\\"quoted\\\" \",\"bold\":true} }\n");
-    accepts(
-        "fn f() as Boss { execute store result bossbar t:bar value run scoreboard players get ${hp} }\n",
+    accepts("fn f() as Boss { tellraw @a {\"text\":\"\\\"quoted\\\" ${hp}\",\"bold\":true} }\n");
+    // Only JSON strings are interpolated.
+    rejects(
+        "fn f() as Boss { tellraw @a {text:'HP ${hp}'} }\n",
+        "inside a single-quoted string is not interpolated",
     );
 }
 

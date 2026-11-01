@@ -29,10 +29,11 @@ use seam_base::ctx::{At, ClassId, In, Row, This};
 use seam_base::diag::Diagnostic;
 use seam_base::source::Span;
 use seam_base::types::{Location, Ty};
-use seam_check::{CallTarget, Checked, Const, FnInfo, FnRef};
+use seam_check::{CallTarget, Checked, Const, FnInfo, FnRef, TextForm};
 use seam_mc::{Cmp, Provider, Score, snbt};
 use seam_mir::mir::{Body, Command, FnId, Function, Modifier, Program};
 use seam_syntax::ast::*;
+use serde_json::json;
 
 /// The objective of every register the compiler owns.
 /// Which build is produced: a release build emits no contract check, a
@@ -186,6 +187,23 @@ struct FnLower {
     in_macro: bool,
     /// How many macro functions this function made: `<function>.m<n>`.
     macros: u32,
+}
+
+/// Where a splice of a vanilla command stands (design 3.11, #16): in the
+/// plain text of the line, inside a double-quoted string of a text
+/// component, or in component position.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SpliceMode {
+    Text,
+    Quoted,
+    Component,
+}
+
+/// What a splice becomes: text to put into the line, or a component
+/// object of a text component.
+enum Rendered {
+    Text(String),
+    Component(serde_json::Value),
 }
 
 /// What a macro argument is written from, before the `function ... with`.
@@ -1062,89 +1080,220 @@ impl<'a> Lowerer<'a> {
         })
     }
 
-    /// `${NAME}` in a vanilla command: constants spliced in.
     /// The text of a vanilla command with its splices filled (design 3.11):
     /// an entity splice becomes its selector (`@s`, a query, or a scoped tag
     /// around the command for a captured entity), a constant its text, a
     /// value the place that holds it, a temporary when it has to be
-    /// computed first. The commands returned run after the command.
+    /// computed first. In a text component argument (#16) a splice becomes
+    /// a component instead: an object in component position, and a
+    /// double-quoted string with a splice that needs one becomes a
+    /// component array. The commands returned run after the command.
     fn splice(
         &mut self,
         fx: &mut FnLower,
         command: &CommandText,
         span: Span,
     ) -> Lowered<(String, Vec<Command>)> {
-        let _ = span;
+        let text_start = (span.end as usize).saturating_sub(command.text.len());
         let mut out = String::new();
         let mut after = Vec::new();
         let mut from = 0;
-        for (index, splice) in command.splices.iter().enumerate() {
+        let mut index = 0;
+        while index < command.splices.len() {
+            let splice = &command.splices[index];
+            let form = self.checked.text_splices.get(&splice.expr.span()).cloned();
+            if let Some(TextForm::Quoted { string }) = &form {
+                // Every splice of the same quoted string, as one group: the
+                // string becomes an array when one of them needs a
+                // component; constants and `dyn` splices alone keep it text.
+                let end = index
+                    + command.splices[index..]
+                        .iter()
+                        .take_while(|other| {
+                            matches!(
+                                self.checked.text_splices.get(&other.expr.span()),
+                                Some(TextForm::Quoted { string: s }) if s == string
+                            )
+                        })
+                        .count();
+                if (index..end).any(|i| self.needs_component(&command.splices[i])) {
+                    out.push_str(&command.text[from..string.start]);
+                    let at = Span::new(text_start + string.start, text_start + string.end);
+                    let array = self.text_array(fx, command, string, index..end, at, &mut after)?;
+                    out.push_str(&array);
+                    from = string.end;
+                    index = end;
+                    continue;
+                }
+            }
             out.push_str(&command.text[from..splice.start]);
-            let entity = matches!(
-                self.checked.types.get(&splice.expr.span()),
-                Some(Ty::Entity(..))
-            );
-            let text = if splice.dynamic {
-                // The value becomes an argument of the statement's macro,
-                // and the text names it (3.6).
-                let key = format!("a{index}");
-                let arg = match self.value(fx, &splice.expr)? {
-                    expr::Value::Const(value) => MacroArg::Literal(value.to_string()),
-                    expr::Value::Score(score) => MacroArg::Score(score),
-                    expr::Value::Test(test) => {
-                        let temp = fx.temp();
-                        self.store_test(fx, &temp, &test);
-                        MacroArg::Score(temp)
-                    }
-                    expr::Value::Nbt(place, _) => MacroArg::Nbt(place),
-                    expr::Value::Float(value) => {
-                        MacroArg::Literal(format!("{}f", snbt::float(value)))
-                    }
-                    expr::Value::Str(text) => MacroArg::Literal(snbt::string(&text)),
-                };
-                fx.macro_arg(&key, arg);
-                format!("$({key})")
-            } else if entity {
-                match self.world(fx, &splice.expr)? {
-                    expr::World::Executor => "@s".to_owned(),
-                    expr::World::Selector(selector) => selector,
-                    expr::World::Relation(_) => {
-                        return Err(self.error(
-                            splice.expr.span(),
-                            "a relation has no selector to splice; bind it with `if let` first",
-                            "here",
-                        ));
-                    }
-                    expr::World::Capture { modifiers, .. } => {
-                        // The captured entity is found by its id and tagged
-                        // for the one command.
-                        let tag = self.scoped(&format!("sel{index}"));
-                        let mut mark = Command::raw(format!("tag @s add {tag}"));
-                        mark.modifiers = modifiers;
-                        fx.emit(mark);
-                        after.push(Command::raw(format!("tag @e[tag={tag}] remove {tag}")));
-                        format!("@e[tag={tag},limit=1]")
-                    }
-                }
-            } else {
-                match self.value(fx, &splice.expr)? {
-                    expr::Value::Const(value) => value.to_string(),
-                    expr::Value::Score(score) => score.render(),
-                    expr::Value::Test(test) => {
-                        let temp = fx.temp();
-                        self.store_test(fx, &temp, &test);
-                        temp.render()
-                    }
-                    expr::Value::Nbt(place, _) => place.render(),
-                    expr::Value::Float(value) => snbt::float(value),
-                    expr::Value::Str(text) => text,
-                }
+            let mode = match form {
+                Some(TextForm::Component) => SpliceMode::Component,
+                _ => SpliceMode::Text,
             };
-            out.push_str(&text);
+            match self.render_splice(fx, splice, index, mode, &mut after)? {
+                Rendered::Text(text) => out.push_str(&text),
+                Rendered::Component(value) => out.push_str(&value.to_string()),
+            }
             from = splice.end;
+            index += 1;
         }
         out.push_str(&command.text[from..]);
         Ok((out, after))
+    }
+
+    /// Whether a splice has to become a component to display its value: a
+    /// run-time value or an entity; a constant folds and a `dyn` splice is
+    /// text for the macro.
+    fn needs_component(&self, splice: &Splice) -> bool {
+        !splice.dynamic && !self.checked.consts.contains_key(&splice.expr.span())
+    }
+
+    /// A double-quoted string of a text component with splices in it, as a
+    /// component array: the text between the splices decoded as JSON and
+    /// written back by serde_json, the constants folded into it, each
+    /// value as its component (design 3.11, #16).
+    fn text_array(
+        &mut self,
+        fx: &mut FnLower,
+        command: &CommandText,
+        string: &std::ops::Range<usize>,
+        splices: std::ops::Range<usize>,
+        at: Span,
+        after: &mut Vec<Command>,
+    ) -> Lowered<String> {
+        let mut parts: Vec<serde_json::Value> = Vec::new();
+        let mut pending = String::new();
+        let mut from = string.start + 1;
+        for index in splices {
+            let splice = &command.splices[index];
+            pending.push_str(&self.decode_text(&command.text[from..splice.start], at)?);
+            match self.render_splice(fx, splice, index, SpliceMode::Quoted, after)? {
+                Rendered::Text(text) => pending.push_str(&text),
+                Rendered::Component(value) => {
+                    if !pending.is_empty() {
+                        parts.push(json!(std::mem::take(&mut pending)));
+                    }
+                    parts.push(value);
+                }
+            }
+            from = splice.end;
+        }
+        pending.push_str(&self.decode_text(&command.text[from..string.end - 1], at)?);
+        if !pending.is_empty() {
+            parts.push(json!(pending));
+        }
+        Ok(serde_json::Value::Array(parts).to_string())
+    }
+
+    /// The text between two splices of a quoted string, its JSON escapes
+    /// decoded.
+    fn decode_text(&mut self, raw: &str, at: Span) -> Lowered<String> {
+        serde_json::from_str::<String>(&format!("\"{raw}\"")).map_err(|error| {
+            self.errors.push(
+                Diagnostic::error(format!("the quoted text is not a JSON string: {error}"))
+                    .with_label(at, "this string")
+                    .with_help(
+                        "a text component's string takes the JSON escapes: `\\\"`, `\\\\`, `\\n`",
+                    ),
+            );
+            Failed
+        })
+    }
+
+    /// One splice, as text or as a component. The commands that reach a
+    /// captured entity are emitted before; the removal of its tag is
+    /// pushed to `after`.
+    fn render_splice(
+        &mut self,
+        fx: &mut FnLower,
+        splice: &Splice,
+        index: usize,
+        mode: SpliceMode,
+        after: &mut Vec<Command>,
+    ) -> Lowered<Rendered> {
+        let text_or_component = |text: String| match mode {
+            SpliceMode::Component => Rendered::Component(json!({"text": text})),
+            _ => Rendered::Text(text),
+        };
+        let score_or_component = |score: Score| match mode {
+            SpliceMode::Text => Rendered::Text(score.render()),
+            _ => Rendered::Component(
+                json!({"score": {"name": score.holder, "objective": score.objective}}),
+            ),
+        };
+        if splice.dynamic {
+            // The value becomes an argument of the statement's macro, and
+            // the text names it (3.6).
+            let key = format!("a{index}");
+            let arg = match self.value(fx, &splice.expr)? {
+                expr::Value::Const(value) => MacroArg::Literal(value.to_string()),
+                expr::Value::Score(score) => MacroArg::Score(score),
+                expr::Value::Test(test) => {
+                    let temp = fx.temp();
+                    self.store_test(fx, &temp, &test);
+                    MacroArg::Score(temp)
+                }
+                expr::Value::Nbt(place, _) => MacroArg::Nbt(place),
+                expr::Value::Float(value) => MacroArg::Literal(format!("{}f", snbt::float(value))),
+                expr::Value::Str(text) => MacroArg::Literal(snbt::string(&text)),
+            };
+            fx.macro_arg(&key, arg);
+            return Ok(text_or_component(format!("$({key})")));
+        }
+        let entity = matches!(
+            self.checked.types.get(&splice.expr.span()),
+            Some(Ty::Entity(..))
+        );
+        if entity {
+            let selector = match self.world(fx, &splice.expr)? {
+                expr::World::Executor => "@s".to_owned(),
+                expr::World::Selector(selector) => selector,
+                expr::World::Relation(_) => {
+                    return Err(self.error(
+                        splice.expr.span(),
+                        "a relation has no selector to splice; bind it with `if let` first",
+                        "here",
+                    ));
+                }
+                expr::World::Capture { modifiers, .. } => {
+                    // The captured entity is found by its id and tagged for
+                    // the one command.
+                    let tag = self.scoped(&format!("sel{index}"));
+                    let mut mark = Command::raw(format!("tag @s add {tag}"));
+                    mark.modifiers = modifiers;
+                    fx.emit(mark);
+                    after.push(Command::raw(format!("tag @e[tag={tag}] remove {tag}")));
+                    format!("@e[tag={tag},limit=1]")
+                }
+            };
+            return Ok(match mode {
+                SpliceMode::Text => Rendered::Text(selector),
+                _ => Rendered::Component(json!({"selector": selector})),
+            });
+        }
+        Ok(match self.value(fx, &splice.expr)? {
+            expr::Value::Const(value) => text_or_component(value.to_string()),
+            expr::Value::Float(value) => text_or_component(snbt::float(value)),
+            expr::Value::Str(text) => text_or_component(text),
+            expr::Value::Score(score) => score_or_component(score),
+            expr::Value::Test(test) => {
+                let temp = fx.temp();
+                self.store_test(fx, &temp, &test);
+                score_or_component(temp)
+            }
+            // A `storage` component shows the tag as SNBT writes it: a
+            // float with its `f`, a string with its quotes unless the
+            // component interprets it, which shows the text plainly
+            // (measured, `tools/scenarios/text.txt`).
+            expr::Value::Nbt(place, ty) => match mode {
+                SpliceMode::Text => Rendered::Text(place.render()),
+                _ if ty == Ty::Str => Rendered::Component(
+                    json!({"storage": place.storage, "nbt": place.path, "interpret": true}),
+                ),
+                _ => Rendered::Component(json!({"storage": place.storage, "nbt": place.path})),
+            },
+        })
     }
 
     /// `<ns>:seam/e/$(<key>)`: the record of the entity `world` names, in

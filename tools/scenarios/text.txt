@@ -1,0 +1,24 @@
+# Text component interpolation (#16): the functions load, and the resolved text shows in the objective list
+forceload add -32 -32 32 32
+!wait 1
+datapack list
+!expect seam-text
+kill @e[type=marker,tag=tx.Mob]
+scoreboard objectives remove tx.shown
+scoreboard objectives remove tx.strings
+scoreboard objectives remove tx.raw
+bossbar remove tx:bar
+function tx:spawn
+!expect Running function
+# `show` runs: every component parsed (a malformed one keeps the function from loading)
+function tx:show
+!expect Running function
+# The objective's display name is the resolved text: a float tag shows as SNBT writes it, a string plainly
+scoreboard objectives list
+!expect hp=42 speed=1.5f name=Steve n=7 max=500
+!expect long=Steve Rogers weird=
+!expect ["Steve"]
+# The boss bar took its name
+bossbar get tx:bar visible
+!expect [Boss 42]
+kill @e[type=marker,tag=tx.Mob]

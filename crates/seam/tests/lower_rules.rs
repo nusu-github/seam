@@ -1402,3 +1402,55 @@ fn selector_ranges_take_fractions() {
     assert!(text.contains("distance=..1.5"), "{text}");
     assert!(text.contains("distance=0.5..2.5"), "{text}");
 }
+
+#[test]
+fn a_splice_in_a_text_component_becomes_a_component() {
+    // A quoted string with a run-time value becomes a component array, the
+    // constants folded into the text; a splice in component position the
+    // component object; `nbt` values and entities their components; a
+    // string of constants alone stays a string; the JSON escapes of the
+    // text survive (D26, #16).
+    let body = "const MAX = 500\nnbt s: string = \"x\"\nfn f() as Boss {\n tellraw @a \"HP: ${hp} / ${MAX}\"\n tellraw @a [\"\",{\"text\":\"HP: \",\"color\":\"red\"},${hp}]\n tellraw @a \"name ${s} me ${this} q ${@e[Boss]}\"\n tellraw @a \"max ${MAX}\"\n tellraw @a \"say \\\"hi\\\" ${hp}\"\n}\n";
+    insta::assert_snapshot!(function(body, "f").join("\n"), @r#"
+    tellraw @a ["HP: ",{"score":{"name":"@s","objective":"hp"}}," / 500"]
+    tellraw @a ["",{"text":"HP: ","color":"red"},{"score":{"name":"@s","objective":"hp"}}]
+    tellraw @a ["name ",{"interpret":true,"nbt":"g.s","storage":"t:seam"}," me ",{"selector":"@s"}," q ",{"selector":"@e[type=zombie,tag=t.Boss]"}]
+    tellraw @a "max 500"
+    tellraw @a ["say \"hi\" ",{"score":{"name":"@s","objective":"hp"}}]
+    "#);
+    // The same in a debug build: one command, no macro.
+    let dbg = debug(body, "f");
+    assert!(
+        dbg.iter().any(|line| {
+            line == "tellraw @a [\"HP: \",{\"score\":{\"name\":\"@s\",\"objective\":\"hp\"}},\" / 500\"]"
+        }),
+        "{dbg:?}"
+    );
+    // An expression is evaluated into a temporary first.
+    let lines = function("fn f() as Boss { tellraw @a \"x ${hp * 2}\" }\n", "f");
+    assert_eq!(
+        lines.last().map(String::as_str),
+        Some("tellraw @a [\"x \",{\"score\":{\"name\":\"#f.$t0\",\"objective\":\"t.seam\"}}]"),
+        "{lines:?}"
+    );
+    // A `dyn` splice stays the macro's value, next to a component.
+    let macro_fn = function(
+        "fn f() as Boss { tellraw @a \"a ${hp} b dyn ${hp}\" }\n",
+        "f.m0",
+    );
+    assert_eq!(
+        macro_fn,
+        ["$tellraw @a [\"a \",{\"score\":{\"name\":\"@s\",\"objective\":\"hp\"}},\" b $(a1)\"]"]
+    );
+    // A bound entity inside its fork is the executor.
+    let lines = function(
+        "fn f() { for b in @e[Boss] { tellraw @a \"boss ${b} hp ${b.hp}\" } }\n",
+        "f",
+    );
+    assert_eq!(
+        lines,
+        [
+            "execute as @e[type=zombie,tag=t.Boss] run tellraw @a [\"boss \",{\"selector\":\"@s\"},\" hp \",{\"score\":{\"name\":\"@s\",\"objective\":\"hp\"}}]"
+        ]
+    );
+}
