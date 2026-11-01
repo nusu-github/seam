@@ -1,6 +1,6 @@
 # Surface syntax
 
-> Status: decided 2026-10-31 (D7, extended by D10). The language is Seam;
+> Status: decided 2026-10-31 (D7; extended by D10, D17, D18, D23 and D24). The language is Seam;
 > source files use the extension `.seam`.
 
 Three criteria, applied in this order whenever a choice was open: does it
@@ -26,7 +26,8 @@ spelling.
   separated by `/`. Without a namespace the namespace is `minecraft`.
 - Integer literals are decimal, without a sign; `-` is the unary operator.
   Float literals have a decimal point: `1.5`. String literals use double
-  quotes and the escapes `\"`, `\\`, `\n`.
+  quotes and the escapes `\"`, `\\`, `\n`; any other escaped character
+  stands for itself.
 - Time literals follow `/schedule`: `40t` (ticks), `2s` (seconds, 20 ticks
   each), `1d` (days, 24000 ticks).
 - Coordinates follow `execute positioned`: `~`, `~1`, `~-1.5`, `^`, `^2`,
@@ -58,13 +59,14 @@ Keywords: `anchored`, `as`, `assume`, `async`, `at`, `attach`, `await`,
 `positioned`, `requires`, `return`, `score`, `start`, `summon`, `tag`,
 `this`, `tick`, `true`, `until`, `while`.
 
-Reserved for later: `event`, `import`, `item`, `on`, `pub`, `self`,
-`struct`, `type`, `yield`. The issues that would take them: `import` and
+Planned for later, and not yet rejected as names: `event`, `import`,
+`item`, `on`, `pub`, `self`, `struct`, `type`, `yield`. The issues that
+would take them: `import` and
 `pub` [#9](https://github.com/nusu-github/seam/issues/9), `item`
 [#25](https://github.com/nusu-github/seam/issues/25), `on` and `event` [#7](https://github.com/nusu-github/seam/issues/7), `struct` [#24](https://github.com/nusu-github/seam/issues/24).
 
 `alive`, `count`, `exists`, `min`, `max`, `abs`, `swap`, `float`, `int`,
-`sqrt`, `sin`, `cos`, `pow`, `floor`, `ceil`, `round`, `truncate`, `avg`,
+`len`, `wrapping_add`, `wrapping_sub`, `wrapping_mul`, `sqrt`, `sin`, `cos`, `pow`, `floor`, `ceil`, `round`, `truncate`, `avg`,
 `result`, `success`, `of`, `eyes`, `feet` and `Query` are names, not
 keywords; they are built in or contextual.
 
@@ -114,7 +116,7 @@ entity Boss : minecraft:zombie {
   resolve to `this` without a prefix; `this.hp` is also allowed.
 - `summon Boss { ... }` is the constructor (syntax 6). It creates an
   entity of the class's vanilla type at the current position, adds the
-  class tag, sets every field to its default, and runs the block as the new
+  tags of the class and its ancestors, sets every field to its default, and runs the block as the new
   entity. A class without a vanilla parent cannot be summoned.
 
 ## 4. Functions
@@ -208,8 +210,9 @@ distinct. `enum` names share the namespace of classes.
   Data declares its location with `score`, `nbt` or `const`; `let x = 5` is
   an error whose help says to write `score x = 5` or `const x = 5`.
   `let me = this` keeps a name for the current executor, so that a fork can
-  still reach it; using the name inside the fork costs the scoped tag of
-  design 3.3.
+  still reach it; using the name inside the fork is a capture through the
+  id score `<ns>.id` (design 3.3, D18): an id for the executor before the
+  fork, and a fork over its class filtered by that id at each use.
 - Inside `for b in q { }` and `if let b = r { }` the executor is `b`, and
   `this` names it too. `return` is not allowed inside `for b in q { }`
   bodies or `summon` bodies, which run for several entities or for a new
@@ -237,7 +240,10 @@ distinct. `enum` names share the namespace of classes.
 - `for b in q at b { }`, `if let b = r at b { }` and `at this { }` are the
   ways to obtain `at this`; `for b in q { }` keeps the enclosing position,
   which is then `some`, no longer the executor's (design 3.2). `at b` and
-  `at this` move the dimension too, so a known `in` is forgotten there.
+  `at this` move the dimension too, so a known `in` is forgotten there,
+  except when `q` is a selector with `distance`, `dx`/`dy`/`dz` or
+  `x`/`y`/`z`, which matches only in the execution dimension, and in an
+  `at this` block whose `at` already was `this` (design 3.2).
 - `if let b = this.attacker` binds an `Entity?`; the `else` branch runs
   when the relation is empty. `if let b = expr at b { }` also takes the
   bound entity's position, as `for b in q at b` does. A class is regained
@@ -481,12 +487,15 @@ Precedence, lowest first:
   `cos`, `pow`, `floor`, `ceil`, `round`, `truncate`, `avg`. Conversions:
   `float(i)` and `int(f)`, the latter toward zero; fixed-point goes through
   them, as in `score cents = int(price * 100.0)`. On the world:
-  `count(query)`, `exists(query)`. In contracts: `old(expr)` and `result`,
+  `count(query)`, `exists(query)`. On `string`: `len`. In contracts: `old(expr)` and `result`,
   the return value, in `ensures` only; `alive` in `requires` only.
-- `dyn expr` marks an expression that lowers to a macro function: `dyn a + b`
-  on strings, a call through a function value. `dyn` covers the whole
-  expression after it, so `dyn a + b` is `dyn (a + b)`. Without `dyn` such an
-  expression is a compile error that names the cost. Indexing with `[ ]`
+- `dyn` marks a splice that lowers to a macro function: `dyn ${expr}` in a
+  command puts the value itself into the text (6.1, design 3.6). String
+  concatenation is not in this version (D18,
+  [#10](https://github.com/nusu-github/seam/issues/10)). `dyn` before a
+  whole expression parses, and is reserved for the dynamic expressions of
+  a later version (calls through a function value, dynamic indices); the
+  compiler rejects it today as unsupported. Indexing with `[ ]`
   narrows a relation when the index is a class name; any other index is
   reserved for a version with list types ([#11](https://github.com/nusu-github/seam/issues/11), [#23](https://github.com/nusu-github/seam/issues/23)).
 - Selectors are expressions (section 8). A query is lazy: every use
@@ -528,7 +537,7 @@ Precedence, lowest first:
   `@p`, `@n` and `@r` are `T?`, because a filter can reject the executor;
   any selector with `limit = 1` is `T?`; everything else is `Query<T>`,
   where `T` is the class named in the selector, `Player` for `@a`, `@p`,
-  `@r`, and `Entity` otherwise.
+  `@r`, the executor's class for `@s`, and `Entity` for `@e` and `@n`.
 
 ## 9. Types
 
@@ -588,7 +597,8 @@ stmt        = ( "score" | "nbt" | "const" ) ident [ ":" type ] "=" rhs NL
             | place assign_op rhs NL
             | "if" expr block { "else" "if" expr block } [ "else" block ]
             | "match" expr "{" arm { arm } "}"
-            | "if" "let" ident "=" expr [ "at" ident ] block [ "else" block ]
+            | "if" "let" ident "=" expr [ "at" ident ] block
+              { "else" "if" expr block } [ "else" block ]
             | "for" ident "in" expr [ "at" ident ] block
             | "for" ident "in" expr ".." expr block
             | "while" expr block
@@ -632,11 +642,11 @@ primary     = INT | FLOAT | STRING | "true" | "false" | "this" | ident
 selector    = SELECTOR [ "[" [ sel_arg { "," sel_arg } ] "]" ] ;
 sel_arg     = ident                           (* class or tag field *)
             | "!" ident
-            | ident cmp_op expr
-            | expr cmp_op ident cmp_op expr   (* 5 <= distance <= 10 *)
+            | ident cmp_op add_expr
+            | add_expr cmp_op ident cmp_op add_expr   (* 5 <= distance <= 10 *)
             | sel_key "=" sel_value ;
 sel_key     = ident | "tag" | "nbt" ;         (* vanilla keys that are keywords *)
-sel_value   = ident | resource | INT | FLOAT | STRING | "!" sel_value
+sel_value   = ident | resource | [ "-" ] ( INT | FLOAT ) | STRING | "!" sel_value
             | NBT ;                           (* `{...}` passed through *)
 
 type        = "int" | "float" | "bool" | "string"
@@ -648,18 +658,11 @@ coord       = REL | LOCAL | [ "-" ] ( INT | FLOAT ) ;
 
 ## 11. Correspondence with the design document
 
-The design document was written before the syntax and uses a few
-placeholder spellings. They map as follows.
-
-| Design document | Syntax |
-|---|---|
-| `spawn f()` | `start f()` |
-| `await ticks(n)` | `await <n>t` |
-| `await until(cond)` | `await until cond` |
-| `Boss[]` | `Query<Boss>` |
-| `@cost(max = N)` | the clause `cost <= N` |
-| `@assume(\|@e[Boss]\| <= 8)` | the clause `assume count(@e[Boss]) <= 8` |
-| `\|@e[...]\|` in cost formulas | `count(@e[...])`; the compiler still prints `\|...\|` |
+The design document uses the spellings of this document throughout. The
+one difference is in cost formulas, which write a selector's count as
+`|@e[...]|`, as `seam cost` prints it; in source it is `count(@e[...])`.
+D7 gives the reasons for the spellings that replaced the first sketch's
+placeholders (`spawn f()`, `Boss[]`, `@cost` and `@assume` attributes).
 
 ## 12. Complete example
 
@@ -748,8 +751,8 @@ because `hit` has no `at`. `cost <= 150` holds: `pulse` costs
 3.9): the call, the hoisted argument and the `as`, then seventeen per
 boss, because `hit` sets `hp`, tests the `if` with two conditions, starts
 `phase2` and binds the attacker in the same chain; `seam cost` lists the
-parts. The assumption bounds the count by 8, so 139 at most, and every
-release build checks it. `summon Boss` in `spawn_boss` needs that
+parts. The assumption bounds the count by 8, so 139 at most; every build checks
+that bound, and a debug build also checks the assumption at run time. `summon Boss` in `spawn_boss` needs that
 function's `at`, and
 its block runs as the new boss, whose `hp` starts at the field's default.
 `gametime = result of time query gametime` is the seam in the other

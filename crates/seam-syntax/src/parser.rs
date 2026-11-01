@@ -1063,7 +1063,7 @@ impl<'a> Parser<'a> {
                         Diagnostic::error("`let` names a world-side value, not data")
                             .with_label(span, "a literal")
                             .with_help(format!(
-                                "write `score {0} = ...` or `const {0} = ...`; `let` is for queries, relations and `this`",
+                                "write `score {0} = ...`, `nbt {0} = ...` or `const {0} = ...`; `let` is for queries, relations and `this`",
                                 name.name
                             )),
                     ));

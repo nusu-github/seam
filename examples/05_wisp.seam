@@ -1,4 +1,4 @@
-// Level 4: real numbers. Spirits that circle whoever is nearest.
+// Level 4: real numbers. Spirits that circle the players near them.
 //
 // `nbt` declares a float that lives in storage, and sin and cos are game
 // providers: no lookup table, no Taylor series on scores. `dyn` is the visible

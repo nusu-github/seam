@@ -6,7 +6,7 @@ Procedure and case descriptions are in [README.md](README.md).
 - Game version: Java Edition 26.3 dedicated server (`server.jar` from Mojang's manifest), flat world, no player online
 - Machine (CPU, RAM, Java version): the development machine, Temurin JDK 25.0.4.1, server started with `-Xms1G -Xmx2G`
 - Procedure (A `/debug` or B `/tick sprint`): B. `/debug stop` on 26.3 prints a summary and writes no file.
-- Runs per case (median recorded): three sprints of 200 ticks per case; the first is the warm-up and the value below is the mean of the other two, from `tools/scenarios/bench-sprint.txt` driven by `tools/mcserver.py`
+- Runs per case: three sprints of 200 ticks per case; the first is the warm-up and the value below is the mean of the other two, from `tools/scenarios/bench-sprint.txt` driven by `tools/mcserver.py`
 
 The idle world ticks in 0.11 ms. `Per iteration` is `(ms(case) - ms(empty at the same N)) / N`, in microseconds.
 
@@ -66,8 +66,9 @@ What this decides for the compiler (design 6.1):
   `int_value_check` predicate; a bare comparison of two scores stays
   `execute if score`.
 - A macro call with a cached argument set costs six operations, a miss
-  eighteen; a 16-way dispatch tree eight. With at most eight distinct
-  argument sets the macro wins, otherwise the tree does.
+  eighteen; a 16-way dispatch tree eight. The macro wins below a miss
+  rate of about 17%: what matters is how often an argument set repeats
+  (design 3.9).
 - An NBT write on an entity costs sixteen operations; on storage, one.
   Entity fields belong in scores, or in storage keyed by the entity.
 - A fork costs about 0.7 operations per matched entity on top of the body,

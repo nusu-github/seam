@@ -15,9 +15,11 @@
 //! 5. [`emit`] (`seam-mir`): the data pack.
 //!
 //! `seam-mc` ([`mc`]) holds the game's text forms (SNBT, providers,
-//! ranges, the vanilla command names) and knows nothing of the language.
+//! ranges, the vanilla command names), the embedded command tree and
+//! registries, and the reading of a command line against them; it knows
+//! nothing of the language.
 //!
-//! No crate does I/O except [`emit::Datapack::write_to`], so a language
+//! No library crate does I/O except [`emit::Datapack::write_to`], so a language
 //! server can reuse all of it. [`examples`] holds hand-built MIR programs
 //! that double as golden tests of the back end.
 

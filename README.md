@@ -188,10 +188,10 @@ to that point.
 
 | Crate | Contents | Depends on |
 |---|---|---|
-| `crates/seam-base` | `source` (files, spans), `diag` (diagnostics and their rendering), `ctx` (execution context requirements and the check at each call), `types` (value locations, multiplicities) | nothing |
-| `crates/seam-mc` | the text forms of Minecraft Java Edition 26.3, independent of the language: SNBT literals, score and storage paths, number providers and value-check predicates as trees rendered inline, score ranges, the selector keys, the vanilla command names and the scan that finds what a command line needs from its context | nothing |
+| `crates/seam-base` | `source` (files, spans), `diag` (diagnostics and their rendering), `ctx` (execution context requirements and the check at each call), `types` (value locations, multiplicities) | `codespan-reporting` |
+| `crates/seam-mc` | the text forms of Minecraft Java Edition 26.3, independent of the language: SNBT literals, score and storage paths, number providers and value-check predicates as trees rendered inline, score ranges, the selector keys, the vanilla command names, the embedded command tree and registries, the parse of a command line against them, and the scan that finds what a command line needs from its context | `serde_json` |
 | `crates/seam-syntax` | tokens, the AST, the parser of `docs/syntax.md` | `seam-base`, `seam-mc`, `logos` |
-| `crates/seam-check` | the checker: names, context requirements, types, multiplicities, contracts, the async rules; its result records the target of every call and the value of every constant for the lowering | `seam-base`, `seam-mc`, `seam-syntax` |
+| `crates/seam-check` | the checker: names, context requirements, types, multiplicities, contracts, the async rules; its result records the target of every call and the value of every constant for the lowering | `seam-base`, `seam-mc`, `seam-syntax`, `petgraph` |
 | `crates/seam-mir` | `mir` (the command graph), `cost` (chain cost, symbolic in selector cardinalities), `emit` (the data pack and its writer), `examples` (the hand-built program of the design document's worked example, used as a test oracle) | `seam-base`, `seam-mc`, `serde_json` |
 | `crates/seam-lower` | the checked program to the command graph; `contract` adds the checks of a debug build, `coroutine` the state machines, `provider` the `compute` and predicate forms | all of the above |
 | `crates/seam` | the facade: every stage re-exported under its design-document name (`seam::syntax`, `seam::check`, `seam::lower`, `seam::emit`, ...), and the end-to-end tests | all of the above |
