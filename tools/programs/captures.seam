@@ -1,5 +1,5 @@
 // Captured executors and command splices, for an in-game check of the
-// third phase of D17 and D18.
+// captures of D18 and the splices of D17.
 namespace capt
 
 score seen: int

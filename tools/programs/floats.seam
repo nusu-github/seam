@@ -1,5 +1,5 @@
 // nbt globals and locals, float providers and the plain string operations,
-// for an in-game check of the fourth phase of D16 and D18.
+// for an in-game check of D16 as revised by D18.
 namespace fl
 
 nbt f: float = 1.5

@@ -53,7 +53,8 @@ context only), relations (`T?`), and lazy queries (`T[]`). Handles (`ref T`)
 are deferred ([#8](https://github.com/nusu-github/seam/issues/8)).
 
 Consequences. Binding is entering a context (`for`, `if let`). Capturing the
-outer executor across a fork compiles to a scoped temporary tag. Per-entity
+outer executor across a fork compiles to a scoped temporary tag
+(revised by D18: captures go through the id score). Per-entity
 structured data has no cheap home, which leaves `nbt` fields on entities open.
 The multi-tick design (D6) has to re-find its entity through a tag instead of
 a handle.
@@ -146,7 +147,8 @@ because an async frame lives in per-entity objectives. The row after an await
 resets to `{ this: T, at: this }`, which the type checker enforces. The
 compiler owns a small runtime (`#now`, objectives). Wake-ups are
 `schedule`-driven: timed waits use `append`, polling uses `1t replace`, both
-guarded by `wake <= #now`.
+guarded by `wake <= #now`. (Revised by D13: the clock is the game
+time; D16 renames it `#$now`.)
 
 Alternatives. Defer async and keep the IR's location-aware locals as a hook;
 per-tick polling instead of `schedule`; coroutine frames in storage lists.
@@ -180,14 +182,16 @@ Judgement calls where the criteria disagreed:
 - `cost <= n` and `assume expr` are clauses beside `requires` and `ensures`,
   not attributes: `@` is the selector sigil, and `[[ ]]` or `#[ ]` are
   nobody's English.
-- A raw command is a backtick line that the compiler does not read.
+- A raw command is a backtick line that the compiler does not read
+  (revised by D8: vanilla commands are statements, backticks are unchecked).
 - `Query<T>` instead of `T[]`, which every programmer reads as an array.
 - `start` instead of `spawn`, which means "an entity appears" in Minecraft.
 
 Consequences. The lexer and the AST follow syntax.md; the parser is the next
 piece of work. The words `on`, `event`, `break`, `continue`, `match`,
 `import`, `pub`, `self`, `struct`, `enum`, `type`, `item` and `yield` are
-reserved for later versions.
+reserved for later versions. (`continue` and `break` were adopted in D17
+and D18.)
 
 Alternatives. C++26 spellings throughout (`pre`, `post`, mandatory `;`),
 attributes for cost, vanilla range syntax inside selectors. Rejected for the
@@ -199,7 +203,8 @@ Status (2026-11-01): the decision stands; the argument parsers that its
 consequences describe are not written yet. The compiler checks the first
 word and scans the text for what needs a context (design 3.11); the parse
 against the tree is [#13](https://github.com/nusu-github/seam/issues/13),
-whose first phase is in v0.2.0.
+whose first phase is in v0.2.0. (Since revised: D23 reads the `execute`
+prefix, and D24 parses command arguments against the embedded tree.)
 
 Context. Under D7 as first written, every vanilla command had to be put
 between backticks and was invisible to the compiler. Most lines of a data
@@ -246,7 +251,7 @@ Decisions.
   `if let b = r`, `b` is another name for `this`; the enclosing executor is
   reachable only through a name bound before the fork with `let me = this`,
   and using that name inside the fork is the scoped-tag capture of design
-  3.3, paid where the `let` stands. `at this` therefore always means the
+  3.3 (the id-score capture since D18), paid where the `let` stands. `at this` therefore always means the
   innermost executor. The alternative, a lexical `this` that keeps naming
   the method receiver with an implicit capture, was rejected: the `this`
   slot of a row would then mean something other than the executor, and the
@@ -280,7 +285,8 @@ proposals of the external review (D9) were waiting for a decision.
 Decision. The language is Seam, after its thesis: the seam between the
 world side and the computation side is explicit in the source. Source files
 use `.seam`; the crates are `seam` and `seam-cli`, the binary is `seam`, and
-the compiler's objective and tag prefix are `seam`. The repository folder
+the compiler's objective and tag prefix are `seam` (scoped to the pack
+since D18: `<ns>.seam`, `<ns>.<Class>`). The repository folder
 keeps its old name until the user renames it. The proposals are adopted:
 
 - `score hp: int = 500` gives a field a default; a field without one is 0
@@ -361,7 +367,8 @@ Decisions.
 - A clause is refuted directly, `a || b` as `unless a unless b`, rather
   than stored and tested, so that the common checks stay one command.
 - Async methods: `requires`, invariants and `assume` at the start, where a
-  violation abandons the start; the invariants at every resume, reported
+  violation abandons the start (D18: a violated `assume` only reports);
+  the invariants at every resume, reported
   only. No check at the end of a coroutine, none in constructors.
 - Known limitation: a method that removes `this` trips its exit invariant.
 
@@ -459,7 +466,8 @@ Decisions.
 - A function that uses the block-return flag clears it after such a call,
   because the callee is the same function and may have raised it.
 - The storage is `<namespace>:seam`, path `stack`, one compound per frame,
-  keyed by the register names.
+  keyed by the register names (D18 moves it to `<ns>:seam/stack`, list
+  `frames`).
 
 Alternatives. The callee saving its own registers on entry: every exit
 path would have to pop, and a `return` inside a block has several. Saving
@@ -1021,6 +1029,7 @@ Decisions.
   [#9](https://github.com/nusu-github/seam/issues/9).
 - The documents describe the check that exists (design 3.11, syntax 6.1):
   the first word and a text scan; the parse against the tree is #13.
+  (Superseded by D23 and D24, whose checks the documents now describe.)
 
 Consequences. Each item's design is in its issue, and each lands with its
 own entry here when it changes a document. The pack format rule is the

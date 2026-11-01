@@ -10,7 +10,9 @@
 > D21 records the difficulties the thesis forces, with a stance on each,
 > and files four alternatives as issues [#32](https://github.com/nusu-github/seam/issues/32), [#33](https://github.com/nusu-github/seam/issues/33), [#34](https://github.com/nusu-github/seam/issues/34) and [#35](https://github.com/nusu-github/seam/issues/35).
 > D22 (2026-11-01) fixes the scope of v0.2.0 from a survey of the other
-> data pack tools and ships binaries with every release.
+> data pack tools and ships binaries with every release. D23 and D24
+> (2026-11-01) make the row scan read an `execute` prefix and parse command
+> arguments against the embedded tree.
 
 ## 1. Purpose
 
@@ -45,10 +47,10 @@ arithmetic model enough that earlier versions would need a second backend.
 | mcfunction | Consequence for the language |
 |---|---|
 | Registers are unbounded (fake player x objective). There is no register allocation; the currency is command count and tick time. | The cost model counts commands and estimates time. `cost` contracts. |
-| There is no indirect addressing. Dynamic indices and function values exist only through macro functions (`$(x)`), which re-parse on a cache miss. | `dyn` marks every macro-backed operation. A dynamic index with a static bound may lower to a dispatch tree instead. |
+| There is no indirect addressing. Dynamic indices and function values exist only through macro functions (`$(x)`), which re-parse on a cache miss. | `dyn` marks every macro the program asks for; a macro the storage layout needs (an entity's `nbt` field) is marked by its declaration (3.4). A dynamic index with a static bound may lower to a dispatch tree instead. |
 | The execution context (`@s`, position, rotation, dimension) is an implicit register set that `execute` writes for one command. A called function cannot change its caller's context. | Every named function declares a context requirement row. |
 | Scoreboard arithmetic is 32-bit two's complement with floor division and wraps on overflow. Number providers (26.3) evaluate int and float expression trees in one command and cancel on int overflow. | `int` is i32 with floor division; overflow is a contract violation. `float` lives in NBT and is computed with providers. |
-| Loops are recursive function calls bounded by the `max_command_sequence_length` game rule. `return` is early exit. `execute as` forks are bounded by `max_command_forks`. | Both limits are part of the cost model. |
+| Loops are recursive function calls bounded by the `max_command_sequence_length` game rule. `return` is early exit. `execute as` forks are bounded by `max_command_forks`. | `max_command_sequence_length` is the `chain` metric of the cost model (3.9); `max_command_forks` is not counted yet. |
 | Failure does not stop a function. A failing command (unset score read, division by zero, empty selector) is skipped and the function continues. Success and result of any command are observable with `execute store`. | Contracts turn observable failures into diagnostics in debug builds. |
 | `schedule` runs a function later with no context. | Multi-tick code is a state machine that re-establishes its own context on wake-up. |
 
@@ -100,9 +102,11 @@ items are collected in section 7.
   (`java -DbundlerMainClass=net.minecraft.data.Main -jar server.jar
   --reports`; `tools/gamedata.py` runs it and writes
   `crates/seam-mc/data/<version>/`; the tree is structurally identical to
-  `commands/data.json` of `misode/mcmeta`, verified on 2026-11-01). Of the
-  tree the compiler uses the root names today (3.11); parsing the
-  arguments against it is [#13](https://github.com/nusu-github/seam/issues/13).
+  `commands/data.json` of `misode/mcmeta`, verified on 2026-11-01). The
+  compiler parses every vanilla command line against the tree and checks
+  the argument kinds 3.11 lists (D24); resolving a `function` argument to
+  the program is the second phase of
+  [#13](https://github.com/nusu-github/seam/issues/13).
   Brigadier cannot record a redirect to the root, so `execute run` and
   `return run` appear as literals with neither children nor a redirect.
   The code-defined registries in the data are `attribute`, `block`,
@@ -199,7 +203,7 @@ The seam: `execute store result score ... run compute ...`,
 `data modify ... compute ...`, `execute if predicate ...`, the `result of`
 and `success of` forms that carry a vanilla command's result into a score,
 and the constructs that enter a context (`for`, `if let`, `at this`,
-`positioned`, `in`, `summon`).
+`positioned`, `in`, `anchored`, `summon`, `attach`).
 Every crossing is visible in the source. A world-side value becomes data only
 through an explicit construct, and a datum reaches the world only through a
 store. Declarations follow the sides: a world-side name is bound with `let`
@@ -212,8 +216,8 @@ Every named function declares a requirement row with three slots.
 
 | Slot | Values | A requirement arises from | Provided by |
 |---|---|---|---|
-| `this` | `none`, or an entity class `T` | `this`, field access, method calls | `for b in <query>`, `if let b = <relation>`, `summon` blocks, `entity` blocks (implicit) |
-| `at` | `none`, `some`, `this` | `~` and `^` coordinates, `@p`, `@n`, selectors with `distance`, `dx`/`dy`/`dz` or `sort=nearest` | `at this`, `positioned`, `for b in q at b`, `if let b = r at b`, `summon` blocks |
+| `this` | `none`, or an entity class `T` | `this`, field access, method calls | `for b in <query>`, `if let b = <relation>`, `summon` and `attach` blocks, `entity` blocks (implicit) |
+| `at` | `none`, `some`, `this` | `~` and `^` coordinates, `@p`, `@n`, selectors with `distance`, `dx`/`dy`/`dz`, `sort=nearest` or `sort=furthest`, and the vanilla commands of 3.11 | `at this`, `positioned`, `for b in q at b`, `if let b = r at b`, `summon` blocks |
 | `in` | a dimension, or `any` | calling a function that requires a dimension | `in` blocks |
 
 Rules:
@@ -250,6 +254,7 @@ Rules:
   | `positioned x y z { }` | unchanged | `some` | unchanged |
   | `in d { }` | unchanged | unchanged | `d` |
   | `summon T { }` | `T` | `this` | unchanged |
+  | `attach T { }` | `T` | unchanged | unchanged |
   | after `await` | the owner | `this` | forgotten |
   | after `if`/`else` | unchanged | the weaker branch | kept only when both branches agree |
 
@@ -265,13 +270,15 @@ Rules:
 - Rows are explicit on every named function (D5). Inside an
   `entity T { ... }` block `this: T` is implicit. Free functions default to
   `{ this: none, at: none, in: any }`. `tick` and `load` are fixed at that
-  default. Blocks and closures are inferred.
-- Errors name the construct that created the requirement:
+  default. Blocks are inferred.
+- Errors are local (D5): at a call they point at the call and name the
+  callee's declared row; inside a function they name the construct that
+  raised the requirement:
 
 ```
 error: `pulse` requires a position, but `tick` has none
-  note: `@e[Boss, distance <= 10]` measures from the executor position
-  help: `for p in @a at p { pulse() }`
+  note: `pulse` declares `at` in its signature
+  help: give it one: `for p in @a at p { pulse() }`, `at this { ... }` or `positioned ... { ... }`
 ```
 
 ### 3.3 Entities, classes and multiplicity
@@ -284,7 +291,8 @@ becomes a drowned), after which the `type` filter no longer matches; a
 class over several vanilla types through an entity type tag is [#33](https://github.com/nusu-github/seam/issues/33).
 
 An entity appears in a program at exactly three costs (D2; handles are
-deferred):
+deferred), plus the capture of D18 (below), which scans the class once per
+use:
 
 | Tier | Form | Compiles to | Type |
 |---|---|---|---|
@@ -315,20 +323,24 @@ because the filter can reject the executor.
   bound entity: `this` always names the current executor, and `b` is another
   name for it. The enclosing executor has no name inside the body unless it
   was bound before the fork with `let me = this`; such a name used inside a
-  fork is the capture below, and the `let` is where its cost is paid.
+  fork is the capture below, which pays an id before the fork and a scan
+  of the class at each use.
 - `if let b = rel { then } else { otherwise }` lowers through a flag:
-  `scoreboard players set #m0 ns.seam 0`, then
+  `scoreboard players set #<function>.$t<n> <ns>.seam 0`, then
   `execute on attacker run function <then>` whose first command sets
-  `#m0 ns.seam` to 1, then `execute if score #m0 ns.seam matches 0 run function <else>`.
+  the flag to 1, then `execute if score #<function>.$t<n> <ns>.seam matches 0
+  run <else>` (a function when the `else` has more than one command).
   The relation or selector is evaluated once, and nothing the `then` branch
   does can trigger the `else` branch. Without `else` the flag is omitted.
 - `if let b = @e[Boss, limit = 1] { ... }` does the same for a selector
   that matches at most one entity (`limit = 1`, `@p`, `@n`), through
   `execute as`.
 - `summon Boss { ... }` is the constructor (D10). It lowers to
-  `execute summon zombie run function <new>`, where `<new>` adds the tags
-  of the class and of every ancestor (so that an `Elite : Boss` answers
-  `@e[Boss]`), sets every `score` field to its default, and runs the block
+  `execute summon zombie run function <body>`, whose first command is
+  `function <class>/new`: the tags of the class and of every ancestor (so
+  that an `Elite : Boss` answers `@e[Boss]`), the default of every `score`
+  field, and the id and record when the class has `nbt` fields. The block
+  follows (without a block the summon calls `<class>/new` directly) and runs
   as the new entity with row `{ this: Boss, at: this }`. The statement
   requires `at`. A debug build checks the invariants of the class chain
   right after the constructor, reporting only: a default that violates an
@@ -506,7 +518,10 @@ and strings (limited, see 3.6). Every variable declares where it lives.
 - Arguments are evaluated left to right. When any argument contains a
   call, every argument is evaluated into a temporary of the caller first
   and then moved into the callee's registers, so that `f(1, f(2, 3))`
-  does not clobber the outer call's first argument.
+  does not clobber the outer call's first argument. The same holds when a
+  function calls itself with arguments that read its own parameters
+  (`hanoi(n - 1, a, c, b)`): writing one register before another
+  argument reads it would lose the value (`tools/scenarios/selfcall.txt`).
 - The constant arguments of a fork body that is one call and nothing else
   are hoisted out of the fork. Any other body keeps its sets: a later call
   could overwrite an argument between iterations, and a set of a local or a
@@ -659,7 +674,8 @@ build, and strips only the reports, is [#34](https://github.com/nusu-github/seam
 - `invariant` is checked at method entry and exit, and at the start and at
   every resume of an async method (3.8), where a violation is only
   reported, because abandoning a resume would leave the coroutine scheduled
-  for nothing. The end of a coroutine and the constructors are not checked.
+  for nothing. The end of a coroutine is not checked; after a constructor
+  the invariants are checked and only reported (D18, table above).
   An invariant check after the body is guarded by `if score @s f = @s f`
   for each field it reads: a living entity keeps its scores through its
   death animation, so `kill` on a mob is checked normally, while a marker
@@ -674,7 +690,7 @@ build, and strips only the reports, is [#34](https://github.com/nusu-github/seam
   Selector cardinalities and unbounded loops appear as variables; the
   clause `assume count(@e[Boss]) <= 8` binds them and is itself checked in
   debug builds by counting,
-  `execute store result score #<function>.t0 ns.seam if entity @e[tag=ns.Boss]`,
+  `execute store result score #<function>.$t0 ns.seam if entity @e[tag=ns.Boss]`,
   then a range test, on entry and again right before each `for` over the
   same query, because a body that summons breaks a count taken at entry.
   A vanilla command that calls a `function` or forks through `execute`
@@ -1049,10 +1065,12 @@ is [#16](https://github.com/nusu-github/seam/issues/16).
    build checks on method entry that every score field is set, and runs
    every arithmetic operation in a watched `compute` (3.4, 3.7). Dispatch
    trees versus macros come with `dyn`.
-5. Emit: `data/<ns>/function/*.mcfunction`, `predicate/*.json`,
-   `context_int_provider/*.json`, `context_float_provider/*.json`,
-   `advancement/*.json` (events), `data/minecraft/tags/function/{tick,load}.json`,
-   and `pack.mcmeta` pinned to data pack format 121.0, the 26.3 release.
+5. Emit: `data/<ns>/function/**/*.mcfunction`,
+   `data/minecraft/tags/function/{tick,load}.json`, and `pack.mcmeta`
+   pinned to data pack format 121.0, the 26.3 release. Providers and
+   predicates are inline (step 4), so no registry files are written;
+   advancement files wait for events
+   ([#7](https://github.com/nusu-github/seam/issues/7)).
 
 ## 5. Worked example
 
@@ -1175,7 +1193,8 @@ issue.
    entity and 0.05 per scanned one. Hence: an integer expression that
    needs two or more scoreboard commands lowers to one inline `compute`,
    a condition that needs a temporary lowers to an inline predicate,
-   macros win up to eight distinct argument sets, and entity fields live
+   a macro beats a 16-way dispatch tree below a miss rate of about 17%
+   (3.9), and entity fields live
    in scores or in storage keyed by an id, never in entity NBT. The
    absolute numbers are one machine's;
    the ratios are what the compiler uses.
