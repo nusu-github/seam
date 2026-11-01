@@ -1,0 +1,1049 @@
+---
+source: crates/seam/tests/examples.rs
+expression: packs(path)
+input_file: examples/09_raytrace.seam
+---
+######## release
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "raytrace:load"
+  ]
+}
+
+==> data/raytrace/function/_rt/rebuild.mcfunction <==
+# raytrace:_rt/rebuild  {}
+tag @e[tag=raytrace.co.painter.draw] remove raytrace.co.painter.draw
+
+==> data/raytrace/function/draw.0.mcfunction <==
+# raytrace:draw.0  { this: Painter, at: this }
+function raytrace:painter/new
+function raytrace:painter/draw
+
+==> data/raytrace/function/draw.mcfunction <==
+# raytrace:draw  { at }
+execute summon marker run function raytrace:draw.0
+
+==> data/raytrace/function/in_shadow.0.mcfunction <==
+# raytrace:in_shadow.0  {}
+scoreboard players set #in_shadow.$ret raytrace.seam 1
+scoreboard players set #in_shadow.$returned raytrace.seam 1
+return 1
+
+==> data/raytrace/function/in_shadow.mcfunction <==
+# raytrace:in_shadow  {}
+scoreboard players set #in_shadow.$returned raytrace.seam 0
+data modify storage raytrace:seam f.sphere_t.cx set value -0.7f
+data modify storage raytrace:seam f.sphere_t.cy set value 0.4f
+data modify storage raytrace:seam f.sphere_t.cz set value 1.0f
+data modify storage raytrace:seam f.sphere_t.r set value 1.4f
+data modify storage raytrace:seam f.sphere_t.ox set from storage raytrace:seam f.in_shadow.px
+data modify storage raytrace:seam f.sphere_t.oy set from storage raytrace:seam f.in_shadow.py
+data modify storage raytrace:seam f.sphere_t.oz set from storage raytrace:seam f.in_shadow.pz
+data modify storage raytrace:seam f.sphere_t.dx set value 0.48f
+data modify storage raytrace:seam f.sphere_t.dy set value 0.8f
+data modify storage raytrace:seam f.sphere_t.dz set value -0.36f
+function raytrace:sphere_t
+data modify storage raytrace:seam f.in_shadow.a set from storage raytrace:seam f.sphere_t.$ret
+execute unless predicate {type:"minecraft:float_value_check",value:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.in_shadow.a"},test:{max:0.0}} run function raytrace:in_shadow.0
+execute if score #in_shadow.$returned raytrace.seam matches 1 run return run scoreboard players get #in_shadow.$ret raytrace.seam
+data modify storage raytrace:seam f.sphere_t.cx set value 1.5f
+data modify storage raytrace:seam f.sphere_t.cy set value -0.3f
+data modify storage raytrace:seam f.sphere_t.cz set value -1.0f
+data modify storage raytrace:seam f.sphere_t.r set value 0.7f
+data modify storage raytrace:seam f.sphere_t.ox set from storage raytrace:seam f.in_shadow.px
+data modify storage raytrace:seam f.sphere_t.oy set from storage raytrace:seam f.in_shadow.py
+data modify storage raytrace:seam f.sphere_t.oz set from storage raytrace:seam f.in_shadow.pz
+data modify storage raytrace:seam f.sphere_t.dx set value 0.48f
+data modify storage raytrace:seam f.sphere_t.dy set value 0.8f
+data modify storage raytrace:seam f.sphere_t.dz set value -0.36f
+function raytrace:sphere_t
+data modify storage raytrace:seam f.in_shadow.b set from storage raytrace:seam f.sphere_t.$ret
+execute store success score #in_shadow.$t2 raytrace.seam unless predicate {type:"minecraft:float_value_check",value:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.in_shadow.b"},test:{max:0.0}}
+return run scoreboard players get #in_shadow.$t2 raytrace.seam
+
+==> data/raytrace/function/load.mcfunction <==
+# raytrace:load  {}
+scoreboard objectives add raytrace.co.painter.draw.color dummy
+scoreboard objectives add raytrace.co.painter.draw.gx dummy
+scoreboard objectives add raytrace.co.painter.draw.gy dummy
+scoreboard objectives add raytrace.co.painter.draw.pc dummy
+scoreboard objectives add raytrace.co.painter.draw.wake dummy
+scoreboard objectives add raytrace.seam dummy
+execute unless data storage raytrace:seam {"$build":"5ce56900da33fae2"} run function raytrace:_rt/rebuild
+data modify storage raytrace:seam $build set value "5ce56900da33fae2"
+
+==> data/raytrace/function/painter/attach.mcfunction <==
+# raytrace:painter/attach  { this: Painter }
+tag @s add raytrace.Painter
+
+==> data/raytrace/function/painter/draw.0.0.mcfunction <==
+# raytrace:painter/draw.0.0  { this: Painter }
+scoreboard players add @s raytrace.co.painter.draw.gx 1
+function raytrace:painter/draw.0
+
+==> data/raytrace/function/painter/draw.0.1.0.mcfunction <==
+# raytrace:painter/draw.0.1.0  { this: Painter, at: this }
+scoreboard players operation #painter.paint.color raytrace.seam = @s raytrace.co.painter.draw.color
+function raytrace:painter/paint
+tp @s ~ ~1 ~
+
+==> data/raytrace/function/painter/draw.0.1.1.mcfunction <==
+# raytrace:painter/draw.0.1.1  { this: Painter }
+data modify storage raytrace:seam f.painter.draw.sx set compute default float {type:"minecraft:div",left:{type:"minecraft:sub",left:{type:"minecraft:from_int",input:{type:"minecraft:score",target:"this",score:"raytrace.co.painter.draw.gx"}},right:{type:"minecraft:div",left:{type:"minecraft:from_int",input:192},right:2.0}},right:{type:"minecraft:from_int",input:128}}
+data modify storage raytrace:seam f.painter.draw.sy set compute default float {type:"minecraft:div",left:{type:"minecraft:sub",left:{type:"minecraft:from_int",input:{type:"minecraft:score",target:"this",score:"raytrace.co.painter.draw.gy"}},right:{type:"minecraft:div",left:{type:"minecraft:from_int",input:128},right:2.0}},right:{type:"minecraft:from_int",input:128}}
+data modify storage raytrace:seam f.painter.draw.len set compute default float {type:"minecraft:sqrt",input:{type:"minecraft:add",inputs:[{type:"minecraft:add",inputs:[{type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"raytrace:seam",path:"f.painter.draw.sx"},{type:"minecraft:storage",storage:"raytrace:seam",path:"f.painter.draw.sx"}]},{type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"raytrace:seam",path:"f.painter.draw.sy"},{type:"minecraft:storage",storage:"raytrace:seam",path:"f.painter.draw.sy"}]}]},1.0]}}
+data modify storage raytrace:seam f.trace.ox set value 0.0f
+data modify storage raytrace:seam f.trace.oy set value 0.4f
+data modify storage raytrace:seam f.trace.oz set value -5.0f
+data modify storage raytrace:seam f.trace.dx set compute default float {type:"minecraft:div",left:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.painter.draw.sx"},right:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.painter.draw.len"}}
+data modify storage raytrace:seam f.trace.dy set compute default float {type:"minecraft:div",left:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.painter.draw.sy"},right:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.painter.draw.len"}}
+data modify storage raytrace:seam f.trace.dz set compute default float {type:"minecraft:div",left:1.0,right:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.painter.draw.len"}}
+scoreboard players set #trace.depth raytrace.seam 3
+execute store result score @s raytrace.co.painter.draw.color run function raytrace:trace
+execute at @s run function raytrace:painter/draw.0.1.0
+scoreboard players add @s raytrace.co.painter.draw.gy 1
+execute if score @s raytrace.co.painter.draw.gy matches ..127 run function raytrace:painter/draw.0.1.1
+
+==> data/raytrace/function/painter/draw.0.1.mcfunction <==
+# raytrace:painter/draw.0.1  { this: Painter }
+scoreboard players set @s raytrace.co.painter.draw.gy 0
+execute if score @s raytrace.co.painter.draw.gy matches ..127 run function raytrace:painter/draw.0.1.1
+execute at @s run tp @s ~1 ~-128 ~
+scoreboard players set @s raytrace.co.painter.draw.pc 1
+execute store result score @s raytrace.co.painter.draw.wake run time query gametime
+scoreboard players add @s raytrace.co.painter.draw.wake 1
+schedule function raytrace:painter/draw.wake 1t append
+
+==> data/raytrace/function/painter/draw.0.mcfunction <==
+# raytrace:painter/draw.0  { this: Painter }
+execute if score @s raytrace.co.painter.draw.gx matches ..191 run function raytrace:painter/draw.0.1
+execute unless score @s raytrace.co.painter.draw.gx matches ..191 run function raytrace:painter/draw.k1
+
+==> data/raytrace/function/painter/draw.k1.mcfunction <==
+# raytrace:painter/draw.k1  { this: Painter }
+tellraw @a "The picture is finished"
+kill @s
+tag @s remove raytrace.co.painter.draw
+
+==> data/raytrace/function/painter/draw.mcfunction <==
+# raytrace:painter/draw  { this: Painter }
+tag @s add raytrace.co.painter.draw
+scoreboard players set @s raytrace.co.painter.draw.gx 0
+function raytrace:painter/draw.0
+
+==> data/raytrace/function/painter/draw.poll.mcfunction <==
+# raytrace:painter/draw.poll  {}
+execute store result score #$now raytrace.seam run time query gametime
+execute as @e[type=marker,tag=raytrace.Painter,tag=raytrace.co.painter.draw] at @s if score @s raytrace.co.painter.draw.wake <= #$now raytrace.seam run function raytrace:painter/draw.resume
+
+==> data/raytrace/function/painter/draw.resume.mcfunction <==
+# raytrace:painter/draw.resume  { this: Painter, at: this }
+execute if score @s raytrace.co.painter.draw.pc matches 1 run return run function raytrace:painter/draw.0.0
+
+==> data/raytrace/function/painter/draw.wake.mcfunction <==
+# raytrace:painter/draw.wake  {}
+execute store result score #$now raytrace.seam run time query gametime
+execute as @e[type=marker,tag=raytrace.Painter,tag=raytrace.co.painter.draw] at @s if score @s raytrace.co.painter.draw.wake <= #$now raytrace.seam run function raytrace:painter/draw.resume
+
+==> data/raytrace/function/painter/new.mcfunction <==
+# raytrace:painter/new  { this: Painter, at: this }
+tag @s add raytrace.Painter
+
+==> data/raytrace/function/painter/paint.0.mcfunction <==
+# raytrace:painter/paint.0  { this: Painter }
+execute store success score #painter.paint.$t0 raytrace.seam if score #painter.paint.color raytrace.seam matches 7
+execute if score #painter.paint.$t0 raytrace.seam matches 1 run setblock ~ ~ ~ minecraft:blue_concrete
+execute if score #painter.paint.$t0 raytrace.seam matches 0 run setblock ~ ~ ~ minecraft:light_blue_concrete
+
+==> data/raytrace/function/painter/paint.1.mcfunction <==
+# raytrace:painter/paint.1  { this: Painter }
+execute store success score #painter.paint.$t1 raytrace.seam if score #painter.paint.color raytrace.seam matches 10
+execute if score #painter.paint.$t1 raytrace.seam matches 1 run setblock ~ ~ ~ minecraft:cyan_terracotta
+execute if score #painter.paint.$t1 raytrace.seam matches 0 run function raytrace:painter/paint.0
+
+==> data/raytrace/function/painter/paint.2.mcfunction <==
+# raytrace:painter/paint.2  { this: Painter }
+execute store success score #painter.paint.$t2 raytrace.seam if score #painter.paint.color raytrace.seam matches 9
+execute if score #painter.paint.$t2 raytrace.seam matches 1 run setblock ~ ~ ~ minecraft:cyan_concrete
+execute if score #painter.paint.$t2 raytrace.seam matches 0 run function raytrace:painter/paint.1
+
+==> data/raytrace/function/painter/paint.3.mcfunction <==
+# raytrace:painter/paint.3  { this: Painter }
+execute store success score #painter.paint.$t3 raytrace.seam if score #painter.paint.color raytrace.seam matches 6
+execute if score #painter.paint.$t3 raytrace.seam matches 1 run setblock ~ ~ ~ minecraft:brown_concrete
+execute if score #painter.paint.$t3 raytrace.seam matches 0 run function raytrace:painter/paint.2
+
+==> data/raytrace/function/painter/paint.4.mcfunction <==
+# raytrace:painter/paint.4  { this: Painter }
+execute store success score #painter.paint.$t4 raytrace.seam if score #painter.paint.color raytrace.seam matches 5
+execute if score #painter.paint.$t4 raytrace.seam matches 1 run setblock ~ ~ ~ minecraft:red_terracotta
+execute if score #painter.paint.$t4 raytrace.seam matches 0 run function raytrace:painter/paint.3
+
+==> data/raytrace/function/painter/paint.5.mcfunction <==
+# raytrace:painter/paint.5  { this: Painter }
+execute store success score #painter.paint.$t5 raytrace.seam if score #painter.paint.color raytrace.seam matches 4
+execute if score #painter.paint.$t5 raytrace.seam matches 1 run setblock ~ ~ ~ minecraft:red_concrete
+execute if score #painter.paint.$t5 raytrace.seam matches 0 run function raytrace:painter/paint.4
+
+==> data/raytrace/function/painter/paint.6.mcfunction <==
+# raytrace:painter/paint.6  { this: Painter }
+execute store success score #painter.paint.$t6 raytrace.seam if score #painter.paint.color raytrace.seam matches 3
+execute if score #painter.paint.$t6 raytrace.seam matches 1 run setblock ~ ~ ~ minecraft:black_concrete
+execute if score #painter.paint.$t6 raytrace.seam matches 0 run function raytrace:painter/paint.5
+
+==> data/raytrace/function/painter/paint.7.mcfunction <==
+# raytrace:painter/paint.7  { this: Painter }
+execute store success score #painter.paint.$t7 raytrace.seam if score #painter.paint.color raytrace.seam matches 2
+execute if score #painter.paint.$t7 raytrace.seam matches 1 run setblock ~ ~ ~ minecraft:gray_concrete
+execute if score #painter.paint.$t7 raytrace.seam matches 0 run function raytrace:painter/paint.6
+
+==> data/raytrace/function/painter/paint.8.mcfunction <==
+# raytrace:painter/paint.8  { this: Painter }
+execute store success score #painter.paint.$t8 raytrace.seam if score #painter.paint.color raytrace.seam matches 1
+execute if score #painter.paint.$t8 raytrace.seam matches 1 run setblock ~ ~ ~ minecraft:light_gray_concrete
+execute if score #painter.paint.$t8 raytrace.seam matches 0 run function raytrace:painter/paint.7
+
+==> data/raytrace/function/painter/paint.mcfunction <==
+# raytrace:painter/paint  { this: Painter, at: this }
+execute store success score #painter.paint.$t9 raytrace.seam if score #painter.paint.color raytrace.seam matches 0
+execute if score #painter.paint.$t9 raytrace.seam matches 1 run setblock ~ ~ ~ minecraft:white_concrete
+execute if score #painter.paint.$t9 raytrace.seam matches 0 run function raytrace:painter/paint.8
+
+==> data/raytrace/function/sphere_t.0.mcfunction <==
+# raytrace:sphere_t.0  {}
+data modify storage raytrace:seam f.sphere_t.$ret set compute default float {type:"minecraft:negate",input:1.0}
+scoreboard players set #sphere_t.$returned raytrace.seam 1
+return 1
+
+==> data/raytrace/function/sphere_t.1.mcfunction <==
+# raytrace:sphere_t.1  {}
+data modify storage raytrace:seam f.sphere_t.$ret set compute default float {type:"minecraft:negate",input:1.0}
+scoreboard players set #sphere_t.$returned raytrace.seam 1
+return 1
+
+==> data/raytrace/function/sphere_t.mcfunction <==
+# raytrace:sphere_t  {}
+scoreboard players set #sphere_t.$returned raytrace.seam 0
+data modify storage raytrace:seam f.sphere_t.lx set compute default float {type:"minecraft:sub",left:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.sphere_t.ox"},right:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.sphere_t.cx"}}
+data modify storage raytrace:seam f.sphere_t.ly set compute default float {type:"minecraft:sub",left:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.sphere_t.oy"},right:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.sphere_t.cy"}}
+data modify storage raytrace:seam f.sphere_t.lz set compute default float {type:"minecraft:sub",left:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.sphere_t.oz"},right:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.sphere_t.cz"}}
+data modify storage raytrace:seam f.sphere_t.b set compute default float {type:"minecraft:add",inputs:[{type:"minecraft:add",inputs:[{type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"raytrace:seam",path:"f.sphere_t.lx"},{type:"minecraft:storage",storage:"raytrace:seam",path:"f.sphere_t.dx"}]},{type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"raytrace:seam",path:"f.sphere_t.ly"},{type:"minecraft:storage",storage:"raytrace:seam",path:"f.sphere_t.dy"}]}]},{type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"raytrace:seam",path:"f.sphere_t.lz"},{type:"minecraft:storage",storage:"raytrace:seam",path:"f.sphere_t.dz"}]}]}
+data modify storage raytrace:seam f.sphere_t.h set compute default float {type:"minecraft:sub",left:{type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"raytrace:seam",path:"f.sphere_t.b"},{type:"minecraft:storage",storage:"raytrace:seam",path:"f.sphere_t.b"}]},right:{type:"minecraft:sub",left:{type:"minecraft:add",inputs:[{type:"minecraft:add",inputs:[{type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"raytrace:seam",path:"f.sphere_t.lx"},{type:"minecraft:storage",storage:"raytrace:seam",path:"f.sphere_t.lx"}]},{type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"raytrace:seam",path:"f.sphere_t.ly"},{type:"minecraft:storage",storage:"raytrace:seam",path:"f.sphere_t.ly"}]}]},{type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"raytrace:seam",path:"f.sphere_t.lz"},{type:"minecraft:storage",storage:"raytrace:seam",path:"f.sphere_t.lz"}]}]},right:{type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"raytrace:seam",path:"f.sphere_t.r"},{type:"minecraft:storage",storage:"raytrace:seam",path:"f.sphere_t.r"}]}}}
+execute unless predicate {type:"minecraft:float_value_check",value:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.sphere_t.h"},test:{min:0.0}} run function raytrace:sphere_t.0
+execute if score #sphere_t.$returned raytrace.seam matches 1 run return 1
+data modify storage raytrace:seam f.sphere_t.t set compute default float {type:"minecraft:sub",left:{type:"minecraft:negate",input:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.sphere_t.b"}},right:{type:"minecraft:sqrt",input:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.sphere_t.h"}}}
+execute unless predicate {type:"minecraft:float_value_check",value:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.sphere_t.t"},test:{min:0.01}} run function raytrace:sphere_t.1
+execute if score #sphere_t.$returned raytrace.seam matches 1 run return 1
+data modify storage raytrace:seam f.sphere_t.$ret set from storage raytrace:seam f.sphere_t.t
+return 1
+
+==> data/raytrace/function/tint.0.mcfunction <==
+# raytrace:tint.0  {}
+scoreboard players set #tint.$ret raytrace.seam 9
+scoreboard players set #tint.$returned raytrace.seam 1
+return 1
+
+==> data/raytrace/function/tint.1.mcfunction <==
+# raytrace:tint.1  {}
+scoreboard players set #tint.$ret raytrace.seam 10
+scoreboard players set #tint.$returned raytrace.seam 1
+return 1
+
+==> data/raytrace/function/tint.2.mcfunction <==
+# raytrace:tint.2  {}
+scoreboard players set #tint.$ret raytrace.seam 0
+scoreboard players set #tint.$returned raytrace.seam 1
+return 1
+
+==> data/raytrace/function/tint.3.mcfunction <==
+# raytrace:tint.3  {}
+scoreboard players set #tint.$ret raytrace.seam 3
+scoreboard players set #tint.$returned raytrace.seam 1
+return 1
+
+==> data/raytrace/function/tint.mcfunction <==
+# raytrace:tint  {}
+scoreboard players set #tint.$returned raytrace.seam 0
+scoreboard players set #tint.$t0 raytrace.seam 0
+execute if score #tint.color raytrace.seam matches 0 run scoreboard players set #tint.$t0 raytrace.seam 1
+execute if score #tint.color raytrace.seam matches 8 run scoreboard players set #tint.$t0 raytrace.seam 1
+execute if score #tint.$t0 raytrace.seam matches 1 run function raytrace:tint.0
+execute if score #tint.$returned raytrace.seam matches 1 run return run scoreboard players get #tint.$ret raytrace.seam
+execute if score #tint.color raytrace.seam matches 1 run function raytrace:tint.1
+execute if score #tint.$returned raytrace.seam matches 1 run return run scoreboard players get #tint.$ret raytrace.seam
+execute if score #tint.color raytrace.seam matches 7 run function raytrace:tint.2
+execute if score #tint.$returned raytrace.seam matches 1 run return run scoreboard players get #tint.$ret raytrace.seam
+execute if score #tint.color raytrace.seam matches 2 run function raytrace:tint.3
+execute if score #tint.$returned raytrace.seam matches 1 run return run scoreboard players get #tint.$ret raytrace.seam
+return run scoreboard players get #tint.color raytrace.seam
+
+==> data/raytrace/function/trace.0.mcfunction <==
+# raytrace:trace.0  {}
+scoreboard players set #trace.$ret raytrace.seam 2
+scoreboard players set #trace.$returned raytrace.seam 1
+return 1
+
+==> data/raytrace/function/trace.1.mcfunction <==
+# raytrace:trace.1  {}
+scoreboard players set #trace.$ret raytrace.seam 3
+scoreboard players set #trace.$returned raytrace.seam 1
+return 1
+
+==> data/raytrace/function/trace.10.mcfunction <==
+# raytrace:trace.10  {}
+data modify storage raytrace:seam f.trace.px set compute default float {type:"minecraft:add",inputs:[{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.ox"},{type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.dx"},{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.ground"}]}]}
+data modify storage raytrace:seam f.trace.pz set compute default float {type:"minecraft:add",inputs:[{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.oz"},{type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.dz"},{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.ground"}]}]}
+execute store result score #trace.$t6 raytrace.seam run compute default integer {type:"minecraft:from_float",input:{type:"minecraft:floor",input:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.px"}}}
+scoreboard players operation #trace.cell raytrace.seam = #trace.$t6 raytrace.seam
+execute store result score #trace.$t7 raytrace.seam run compute default integer {type:"minecraft:from_float",input:{type:"minecraft:floor",input:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.pz"}}}
+scoreboard players operation #trace.cell raytrace.seam += #trace.$t7 raytrace.seam
+data modify storage raytrace:seam f.in_shadow.px set from storage raytrace:seam f.trace.px
+data modify storage raytrace:seam f.in_shadow.py set value -1.0f
+data modify storage raytrace:seam f.in_shadow.pz set from storage raytrace:seam f.trace.pz
+execute store result score #trace.$t8 raytrace.seam run function raytrace:in_shadow
+execute if score #trace.$t8 raytrace.seam matches 1 run function raytrace:trace.8
+execute if score #trace.$returned raytrace.seam matches 1 run return run scoreboard players get #trace.$ret raytrace.seam
+execute if predicate {type:"minecraft:int_value_check",value:{type:"minecraft:floor_mod",left:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#trace.cell"},score:"raytrace.seam"},right:2},test:0} run function raytrace:trace.9
+execute if score #trace.$returned raytrace.seam matches 1 run return run scoreboard players get #trace.$ret raytrace.seam
+scoreboard players set #trace.$ret raytrace.seam 1
+scoreboard players set #trace.$returned raytrace.seam 1
+return 1
+
+==> data/raytrace/function/trace.11.mcfunction <==
+# raytrace:trace.11  {}
+scoreboard players set #trace.$ret raytrace.seam 7
+scoreboard players set #trace.$returned raytrace.seam 1
+return 1
+
+==> data/raytrace/function/trace.2.mcfunction <==
+# raytrace:trace.2  {}
+execute if score #trace.depth raytrace.seam matches 0 run function raytrace:trace.0
+execute if score #trace.$returned raytrace.seam matches 1 run return run scoreboard players get #trace.$ret raytrace.seam
+data modify storage raytrace:seam f.trace.px set compute default float {type:"minecraft:add",inputs:[{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.ox"},{type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.dx"},{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.mirror"}]}]}
+data modify storage raytrace:seam f.trace.py set compute default float {type:"minecraft:add",inputs:[{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.oy"},{type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.dy"},{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.mirror"}]}]}
+data modify storage raytrace:seam f.trace.pz set compute default float {type:"minecraft:add",inputs:[{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.oz"},{type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.dz"},{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.mirror"}]}]}
+data modify storage raytrace:seam f.trace.nx set compute default float {type:"minecraft:div",left:{type:"minecraft:sub",left:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.px"},right:-0.7},right:1.4}
+data modify storage raytrace:seam f.trace.ny set compute default float {type:"minecraft:div",left:{type:"minecraft:sub",left:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.py"},right:0.4},right:1.4}
+data modify storage raytrace:seam f.trace.nz set compute default float {type:"minecraft:div",left:{type:"minecraft:sub",left:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.pz"},right:1.0},right:1.4}
+data modify storage raytrace:seam f.trace.facing set compute default float {type:"minecraft:add",inputs:[{type:"minecraft:add",inputs:[{type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.dx"},{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.nx"}]},{type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.dy"},{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.ny"}]}]},{type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.dz"},{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.nz"}]}]}
+execute unless predicate {type:"minecraft:float_value_check",value:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.facing"},test:{max:{type:"minecraft:negate",input:0.2}}} run function raytrace:trace.1
+execute if score #trace.$returned raytrace.seam matches 1 run return run scoreboard players get #trace.$ret raytrace.seam
+data modify storage raytrace:seam f.trace.k set compute default float {type:"minecraft:mul",inputs:[2.0,{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.facing"}]}
+data modify storage raytrace:seam/stack frames append value {}
+execute store result storage raytrace:seam/stack frames[-1]."#trace.depth" int 1 run scoreboard players get #trace.depth raytrace.seam
+execute store result storage raytrace:seam/stack frames[-1]."#trace.$t0" int 1 run scoreboard players get #trace.$t0 raytrace.seam
+execute store result storage raytrace:seam/stack frames[-1]."#trace.$t1" int 1 run scoreboard players get #trace.$t1 raytrace.seam
+execute store result storage raytrace:seam/stack frames[-1]."#trace.$t2" int 1 run scoreboard players get #trace.$t2 raytrace.seam
+execute store result storage raytrace:seam/stack frames[-1]."#trace.$t3" int 1 run scoreboard players get #trace.$t3 raytrace.seam
+data modify storage raytrace:seam/stack frames[-1]."f.trace.dx" set from storage raytrace:seam f.trace.dx
+data modify storage raytrace:seam/stack frames[-1]."f.trace.dy" set from storage raytrace:seam f.trace.dy
+data modify storage raytrace:seam/stack frames[-1]."f.trace.dz" set from storage raytrace:seam f.trace.dz
+data modify storage raytrace:seam/stack frames[-1]."f.trace.ox" set from storage raytrace:seam f.trace.ox
+data modify storage raytrace:seam/stack frames[-1]."f.trace.oy" set from storage raytrace:seam f.trace.oy
+data modify storage raytrace:seam/stack frames[-1]."f.trace.oz" set from storage raytrace:seam f.trace.oz
+data modify storage raytrace:seam/stack frames[-1]."f.trace.ground" set from storage raytrace:seam f.trace.ground
+data modify storage raytrace:seam/stack frames[-1]."f.trace.mirror" set from storage raytrace:seam f.trace.mirror
+data modify storage raytrace:seam/stack frames[-1]."f.trace.red" set from storage raytrace:seam f.trace.red
+data modify storage raytrace:seam/stack frames[-1]."f.trace.facing" set from storage raytrace:seam f.trace.facing
+data modify storage raytrace:seam/stack frames[-1]."f.trace.k" set from storage raytrace:seam f.trace.k
+data modify storage raytrace:seam/stack frames[-1]."f.trace.nx" set from storage raytrace:seam f.trace.nx
+data modify storage raytrace:seam/stack frames[-1]."f.trace.ny" set from storage raytrace:seam f.trace.ny
+data modify storage raytrace:seam/stack frames[-1]."f.trace.nz" set from storage raytrace:seam f.trace.nz
+data modify storage raytrace:seam/stack frames[-1]."f.trace.px" set from storage raytrace:seam f.trace.px
+data modify storage raytrace:seam/stack frames[-1]."f.trace.py" set from storage raytrace:seam f.trace.py
+data modify storage raytrace:seam/stack frames[-1]."f.trace.pz" set from storage raytrace:seam f.trace.pz
+data modify storage raytrace:seam f.trace.ox set from storage raytrace:seam f.trace.px
+data modify storage raytrace:seam f.trace.oy set from storage raytrace:seam f.trace.py
+data modify storage raytrace:seam f.trace.oz set from storage raytrace:seam f.trace.pz
+data modify storage raytrace:seam f.trace.dx set compute default float {type:"minecraft:sub",left:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.dx"},right:{type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.k"},{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.nx"}]}}
+data modify storage raytrace:seam f.trace.dy set compute default float {type:"minecraft:sub",left:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.dy"},right:{type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.k"},{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.ny"}]}}
+data modify storage raytrace:seam f.trace.dz set compute default float {type:"minecraft:sub",left:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.dz"},right:{type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.k"},{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.nz"}]}}
+scoreboard players remove #trace.depth raytrace.seam 1
+execute store result score #trace.seen raytrace.seam run function raytrace:trace
+execute store result score #trace.depth raytrace.seam run data get storage raytrace:seam/stack frames[-1]."#trace.depth"
+execute store result score #trace.$t0 raytrace.seam run data get storage raytrace:seam/stack frames[-1]."#trace.$t0"
+execute store result score #trace.$t1 raytrace.seam run data get storage raytrace:seam/stack frames[-1]."#trace.$t1"
+execute store result score #trace.$t2 raytrace.seam run data get storage raytrace:seam/stack frames[-1]."#trace.$t2"
+execute store result score #trace.$t3 raytrace.seam run data get storage raytrace:seam/stack frames[-1]."#trace.$t3"
+data modify storage raytrace:seam f.trace.dx set from storage raytrace:seam/stack frames[-1]."f.trace.dx"
+data modify storage raytrace:seam f.trace.dy set from storage raytrace:seam/stack frames[-1]."f.trace.dy"
+data modify storage raytrace:seam f.trace.dz set from storage raytrace:seam/stack frames[-1]."f.trace.dz"
+data modify storage raytrace:seam f.trace.ox set from storage raytrace:seam/stack frames[-1]."f.trace.ox"
+data modify storage raytrace:seam f.trace.oy set from storage raytrace:seam/stack frames[-1]."f.trace.oy"
+data modify storage raytrace:seam f.trace.oz set from storage raytrace:seam/stack frames[-1]."f.trace.oz"
+data modify storage raytrace:seam f.trace.ground set from storage raytrace:seam/stack frames[-1]."f.trace.ground"
+data modify storage raytrace:seam f.trace.mirror set from storage raytrace:seam/stack frames[-1]."f.trace.mirror"
+data modify storage raytrace:seam f.trace.red set from storage raytrace:seam/stack frames[-1]."f.trace.red"
+data modify storage raytrace:seam f.trace.facing set from storage raytrace:seam/stack frames[-1]."f.trace.facing"
+data modify storage raytrace:seam f.trace.k set from storage raytrace:seam/stack frames[-1]."f.trace.k"
+data modify storage raytrace:seam f.trace.nx set from storage raytrace:seam/stack frames[-1]."f.trace.nx"
+data modify storage raytrace:seam f.trace.ny set from storage raytrace:seam/stack frames[-1]."f.trace.ny"
+data modify storage raytrace:seam f.trace.nz set from storage raytrace:seam/stack frames[-1]."f.trace.nz"
+data modify storage raytrace:seam f.trace.px set from storage raytrace:seam/stack frames[-1]."f.trace.px"
+data modify storage raytrace:seam f.trace.py set from storage raytrace:seam/stack frames[-1]."f.trace.py"
+data modify storage raytrace:seam f.trace.pz set from storage raytrace:seam/stack frames[-1]."f.trace.pz"
+data remove storage raytrace:seam/stack frames[-1]
+scoreboard players set #trace.$returned raytrace.seam 0
+scoreboard players operation #tint.color raytrace.seam = #trace.seen raytrace.seam
+execute store result score #trace.$ret raytrace.seam run function raytrace:tint
+scoreboard players set #trace.$returned raytrace.seam 1
+return 1
+
+==> data/raytrace/function/trace.3.mcfunction <==
+# raytrace:trace.3  {}
+scoreboard players set #trace.$ret raytrace.seam 6
+scoreboard players set #trace.$returned raytrace.seam 1
+return 1
+
+==> data/raytrace/function/trace.4.mcfunction <==
+# raytrace:trace.4  {}
+scoreboard players set #trace.$ret raytrace.seam 6
+scoreboard players set #trace.$returned raytrace.seam 1
+return 1
+
+==> data/raytrace/function/trace.5.mcfunction <==
+# raytrace:trace.5  {}
+scoreboard players set #trace.$ret raytrace.seam 5
+scoreboard players set #trace.$returned raytrace.seam 1
+return 1
+
+==> data/raytrace/function/trace.6.mcfunction <==
+# raytrace:trace.6  {}
+data modify storage raytrace:seam f.trace.px set compute default float {type:"minecraft:add",inputs:[{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.ox"},{type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.dx"},{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.red"}]}]}
+data modify storage raytrace:seam f.trace.py set compute default float {type:"minecraft:add",inputs:[{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.oy"},{type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.dy"},{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.red"}]}]}
+data modify storage raytrace:seam f.trace.pz set compute default float {type:"minecraft:add",inputs:[{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.oz"},{type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.dz"},{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.red"}]}]}
+data modify storage raytrace:seam f.trace.lit set compute default float {type:"minecraft:div",left:{type:"minecraft:add",inputs:[{type:"minecraft:add",inputs:[{type:"minecraft:mul",inputs:[{type:"minecraft:sub",left:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.px"},right:1.5},0.48]},{type:"minecraft:mul",inputs:[{type:"minecraft:sub",left:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.py"},right:-0.3},0.8]}]},{type:"minecraft:mul",inputs:[{type:"minecraft:sub",left:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.pz"},right:-1.0},-0.36]}]},right:0.7}
+execute unless predicate {type:"minecraft:float_value_check",value:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.lit"},test:{min:0.15}} run function raytrace:trace.3
+execute if score #trace.$returned raytrace.seam matches 1 run return run scoreboard players get #trace.$ret raytrace.seam
+data modify storage raytrace:seam f.in_shadow.px set from storage raytrace:seam f.trace.px
+data modify storage raytrace:seam f.in_shadow.py set from storage raytrace:seam f.trace.py
+data modify storage raytrace:seam f.in_shadow.pz set from storage raytrace:seam f.trace.pz
+execute store result score #trace.$t5 raytrace.seam run function raytrace:in_shadow
+execute if score #trace.$t5 raytrace.seam matches 1 run function raytrace:trace.4
+execute if score #trace.$returned raytrace.seam matches 1 run return run scoreboard players get #trace.$ret raytrace.seam
+execute unless predicate {type:"minecraft:float_value_check",value:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.lit"},test:{min:0.6}} run function raytrace:trace.5
+execute if score #trace.$returned raytrace.seam matches 1 run return run scoreboard players get #trace.$ret raytrace.seam
+scoreboard players set #trace.$ret raytrace.seam 4
+scoreboard players set #trace.$returned raytrace.seam 1
+return 1
+
+==> data/raytrace/function/trace.7.mcfunction <==
+# raytrace:trace.7  {}
+scoreboard players set #trace.$ret raytrace.seam 2
+scoreboard players set #trace.$returned raytrace.seam 1
+return 1
+
+==> data/raytrace/function/trace.8.mcfunction <==
+# raytrace:trace.8  {}
+execute if predicate {type:"minecraft:int_value_check",value:{type:"minecraft:floor_mod",left:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#trace.cell"},score:"raytrace.seam"},right:2},test:0} run function raytrace:trace.7
+execute if score #trace.$returned raytrace.seam matches 1 run return run scoreboard players get #trace.$ret raytrace.seam
+scoreboard players set #trace.$ret raytrace.seam 3
+scoreboard players set #trace.$returned raytrace.seam 1
+return 1
+
+==> data/raytrace/function/trace.9.mcfunction <==
+# raytrace:trace.9  {}
+scoreboard players set #trace.$ret raytrace.seam 0
+scoreboard players set #trace.$returned raytrace.seam 1
+return 1
+
+==> data/raytrace/function/trace.mcfunction <==
+# raytrace:trace  {}
+scoreboard players set #trace.$returned raytrace.seam 0
+data modify storage raytrace:seam f.sphere_t.cx set value -0.7f
+data modify storage raytrace:seam f.sphere_t.cy set value 0.4f
+data modify storage raytrace:seam f.sphere_t.cz set value 1.0f
+data modify storage raytrace:seam f.sphere_t.r set value 1.4f
+data modify storage raytrace:seam f.sphere_t.ox set from storage raytrace:seam f.trace.ox
+data modify storage raytrace:seam f.sphere_t.oy set from storage raytrace:seam f.trace.oy
+data modify storage raytrace:seam f.sphere_t.oz set from storage raytrace:seam f.trace.oz
+data modify storage raytrace:seam f.sphere_t.dx set from storage raytrace:seam f.trace.dx
+data modify storage raytrace:seam f.sphere_t.dy set from storage raytrace:seam f.trace.dy
+data modify storage raytrace:seam f.sphere_t.dz set from storage raytrace:seam f.trace.dz
+function raytrace:sphere_t
+data modify storage raytrace:seam f.trace.mirror set from storage raytrace:seam f.sphere_t.$ret
+data modify storage raytrace:seam f.sphere_t.cx set value 1.5f
+data modify storage raytrace:seam f.sphere_t.cy set value -0.3f
+data modify storage raytrace:seam f.sphere_t.cz set value -1.0f
+data modify storage raytrace:seam f.sphere_t.r set value 0.7f
+data modify storage raytrace:seam f.sphere_t.ox set from storage raytrace:seam f.trace.ox
+data modify storage raytrace:seam f.sphere_t.oy set from storage raytrace:seam f.trace.oy
+data modify storage raytrace:seam f.sphere_t.oz set from storage raytrace:seam f.trace.oz
+data modify storage raytrace:seam f.sphere_t.dx set from storage raytrace:seam f.trace.dx
+data modify storage raytrace:seam f.sphere_t.dy set from storage raytrace:seam f.trace.dy
+data modify storage raytrace:seam f.sphere_t.dz set from storage raytrace:seam f.trace.dz
+function raytrace:sphere_t
+data modify storage raytrace:seam f.trace.red set from storage raytrace:seam f.sphere_t.$ret
+data modify storage raytrace:seam f.trace.ground set compute default float {type:"minecraft:negate",input:1.0}
+execute unless predicate {type:"minecraft:float_value_check",value:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.dy"},test:{min:{type:"minecraft:negate",input:0.001}}} run data modify storage raytrace:seam f.trace.ground set compute default float {type:"minecraft:div",left:{type:"minecraft:sub",left:-1.0,right:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.oy"}},right:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.dy"}}
+scoreboard players set #trace.$t2 raytrace.seam 0
+execute unless predicate {type:"minecraft:float_value_check",value:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.red"},test:{min:0.0}} run scoreboard players set #trace.$t2 raytrace.seam 1
+execute unless predicate {type:"minecraft:float_value_check",value:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.mirror"},test:{min:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.red"}}} run scoreboard players set #trace.$t2 raytrace.seam 1
+scoreboard players set #trace.$t3 raytrace.seam 0
+execute unless predicate {type:"minecraft:float_value_check",value:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.ground"},test:{min:0.0}} run scoreboard players set #trace.$t3 raytrace.seam 1
+execute unless predicate {type:"minecraft:float_value_check",value:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.mirror"},test:{min:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.ground"}}} run scoreboard players set #trace.$t3 raytrace.seam 1
+execute unless predicate {type:"minecraft:float_value_check",value:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.mirror"},test:{max:0.0}} if score #trace.$t2 raytrace.seam matches 1 if score #trace.$t3 raytrace.seam matches 1 run function raytrace:trace.2
+execute if score #trace.$returned raytrace.seam matches 1 run return run scoreboard players get #trace.$ret raytrace.seam
+scoreboard players set #trace.$t4 raytrace.seam 0
+execute unless predicate {type:"minecraft:float_value_check",value:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.ground"},test:{min:0.0}} run scoreboard players set #trace.$t4 raytrace.seam 1
+execute unless predicate {type:"minecraft:float_value_check",value:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.red"},test:{min:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.ground"}}} run scoreboard players set #trace.$t4 raytrace.seam 1
+execute unless predicate {type:"minecraft:float_value_check",value:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.red"},test:{max:0.0}} if score #trace.$t4 raytrace.seam matches 1 run function raytrace:trace.6
+execute if score #trace.$returned raytrace.seam matches 1 run return run scoreboard players get #trace.$ret raytrace.seam
+execute unless predicate {type:"minecraft:float_value_check",value:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.ground"},test:{max:0.0}} unless predicate {type:"minecraft:float_value_check",value:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.ground"},test:{min:30.0}} run function raytrace:trace.10
+execute if score #trace.$returned raytrace.seam matches 1 run return run scoreboard players get #trace.$ret raytrace.seam
+execute unless predicate {type:"minecraft:float_value_check",value:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.dy"},test:{max:0.25}} run function raytrace:trace.11
+execute if score #trace.$returned raytrace.seam matches 1 run return run scoreboard players get #trace.$ret raytrace.seam
+return 8
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "raytrace (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}
+
+######## debug
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "raytrace:load"
+  ]
+}
+
+==> data/raytrace/function/_dbg/trace.arith.1.mcfunction <==
+# raytrace:_dbg/trace.arith.1  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"trace: int(floor(px)) + int(floor(pz)) overflowed or divided by zero; the result is 0"}]
+
+==> data/raytrace/function/_dbg/trace.arith.2.mcfunction <==
+# raytrace:_dbg/trace.arith.2  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"trace: cell % 2 overflowed or divided by zero; the result is 0"}]
+
+==> data/raytrace/function/_dbg/trace.arith.3.mcfunction <==
+# raytrace:_dbg/trace.arith.3  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"trace: cell % 2 overflowed or divided by zero; the result is 0"}]
+
+==> data/raytrace/function/_dbg/trace.arith.mcfunction <==
+# raytrace:_dbg/trace.arith  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"trace: depth - 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/raytrace/function/_rt/rebuild.mcfunction <==
+# raytrace:_rt/rebuild  {}
+tag @e[tag=raytrace.co.painter.draw] remove raytrace.co.painter.draw
+
+==> data/raytrace/function/draw.0.mcfunction <==
+# raytrace:draw.0  { this: Painter, at: this }
+function raytrace:painter/new
+function raytrace:painter/draw
+
+==> data/raytrace/function/draw.mcfunction <==
+# raytrace:draw  { at }
+execute summon marker run function raytrace:draw.0
+
+==> data/raytrace/function/in_shadow.0.mcfunction <==
+# raytrace:in_shadow.0  {}
+scoreboard players set #in_shadow.$ret raytrace.seam 1
+scoreboard players set #in_shadow.$returned raytrace.seam 1
+return 1
+
+==> data/raytrace/function/in_shadow.mcfunction <==
+# raytrace:in_shadow  {}
+scoreboard players set #in_shadow.$returned raytrace.seam 0
+data modify storage raytrace:seam f.sphere_t.cx set value -0.7f
+data modify storage raytrace:seam f.sphere_t.cy set value 0.4f
+data modify storage raytrace:seam f.sphere_t.cz set value 1.0f
+data modify storage raytrace:seam f.sphere_t.r set value 1.4f
+data modify storage raytrace:seam f.sphere_t.ox set from storage raytrace:seam f.in_shadow.px
+data modify storage raytrace:seam f.sphere_t.oy set from storage raytrace:seam f.in_shadow.py
+data modify storage raytrace:seam f.sphere_t.oz set from storage raytrace:seam f.in_shadow.pz
+data modify storage raytrace:seam f.sphere_t.dx set value 0.48f
+data modify storage raytrace:seam f.sphere_t.dy set value 0.8f
+data modify storage raytrace:seam f.sphere_t.dz set value -0.36f
+function raytrace:sphere_t
+data modify storage raytrace:seam f.in_shadow.a set from storage raytrace:seam f.sphere_t.$ret
+execute unless predicate {type:"minecraft:float_value_check",value:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.in_shadow.a"},test:{max:0.0}} run function raytrace:in_shadow.0
+execute if score #in_shadow.$returned raytrace.seam matches 1 run return run scoreboard players get #in_shadow.$ret raytrace.seam
+data modify storage raytrace:seam f.sphere_t.cx set value 1.5f
+data modify storage raytrace:seam f.sphere_t.cy set value -0.3f
+data modify storage raytrace:seam f.sphere_t.cz set value -1.0f
+data modify storage raytrace:seam f.sphere_t.r set value 0.7f
+data modify storage raytrace:seam f.sphere_t.ox set from storage raytrace:seam f.in_shadow.px
+data modify storage raytrace:seam f.sphere_t.oy set from storage raytrace:seam f.in_shadow.py
+data modify storage raytrace:seam f.sphere_t.oz set from storage raytrace:seam f.in_shadow.pz
+data modify storage raytrace:seam f.sphere_t.dx set value 0.48f
+data modify storage raytrace:seam f.sphere_t.dy set value 0.8f
+data modify storage raytrace:seam f.sphere_t.dz set value -0.36f
+function raytrace:sphere_t
+data modify storage raytrace:seam f.in_shadow.b set from storage raytrace:seam f.sphere_t.$ret
+execute store success score #in_shadow.$t2 raytrace.seam unless predicate {type:"minecraft:float_value_check",value:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.in_shadow.b"},test:{max:0.0}}
+return run scoreboard players get #in_shadow.$t2 raytrace.seam
+
+==> data/raytrace/function/load.mcfunction <==
+# raytrace:load  {}
+scoreboard objectives add raytrace.co.painter.draw.color dummy
+scoreboard objectives add raytrace.co.painter.draw.gx dummy
+scoreboard objectives add raytrace.co.painter.draw.gy dummy
+scoreboard objectives add raytrace.co.painter.draw.pc dummy
+scoreboard objectives add raytrace.co.painter.draw.wake dummy
+scoreboard objectives add raytrace.seam dummy
+execute unless data storage raytrace:seam {"$build":"5ce56900da33fae2"} run function raytrace:_rt/rebuild
+data modify storage raytrace:seam $build set value "5ce56900da33fae2"
+
+==> data/raytrace/function/painter/attach.mcfunction <==
+# raytrace:painter/attach  { this: Painter }
+tag @s add raytrace.Painter
+
+==> data/raytrace/function/painter/draw.0.0.mcfunction <==
+# raytrace:painter/draw.0.0  { this: Painter }
+scoreboard players add @s raytrace.co.painter.draw.gx 1
+function raytrace:painter/draw.0
+
+==> data/raytrace/function/painter/draw.0.1.0.mcfunction <==
+# raytrace:painter/draw.0.1.0  { this: Painter, at: this }
+scoreboard players operation #painter.paint.color raytrace.seam = @s raytrace.co.painter.draw.color
+function raytrace:painter/paint
+tp @s ~ ~1 ~
+
+==> data/raytrace/function/painter/draw.0.1.1.mcfunction <==
+# raytrace:painter/draw.0.1.1  { this: Painter }
+data modify storage raytrace:seam f.painter.draw.sx set compute default float {type:"minecraft:div",left:{type:"minecraft:sub",left:{type:"minecraft:from_int",input:{type:"minecraft:score",target:"this",score:"raytrace.co.painter.draw.gx"}},right:{type:"minecraft:div",left:{type:"minecraft:from_int",input:192},right:2.0}},right:{type:"minecraft:from_int",input:128}}
+data modify storage raytrace:seam f.painter.draw.sy set compute default float {type:"minecraft:div",left:{type:"minecraft:sub",left:{type:"minecraft:from_int",input:{type:"minecraft:score",target:"this",score:"raytrace.co.painter.draw.gy"}},right:{type:"minecraft:div",left:{type:"minecraft:from_int",input:128},right:2.0}},right:{type:"minecraft:from_int",input:128}}
+data modify storage raytrace:seam f.painter.draw.len set compute default float {type:"minecraft:sqrt",input:{type:"minecraft:add",inputs:[{type:"minecraft:add",inputs:[{type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"raytrace:seam",path:"f.painter.draw.sx"},{type:"minecraft:storage",storage:"raytrace:seam",path:"f.painter.draw.sx"}]},{type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"raytrace:seam",path:"f.painter.draw.sy"},{type:"minecraft:storage",storage:"raytrace:seam",path:"f.painter.draw.sy"}]}]},1.0]}}
+data modify storage raytrace:seam f.trace.ox set value 0.0f
+data modify storage raytrace:seam f.trace.oy set value 0.4f
+data modify storage raytrace:seam f.trace.oz set value -5.0f
+data modify storage raytrace:seam f.trace.dx set compute default float {type:"minecraft:div",left:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.painter.draw.sx"},right:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.painter.draw.len"}}
+data modify storage raytrace:seam f.trace.dy set compute default float {type:"minecraft:div",left:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.painter.draw.sy"},right:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.painter.draw.len"}}
+data modify storage raytrace:seam f.trace.dz set compute default float {type:"minecraft:div",left:1.0,right:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.painter.draw.len"}}
+scoreboard players set #trace.depth raytrace.seam 3
+execute store result score @s raytrace.co.painter.draw.color run function raytrace:trace
+execute at @s run function raytrace:painter/draw.0.1.0
+scoreboard players add @s raytrace.co.painter.draw.gy 1
+execute if score @s raytrace.co.painter.draw.gy matches ..127 run function raytrace:painter/draw.0.1.1
+
+==> data/raytrace/function/painter/draw.0.1.mcfunction <==
+# raytrace:painter/draw.0.1  { this: Painter }
+scoreboard players set @s raytrace.co.painter.draw.gy 0
+execute if score @s raytrace.co.painter.draw.gy matches ..127 run function raytrace:painter/draw.0.1.1
+execute at @s run tp @s ~1 ~-128 ~
+scoreboard players set @s raytrace.co.painter.draw.pc 1
+execute store result score @s raytrace.co.painter.draw.wake run time query gametime
+scoreboard players add @s raytrace.co.painter.draw.wake 1
+schedule function raytrace:painter/draw.wake 1t append
+
+==> data/raytrace/function/painter/draw.0.mcfunction <==
+# raytrace:painter/draw.0  { this: Painter }
+execute if score @s raytrace.co.painter.draw.gx matches ..191 run function raytrace:painter/draw.0.1
+execute unless score @s raytrace.co.painter.draw.gx matches ..191 run function raytrace:painter/draw.k1
+
+==> data/raytrace/function/painter/draw.k1.mcfunction <==
+# raytrace:painter/draw.k1  { this: Painter }
+tellraw @a "The picture is finished"
+kill @s
+tag @s remove raytrace.co.painter.draw
+
+==> data/raytrace/function/painter/draw.mcfunction <==
+# raytrace:painter/draw  { this: Painter }
+tag @s add raytrace.co.painter.draw
+scoreboard players set @s raytrace.co.painter.draw.gx 0
+function raytrace:painter/draw.0
+
+==> data/raytrace/function/painter/draw.poll.mcfunction <==
+# raytrace:painter/draw.poll  {}
+execute store result score #$now raytrace.seam run time query gametime
+execute as @e[type=marker,tag=raytrace.Painter,tag=raytrace.co.painter.draw] at @s if score @s raytrace.co.painter.draw.wake <= #$now raytrace.seam run function raytrace:painter/draw.resume
+
+==> data/raytrace/function/painter/draw.resume.mcfunction <==
+# raytrace:painter/draw.resume  { this: Painter, at: this }
+execute if score @s raytrace.co.painter.draw.pc matches 1 run return run function raytrace:painter/draw.s1
+
+==> data/raytrace/function/painter/draw.s1.mcfunction <==
+# raytrace:painter/draw.s1  { this: Painter, at: this }
+function raytrace:painter/draw.0.0
+
+==> data/raytrace/function/painter/draw.wake.mcfunction <==
+# raytrace:painter/draw.wake  {}
+execute store result score #$now raytrace.seam run time query gametime
+execute as @e[type=marker,tag=raytrace.Painter,tag=raytrace.co.painter.draw] at @s if score @s raytrace.co.painter.draw.wake <= #$now raytrace.seam run function raytrace:painter/draw.resume
+
+==> data/raytrace/function/painter/new.mcfunction <==
+# raytrace:painter/new  { this: Painter, at: this }
+tag @s add raytrace.Painter
+
+==> data/raytrace/function/painter/paint.0.mcfunction <==
+# raytrace:painter/paint.0  { this: Painter }
+execute store success score #painter.paint.$t0 raytrace.seam if score #painter.paint.color raytrace.seam matches 7
+execute if score #painter.paint.$t0 raytrace.seam matches 1 run setblock ~ ~ ~ minecraft:blue_concrete
+execute if score #painter.paint.$t0 raytrace.seam matches 0 run setblock ~ ~ ~ minecraft:light_blue_concrete
+
+==> data/raytrace/function/painter/paint.1.mcfunction <==
+# raytrace:painter/paint.1  { this: Painter }
+execute store success score #painter.paint.$t1 raytrace.seam if score #painter.paint.color raytrace.seam matches 10
+execute if score #painter.paint.$t1 raytrace.seam matches 1 run setblock ~ ~ ~ minecraft:cyan_terracotta
+execute if score #painter.paint.$t1 raytrace.seam matches 0 run function raytrace:painter/paint.0
+
+==> data/raytrace/function/painter/paint.2.mcfunction <==
+# raytrace:painter/paint.2  { this: Painter }
+execute store success score #painter.paint.$t2 raytrace.seam if score #painter.paint.color raytrace.seam matches 9
+execute if score #painter.paint.$t2 raytrace.seam matches 1 run setblock ~ ~ ~ minecraft:cyan_concrete
+execute if score #painter.paint.$t2 raytrace.seam matches 0 run function raytrace:painter/paint.1
+
+==> data/raytrace/function/painter/paint.3.mcfunction <==
+# raytrace:painter/paint.3  { this: Painter }
+execute store success score #painter.paint.$t3 raytrace.seam if score #painter.paint.color raytrace.seam matches 6
+execute if score #painter.paint.$t3 raytrace.seam matches 1 run setblock ~ ~ ~ minecraft:brown_concrete
+execute if score #painter.paint.$t3 raytrace.seam matches 0 run function raytrace:painter/paint.2
+
+==> data/raytrace/function/painter/paint.4.mcfunction <==
+# raytrace:painter/paint.4  { this: Painter }
+execute store success score #painter.paint.$t4 raytrace.seam if score #painter.paint.color raytrace.seam matches 5
+execute if score #painter.paint.$t4 raytrace.seam matches 1 run setblock ~ ~ ~ minecraft:red_terracotta
+execute if score #painter.paint.$t4 raytrace.seam matches 0 run function raytrace:painter/paint.3
+
+==> data/raytrace/function/painter/paint.5.mcfunction <==
+# raytrace:painter/paint.5  { this: Painter }
+execute store success score #painter.paint.$t5 raytrace.seam if score #painter.paint.color raytrace.seam matches 4
+execute if score #painter.paint.$t5 raytrace.seam matches 1 run setblock ~ ~ ~ minecraft:red_concrete
+execute if score #painter.paint.$t5 raytrace.seam matches 0 run function raytrace:painter/paint.4
+
+==> data/raytrace/function/painter/paint.6.mcfunction <==
+# raytrace:painter/paint.6  { this: Painter }
+execute store success score #painter.paint.$t6 raytrace.seam if score #painter.paint.color raytrace.seam matches 3
+execute if score #painter.paint.$t6 raytrace.seam matches 1 run setblock ~ ~ ~ minecraft:black_concrete
+execute if score #painter.paint.$t6 raytrace.seam matches 0 run function raytrace:painter/paint.5
+
+==> data/raytrace/function/painter/paint.7.mcfunction <==
+# raytrace:painter/paint.7  { this: Painter }
+execute store success score #painter.paint.$t7 raytrace.seam if score #painter.paint.color raytrace.seam matches 2
+execute if score #painter.paint.$t7 raytrace.seam matches 1 run setblock ~ ~ ~ minecraft:gray_concrete
+execute if score #painter.paint.$t7 raytrace.seam matches 0 run function raytrace:painter/paint.6
+
+==> data/raytrace/function/painter/paint.8.mcfunction <==
+# raytrace:painter/paint.8  { this: Painter }
+execute store success score #painter.paint.$t8 raytrace.seam if score #painter.paint.color raytrace.seam matches 1
+execute if score #painter.paint.$t8 raytrace.seam matches 1 run setblock ~ ~ ~ minecraft:light_gray_concrete
+execute if score #painter.paint.$t8 raytrace.seam matches 0 run function raytrace:painter/paint.7
+
+==> data/raytrace/function/painter/paint.mcfunction <==
+# raytrace:painter/paint  { this: Painter, at: this }
+execute store success score #painter.paint.$t9 raytrace.seam if score #painter.paint.color raytrace.seam matches 0
+execute if score #painter.paint.$t9 raytrace.seam matches 1 run setblock ~ ~ ~ minecraft:white_concrete
+execute if score #painter.paint.$t9 raytrace.seam matches 0 run function raytrace:painter/paint.8
+
+==> data/raytrace/function/sphere_t.0.mcfunction <==
+# raytrace:sphere_t.0  {}
+data modify storage raytrace:seam f.sphere_t.$ret set compute default float {type:"minecraft:negate",input:1.0}
+scoreboard players set #sphere_t.$returned raytrace.seam 1
+return 1
+
+==> data/raytrace/function/sphere_t.1.mcfunction <==
+# raytrace:sphere_t.1  {}
+data modify storage raytrace:seam f.sphere_t.$ret set compute default float {type:"minecraft:negate",input:1.0}
+scoreboard players set #sphere_t.$returned raytrace.seam 1
+return 1
+
+==> data/raytrace/function/sphere_t.mcfunction <==
+# raytrace:sphere_t  {}
+scoreboard players set #sphere_t.$returned raytrace.seam 0
+data modify storage raytrace:seam f.sphere_t.lx set compute default float {type:"minecraft:sub",left:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.sphere_t.ox"},right:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.sphere_t.cx"}}
+data modify storage raytrace:seam f.sphere_t.ly set compute default float {type:"minecraft:sub",left:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.sphere_t.oy"},right:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.sphere_t.cy"}}
+data modify storage raytrace:seam f.sphere_t.lz set compute default float {type:"minecraft:sub",left:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.sphere_t.oz"},right:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.sphere_t.cz"}}
+data modify storage raytrace:seam f.sphere_t.b set compute default float {type:"minecraft:add",inputs:[{type:"minecraft:add",inputs:[{type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"raytrace:seam",path:"f.sphere_t.lx"},{type:"minecraft:storage",storage:"raytrace:seam",path:"f.sphere_t.dx"}]},{type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"raytrace:seam",path:"f.sphere_t.ly"},{type:"minecraft:storage",storage:"raytrace:seam",path:"f.sphere_t.dy"}]}]},{type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"raytrace:seam",path:"f.sphere_t.lz"},{type:"minecraft:storage",storage:"raytrace:seam",path:"f.sphere_t.dz"}]}]}
+data modify storage raytrace:seam f.sphere_t.h set compute default float {type:"minecraft:sub",left:{type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"raytrace:seam",path:"f.sphere_t.b"},{type:"minecraft:storage",storage:"raytrace:seam",path:"f.sphere_t.b"}]},right:{type:"minecraft:sub",left:{type:"minecraft:add",inputs:[{type:"minecraft:add",inputs:[{type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"raytrace:seam",path:"f.sphere_t.lx"},{type:"minecraft:storage",storage:"raytrace:seam",path:"f.sphere_t.lx"}]},{type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"raytrace:seam",path:"f.sphere_t.ly"},{type:"minecraft:storage",storage:"raytrace:seam",path:"f.sphere_t.ly"}]}]},{type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"raytrace:seam",path:"f.sphere_t.lz"},{type:"minecraft:storage",storage:"raytrace:seam",path:"f.sphere_t.lz"}]}]},right:{type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"raytrace:seam",path:"f.sphere_t.r"},{type:"minecraft:storage",storage:"raytrace:seam",path:"f.sphere_t.r"}]}}}
+execute unless predicate {type:"minecraft:float_value_check",value:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.sphere_t.h"},test:{min:0.0}} run function raytrace:sphere_t.0
+execute if score #sphere_t.$returned raytrace.seam matches 1 run return 1
+data modify storage raytrace:seam f.sphere_t.t set compute default float {type:"minecraft:sub",left:{type:"minecraft:negate",input:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.sphere_t.b"}},right:{type:"minecraft:sqrt",input:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.sphere_t.h"}}}
+execute unless predicate {type:"minecraft:float_value_check",value:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.sphere_t.t"},test:{min:0.01}} run function raytrace:sphere_t.1
+execute if score #sphere_t.$returned raytrace.seam matches 1 run return 1
+data modify storage raytrace:seam f.sphere_t.$ret set from storage raytrace:seam f.sphere_t.t
+return 1
+
+==> data/raytrace/function/tint.0.mcfunction <==
+# raytrace:tint.0  {}
+scoreboard players set #tint.$ret raytrace.seam 9
+scoreboard players set #tint.$returned raytrace.seam 1
+return 1
+
+==> data/raytrace/function/tint.1.mcfunction <==
+# raytrace:tint.1  {}
+scoreboard players set #tint.$ret raytrace.seam 10
+scoreboard players set #tint.$returned raytrace.seam 1
+return 1
+
+==> data/raytrace/function/tint.2.mcfunction <==
+# raytrace:tint.2  {}
+scoreboard players set #tint.$ret raytrace.seam 0
+scoreboard players set #tint.$returned raytrace.seam 1
+return 1
+
+==> data/raytrace/function/tint.3.mcfunction <==
+# raytrace:tint.3  {}
+scoreboard players set #tint.$ret raytrace.seam 3
+scoreboard players set #tint.$returned raytrace.seam 1
+return 1
+
+==> data/raytrace/function/tint.mcfunction <==
+# raytrace:tint  {}
+scoreboard players set #tint.$returned raytrace.seam 0
+scoreboard players set #tint.$t0 raytrace.seam 0
+execute if score #tint.color raytrace.seam matches 0 run scoreboard players set #tint.$t0 raytrace.seam 1
+execute if score #tint.color raytrace.seam matches 8 run scoreboard players set #tint.$t0 raytrace.seam 1
+execute if score #tint.$t0 raytrace.seam matches 1 run function raytrace:tint.0
+execute if score #tint.$returned raytrace.seam matches 1 run return run scoreboard players get #tint.$ret raytrace.seam
+execute if score #tint.color raytrace.seam matches 1 run function raytrace:tint.1
+execute if score #tint.$returned raytrace.seam matches 1 run return run scoreboard players get #tint.$ret raytrace.seam
+execute if score #tint.color raytrace.seam matches 7 run function raytrace:tint.2
+execute if score #tint.$returned raytrace.seam matches 1 run return run scoreboard players get #tint.$ret raytrace.seam
+execute if score #tint.color raytrace.seam matches 2 run function raytrace:tint.3
+execute if score #tint.$returned raytrace.seam matches 1 run return run scoreboard players get #tint.$ret raytrace.seam
+return run scoreboard players get #tint.color raytrace.seam
+
+==> data/raytrace/function/trace.0.mcfunction <==
+# raytrace:trace.0  {}
+scoreboard players set #trace.$ret raytrace.seam 2
+scoreboard players set #trace.$returned raytrace.seam 1
+return 1
+
+==> data/raytrace/function/trace.1.mcfunction <==
+# raytrace:trace.1  {}
+scoreboard players set #trace.$ret raytrace.seam 3
+scoreboard players set #trace.$returned raytrace.seam 1
+return 1
+
+==> data/raytrace/function/trace.10.mcfunction <==
+# raytrace:trace.10  {}
+data modify storage raytrace:seam f.trace.px set compute default float {type:"minecraft:add",inputs:[{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.ox"},{type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.dx"},{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.ground"}]}]}
+data modify storage raytrace:seam f.trace.pz set compute default float {type:"minecraft:add",inputs:[{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.oz"},{type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.dz"},{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.ground"}]}]}
+execute store result score #trace.$t7 raytrace.seam run compute default integer {type:"minecraft:from_float",input:{type:"minecraft:floor",input:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.px"}}}
+scoreboard players operation #trace.$t6 raytrace.seam = #trace.$t7 raytrace.seam
+execute store result score #trace.$t9 raytrace.seam run compute default integer {type:"minecraft:from_float",input:{type:"minecraft:floor",input:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.pz"}}}
+scoreboard players operation #trace.$t8 raytrace.seam = #trace.$t9 raytrace.seam
+execute store success score #trace.$ok raytrace.seam store result score #trace.cell raytrace.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#trace.$t6"},score:"raytrace.seam"},{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#trace.$t8"},score:"raytrace.seam"}]}
+execute if score #trace.$ok raytrace.seam matches 0 run function raytrace:_dbg/trace.arith.1
+data modify storage raytrace:seam f.in_shadow.px set from storage raytrace:seam f.trace.px
+data modify storage raytrace:seam f.in_shadow.py set value -1.0f
+data modify storage raytrace:seam f.in_shadow.pz set from storage raytrace:seam f.trace.pz
+execute store result score #trace.$t10 raytrace.seam run function raytrace:in_shadow
+execute if score #trace.$t10 raytrace.seam matches 1 run function raytrace:trace.8
+execute if score #trace.$returned raytrace.seam matches 1 run return run scoreboard players get #trace.$ret raytrace.seam
+execute store success score #trace.$ok raytrace.seam store result score #trace.$t12 raytrace.seam run compute default integer {type:"minecraft:floor_mod",left:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#trace.cell"},score:"raytrace.seam"},right:2}
+execute if score #trace.$ok raytrace.seam matches 0 run function raytrace:_dbg/trace.arith.3
+execute if score #trace.$t12 raytrace.seam matches 0 run function raytrace:trace.9
+execute if score #trace.$returned raytrace.seam matches 1 run return run scoreboard players get #trace.$ret raytrace.seam
+scoreboard players set #trace.$ret raytrace.seam 1
+scoreboard players set #trace.$returned raytrace.seam 1
+return 1
+
+==> data/raytrace/function/trace.11.mcfunction <==
+# raytrace:trace.11  {}
+scoreboard players set #trace.$ret raytrace.seam 7
+scoreboard players set #trace.$returned raytrace.seam 1
+return 1
+
+==> data/raytrace/function/trace.2.mcfunction <==
+# raytrace:trace.2  {}
+execute if score #trace.depth raytrace.seam matches 0 run function raytrace:trace.0
+execute if score #trace.$returned raytrace.seam matches 1 run return run scoreboard players get #trace.$ret raytrace.seam
+data modify storage raytrace:seam f.trace.px set compute default float {type:"minecraft:add",inputs:[{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.ox"},{type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.dx"},{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.mirror"}]}]}
+data modify storage raytrace:seam f.trace.py set compute default float {type:"minecraft:add",inputs:[{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.oy"},{type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.dy"},{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.mirror"}]}]}
+data modify storage raytrace:seam f.trace.pz set compute default float {type:"minecraft:add",inputs:[{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.oz"},{type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.dz"},{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.mirror"}]}]}
+data modify storage raytrace:seam f.trace.nx set compute default float {type:"minecraft:div",left:{type:"minecraft:sub",left:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.px"},right:-0.7},right:1.4}
+data modify storage raytrace:seam f.trace.ny set compute default float {type:"minecraft:div",left:{type:"minecraft:sub",left:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.py"},right:0.4},right:1.4}
+data modify storage raytrace:seam f.trace.nz set compute default float {type:"minecraft:div",left:{type:"minecraft:sub",left:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.pz"},right:1.0},right:1.4}
+data modify storage raytrace:seam f.trace.facing set compute default float {type:"minecraft:add",inputs:[{type:"minecraft:add",inputs:[{type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.dx"},{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.nx"}]},{type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.dy"},{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.ny"}]}]},{type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.dz"},{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.nz"}]}]}
+execute unless predicate {type:"minecraft:float_value_check",value:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.facing"},test:{max:{type:"minecraft:negate",input:0.2}}} run function raytrace:trace.1
+execute if score #trace.$returned raytrace.seam matches 1 run return run scoreboard players get #trace.$ret raytrace.seam
+data modify storage raytrace:seam f.trace.k set compute default float {type:"minecraft:mul",inputs:[2.0,{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.facing"}]}
+data modify storage raytrace:seam/stack frames append value {}
+execute store result storage raytrace:seam/stack frames[-1]."#trace.depth" int 1 run scoreboard players get #trace.depth raytrace.seam
+execute store result storage raytrace:seam/stack frames[-1]."#trace.$t0" int 1 run scoreboard players get #trace.$t0 raytrace.seam
+execute store result storage raytrace:seam/stack frames[-1]."#trace.$t1" int 1 run scoreboard players get #trace.$t1 raytrace.seam
+execute store result storage raytrace:seam/stack frames[-1]."#trace.$t2" int 1 run scoreboard players get #trace.$t2 raytrace.seam
+execute store result storage raytrace:seam/stack frames[-1]."#trace.$t3" int 1 run scoreboard players get #trace.$t3 raytrace.seam
+data modify storage raytrace:seam/stack frames[-1]."f.trace.dx" set from storage raytrace:seam f.trace.dx
+data modify storage raytrace:seam/stack frames[-1]."f.trace.dy" set from storage raytrace:seam f.trace.dy
+data modify storage raytrace:seam/stack frames[-1]."f.trace.dz" set from storage raytrace:seam f.trace.dz
+data modify storage raytrace:seam/stack frames[-1]."f.trace.ox" set from storage raytrace:seam f.trace.ox
+data modify storage raytrace:seam/stack frames[-1]."f.trace.oy" set from storage raytrace:seam f.trace.oy
+data modify storage raytrace:seam/stack frames[-1]."f.trace.oz" set from storage raytrace:seam f.trace.oz
+data modify storage raytrace:seam/stack frames[-1]."f.trace.ground" set from storage raytrace:seam f.trace.ground
+data modify storage raytrace:seam/stack frames[-1]."f.trace.mirror" set from storage raytrace:seam f.trace.mirror
+data modify storage raytrace:seam/stack frames[-1]."f.trace.red" set from storage raytrace:seam f.trace.red
+data modify storage raytrace:seam/stack frames[-1]."f.trace.facing" set from storage raytrace:seam f.trace.facing
+data modify storage raytrace:seam/stack frames[-1]."f.trace.k" set from storage raytrace:seam f.trace.k
+data modify storage raytrace:seam/stack frames[-1]."f.trace.nx" set from storage raytrace:seam f.trace.nx
+data modify storage raytrace:seam/stack frames[-1]."f.trace.ny" set from storage raytrace:seam f.trace.ny
+data modify storage raytrace:seam/stack frames[-1]."f.trace.nz" set from storage raytrace:seam f.trace.nz
+data modify storage raytrace:seam/stack frames[-1]."f.trace.px" set from storage raytrace:seam f.trace.px
+data modify storage raytrace:seam/stack frames[-1]."f.trace.py" set from storage raytrace:seam f.trace.py
+data modify storage raytrace:seam/stack frames[-1]."f.trace.pz" set from storage raytrace:seam f.trace.pz
+data modify storage raytrace:seam f.trace.ox set from storage raytrace:seam f.trace.px
+data modify storage raytrace:seam f.trace.oy set from storage raytrace:seam f.trace.py
+data modify storage raytrace:seam f.trace.oz set from storage raytrace:seam f.trace.pz
+data modify storage raytrace:seam f.trace.dx set compute default float {type:"minecraft:sub",left:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.dx"},right:{type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.k"},{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.nx"}]}}
+data modify storage raytrace:seam f.trace.dy set compute default float {type:"minecraft:sub",left:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.dy"},right:{type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.k"},{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.ny"}]}}
+data modify storage raytrace:seam f.trace.dz set compute default float {type:"minecraft:sub",left:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.dz"},right:{type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.k"},{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.nz"}]}}
+execute store success score #trace.$ok raytrace.seam store result score #trace.depth raytrace.seam run compute default integer {type:"minecraft:sub",left:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#trace.depth"},score:"raytrace.seam"},right:1}
+execute if score #trace.$ok raytrace.seam matches 0 run function raytrace:_dbg/trace.arith
+execute store result score #trace.seen raytrace.seam run function raytrace:trace
+execute store result score #trace.depth raytrace.seam run data get storage raytrace:seam/stack frames[-1]."#trace.depth"
+execute store result score #trace.$t0 raytrace.seam run data get storage raytrace:seam/stack frames[-1]."#trace.$t0"
+execute store result score #trace.$t1 raytrace.seam run data get storage raytrace:seam/stack frames[-1]."#trace.$t1"
+execute store result score #trace.$t2 raytrace.seam run data get storage raytrace:seam/stack frames[-1]."#trace.$t2"
+execute store result score #trace.$t3 raytrace.seam run data get storage raytrace:seam/stack frames[-1]."#trace.$t3"
+data modify storage raytrace:seam f.trace.dx set from storage raytrace:seam/stack frames[-1]."f.trace.dx"
+data modify storage raytrace:seam f.trace.dy set from storage raytrace:seam/stack frames[-1]."f.trace.dy"
+data modify storage raytrace:seam f.trace.dz set from storage raytrace:seam/stack frames[-1]."f.trace.dz"
+data modify storage raytrace:seam f.trace.ox set from storage raytrace:seam/stack frames[-1]."f.trace.ox"
+data modify storage raytrace:seam f.trace.oy set from storage raytrace:seam/stack frames[-1]."f.trace.oy"
+data modify storage raytrace:seam f.trace.oz set from storage raytrace:seam/stack frames[-1]."f.trace.oz"
+data modify storage raytrace:seam f.trace.ground set from storage raytrace:seam/stack frames[-1]."f.trace.ground"
+data modify storage raytrace:seam f.trace.mirror set from storage raytrace:seam/stack frames[-1]."f.trace.mirror"
+data modify storage raytrace:seam f.trace.red set from storage raytrace:seam/stack frames[-1]."f.trace.red"
+data modify storage raytrace:seam f.trace.facing set from storage raytrace:seam/stack frames[-1]."f.trace.facing"
+data modify storage raytrace:seam f.trace.k set from storage raytrace:seam/stack frames[-1]."f.trace.k"
+data modify storage raytrace:seam f.trace.nx set from storage raytrace:seam/stack frames[-1]."f.trace.nx"
+data modify storage raytrace:seam f.trace.ny set from storage raytrace:seam/stack frames[-1]."f.trace.ny"
+data modify storage raytrace:seam f.trace.nz set from storage raytrace:seam/stack frames[-1]."f.trace.nz"
+data modify storage raytrace:seam f.trace.px set from storage raytrace:seam/stack frames[-1]."f.trace.px"
+data modify storage raytrace:seam f.trace.py set from storage raytrace:seam/stack frames[-1]."f.trace.py"
+data modify storage raytrace:seam f.trace.pz set from storage raytrace:seam/stack frames[-1]."f.trace.pz"
+data remove storage raytrace:seam/stack frames[-1]
+scoreboard players set #trace.$returned raytrace.seam 0
+scoreboard players operation #tint.color raytrace.seam = #trace.seen raytrace.seam
+execute store result score #trace.$ret raytrace.seam run function raytrace:tint
+scoreboard players set #trace.$returned raytrace.seam 1
+return 1
+
+==> data/raytrace/function/trace.3.mcfunction <==
+# raytrace:trace.3  {}
+scoreboard players set #trace.$ret raytrace.seam 6
+scoreboard players set #trace.$returned raytrace.seam 1
+return 1
+
+==> data/raytrace/function/trace.4.mcfunction <==
+# raytrace:trace.4  {}
+scoreboard players set #trace.$ret raytrace.seam 6
+scoreboard players set #trace.$returned raytrace.seam 1
+return 1
+
+==> data/raytrace/function/trace.5.mcfunction <==
+# raytrace:trace.5  {}
+scoreboard players set #trace.$ret raytrace.seam 5
+scoreboard players set #trace.$returned raytrace.seam 1
+return 1
+
+==> data/raytrace/function/trace.6.mcfunction <==
+# raytrace:trace.6  {}
+data modify storage raytrace:seam f.trace.px set compute default float {type:"minecraft:add",inputs:[{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.ox"},{type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.dx"},{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.red"}]}]}
+data modify storage raytrace:seam f.trace.py set compute default float {type:"minecraft:add",inputs:[{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.oy"},{type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.dy"},{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.red"}]}]}
+data modify storage raytrace:seam f.trace.pz set compute default float {type:"minecraft:add",inputs:[{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.oz"},{type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.dz"},{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.red"}]}]}
+data modify storage raytrace:seam f.trace.lit set compute default float {type:"minecraft:div",left:{type:"minecraft:add",inputs:[{type:"minecraft:add",inputs:[{type:"minecraft:mul",inputs:[{type:"minecraft:sub",left:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.px"},right:1.5},0.48]},{type:"minecraft:mul",inputs:[{type:"minecraft:sub",left:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.py"},right:-0.3},0.8]}]},{type:"minecraft:mul",inputs:[{type:"minecraft:sub",left:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.pz"},right:-1.0},-0.36]}]},right:0.7}
+execute unless predicate {type:"minecraft:float_value_check",value:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.lit"},test:{min:0.15}} run function raytrace:trace.3
+execute if score #trace.$returned raytrace.seam matches 1 run return run scoreboard players get #trace.$ret raytrace.seam
+data modify storage raytrace:seam f.in_shadow.px set from storage raytrace:seam f.trace.px
+data modify storage raytrace:seam f.in_shadow.py set from storage raytrace:seam f.trace.py
+data modify storage raytrace:seam f.in_shadow.pz set from storage raytrace:seam f.trace.pz
+execute store result score #trace.$t5 raytrace.seam run function raytrace:in_shadow
+execute if score #trace.$t5 raytrace.seam matches 1 run function raytrace:trace.4
+execute if score #trace.$returned raytrace.seam matches 1 run return run scoreboard players get #trace.$ret raytrace.seam
+execute unless predicate {type:"minecraft:float_value_check",value:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.lit"},test:{min:0.6}} run function raytrace:trace.5
+execute if score #trace.$returned raytrace.seam matches 1 run return run scoreboard players get #trace.$ret raytrace.seam
+scoreboard players set #trace.$ret raytrace.seam 4
+scoreboard players set #trace.$returned raytrace.seam 1
+return 1
+
+==> data/raytrace/function/trace.7.mcfunction <==
+# raytrace:trace.7  {}
+scoreboard players set #trace.$ret raytrace.seam 2
+scoreboard players set #trace.$returned raytrace.seam 1
+return 1
+
+==> data/raytrace/function/trace.8.mcfunction <==
+# raytrace:trace.8  {}
+execute store success score #trace.$ok raytrace.seam store result score #trace.$t11 raytrace.seam run compute default integer {type:"minecraft:floor_mod",left:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#trace.cell"},score:"raytrace.seam"},right:2}
+execute if score #trace.$ok raytrace.seam matches 0 run function raytrace:_dbg/trace.arith.2
+execute if score #trace.$t11 raytrace.seam matches 0 run function raytrace:trace.7
+execute if score #trace.$returned raytrace.seam matches 1 run return run scoreboard players get #trace.$ret raytrace.seam
+scoreboard players set #trace.$ret raytrace.seam 3
+scoreboard players set #trace.$returned raytrace.seam 1
+return 1
+
+==> data/raytrace/function/trace.9.mcfunction <==
+# raytrace:trace.9  {}
+scoreboard players set #trace.$ret raytrace.seam 0
+scoreboard players set #trace.$returned raytrace.seam 1
+return 1
+
+==> data/raytrace/function/trace.mcfunction <==
+# raytrace:trace  {}
+scoreboard players set #trace.$returned raytrace.seam 0
+data modify storage raytrace:seam f.sphere_t.cx set value -0.7f
+data modify storage raytrace:seam f.sphere_t.cy set value 0.4f
+data modify storage raytrace:seam f.sphere_t.cz set value 1.0f
+data modify storage raytrace:seam f.sphere_t.r set value 1.4f
+data modify storage raytrace:seam f.sphere_t.ox set from storage raytrace:seam f.trace.ox
+data modify storage raytrace:seam f.sphere_t.oy set from storage raytrace:seam f.trace.oy
+data modify storage raytrace:seam f.sphere_t.oz set from storage raytrace:seam f.trace.oz
+data modify storage raytrace:seam f.sphere_t.dx set from storage raytrace:seam f.trace.dx
+data modify storage raytrace:seam f.sphere_t.dy set from storage raytrace:seam f.trace.dy
+data modify storage raytrace:seam f.sphere_t.dz set from storage raytrace:seam f.trace.dz
+function raytrace:sphere_t
+data modify storage raytrace:seam f.trace.mirror set from storage raytrace:seam f.sphere_t.$ret
+data modify storage raytrace:seam f.sphere_t.cx set value 1.5f
+data modify storage raytrace:seam f.sphere_t.cy set value -0.3f
+data modify storage raytrace:seam f.sphere_t.cz set value -1.0f
+data modify storage raytrace:seam f.sphere_t.r set value 0.7f
+data modify storage raytrace:seam f.sphere_t.ox set from storage raytrace:seam f.trace.ox
+data modify storage raytrace:seam f.sphere_t.oy set from storage raytrace:seam f.trace.oy
+data modify storage raytrace:seam f.sphere_t.oz set from storage raytrace:seam f.trace.oz
+data modify storage raytrace:seam f.sphere_t.dx set from storage raytrace:seam f.trace.dx
+data modify storage raytrace:seam f.sphere_t.dy set from storage raytrace:seam f.trace.dy
+data modify storage raytrace:seam f.sphere_t.dz set from storage raytrace:seam f.trace.dz
+function raytrace:sphere_t
+data modify storage raytrace:seam f.trace.red set from storage raytrace:seam f.sphere_t.$ret
+data modify storage raytrace:seam f.trace.ground set compute default float {type:"minecraft:negate",input:1.0}
+execute unless predicate {type:"minecraft:float_value_check",value:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.dy"},test:{min:{type:"minecraft:negate",input:0.001}}} run data modify storage raytrace:seam f.trace.ground set compute default float {type:"minecraft:div",left:{type:"minecraft:sub",left:-1.0,right:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.oy"}},right:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.dy"}}
+scoreboard players set #trace.$t2 raytrace.seam 0
+execute unless predicate {type:"minecraft:float_value_check",value:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.red"},test:{min:0.0}} run scoreboard players set #trace.$t2 raytrace.seam 1
+execute unless predicate {type:"minecraft:float_value_check",value:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.mirror"},test:{min:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.red"}}} run scoreboard players set #trace.$t2 raytrace.seam 1
+scoreboard players set #trace.$t3 raytrace.seam 0
+execute unless predicate {type:"minecraft:float_value_check",value:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.ground"},test:{min:0.0}} run scoreboard players set #trace.$t3 raytrace.seam 1
+execute unless predicate {type:"minecraft:float_value_check",value:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.mirror"},test:{min:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.ground"}}} run scoreboard players set #trace.$t3 raytrace.seam 1
+execute unless predicate {type:"minecraft:float_value_check",value:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.mirror"},test:{max:0.0}} if score #trace.$t2 raytrace.seam matches 1 if score #trace.$t3 raytrace.seam matches 1 run function raytrace:trace.2
+execute if score #trace.$returned raytrace.seam matches 1 run return run scoreboard players get #trace.$ret raytrace.seam
+scoreboard players set #trace.$t4 raytrace.seam 0
+execute unless predicate {type:"minecraft:float_value_check",value:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.ground"},test:{min:0.0}} run scoreboard players set #trace.$t4 raytrace.seam 1
+execute unless predicate {type:"minecraft:float_value_check",value:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.red"},test:{min:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.ground"}}} run scoreboard players set #trace.$t4 raytrace.seam 1
+execute unless predicate {type:"minecraft:float_value_check",value:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.red"},test:{max:0.0}} if score #trace.$t4 raytrace.seam matches 1 run function raytrace:trace.6
+execute if score #trace.$returned raytrace.seam matches 1 run return run scoreboard players get #trace.$ret raytrace.seam
+execute unless predicate {type:"minecraft:float_value_check",value:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.ground"},test:{max:0.0}} unless predicate {type:"minecraft:float_value_check",value:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.ground"},test:{min:30.0}} run function raytrace:trace.10
+execute if score #trace.$returned raytrace.seam matches 1 run return run scoreboard players get #trace.$ret raytrace.seam
+execute unless predicate {type:"minecraft:float_value_check",value:{type:"minecraft:storage",storage:"raytrace:seam",path:"f.trace.dy"},test:{max:0.25}} run function raytrace:trace.11
+execute if score #trace.$returned raytrace.seam matches 1 run return run scoreboard players get #trace.$ret raytrace.seam
+return 8
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "raytrace (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}

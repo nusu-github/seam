@@ -1,0 +1,307 @@
+---
+source: crates/seam/tests/examples.rs
+expression: packs(path)
+input_file: tools/programs/loops.seam
+---
+######## release
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "probe:load"
+  ]
+}
+
+==> data/probe/function/adopt.0.mcfunction <==
+# probe:adopt.0  { this: Grunt }
+function probe:grunt/attach
+scoreboard players set @s hp 3
+
+==> data/probe/function/adopt.mcfunction <==
+# probe:adopt  {}
+execute as @e[type=minecraft:zombie] if entity @s[type=zombie] unless entity @s[tag=probe.Grunt] run function probe:adopt.0
+
+==> data/probe/function/grunt/attach.mcfunction <==
+# probe:grunt/attach  { this: Grunt }
+tag @s add probe.Grunt
+execute unless score @s hp = @s hp run scoreboard players set @s hp 7
+
+==> data/probe/function/grunt/new.mcfunction <==
+# probe:grunt/new  { this: Grunt, at: this }
+tag @s add probe.Grunt
+scoreboard players set @s hp 7
+
+==> data/probe/function/grunt/ret.0.mcfunction <==
+# probe:grunt/ret.0  { this: Entity, at }
+scoreboard players set #grunt.ret.$ret probe.seam 2
+scoreboard players set #grunt.ret.$returned probe.seam 1
+return 1
+
+==> data/probe/function/grunt/ret.mcfunction <==
+# probe:grunt/ret  { this: Grunt }
+scoreboard players set #grunt.ret.$returned probe.seam 0
+execute on attacker run function probe:grunt/ret.0
+execute if score #grunt.ret.$returned probe.seam matches 1 run return run scoreboard players get #grunt.ret.$ret probe.seam
+return 1
+
+==> data/probe/function/grunt/who.0.mcfunction <==
+# probe:grunt/who.0  { this: Player, at }
+scoreboard players set #grunt.who.$t0 probe.seam 1
+scoreboard players set #seen probe.seam 1
+
+==> data/probe/function/grunt/who.mcfunction <==
+# probe:grunt/who  { this: Grunt }
+scoreboard players set #grunt.who.$t0 probe.seam 0
+execute on attacker if entity @s[type=player] run function probe:grunt/who.0
+execute if score #grunt.who.$t0 probe.seam matches 0 run scoreboard players set #seen probe.seam 0
+
+==> data/probe/function/load.mcfunction <==
+# probe:load  {}
+scoreboard objectives add hp dummy
+scoreboard objectives add probe.seam dummy
+execute unless score #sum probe.seam = #sum probe.seam run scoreboard players set #sum probe.seam 0
+execute unless score #steps probe.seam = #steps probe.seam run scoreboard players set #steps probe.seam 0
+execute unless score #seen probe.seam = #seen probe.seam run scoreboard players set #seen probe.seam 0
+
+==> data/probe/function/loops.0.mcfunction <==
+# probe:loops.0  {}
+scoreboard players set #loops.$continued probe.seam 1
+return 1
+
+==> data/probe/function/loops.1.mcfunction <==
+# probe:loops.1  {}
+scoreboard players set #loops.$broke probe.seam 1
+return 1
+
+==> data/probe/function/loops.2.mcfunction <==
+# probe:loops.2  {}
+execute if score #loops.i probe.seam matches 2 run function probe:loops.0
+execute if score #loops.$continued probe.seam matches 1 run return 1
+execute if score #loops.i probe.seam matches 5 run function probe:loops.1
+execute if score #loops.$broke probe.seam matches 1 run return 1
+scoreboard players operation #sum probe.seam += #loops.i probe.seam
+
+==> data/probe/function/loops.3.mcfunction <==
+# probe:loops.3  {}
+function probe:loops.2
+scoreboard players set #loops.$continued probe.seam 0
+execute if score #loops.$broke probe.seam matches 1 run return run scoreboard players set #loops.$broke probe.seam 0
+scoreboard players add #loops.i probe.seam 1
+execute if score #loops.i probe.seam matches ..5 run function probe:loops.3
+
+==> data/probe/function/loops.4.mcfunction <==
+# probe:loops.4  {}
+function probe:loops.6
+execute if score #loops.$broke probe.seam matches 1 run return run scoreboard players set #loops.$broke probe.seam 0
+execute if score #steps probe.seam matches ..9 run function probe:loops.4
+
+==> data/probe/function/loops.5.mcfunction <==
+# probe:loops.5  {}
+scoreboard players set #loops.$broke probe.seam 1
+return 1
+
+==> data/probe/function/loops.6.mcfunction <==
+# probe:loops.6  {}
+scoreboard players add #steps probe.seam 1
+execute if score #steps probe.seam matches 4 run function probe:loops.5
+execute if score #loops.$broke probe.seam matches 1 run return 1
+
+==> data/probe/function/loops.mcfunction <==
+# probe:loops  {}
+scoreboard players set #sum probe.seam 0
+scoreboard players set #loops.i probe.seam 0
+execute if score #loops.i probe.seam matches ..5 run function probe:loops.3
+scoreboard players set #steps probe.seam 0
+execute if score #steps probe.seam matches ..9 run function probe:loops.4
+
+==> data/probe/function/skip.0.mcfunction <==
+# probe:skip.0  { this: Grunt }
+scoreboard players set #skip.$continued probe.seam 1
+return 1
+
+==> data/probe/function/skip.1.mcfunction <==
+# probe:skip.1  { this: Grunt, at }
+scoreboard players set #skip.$continued probe.seam 0
+execute if score @s hp matches 3 run function probe:skip.0
+execute if score #skip.$continued probe.seam matches 1 run return 1
+scoreboard players set @s hp 1
+
+==> data/probe/function/skip.mcfunction <==
+# probe:skip  {}
+execute as @e[type=zombie,tag=probe.Grunt] run function probe:skip.1
+scoreboard players set #skip.$continued probe.seam 0
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "probe (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}
+
+######## debug
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "probe:load"
+  ]
+}
+
+==> data/probe/function/_dbg/grunt.unset.mcfunction <==
+# probe:_dbg/grunt.unset  { this: Grunt }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"Grunt: a score field of this entity is unset; `summon Grunt` sets them"},{"text":": hp = "},{"score":{"name":"@s","objective":"hp"}}]
+return fail
+
+==> data/probe/function/_dbg/loops.arith.1.mcfunction <==
+# probe:_dbg/loops.arith.1  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"loops: steps + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/probe/function/_dbg/loops.arith.mcfunction <==
+# probe:_dbg/loops.arith  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"loops: sum + i overflowed or divided by zero; the result is 0"}]
+
+==> data/probe/function/adopt.0.mcfunction <==
+# probe:adopt.0  { this: Grunt }
+function probe:grunt/attach
+scoreboard players set @s hp 3
+
+==> data/probe/function/adopt.mcfunction <==
+# probe:adopt  {}
+execute as @e[type=minecraft:zombie] if entity @s[type=zombie] unless entity @s[tag=probe.Grunt] run function probe:adopt.0
+
+==> data/probe/function/grunt/attach.mcfunction <==
+# probe:grunt/attach  { this: Grunt }
+tag @s add probe.Grunt
+execute unless score @s hp = @s hp run scoreboard players set @s hp 7
+
+==> data/probe/function/grunt/new.mcfunction <==
+# probe:grunt/new  { this: Grunt, at: this }
+tag @s add probe.Grunt
+scoreboard players set @s hp 7
+
+==> data/probe/function/grunt/ret.0.mcfunction <==
+# probe:grunt/ret.0  { this: Entity, at }
+scoreboard players set #grunt.ret.$ret probe.seam 2
+scoreboard players set #grunt.ret.$returned probe.seam 1
+return 1
+
+==> data/probe/function/grunt/ret.mcfunction <==
+# probe:grunt/ret  { this: Grunt }
+scoreboard players set #grunt.ret.$returned probe.seam 0
+execute unless score @s hp = @s hp run return run function probe:_dbg/grunt.unset
+execute on attacker run function probe:grunt/ret.0
+execute if score #grunt.ret.$returned probe.seam matches 1 run return run scoreboard players get #grunt.ret.$ret probe.seam
+return 1
+
+==> data/probe/function/grunt/who.0.mcfunction <==
+# probe:grunt/who.0  { this: Player, at }
+scoreboard players set #grunt.who.$t0 probe.seam 1
+scoreboard players set #seen probe.seam 1
+
+==> data/probe/function/grunt/who.mcfunction <==
+# probe:grunt/who  { this: Grunt }
+execute unless score @s hp = @s hp run return run function probe:_dbg/grunt.unset
+scoreboard players set #grunt.who.$t0 probe.seam 0
+execute on attacker if entity @s[type=player] run function probe:grunt/who.0
+execute if score #grunt.who.$t0 probe.seam matches 0 run scoreboard players set #seen probe.seam 0
+
+==> data/probe/function/load.mcfunction <==
+# probe:load  {}
+scoreboard objectives add hp dummy
+scoreboard objectives add probe.seam dummy
+execute unless score #sum probe.seam = #sum probe.seam run scoreboard players set #sum probe.seam 0
+execute unless score #steps probe.seam = #steps probe.seam run scoreboard players set #steps probe.seam 0
+execute unless score #seen probe.seam = #seen probe.seam run scoreboard players set #seen probe.seam 0
+
+==> data/probe/function/loops.0.mcfunction <==
+# probe:loops.0  {}
+scoreboard players set #loops.$continued probe.seam 1
+return 1
+
+==> data/probe/function/loops.1.mcfunction <==
+# probe:loops.1  {}
+scoreboard players set #loops.$broke probe.seam 1
+return 1
+
+==> data/probe/function/loops.2.mcfunction <==
+# probe:loops.2  {}
+execute if score #loops.i probe.seam matches 2 run function probe:loops.0
+execute if score #loops.$continued probe.seam matches 1 run return 1
+execute if score #loops.i probe.seam matches 5 run function probe:loops.1
+execute if score #loops.$broke probe.seam matches 1 run return 1
+execute store success score #loops.$ok probe.seam store result score #sum probe.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#sum"},score:"probe.seam"},{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#loops.i"},score:"probe.seam"}]}
+execute if score #loops.$ok probe.seam matches 0 run function probe:_dbg/loops.arith
+
+==> data/probe/function/loops.3.mcfunction <==
+# probe:loops.3  {}
+function probe:loops.2
+scoreboard players set #loops.$continued probe.seam 0
+execute if score #loops.$broke probe.seam matches 1 run return run scoreboard players set #loops.$broke probe.seam 0
+scoreboard players add #loops.i probe.seam 1
+execute if score #loops.i probe.seam matches ..5 run function probe:loops.3
+
+==> data/probe/function/loops.4.mcfunction <==
+# probe:loops.4  {}
+function probe:loops.6
+execute if score #loops.$broke probe.seam matches 1 run return run scoreboard players set #loops.$broke probe.seam 0
+execute if score #steps probe.seam matches ..9 run function probe:loops.4
+
+==> data/probe/function/loops.5.mcfunction <==
+# probe:loops.5  {}
+scoreboard players set #loops.$broke probe.seam 1
+return 1
+
+==> data/probe/function/loops.6.mcfunction <==
+# probe:loops.6  {}
+execute store success score #loops.$ok probe.seam store result score #steps probe.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#steps"},score:"probe.seam"},1]}
+execute if score #loops.$ok probe.seam matches 0 run function probe:_dbg/loops.arith.1
+execute if score #steps probe.seam matches 4 run function probe:loops.5
+execute if score #loops.$broke probe.seam matches 1 run return 1
+
+==> data/probe/function/loops.mcfunction <==
+# probe:loops  {}
+scoreboard players set #sum probe.seam 0
+scoreboard players set #loops.i probe.seam 0
+execute if score #loops.i probe.seam matches ..5 run function probe:loops.3
+scoreboard players set #steps probe.seam 0
+execute if score #steps probe.seam matches ..9 run function probe:loops.4
+
+==> data/probe/function/skip.0.mcfunction <==
+# probe:skip.0  { this: Grunt }
+scoreboard players set #skip.$continued probe.seam 1
+return 1
+
+==> data/probe/function/skip.1.mcfunction <==
+# probe:skip.1  { this: Grunt, at }
+scoreboard players set #skip.$continued probe.seam 0
+execute if score @s hp matches 3 run function probe:skip.0
+execute if score #skip.$continued probe.seam matches 1 run return 1
+scoreboard players set @s hp 1
+
+==> data/probe/function/skip.mcfunction <==
+# probe:skip  {}
+execute as @e[type=zombie,tag=probe.Grunt] run function probe:skip.1
+scoreboard players set #skip.$continued probe.seam 0
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "probe (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}

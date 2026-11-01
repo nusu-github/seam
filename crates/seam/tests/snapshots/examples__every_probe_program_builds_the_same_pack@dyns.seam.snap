@@ -1,0 +1,112 @@
+---
+source: crates/seam/tests/examples.rs
+expression: packs(path)
+input_file: tools/programs/dyns.seam
+---
+######## release
+
+==> data/dn/function/go.m0.mcfunction <==
+# dn:go.m0  {}
+$scoreboard players set #out dn.seam $(a0)
+
+==> data/dn/function/go.m1.mcfunction <==
+# dn:go.m1  {}
+$data modify storage dn:seam g.t set value "$(a0)!"
+
+==> data/dn/function/go.m2.mcfunction <==
+# dn:go.m2  {}
+$data modify storage dn:seam g.u set value $(a0)
+
+==> data/dn/function/go.mcfunction <==
+# dn:go  {}
+execute store result storage dn:seam/args go.m0.a0 int 1 run scoreboard players get #go.x dn.seam
+function dn:go.m0 with storage dn:seam/args go.m0
+data modify storage dn:seam/args go.m1.a0 set from storage dn:seam g.s
+function dn:go.m1 with storage dn:seam/args go.m1
+data modify storage dn:seam/args go.m2.a0 set from storage dn:seam g.f
+function dn:go.m2 with storage dn:seam/args go.m2
+
+==> data/dn/function/load.mcfunction <==
+# dn:load  {}
+scoreboard objectives add dn.seam dummy
+execute unless score #out dn.seam = #out dn.seam run scoreboard players set #out dn.seam 0
+data modify storage dn:seam g.s set value "abc"
+data modify storage dn:seam g.f set value 1.5f
+execute unless data storage dn:seam g.t run data modify storage dn:seam g.t set value ""
+execute unless data storage dn:seam g.u run data modify storage dn:seam g.u set value 0.0f
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "dn:load"
+  ]
+}
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "dn (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}
+
+######## debug
+
+==> data/dn/function/go.m0.mcfunction <==
+# dn:go.m0  {}
+$scoreboard players set #out dn.seam $(a0)
+
+==> data/dn/function/go.m1.mcfunction <==
+# dn:go.m1  {}
+$data modify storage dn:seam g.t set value "$(a0)!"
+
+==> data/dn/function/go.m2.mcfunction <==
+# dn:go.m2  {}
+$data modify storage dn:seam g.u set value $(a0)
+
+==> data/dn/function/go.mcfunction <==
+# dn:go  {}
+execute store result storage dn:seam/args go.m0.a0 int 1 run scoreboard players get #go.x dn.seam
+function dn:go.m0 with storage dn:seam/args go.m0
+data modify storage dn:seam/args go.m1.a0 set from storage dn:seam g.s
+function dn:go.m1 with storage dn:seam/args go.m1
+data modify storage dn:seam/args go.m2.a0 set from storage dn:seam g.f
+function dn:go.m2 with storage dn:seam/args go.m2
+
+==> data/dn/function/load.mcfunction <==
+# dn:load  {}
+scoreboard objectives add dn.seam dummy
+execute unless score #out dn.seam = #out dn.seam run scoreboard players set #out dn.seam 0
+data modify storage dn:seam g.s set value "abc"
+data modify storage dn:seam g.f set value 1.5f
+execute unless data storage dn:seam g.t run data modify storage dn:seam g.t set value ""
+execute unless data storage dn:seam g.u run data modify storage dn:seam g.u set value 0.0f
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "dn:load"
+  ]
+}
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "dn (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}

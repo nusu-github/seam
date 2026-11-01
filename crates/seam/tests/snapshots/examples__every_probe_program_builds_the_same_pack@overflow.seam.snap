@@ -1,0 +1,102 @@
+---
+source: crates/seam/tests/examples.rs
+expression: packs(path)
+input_file: tools/programs/overflow.seam
+---
+######## release
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "ovf:load"
+  ]
+}
+
+==> data/ovf/function/f.mcfunction <==
+# ovf:f  {}
+scoreboard players set #big ovf.seam 2147483647
+scoreboard players add #big ovf.seam 1
+scoreboard players set #zero ovf.seam 0
+execute store result score #quotient ovf.seam run compute default integer {type:"minecraft:floor_div",left:10,right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#zero"},score:"ovf.seam"}}
+scoreboard players set #inside ovf.seam 0
+execute if predicate {type:"minecraft:int_value_check",value:{type:"minecraft:floor_div",left:10,right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#zero"},score:"ovf.seam"}},test:{min:{type:"minecraft:add",inputs:[2,1]}}} run scoreboard players set #inside ovf.seam 1
+
+==> data/ovf/function/load.mcfunction <==
+# ovf:load  {}
+scoreboard objectives add ovf.seam dummy
+execute unless score #big ovf.seam = #big ovf.seam run scoreboard players set #big ovf.seam 0
+execute unless score #zero ovf.seam = #zero ovf.seam run scoreboard players set #zero ovf.seam 0
+execute unless score #quotient ovf.seam = #quotient ovf.seam run scoreboard players set #quotient ovf.seam 0
+execute unless score #inside ovf.seam = #inside ovf.seam run scoreboard players set #inside ovf.seam 0
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "ovf (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}
+
+######## debug
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "ovf:load"
+  ]
+}
+
+==> data/ovf/function/_dbg/f.arith.1.mcfunction <==
+# ovf:_dbg/f.arith.1  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"f: 10 / zero overflowed or divided by zero; the result is 0"}]
+
+==> data/ovf/function/_dbg/f.arith.2.mcfunction <==
+# ovf:_dbg/f.arith.2  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"f: 10 / zero overflowed or divided by zero; the result is 0"}]
+
+==> data/ovf/function/_dbg/f.arith.mcfunction <==
+# ovf:_dbg/f.arith  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"f: big + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/ovf/function/f.mcfunction <==
+# ovf:f  {}
+scoreboard players set #big ovf.seam 2147483647
+execute store success score #f.$ok ovf.seam store result score #big ovf.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#big"},score:"ovf.seam"},1]}
+execute if score #f.$ok ovf.seam matches 0 run function ovf:_dbg/f.arith
+scoreboard players set #zero ovf.seam 0
+execute store success score #f.$ok ovf.seam store result score #quotient ovf.seam run compute default integer {type:"minecraft:floor_div",left:10,right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#zero"},score:"ovf.seam"}}
+execute if score #f.$ok ovf.seam matches 0 run function ovf:_dbg/f.arith.1
+scoreboard players set #inside ovf.seam 0
+execute store success score #f.$ok ovf.seam store result score #f.$t0 ovf.seam run compute default integer {type:"minecraft:floor_div",left:10,right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#zero"},score:"ovf.seam"}}
+execute if score #f.$ok ovf.seam matches 0 run function ovf:_dbg/f.arith.2
+execute if score #f.$t0 ovf.seam matches 3.. run scoreboard players set #inside ovf.seam 1
+
+==> data/ovf/function/load.mcfunction <==
+# ovf:load  {}
+scoreboard objectives add ovf.seam dummy
+execute unless score #big ovf.seam = #big ovf.seam run scoreboard players set #big ovf.seam 0
+execute unless score #zero ovf.seam = #zero ovf.seam run scoreboard players set #zero ovf.seam 0
+execute unless score #quotient ovf.seam = #quotient ovf.seam run scoreboard players set #quotient ovf.seam 0
+execute unless score #inside ovf.seam = #inside ovf.seam run scoreboard players set #inside ovf.seam 0
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "ovf (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}

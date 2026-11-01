@@ -97,9 +97,13 @@ for instance `boss_fight:pulse = 3 + 17*|@e[type=zombie,tag=boss_fight.Boss,dist
 `example boss` writes the hand-built program of design section 5, which the
 lowering of the same source reproduces exactly.
 
-Golden tests use [insta](https://insta.rs); after an intended change to the
-generated output, review and accept the snapshots with `cargo insta review`
-or `INSTA_UPDATE=always cargo test`.
+Golden tests use [insta](https://insta.rs). The expected commands of
+`crates/seam/tests/lower_rules.rs` are inline snapshots next to the source
+that produces them, and `crates/seam/tests/examples.rs` pins the release and
+debug pack of every program in `examples/` and `tools/programs/`. After an
+intended change to the generated output, review the diffs with
+`cargo insta review` (or accept them all with `cargo insta test --accept`);
+`cargo install cargo-insta` provides the command.
 
 ## License
 

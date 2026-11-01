@@ -1,0 +1,348 @@
+---
+source: crates/seam/tests/examples.rs
+expression: packs(path)
+input_file: examples/07_mandelbrot.seam
+---
+######## release
+
+==> data/mandelbrot/function/_rt/rebuild.mcfunction <==
+# mandelbrot:_rt/rebuild  {}
+tag @e[tag=mandelbrot.co.painter.draw] remove mandelbrot.co.painter.draw
+
+==> data/mandelbrot/function/draw.0.mcfunction <==
+# mandelbrot:draw.0  { this: Painter, at: this }
+function mandelbrot:painter/new
+function mandelbrot:painter/draw
+
+==> data/mandelbrot/function/draw.mcfunction <==
+# mandelbrot:draw  { at }
+execute summon marker run function mandelbrot:draw.0
+
+==> data/mandelbrot/function/escape.0.mcfunction <==
+# mandelbrot:escape.0  {}
+scoreboard players operation #escape.$ret mandelbrot.seam = #escape.iter mandelbrot.seam
+scoreboard players set #escape.$returned mandelbrot.seam 1
+return 1
+
+==> data/mandelbrot/function/escape.1.mcfunction <==
+# mandelbrot:escape.1  {}
+execute store result score #escape.zr2 mandelbrot.seam run compute default integer {type:"minecraft:floor_div",left:{type:"minecraft:mul",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#escape.zr"},score:"mandelbrot.seam"},{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#escape.zr"},score:"mandelbrot.seam"}]},right:1000}
+execute store result score #escape.zi2 mandelbrot.seam run compute default integer {type:"minecraft:floor_div",left:{type:"minecraft:mul",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#escape.zi"},score:"mandelbrot.seam"},{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#escape.zi"},score:"mandelbrot.seam"}]},right:1000}
+execute if predicate {type:"minecraft:int_value_check",value:{type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#escape.zr2"},score:"mandelbrot.seam"},{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#escape.zi2"},score:"mandelbrot.seam"}]},test:{min:{type:"minecraft:add",inputs:[4000,1]}}} run function mandelbrot:escape.0
+execute if score #escape.$returned mandelbrot.seam matches 1 run return run scoreboard players get #escape.$ret mandelbrot.seam
+execute store result score #escape.zi mandelbrot.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:floor_div",left:{type:"minecraft:mul",inputs:[{type:"minecraft:mul",inputs:[2,{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#escape.zr"},score:"mandelbrot.seam"}]},{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#escape.zi"},score:"mandelbrot.seam"}]},right:1000},{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#escape.ci"},score:"mandelbrot.seam"}]}
+execute store result score #escape.zr mandelbrot.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:sub",left:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#escape.zr2"},score:"mandelbrot.seam"},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#escape.zi2"},score:"mandelbrot.seam"}},{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#escape.cr"},score:"mandelbrot.seam"}]}
+scoreboard players add #escape.iter mandelbrot.seam 1
+execute if score #escape.iter mandelbrot.seam matches ..15 run function mandelbrot:escape.1
+
+==> data/mandelbrot/function/escape.mcfunction <==
+# mandelbrot:escape  {}
+scoreboard players set #escape.$returned mandelbrot.seam 0
+scoreboard players set #escape.zr mandelbrot.seam 0
+scoreboard players set #escape.zi mandelbrot.seam 0
+scoreboard players set #escape.iter mandelbrot.seam 0
+execute if score #escape.iter mandelbrot.seam matches ..15 run function mandelbrot:escape.1
+execute if score #escape.$returned mandelbrot.seam matches 1 run return run scoreboard players get #escape.$ret mandelbrot.seam
+return 16
+
+==> data/mandelbrot/function/load.mcfunction <==
+# mandelbrot:load  {}
+scoreboard objectives add mandelbrot.co.painter.draw.gx dummy
+scoreboard objectives add mandelbrot.co.painter.draw.gz dummy
+scoreboard objectives add mandelbrot.co.painter.draw.n dummy
+scoreboard objectives add mandelbrot.co.painter.draw.pc dummy
+scoreboard objectives add mandelbrot.co.painter.draw.wake dummy
+scoreboard objectives add mandelbrot.seam dummy
+scoreboard players set #$c45 mandelbrot.seam 45
+scoreboard players set #$c1000 mandelbrot.seam 1000
+execute unless data storage mandelbrot:seam {"$build":"1d228a72ce5086e8"} run function mandelbrot:_rt/rebuild
+data modify storage mandelbrot:seam $build set value "1d228a72ce5086e8"
+
+==> data/mandelbrot/function/painter/attach.mcfunction <==
+# mandelbrot:painter/attach  { this: Painter }
+tag @s add mandelbrot.Painter
+
+==> data/mandelbrot/function/painter/draw.0.0.mcfunction <==
+# mandelbrot:painter/draw.0.0  { this: Painter }
+scoreboard players add @s mandelbrot.co.painter.draw.gx 1
+function mandelbrot:painter/draw.0
+
+==> data/mandelbrot/function/painter/draw.0.1.0.mcfunction <==
+# mandelbrot:painter/draw.0.1.0  { this: Painter }
+execute store success score #painter.draw.$t0 mandelbrot.seam if score @s mandelbrot.co.painter.draw.n matches 9..
+execute if score #painter.draw.$t0 mandelbrot.seam matches 1 run setblock ~ ~ ~ minecraft:cyan_concrete
+execute if score #painter.draw.$t0 mandelbrot.seam matches 0 if score @s mandelbrot.co.painter.draw.n matches 5.. run setblock ~ ~ ~ minecraft:blue_concrete
+
+==> data/mandelbrot/function/painter/draw.0.1.1.mcfunction <==
+# mandelbrot:painter/draw.0.1.1  { this: Painter, at: this }
+execute store success score #painter.draw.$t1 mandelbrot.seam if score @s mandelbrot.co.painter.draw.n matches 16
+execute if score #painter.draw.$t1 mandelbrot.seam matches 1 run setblock ~ ~ ~ minecraft:black_concrete
+execute if score #painter.draw.$t1 mandelbrot.seam matches 0 run function mandelbrot:painter/draw.0.1.0
+tp @s ~ ~ ~1
+
+==> data/mandelbrot/function/painter/draw.0.1.2.mcfunction <==
+# mandelbrot:painter/draw.0.1.2  { this: Painter }
+execute store result score #escape.cr mandelbrot.seam run compute default integer {type:"minecraft:sub",left:{type:"minecraft:mul",inputs:[{type:"minecraft:sub",left:{type:"minecraft:score",target:"this",score:"mandelbrot.co.painter.draw.gx"},right:32},45]},right:500}
+execute store result score #escape.ci mandelbrot.seam run compute default integer {type:"minecraft:mul",inputs:[{type:"minecraft:sub",left:{type:"minecraft:score",target:"this",score:"mandelbrot.co.painter.draw.gz"},right:32},45]}
+execute store result score @s mandelbrot.co.painter.draw.n run function mandelbrot:escape
+execute at @s run function mandelbrot:painter/draw.0.1.1
+scoreboard players add @s mandelbrot.co.painter.draw.gz 1
+execute if score @s mandelbrot.co.painter.draw.gz matches ..63 run function mandelbrot:painter/draw.0.1.2
+
+==> data/mandelbrot/function/painter/draw.0.1.mcfunction <==
+# mandelbrot:painter/draw.0.1  { this: Painter }
+scoreboard players set @s mandelbrot.co.painter.draw.gz 0
+execute if score @s mandelbrot.co.painter.draw.gz matches ..63 run function mandelbrot:painter/draw.0.1.2
+execute at @s run tp @s ~1 ~ ~-64
+scoreboard players set @s mandelbrot.co.painter.draw.pc 1
+execute store result score @s mandelbrot.co.painter.draw.wake run time query gametime
+scoreboard players add @s mandelbrot.co.painter.draw.wake 1
+schedule function mandelbrot:painter/draw.wake 1t append
+
+==> data/mandelbrot/function/painter/draw.0.mcfunction <==
+# mandelbrot:painter/draw.0  { this: Painter }
+execute if score @s mandelbrot.co.painter.draw.gx matches ..63 run function mandelbrot:painter/draw.0.1
+execute unless score @s mandelbrot.co.painter.draw.gx matches ..63 run function mandelbrot:painter/draw.k1
+
+==> data/mandelbrot/function/painter/draw.k1.mcfunction <==
+# mandelbrot:painter/draw.k1  { this: Painter }
+tellraw @a "The fractal is finished"
+kill @s
+tag @s remove mandelbrot.co.painter.draw
+
+==> data/mandelbrot/function/painter/draw.mcfunction <==
+# mandelbrot:painter/draw  { this: Painter }
+tag @s add mandelbrot.co.painter.draw
+scoreboard players set @s mandelbrot.co.painter.draw.gx 0
+function mandelbrot:painter/draw.0
+
+==> data/mandelbrot/function/painter/draw.poll.mcfunction <==
+# mandelbrot:painter/draw.poll  {}
+execute store result score #$now mandelbrot.seam run time query gametime
+execute as @e[type=marker,tag=mandelbrot.Painter,tag=mandelbrot.co.painter.draw] at @s if score @s mandelbrot.co.painter.draw.wake <= #$now mandelbrot.seam run function mandelbrot:painter/draw.resume
+
+==> data/mandelbrot/function/painter/draw.resume.mcfunction <==
+# mandelbrot:painter/draw.resume  { this: Painter, at: this }
+execute if score @s mandelbrot.co.painter.draw.pc matches 1 run return run function mandelbrot:painter/draw.0.0
+
+==> data/mandelbrot/function/painter/draw.wake.mcfunction <==
+# mandelbrot:painter/draw.wake  {}
+execute store result score #$now mandelbrot.seam run time query gametime
+execute as @e[type=marker,tag=mandelbrot.Painter,tag=mandelbrot.co.painter.draw] at @s if score @s mandelbrot.co.painter.draw.wake <= #$now mandelbrot.seam run function mandelbrot:painter/draw.resume
+
+==> data/mandelbrot/function/painter/new.mcfunction <==
+# mandelbrot:painter/new  { this: Painter, at: this }
+tag @s add mandelbrot.Painter
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "mandelbrot:load"
+  ]
+}
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "mandelbrot (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}
+
+######## debug
+
+==> data/mandelbrot/function/_dbg/escape.arith.1.mcfunction <==
+# mandelbrot:_dbg/escape.arith.1  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"escape: zi * zi / SCALE overflowed or divided by zero; the result is 0"}]
+
+==> data/mandelbrot/function/_dbg/escape.arith.2.mcfunction <==
+# mandelbrot:_dbg/escape.arith.2  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"escape: zr2 + zi2 overflowed or divided by zero; the result is 0"}]
+
+==> data/mandelbrot/function/_dbg/escape.arith.3.mcfunction <==
+# mandelbrot:_dbg/escape.arith.3  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"escape: 2 * zr * zi / SCALE + ci overflowed or divided by zero; the result is 0"}]
+
+==> data/mandelbrot/function/_dbg/escape.arith.4.mcfunction <==
+# mandelbrot:_dbg/escape.arith.4  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"escape: zr2 - zi2 + cr overflowed or divided by zero; the result is 0"}]
+
+==> data/mandelbrot/function/_dbg/escape.arith.mcfunction <==
+# mandelbrot:_dbg/escape.arith  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"escape: zr * zr / SCALE overflowed or divided by zero; the result is 0"}]
+
+==> data/mandelbrot/function/_dbg/painter.draw.arith.1.mcfunction <==
+# mandelbrot:_dbg/painter.draw.arith.1  { this: Painter }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"painter/draw.0.1: (gz - 32) * 45 overflowed or divided by zero; the result is 0"}]
+
+==> data/mandelbrot/function/_dbg/painter.draw.arith.mcfunction <==
+# mandelbrot:_dbg/painter.draw.arith  { this: Painter }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"painter/draw.0.1: (gx - 32) * 45 - 500 overflowed or divided by zero; the result is 0"}]
+
+==> data/mandelbrot/function/_rt/rebuild.mcfunction <==
+# mandelbrot:_rt/rebuild  {}
+tag @e[tag=mandelbrot.co.painter.draw] remove mandelbrot.co.painter.draw
+
+==> data/mandelbrot/function/draw.0.mcfunction <==
+# mandelbrot:draw.0  { this: Painter, at: this }
+function mandelbrot:painter/new
+function mandelbrot:painter/draw
+
+==> data/mandelbrot/function/draw.mcfunction <==
+# mandelbrot:draw  { at }
+execute summon marker run function mandelbrot:draw.0
+
+==> data/mandelbrot/function/escape.0.mcfunction <==
+# mandelbrot:escape.0  {}
+scoreboard players operation #escape.$ret mandelbrot.seam = #escape.iter mandelbrot.seam
+scoreboard players set #escape.$returned mandelbrot.seam 1
+return 1
+
+==> data/mandelbrot/function/escape.1.mcfunction <==
+# mandelbrot:escape.1  {}
+execute store success score #escape.$ok mandelbrot.seam store result score #escape.zr2 mandelbrot.seam run compute default integer {type:"minecraft:floor_div",left:{type:"minecraft:mul",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#escape.zr"},score:"mandelbrot.seam"},{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#escape.zr"},score:"mandelbrot.seam"}]},right:1000}
+execute if score #escape.$ok mandelbrot.seam matches 0 run function mandelbrot:_dbg/escape.arith
+execute store success score #escape.$ok mandelbrot.seam store result score #escape.zi2 mandelbrot.seam run compute default integer {type:"minecraft:floor_div",left:{type:"minecraft:mul",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#escape.zi"},score:"mandelbrot.seam"},{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#escape.zi"},score:"mandelbrot.seam"}]},right:1000}
+execute if score #escape.$ok mandelbrot.seam matches 0 run function mandelbrot:_dbg/escape.arith.1
+execute store success score #escape.$ok mandelbrot.seam store result score #escape.$t0 mandelbrot.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#escape.zr2"},score:"mandelbrot.seam"},{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#escape.zi2"},score:"mandelbrot.seam"}]}
+execute if score #escape.$ok mandelbrot.seam matches 0 run function mandelbrot:_dbg/escape.arith.2
+execute if score #escape.$t0 mandelbrot.seam matches 4001.. run function mandelbrot:escape.0
+execute if score #escape.$returned mandelbrot.seam matches 1 run return run scoreboard players get #escape.$ret mandelbrot.seam
+execute store success score #escape.$ok mandelbrot.seam store result score #escape.zi mandelbrot.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:floor_div",left:{type:"minecraft:mul",inputs:[{type:"minecraft:mul",inputs:[2,{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#escape.zr"},score:"mandelbrot.seam"}]},{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#escape.zi"},score:"mandelbrot.seam"}]},right:1000},{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#escape.ci"},score:"mandelbrot.seam"}]}
+execute if score #escape.$ok mandelbrot.seam matches 0 run function mandelbrot:_dbg/escape.arith.3
+execute store success score #escape.$ok mandelbrot.seam store result score #escape.zr mandelbrot.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:sub",left:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#escape.zr2"},score:"mandelbrot.seam"},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#escape.zi2"},score:"mandelbrot.seam"}},{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#escape.cr"},score:"mandelbrot.seam"}]}
+execute if score #escape.$ok mandelbrot.seam matches 0 run function mandelbrot:_dbg/escape.arith.4
+scoreboard players add #escape.iter mandelbrot.seam 1
+execute if score #escape.iter mandelbrot.seam matches ..15 run function mandelbrot:escape.1
+
+==> data/mandelbrot/function/escape.mcfunction <==
+# mandelbrot:escape  {}
+scoreboard players set #escape.$returned mandelbrot.seam 0
+scoreboard players set #escape.zr mandelbrot.seam 0
+scoreboard players set #escape.zi mandelbrot.seam 0
+scoreboard players set #escape.iter mandelbrot.seam 0
+execute if score #escape.iter mandelbrot.seam matches ..15 run function mandelbrot:escape.1
+execute if score #escape.$returned mandelbrot.seam matches 1 run return run scoreboard players get #escape.$ret mandelbrot.seam
+return 16
+
+==> data/mandelbrot/function/load.mcfunction <==
+# mandelbrot:load  {}
+scoreboard objectives add mandelbrot.co.painter.draw.gx dummy
+scoreboard objectives add mandelbrot.co.painter.draw.gz dummy
+scoreboard objectives add mandelbrot.co.painter.draw.n dummy
+scoreboard objectives add mandelbrot.co.painter.draw.pc dummy
+scoreboard objectives add mandelbrot.co.painter.draw.wake dummy
+scoreboard objectives add mandelbrot.seam dummy
+execute unless data storage mandelbrot:seam {"$build":"1d228a72ce5086e8"} run function mandelbrot:_rt/rebuild
+data modify storage mandelbrot:seam $build set value "1d228a72ce5086e8"
+
+==> data/mandelbrot/function/painter/attach.mcfunction <==
+# mandelbrot:painter/attach  { this: Painter }
+tag @s add mandelbrot.Painter
+
+==> data/mandelbrot/function/painter/draw.0.0.mcfunction <==
+# mandelbrot:painter/draw.0.0  { this: Painter }
+scoreboard players add @s mandelbrot.co.painter.draw.gx 1
+function mandelbrot:painter/draw.0
+
+==> data/mandelbrot/function/painter/draw.0.1.0.mcfunction <==
+# mandelbrot:painter/draw.0.1.0  { this: Painter }
+execute store success score #painter.draw.$t0 mandelbrot.seam if score @s mandelbrot.co.painter.draw.n matches 9..
+execute if score #painter.draw.$t0 mandelbrot.seam matches 1 run setblock ~ ~ ~ minecraft:cyan_concrete
+execute if score #painter.draw.$t0 mandelbrot.seam matches 0 if score @s mandelbrot.co.painter.draw.n matches 5.. run setblock ~ ~ ~ minecraft:blue_concrete
+
+==> data/mandelbrot/function/painter/draw.0.1.1.mcfunction <==
+# mandelbrot:painter/draw.0.1.1  { this: Painter, at: this }
+execute store success score #painter.draw.$t1 mandelbrot.seam if score @s mandelbrot.co.painter.draw.n matches 16
+execute if score #painter.draw.$t1 mandelbrot.seam matches 1 run setblock ~ ~ ~ minecraft:black_concrete
+execute if score #painter.draw.$t1 mandelbrot.seam matches 0 run function mandelbrot:painter/draw.0.1.0
+tp @s ~ ~ ~1
+
+==> data/mandelbrot/function/painter/draw.0.1.2.mcfunction <==
+# mandelbrot:painter/draw.0.1.2  { this: Painter }
+execute store success score #painter.draw.$ok mandelbrot.seam store result score #escape.cr mandelbrot.seam run compute default integer {type:"minecraft:sub",left:{type:"minecraft:mul",inputs:[{type:"minecraft:sub",left:{type:"minecraft:score",target:"this",score:"mandelbrot.co.painter.draw.gx"},right:32},45]},right:500}
+execute if score #painter.draw.$ok mandelbrot.seam matches 0 run function mandelbrot:_dbg/painter.draw.arith
+execute store success score #painter.draw.$ok mandelbrot.seam store result score #escape.ci mandelbrot.seam run compute default integer {type:"minecraft:mul",inputs:[{type:"minecraft:sub",left:{type:"minecraft:score",target:"this",score:"mandelbrot.co.painter.draw.gz"},right:32},45]}
+execute if score #painter.draw.$ok mandelbrot.seam matches 0 run function mandelbrot:_dbg/painter.draw.arith.1
+execute store result score @s mandelbrot.co.painter.draw.n run function mandelbrot:escape
+execute at @s run function mandelbrot:painter/draw.0.1.1
+scoreboard players add @s mandelbrot.co.painter.draw.gz 1
+execute if score @s mandelbrot.co.painter.draw.gz matches ..63 run function mandelbrot:painter/draw.0.1.2
+
+==> data/mandelbrot/function/painter/draw.0.1.mcfunction <==
+# mandelbrot:painter/draw.0.1  { this: Painter }
+scoreboard players set @s mandelbrot.co.painter.draw.gz 0
+execute if score @s mandelbrot.co.painter.draw.gz matches ..63 run function mandelbrot:painter/draw.0.1.2
+execute at @s run tp @s ~1 ~ ~-64
+scoreboard players set @s mandelbrot.co.painter.draw.pc 1
+execute store result score @s mandelbrot.co.painter.draw.wake run time query gametime
+scoreboard players add @s mandelbrot.co.painter.draw.wake 1
+schedule function mandelbrot:painter/draw.wake 1t append
+
+==> data/mandelbrot/function/painter/draw.0.mcfunction <==
+# mandelbrot:painter/draw.0  { this: Painter }
+execute if score @s mandelbrot.co.painter.draw.gx matches ..63 run function mandelbrot:painter/draw.0.1
+execute unless score @s mandelbrot.co.painter.draw.gx matches ..63 run function mandelbrot:painter/draw.k1
+
+==> data/mandelbrot/function/painter/draw.k1.mcfunction <==
+# mandelbrot:painter/draw.k1  { this: Painter }
+tellraw @a "The fractal is finished"
+kill @s
+tag @s remove mandelbrot.co.painter.draw
+
+==> data/mandelbrot/function/painter/draw.mcfunction <==
+# mandelbrot:painter/draw  { this: Painter }
+tag @s add mandelbrot.co.painter.draw
+scoreboard players set @s mandelbrot.co.painter.draw.gx 0
+function mandelbrot:painter/draw.0
+
+==> data/mandelbrot/function/painter/draw.poll.mcfunction <==
+# mandelbrot:painter/draw.poll  {}
+execute store result score #$now mandelbrot.seam run time query gametime
+execute as @e[type=marker,tag=mandelbrot.Painter,tag=mandelbrot.co.painter.draw] at @s if score @s mandelbrot.co.painter.draw.wake <= #$now mandelbrot.seam run function mandelbrot:painter/draw.resume
+
+==> data/mandelbrot/function/painter/draw.resume.mcfunction <==
+# mandelbrot:painter/draw.resume  { this: Painter, at: this }
+execute if score @s mandelbrot.co.painter.draw.pc matches 1 run return run function mandelbrot:painter/draw.s1
+
+==> data/mandelbrot/function/painter/draw.s1.mcfunction <==
+# mandelbrot:painter/draw.s1  { this: Painter, at: this }
+function mandelbrot:painter/draw.0.0
+
+==> data/mandelbrot/function/painter/draw.wake.mcfunction <==
+# mandelbrot:painter/draw.wake  {}
+execute store result score #$now mandelbrot.seam run time query gametime
+execute as @e[type=marker,tag=mandelbrot.Painter,tag=mandelbrot.co.painter.draw] at @s if score @s mandelbrot.co.painter.draw.wake <= #$now mandelbrot.seam run function mandelbrot:painter/draw.resume
+
+==> data/mandelbrot/function/painter/new.mcfunction <==
+# mandelbrot:painter/new  { this: Painter, at: this }
+tag @s add mandelbrot.Painter
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "mandelbrot:load"
+  ]
+}
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "mandelbrot (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}
