@@ -277,20 +277,7 @@ impl Lowerer<'_> {
                     Some(otherwise) => {
                         let else_commands = self.body(fx, otherwise)?;
                         let flag = fx.temp();
-                        let text = format!(
-                            "execute store success score {} {}",
-                            flag.render(),
-                            test.modifiers()
-                                .iter()
-                                .map(seam_mir::emit::render_modifier)
-                                .collect::<Vec<_>>()
-                                .join(" ")
-                        );
-                        if test.conds.is_empty() {
-                            fx.emit(set(&flag, 1));
-                        } else {
-                            fx.emit(Command::raw(text));
-                        }
+                        self.store_test(fx, &flag, &test);
                         let row = self.row_here(fx);
                         wrap(
                             self,
@@ -710,16 +697,7 @@ impl Lowerer<'_> {
                         }
                         Value::Test(test) => {
                             let temp = fx.temp();
-                            let text = format!(
-                                "execute store success score {} {}",
-                                temp.render(),
-                                test.modifiers()
-                                    .iter()
-                                    .map(seam_mir::emit::render_modifier)
-                                    .collect::<Vec<_>>()
-                                    .join(" ")
-                            );
-                            fx.emit(Command::raw(text));
+                            self.store_test(fx, &temp, &test);
                             fx.emit(Command::new(Body::ReturnRun(Box::new(Command::raw(
                                 format!("scoreboard players get {}", temp.render()),
                             )))));

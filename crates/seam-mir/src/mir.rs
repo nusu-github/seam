@@ -79,6 +79,16 @@ impl Command {
         Self::new(Body::Raw(text.into()))
     }
 
+    /// An `execute` chain with no `run` part: the given modifiers are the
+    /// whole command (see [`Body::None`]).
+    pub fn modifiers_only(modifiers: Vec<Modifier>) -> Self {
+        Self {
+            modifiers,
+            body: Body::None,
+            macro_line: false,
+        }
+    }
+
     /// `scoreboard players set <score> <value>`
     pub fn score_set(score: &Score, value: i32) -> Self {
         Self::new(Body::ScoreSet {
@@ -192,6 +202,10 @@ impl CmpOp {
 pub enum Body {
     /// A complete command as text.
     Raw(String),
+    /// No `run` part: the command's modifiers alone are the command, as in
+    /// `execute store success score T if entity @s`, where the last
+    /// condition or store is what the line does. Costs its modifiers only.
+    None,
     /// `scoreboard players set <holder> <objective> <value>`: a register
     /// written with a constant, which the lowering inspects when it hoists
     /// a fork's argument sets (design 3.5).
