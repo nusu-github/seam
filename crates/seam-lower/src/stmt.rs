@@ -12,6 +12,17 @@ use seam_base::types::Ty;
 use seam_mir::mir::Cond;
 use seam_syntax::ast::AssignOp;
 
+/// A vanilla command line, emitted as written after its splices, and
+/// marked opaque when the compiler cannot count what it runs: a
+/// `function` of another pack, or an `execute` that forks (design 3.11,
+/// #47). The cost model then prints `+ ?`.
+fn vanilla_line(text: String) -> Command {
+    let opaque = seam_mc::command::opaque(&text).is_some();
+    let mut command = Command::raw(text);
+    command.opaque = opaque;
+    command
+}
+
 impl Lowerer<'_> {
     pub(super) fn block(&mut self, fx: &mut FnLower, block: &Block) -> Lowered<()> {
         fx.push();
@@ -722,7 +733,7 @@ impl Lowerer<'_> {
             }
             Stmt::Command(command, span) => {
                 let (text, after) = self.splice(fx, command, *span)?;
-                fx.emit(Command::raw(text));
+                fx.emit(vanilla_line(text));
                 for command in after {
                     fx.emit(command);
                 }
@@ -730,7 +741,7 @@ impl Lowerer<'_> {
             }
             Stmt::Unchecked(lines, _) => {
                 for line in lines {
-                    fx.emit(Command::raw(line.clone()));
+                    fx.emit(vanilla_line(line.clone()));
                 }
                 Ok(())
             }

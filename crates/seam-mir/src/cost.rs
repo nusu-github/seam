@@ -14,12 +14,17 @@ use std::fmt;
 
 use crate::mir::{Body, Command, FnId, Modifier, Program};
 
-/// `constant + Σ coefficient · |selector| · |selector| …`
+/// `constant + Σ coefficient · |selector| · |selector| … [+ ?]`
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Cost {
     pub constant: u64,
     /// Keyed by the sorted product of selector cardinalities.
     pub terms: BTreeMap<Vec<String>, u64>,
+    /// The number of commands counted whose own cost is not known: a
+    /// `function` of another pack, or a vanilla `execute` whose forks are
+    /// not followed (design 3.11). The display appends `+ ?` when it is
+    /// not zero, and a `cost` clause over such a function is an error.
+    pub unknown: u32,
 }
 
 impl Cost {
@@ -27,6 +32,7 @@ impl Cost {
         Cost {
             constant: n,
             terms: BTreeMap::new(),
+            unknown: 0,
         }
     }
 
@@ -39,12 +45,16 @@ impl Cost {
         for (key, value) in &other.terms {
             *self.terms.entry(key.clone()).or_insert(0) += value;
         }
+        self.unknown += other.unknown;
     }
 
     /// The product of two costs: every term of one against every term of
-    /// the other.
+    /// the other. An unknown part stays unknown however often it runs.
     pub fn mul(&self, other: &Cost) -> Cost {
-        let mut out = Cost::default();
+        let mut out = Cost {
+            unknown: self.unknown + other.unknown,
+            ..Cost::default()
+        };
         let terms = |cost: &Cost| {
             let mut all: Vec<(Vec<String>, u64)> = vec![(Vec::new(), cost.constant)];
             all.extend(cost.terms.iter().map(|(k, v)| (k.clone(), *v)));
@@ -71,7 +81,10 @@ impl Cost {
 
     /// The cost of running this once per entity matched by `selector`.
     pub fn times(&self, selector: &str) -> Cost {
-        let mut out = Cost::default();
+        let mut out = Cost {
+            unknown: self.unknown,
+            ..Cost::default()
+        };
         if self.constant > 0 {
             out.terms.insert(vec![selector.to_owned()], self.constant);
         }
@@ -102,6 +115,9 @@ impl fmt::Display for Cost {
             } else {
                 format!("{value}*{vars}")
             });
+        }
+        if self.unknown > 0 {
+            parts.push("?".to_owned());
         }
         write!(f, "{}", parts.join(" + "))
     }
@@ -145,13 +161,15 @@ fn function_cost(program: &Program, id: FnId, stack: &mut Vec<FnId>) -> Result<C
 
 /// One per modifier, whether or not its condition holds, plus the body
 /// once per context the forks produce: one for a command, one plus the
-/// callee for a call, nothing for a chain with no `run` part.
+/// callee for a call, nothing for a chain with no `run` part. An opaque
+/// command counts as one and marks the total unknown.
 fn command_cost(
     program: &Program,
     command: &Command,
     stack: &mut Vec<FnId>,
 ) -> Result<Cost, CostError> {
     let mut total = Cost::constant(command.modifiers.len() as u64);
+    total.unknown = u32::from(command.opaque);
     let mut contexts = Cost::constant(1);
     for modifier in &command.modifiers {
         if let Modifier::As(selector) = modifier {
@@ -250,6 +268,37 @@ mod tests {
         });
         // The call, then one per modifier; the `as` multiplies nothing.
         assert_eq!(chain_cost(&program, id).unwrap().to_string(), "4");
+    }
+
+    #[test]
+    fn an_opaque_command_marks_the_total_unknown() {
+        let mut program = Program::new("t", Classes::new());
+        let mut call = Command::raw("function other:thing");
+        call.opaque = true;
+        let callee = program.add_function(Function {
+            path: "g".into(),
+            row: Row::EMPTY,
+            commands: vec![call],
+        });
+        let caller = program.add_function(Function {
+            path: "f".into(),
+            row: Row::EMPTY,
+            commands: vec![
+                Command::raw("say hi"),
+                Command::new(Body::Call(callee)).with(Modifier::As("@a".into())),
+            ],
+        });
+        // The call, the line, and the unknown rest of the other pack.
+        assert_eq!(chain_cost(&program, callee).unwrap().to_string(), "2 + ?");
+        // The unknown part survives the fork and the sum.
+        assert_eq!(
+            chain_cost(&program, caller).unwrap().to_string(),
+            "3 + 2*|@a| + ?"
+        );
+        let mut known = Cost::constant(2);
+        known.add(&Cost::constant(1));
+        assert_eq!(known.unknown, 0);
+        assert_eq!(known.to_string(), "3");
     }
 
     #[test]
