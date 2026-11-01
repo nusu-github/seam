@@ -474,6 +474,40 @@ fn command_splices_are_expressions() {
     parse_fails("fn f() { say ${1 +} }\n", "expected");
 }
 
+#[test]
+fn a_run_time_value_cannot_be_spliced_inside_quoted_text() {
+    // `"HP: @s hp"` is what the player would read (design 3.11, #16).
+    let output = rendered("fn f() as Boss { tellraw @a \"HP: ${hp}\" }\n");
+    assert!(
+        output.contains(
+            "error: `${...}` inside quoted text splices the place of the value, not the value"
+        ),
+        "{output}"
+    );
+    assert!(
+        output.contains("help: `dyn ${...}` puts the value in through a macro"),
+        "{output}"
+    );
+    rejects(
+        "fn f() as Boss { tellraw @a {\"text\":\"HP: ${hp * 2}\"} }\n",
+        "inside quoted text",
+    );
+    rejects(
+        "nbt name: string = \"x\"\nfn f() { tellraw @a {\"text\":\"${name}\"} }\n",
+        "inside quoted text",
+    );
+    // `dyn` puts the value in; a constant folds to its text; an entity is a
+    // selector, which a text component takes in a string; outside the
+    // quotes a place is what the command wants.
+    accepts("fn f() as Boss { tellraw @a \"HP: dyn ${hp}\" }\n");
+    accepts("const MAX = 500\nfn f() { tellraw @a \"max dyn ${MAX} / ${MAX}\" }\n");
+    accepts(
+        "fn f() as Boss { tellraw @a {\"score\":{\"name\":\"${this}\",\"objective\":\"hp\"}} }\n",
+    );
+    accepts("fn f() as Boss { tellraw @a {\"selector\":\"${@e[Boss]}\"} }\n");
+    accepts("fn f() as Boss { tellraw @a {\"text\":\"\\\"quoted\\\" \",\"bold\":true} ${hp} }\n");
+}
+
 /// The parser rejects the program with a message containing `expected`.
 fn parse_fails(body: &str, expected: &str) {
     let source = format!("{BOSS}{body}");

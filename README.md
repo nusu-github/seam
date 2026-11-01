@@ -7,9 +7,9 @@ multiplicity, a command cost model, and multi-tick control flow. The name is
 the thesis: the seam between the world side and the computation side is
 explicit in the source.
 
-Status: design stage with a compiler front end. The repository folder still
-carries the old working name, MCFunctionPP. Target: Java Edition 26.3 and
-later.
+Status: version 1 of the design is implemented and verified on a 26.3
+dedicated server; the language is still changing (0.x). Target: Java
+Edition 26.3 and later.
 
 - [docs/design.md](docs/design.md): the language as designed so far.
 - [docs/syntax.md](docs/syntax.md): the surface syntax, with a grammar.
@@ -92,3 +92,12 @@ lowering of the same source reproduces exactly.
 Golden tests use [insta](https://insta.rs); after an intended change to the
 generated output, review and accept the snapshots with `cargo insta review`
 or `INSTA_UPDATE=always cargo test`.
+
+## License
+
+The compiler, its tools, the benchmark and the documentation are under the
+BSD 2-Clause License ([LICENSE](LICENSE)). A data pack that `seam build`
+writes is yours: the runtime functions the compiler puts into it (`_rt/`,
+`_dbg/`, the coroutine state machines) carry no notice requirement, as the
+license file says. The command names embedded in the compiler are Minecraft
+game data and are not covered; see [NOTICE](NOTICE).

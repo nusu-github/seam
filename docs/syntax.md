@@ -37,7 +37,8 @@ spelling.
 - A statement whose first token is a vanilla command name is a vanilla
   command and runs to the end of the line (section 6.1). Its text is taken
   from the source as written; the tokens above are not applied inside it.
-  It may not contain `//`, `/*` or a backtick.
+  It may not contain a backtick, and a comment cannot follow it on the
+  same line.
 - Unchecked command text is inline assembly (section 6.2): one line between
   single backticks, `` `kill @s` ``, or any number of lines between a line
   holding only three backticks and another such line. Nothing inside is
@@ -298,8 +299,10 @@ game's own description of its command syntax:
   command (design 3.11). A relation cannot be spliced. `dyn ${expr}` puts
   the *value* itself into the text, through a macro: a score, an `nbt`
   value, a constant, a string (design 3.6); an entity cannot be a `dyn`
-  splice. A splice inside a quoted text argument lands as that place's
-  text today; the text component form is [#16](https://github.com/nusu-github/seam/issues/16).
+  splice. Inside quoted text (`tellraw @a "HP: ${hp}"`) only a constant,
+  `dyn ${expr}` or an entity may be spliced: a place would land as its
+  text, `@s hp`, so the checker rejects it. The text component form, which
+  would display the value without a macro, is [#16](https://github.com/nusu-github/seam/issues/16).
 - The command counts as the game counts it (design 3.9): one per
   `execute` modifier and one for the command itself. A command that calls
   a `function` or forks through `execute as`, `at`, `on` or `facing` has
@@ -319,13 +322,12 @@ game's own description of its command syntax:
   command. `function ns:other` calls a function of another pack;
   a function of this program is called as `other()`. `schedule` is
   allowed, but `await` is the intended way to wait.
-- A vanilla command may not contain `//`, `/*` or a backtick, and may not
-  be a macro line (`$...`); `dyn` generates those. The comment markers are
-  refused rather than stripped because a command may carry them inside JSON
-  or text (`https://...`), and telling those apart would mean following
-  every argument's own quoting; put the comment on the line above. The
-  compiler does not enforce the `//` rule yet; whether it stays is part
-  of [#30](https://github.com/nusu-github/seam/issues/30).
+- A vanilla command may not contain a backtick, and may not be a macro
+  line (`$...`); `dyn` generates those. A comment cannot follow a command
+  on the same line: `//` and `/*` inside the command are part of its text,
+  because a command may carry them inside JSON or a URL (`https://...`),
+  and telling those apart would mean following every argument's own
+  quoting. Put the comment on the line above.
 
 ### 6.2 Unchecked commands
 

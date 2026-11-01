@@ -33,8 +33,19 @@ pub fn parse(file: &SourceFile) -> Result<Module, Vec<Diagnostic>> {
                 .any(|c| c.start <= span.start && span.end <= c.end)
         })
         .map(|span| {
-            let diagnostic =
+            let mut diagnostic =
                 Diagnostic::error("unexpected character").with_label(span, "no token starts here");
+            // A `#` comment line of an mcfunction, pasted in (syntax 1, #30).
+            if file.text[span.start as usize..].starts_with('#')
+                && file.text[..span.start as usize]
+                    .rsplit('\n')
+                    .next()
+                    .is_some_and(|line| line.trim().is_empty())
+            {
+                diagnostic = diagnostic
+                    .with_note("`#` starts a score holder name, not a comment")
+                    .with_help("a comment is `//` to the end of the line");
+            }
             (span.start, diagnostic)
         })
         .collect();
@@ -1952,6 +1963,24 @@ mod tests {
             "{diagnostics:?}"
         );
     }
+    #[test]
+    fn a_hash_comment_line_gets_a_help() {
+        let source = "namespace t\nfn f() {\n    # old comment\n    say hi\n}\n";
+        let diagnostics = parse_text(source).unwrap_err();
+        let first = &diagnostics[0];
+        assert_eq!(first.message, "unexpected character", "{diagnostics:?}");
+        assert_eq!(
+            first.help.as_deref(),
+            Some("a comment is `//` to the end of the line")
+        );
+        // `#` inside a line is a holder name gone wrong, not a comment.
+        let diagnostics = parse_text("namespace t\nfn f() {\n    x = # 1\n}\n").unwrap_err();
+        assert!(
+            diagnostics.iter().all(|d| d.help.is_none()),
+            "{diagnostics:?}"
+        );
+    }
+
     #[test]
     fn lexer_errors_inside_commands_are_not_reported() {
         let stmts = body("say it's #1 $x");

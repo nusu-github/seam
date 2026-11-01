@@ -1310,7 +1310,7 @@ fn entity_nbt_fields_live_in_records_behind_one_macro_per_statement() {
 fn dyn_splices_pass_values_through_a_macro() {
     // The command becomes a macro function with `$(a<n>)` for each `dyn`
     // splice; the call site writes the values into the macro's compound.
-    let program = "const K = 7\nnbt s: string = \"abc\"\nfn f(x: int) { tellraw @a \"x is dyn ${x}, k is dyn ${K}, s is dyn ${s}, hp is ${x}\" }\n";
+    let program = "const K = 7\nnbt s: string = \"abc\"\nfn f(x: int) { tellraw @a \"x is dyn ${x}, k is dyn ${K}, s is dyn ${s}\" ${x} }\n";
     assert_eq!(
         function(program, "f"),
         [
@@ -1322,7 +1322,7 @@ fn dyn_splices_pass_values_through_a_macro() {
     );
     assert_eq!(
         function(program, "f.m0"),
-        [r##"$tellraw @a "x is $(a0), k is $(a1), s is $(a2), hp is #f.x t.seam""##]
+        [r##"$tellraw @a "x is $(a0), k is $(a1), s is $(a2)" #f.x t.seam"##]
     );
     // `result of` with a `dyn` splice is a macro too.
     let result = "fn g(x: int) { score y = result of scoreboard players get #a t.seam ${x}\n score z = result of data get storage t:other dyn ${x} }\n";
