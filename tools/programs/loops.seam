@@ -1,5 +1,5 @@
 // Loop exits, attach, relation filters and a return inside an if-let body,
-// for an in-game check of the second phase of D17 and D18.
+// for an in-game check of D17 and D18.
 namespace probe
 
 score sum: int

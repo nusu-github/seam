@@ -3,15 +3,17 @@
 //! wrappers of section 3.7 (`contract`).
 //!
 //! Every function body becomes a list of commands. Values live in scores:
-//! parameters in `#<function>.<param> seam`, locals and temporaries in
-//! `#<function>.<name> seam`, globals in `#<name> seam`, fields of the
-//! executor in `@s <field>`. Fork bodies of one command are inlined into
+//! parameters and locals in `#<function>.<name> <ns>.seam`, temporaries in
+//! `#<function>.$t<n> <ns>.seam`, globals in `#<name> <ns>.seam`, fields of
+//! the executor in `@s <field>`; `nbt` values and strings live in storage
+//! (`nbt`). Fork bodies of one command are inlined into
 //! the `execute` chain, longer ones become `<function>.<n>`. Coroutines
 //! become the state machines of design 3.8.
 //!
-//! Not lowered yet, reported as errors: `nbt` and `float` values, strings,
-//! `dyn`, captured executors, `await` inside forks and context blocks, and
-//! global coroutines.
+//! Not lowered yet, reported as `unsupported` errors: among others,
+//! indexing, `swap` of tags, a field of a relation, a non-constant field
+//! default, `dyn` before a whole expression, and `await` inside the blocks
+//! the automaton cannot cut.
 
 mod contract;
 mod coroutine;
@@ -151,17 +153,17 @@ struct FnLower {
     ret_nbt: Option<(nbt::Nbt, Ty)>,
     /// The `old(e)` snapshots of `float` operands, at `f.<function>.$old.<name>`.
     nbt_olds: HashMap<String, (nbt::Nbt, Ty)>,
-    /// The register that holds the function's result: `#<function>.ret`,
+    /// The register that holds the function's result: `#<function>.$ret`,
     /// written by a `return` inside a block and by the body of a debug
     /// wrapper; `result` in `ensures` reads it.
     ret: Option<Score>,
     /// How many `return`s inside blocks were lowered: each sets
-    /// `#<function>.returned`, which the enclosing functions check.
+    /// `#<function>.$returned`, which the enclosing functions check.
     returns: u32,
     /// The command that ends the coroutine instance, which a `return`
     /// runs: the tag's removal, or the clearing of a global's flag.
     finish: Option<Command>,
-    /// In a coroutine with awaits: the objective prefix `co.<function>` of
+    /// In a coroutine with awaits: the objective prefix `<ns>.co.<function>` of
     /// the locals that live per entity, and their names.
     entity_prefix: Option<String>,
     entity_names: HashSet<String>,

@@ -1,7 +1,7 @@
 # mcppbench: lowering cost benchmark
 
-A data pack for Java Edition 26.3 that measures the lowering alternatives listed
-in [`docs/design.md`](../docs/design.md) section 6.1. The results fill the weight
+A data pack for Java Edition 26.3 that measures the lowering alternatives of
+[`docs/design.md`](../docs/design.md) section 6.1, which records the results. The results fill the weight
 table that the compiler uses to choose a lowering (section 3.9 and section 4,
 step 4). Record them in [`results.md`](results.md).
 
@@ -71,7 +71,8 @@ in the 26.3 command tree. If A produces no usable file, use B.
 
 The first run after opening a world is slower because the JVM has not warmed up.
 Run `/function mcppbench:run_all` once and discard it, then measure at least three
-times and record the median.
+times and record the median (the 2026-10-31 run recorded the mean of two
+measured sprints after a warm-up; see `results.md`).
 
 ### A. `/debug` profile
 
@@ -279,18 +280,18 @@ iteration, where `#i` = 1.
 
 ## Unverified details
 
-Sources checked on 2026-10-31. Where `report` can detect a problem, the row says how.
+Sources checked on 2026-10-31. Where `report` can detect a problem, the row says how. The run of 2026-10-31 (`results.md`) and the external review recorded in `docs/design.md` section 7 settled the rows marked *Settled*.
 
 | Detail | Status | Affects | How a problem shows |
 |---|---|---|---|
-| `/debug stop` writes `profile-results-*.txt` with `function` lines | The wiki marks the file as removed. The format and labels are recalled from earlier versions. | Procedure A | No file or no lines. Use B. |
-| Inline provider as SNBT in `/compute` | 26.3 parser confirmed as `minecraft:context_int_provider`. The only inline example found is from Snapshot 10, before the syntax split. | `int_compute_inline` | 0 iterations, and a log error. |
-| `int_value_check` JSON shape | The fields come from the wiki's field list and the Pre-Release 1 notes. Neither has a JSON example. | `cond_pred` | Iterations or result 0, and a log error. |
-| `fixed` score target with a fake player name such as `#a` | The wiki documents "player name or UUID" and does not mention fake players. | `int_compute_*`, `cond_pred`, `float_*` | Wrong results: leaves fall back to 0, so `int_compute_id` shows 0. |
+| `/debug stop` writes `profile-results-*.txt` with `function` lines | *Settled*: on 26.3 `/debug stop` prints a summary and writes no file (`results.md`). | Procedure A | No file or no lines. Use B. |
+| Inline provider as SNBT in `/compute` | *Settled* by the external review (design section 7) and the smoke test. | `int_compute_inline` | 0 iterations, and a log error. |
+| `int_value_check` JSON shape | *Settled* by the external review (design section 7) and the smoke test. | `cond_pred` | Iterations or result 0, and a log error. |
+| `fixed` score target with a fake player name such as `#a` | *Settled* by the external review (design section 7) and the smoke test. | `int_compute_*`, `cond_pred`, `float_*` | Wrong results: leaves fall back to 0, so `int_compute_id` shows 0. |
 | `UUID` set at `/summon`, and the marker `data` field | Neither is on the wiki's Marker page. Recalled from earlier versions. | Fixture, `write_entity`, `fork_*` | Red message from `setup`, or a wrong `write_entity` result. |
 | `data modify` skips an unchanged write | Recalled, not confirmed. The bodies avoid relying on it. | Interpretation of cases 3, 5, 6 | Not detected; the pack gives the same results either way. |
 | `/tick sprint` output wording | The wiki says it shows performance data. "ms per tick" is recalled. | Procedure B | Read whichever figure it prints. |
-| Provider registries need a world reopen | Inferred from the wiki's list of what `/reload` loads. | Install step 3 | Reopening is always safe. |
+| Provider registries need a world reopen | *Settled*: the external review reports them reloadable (design section 7); reopening is still safe. | Install step 3 | Reopening is always safe. |
 | Macro cache eviction order | The size of 8 comes from `design.md`. A rotation of 16 misses under FIFO or LRU. | `index_macro_miss` | Miss and hit times are about equal. |
 | `min_format` and `max_format` as `[121, 0]` | The Data pack page shows this form, and the Pack format page shows a plain integer. | `pack.mcmeta` | The pack is rejected. Try `121`. |
 

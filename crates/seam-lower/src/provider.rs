@@ -178,7 +178,7 @@ impl Lowerer<'_> {
         None
     }
 
-    /// `execute store success score #<function>.ok seam store result score
+    /// `execute store success score #<function>.$ok <ns>.seam store result score
     /// <target> run compute default integer <p>`, then a report when the
     /// `compute` failed: an overflow or a division by zero is a contract
     /// violation (D3), and a failed `compute` stores 0, so the report says

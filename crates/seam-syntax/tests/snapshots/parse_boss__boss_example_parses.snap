@@ -1,5 +1,5 @@
 ---
-source: crates/seam/tests/parse_boss.rs
+source: crates/seam-syntax/tests/parse_boss.rs
 expression: module
 ---
 Module {

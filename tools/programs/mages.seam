@@ -1,5 +1,5 @@
 // nbt fields on entities: records keyed by id, one macro per statement,
-// for an in-game check of the fourth phase of D16 and D18.
+// for an in-game check of D16 as revised by D18.
 namespace mg
 
 entity Mage : minecraft:zombie {
