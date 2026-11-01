@@ -13,55 +13,70 @@
 
 use std::collections::HashMap;
 
+use petgraph::algo::tarjan_scc;
+use petgraph::graph::{DiGraph, NodeIndex};
+use petgraph::visit::Dfs;
+
 use super::*;
 
-impl Lowerer<'_> {
-    /// The strongly connected components of the call graph with more than
-    /// one function or a self-call, as a component number per function.
-    pub(super) fn call_cycles(&self) -> HashMap<FnRef, usize> {
-        let mut nodes: Vec<FnRef> = Vec::new();
-        let mut bodies: Vec<&FnDecl> = Vec::new();
-        for (reference, decl) in self.declared_functions() {
-            nodes.push(reference);
-            bodies.push(decl);
+/// The call graph of the program: a node per declared function, an edge
+/// per call that the checker resolved.
+#[derive(Debug, Default)]
+pub(super) struct CallGraph {
+    pub graph: DiGraph<FnRef, ()>,
+    pub index: HashMap<FnRef, NodeIndex>,
+}
+
+impl CallGraph {
+    /// Every function reachable from `from` through calls, `from` first,
+    /// in depth-first order.
+    pub fn reachable(&self, from: FnRef) -> Vec<FnRef> {
+        let mut out = Vec::new();
+        let mut dfs = Dfs::new(&self.graph, self.index[&from]);
+        while let Some(node) = dfs.next(&self.graph) {
+            out.push(self.graph[node]);
         }
-        let index_of: HashMap<FnRef, usize> =
-            nodes.iter().enumerate().map(|(i, r)| (*r, i)).collect();
-        let mut edges: Vec<Vec<usize>> = vec![Vec::new(); nodes.len()];
-        for (from, decl) in bodies.iter().enumerate() {
-            let mut callees = Vec::new();
-            self.callees_in_block(&decl.body.stmts, &mut callees);
-            for callee in callees {
-                if let Some(&to) = index_of.get(&callee) {
-                    edges[from].push(to);
-                }
-            }
-        }
-        let mut tarjan = Tarjan {
-            edges: &edges,
-            index: vec![None; nodes.len()],
-            low: vec![0; nodes.len()],
-            on_stack: vec![false; nodes.len()],
-            stack: Vec::new(),
-            next: 0,
-            components: Vec::new(),
-        };
-        for v in 0..nodes.len() {
-            if tarjan.index[v].is_none() {
-                tarjan.visit(v);
-            }
-        }
+        out
+    }
+
+    /// The strongly connected components with more than one function or a
+    /// self-call, as a component number per function.
+    pub fn cycles(&self) -> HashMap<FnRef, usize> {
         let mut cycles = HashMap::new();
-        for (number, component) in tarjan.components.iter().enumerate() {
-            let cyclic =
-                component.len() > 1 || component.first().is_some_and(|&v| edges[v].contains(&v));
+        for (number, component) in tarjan_scc(&self.graph).into_iter().enumerate() {
+            let cyclic = component.len() > 1
+                || component
+                    .first()
+                    .is_some_and(|&v| self.graph.contains_edge(v, v));
             if cyclic {
-                for &v in component {
-                    cycles.insert(nodes[v], number);
+                for v in component {
+                    cycles.insert(self.graph[v], number);
                 }
             }
         }
         cycles
+    }
+}
+
+impl Lowerer<'_> {
+    /// The call graph, from one walk over every function body.
+    pub(super) fn build_call_graph(&self) -> CallGraph {
+        let declared = self.declared_functions();
+        let mut graph = DiGraph::new();
+        let mut index = HashMap::new();
+        for (reference, _) in &declared {
+            index.insert(*reference, graph.add_node(*reference));
+        }
+        for (reference, decl) in &declared {
+            let mut callees = Vec::new();
+            self.callees_in_block(&decl.body.stmts, &mut callees);
+            for callee in callees {
+                if let Some(&to) = index.get(&callee) {
+                    graph.update_edge(index[reference], to, ());
+                }
+            }
+        }
+        CallGraph { graph, index }
     }
 
     /// Whether a call from `caller` to `callee` stays inside one cycle.
@@ -235,48 +250,4 @@ pub(super) fn returns_inside_blocks(stmts: &[Stmt], nested: bool) -> bool {
             .is_some_and(|b| returns_inside_blocks(&b.stmts, true)),
         _ => false,
     })
-}
-
-struct Tarjan<'g> {
-    edges: &'g [Vec<usize>],
-    index: Vec<Option<usize>>,
-    low: Vec<usize>,
-    on_stack: Vec<bool>,
-    stack: Vec<usize>,
-    next: usize,
-    components: Vec<Vec<usize>>,
-}
-
-impl Tarjan<'_> {
-    fn visit(&mut self, v: usize) {
-        self.index[v] = Some(self.next);
-        self.low[v] = self.next;
-        self.next += 1;
-        self.stack.push(v);
-        self.on_stack[v] = true;
-        for &w in &self.edges[v] {
-            match self.index[w] {
-                None => {
-                    self.visit(w);
-                    self.low[v] = self.low[v].min(self.low[w]);
-                }
-                Some(index) if self.on_stack[w] => {
-                    self.low[v] = self.low[v].min(index);
-                }
-                _ => {}
-            }
-        }
-        if Some(self.low[v]) == self.index[v] {
-            let mut component = Vec::new();
-            loop {
-                let w = self.stack.pop().expect("tarjan stack");
-                self.on_stack[w] = false;
-                component.push(w);
-                if w == v {
-                    break;
-                }
-            }
-            self.components.push(component);
-        }
-    }
 }

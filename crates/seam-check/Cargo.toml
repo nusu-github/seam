@@ -7,6 +7,7 @@ description = "The Seam checker: names, context rows, types, multiplicities, con
 publish = false
 
 [dependencies]
+petgraph.workspace = true
 seam-base.workspace = true
 seam-mc.workspace = true
 seam-syntax.workspace = true

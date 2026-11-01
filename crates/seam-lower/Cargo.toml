@@ -7,6 +7,7 @@ description = "Lowering of a checked Seam program to the command graph"
 publish = false
 
 [dependencies]
+petgraph.workspace = true
 seam-base.workspace = true
 seam-mc.workspace = true
 seam-syntax.workspace = true

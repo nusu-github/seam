@@ -447,7 +447,9 @@ struct Lowerer<'a> {
     invariant_reports: HashMap<(ClassId, usize), FnId>,
     /// The report function of each class for an unset score field.
     unset_reports: HashMap<ClassId, FnId>,
-    /// The cycle of the call graph each recursive function belongs to.
+    /// The call graph, and the cycle of it each recursive function belongs
+    /// to.
+    call_graph: recursion::CallGraph,
     cycles: HashMap<FnRef, usize>,
     /// `_rt/id`: gives the executor an id score, once something needs one.
     runtime_id: Option<FnId>,
@@ -486,6 +488,7 @@ impl<'a> Lowerer<'a> {
             objectives,
             invariant_reports: HashMap::new(),
             unset_reports: HashMap::new(),
+            call_graph: recursion::CallGraph::default(),
             cycles: HashMap::new(),
             runtime_id: None,
             coroutine_resets: Vec::new(),
@@ -702,7 +705,8 @@ impl<'a> Lowerer<'a> {
             self.attachers.insert(class, id);
         }
 
-        self.cycles = self.call_cycles();
+        self.call_graph = self.build_call_graph();
+        self.cycles = self.call_graph.cycles();
 
         // Bodies.
         for (reference, decl) in self.declared_functions() {

@@ -25,6 +25,7 @@ seam-mir = { path = "crates/seam-mir" }
 seam-lower = { path = "crates/seam-lower" }
 seam = { path = "crates/seam" }
 logos = "0.16"
+petgraph = "0.8"
 serde_json = "1"
 clap = { version = "4", features = ["derive"] }
 insta = "1"

@@ -12,6 +12,9 @@ mod symbols;
 
 use std::collections::{HashMap, HashSet};
 
+use petgraph::algo::astar;
+use petgraph::graph::{DiGraph, NodeIndex};
+
 use seam_base::ctx::{At, ClassId, In, Mismatch, Row, This};
 use seam_base::diag::Diagnostic;
 use seam_base::source::Span;
@@ -533,37 +536,30 @@ impl Checker {
     /// at the `await` that closes the cycle.
     fn async_cycles(&mut self) {
         let edges = std::mem::take(&mut self.await_edges);
+        // The graph of `await`s: a node per coroutine, an edge per `await f()`.
+        let mut graph: DiGraph<FnRef, ()> = DiGraph::new();
+        let mut index: HashMap<FnRef, NodeIndex> = HashMap::new();
+        for (from, to, _) in &edges {
+            for reference in [from, to] {
+                index
+                    .entry(*reference)
+                    .or_insert_with(|| graph.add_node(*reference));
+            }
+            graph.update_edge(index[from], index[to], ());
+        }
         let mut reported: HashSet<FnRef> = HashSet::new();
         for (from, to, span) in &edges {
             if reported.contains(from) {
                 continue;
             }
-            // The chain of callees from `to` back to `from`, if any.
-            let mut parent: HashMap<FnRef, FnRef> = HashMap::new();
-            let mut stack = vec![*to];
-            let mut seen: HashSet<FnRef> = HashSet::from([*to]);
-            while let Some(node) = stack.pop() {
-                if node == *from {
-                    break;
-                }
-                for (a, b, _) in &edges {
-                    if *a == node && seen.insert(*b) {
-                        parent.insert(*b, node);
-                        stack.push(*b);
-                    }
-                }
-            }
-            if !seen.contains(from) {
+            // The shortest chain of awaits from `to` back to `from`, if any.
+            let goal = index[from];
+            let Some((_, path)) = astar(&graph, index[to], |node| node == goal, |_| 1, |_| 0)
+            else {
                 continue;
-            }
+            };
             reported.insert(*from);
-            let mut chain = vec![*from];
-            let mut node = *from;
-            while node != *to {
-                node = parent[&node];
-                chain.push(node);
-            }
-            chain.reverse();
+            let chain: Vec<FnRef> = path.into_iter().map(|node| graph[node]).collect();
             let names: Vec<String> = chain
                 .iter()
                 .map(|r| format!("`{}`", self.symbols.function(*r).name))

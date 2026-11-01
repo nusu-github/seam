@@ -22,20 +22,21 @@ impl Lowerer<'_> {
                 This::Entity(class) => Some(class),
                 This::None => None,
             };
-            self.check_cost(decl, id, this, budget, span);
+            self.check_cost(decl, reference, id, this, budget, span);
         }
     }
 
     fn check_cost(
         &mut self,
         decl: &FnDecl,
+        reference: FnRef,
         id: FnId,
         this: Option<ClassId>,
         budget: i64,
         span: Span,
     ) {
         let name = self.program.function(id).path.clone();
-        if let Some((what, where_)) = self.opaque_command(decl, this) {
+        if let Some((what, where_)) = self.opaque_command(reference) {
             self.errors.push(
                 Diagnostic::error(format!(
                     "the cost of `{name}` is unknown: a vanilla command {what}"
@@ -109,31 +110,11 @@ impl Lowerer<'_> {
     /// through `as`, `at`, `on` or `facing`, whose contexts are not in the
     /// cost. The command tree is not followed inside `execute` (3.11), so
     /// the words are matched as written.
-    fn opaque_command(&self, decl: &FnDecl, this: Option<ClassId>) -> Option<(String, Span)> {
-        let mut seen: Vec<FnRef> = Vec::new();
-        let mut pending: Vec<(&FnDecl, Option<ClassId>)> = vec![(decl, this)];
-        while let Some((decl, _class)) = pending.pop() {
-            if let Some(found) = opaque_in_block(&decl.body.stmts) {
-                return Some(found);
-            }
-            let mut callees = Vec::new();
-            self.callees_in_block(&decl.body.stmts, &mut callees);
-            for callee in callees {
-                if seen.contains(&callee) {
-                    continue;
-                }
-                seen.push(callee);
-                {
-                    let callee_decl = self.decl_of(callee);
-                    let callee_class = match callee {
-                        FnRef::Method(class, _) => Some(class),
-                        FnRef::Free(_) => None,
-                    };
-                    pending.push((callee_decl, callee_class));
-                }
-            }
-        }
-        None
+    fn opaque_command(&self, reference: FnRef) -> Option<(String, Span)> {
+        self.call_graph
+            .reachable(reference)
+            .into_iter()
+            .find_map(|callee| opaque_in_block(&self.decl_of(callee).body.stmts))
     }
 
     /// `count(<query>) <= k` and its spellings in the function's `assume`
