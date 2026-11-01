@@ -1,9 +1,20 @@
 //! The vanilla commands of Java Edition 26.3: their names, the roots of
 //! the command tree published in `misode/mcmeta` (branch `26.3-summary`,
 //! `commands/data.json`), and what a command line needs from its context
-//! (design 3.11), inferred from its text until the command tree is parsed.
-//! A statement that starts with one of these names is a vanilla command
-//! (`docs/syntax.md` section 6.1).
+//! (design 3.11), inferred from its text until the command tree is parsed
+//! (#13). A statement that starts with one of these names is a vanilla
+//! command (`docs/syntax.md` section 6.1).
+//!
+//! The inference walks the line from the left. An `execute` prefix provides
+//! context to what follows it (`as` an executor, `at` and `positioned` a
+//! position, `on` an executor, `summon` an executor), so a word that needs
+//! the executor or a position raises a requirement on the function's row
+//! only when nothing before it has provided one (#45). Quoted text is not
+//! read, except the strings a text component resolves against the
+//! executor: the values of its `selector`, `name`, `entity` and `block`
+//! keys.
+
+use std::ops::Range;
 
 /// Sorted, so that [`is_vanilla_command`] can binary-search it.
 pub const VANILLA_COMMANDS: &[&str] = &[
@@ -108,14 +119,43 @@ pub fn is_vanilla_command(name: &str) -> bool {
     VANILLA_COMMANDS.binary_search(&name).is_ok()
 }
 
-/// What a command line needs from its context.
+/// What a command line needs from its context, and the first word that
+/// needs it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Needs {
-    pub this: bool,
-    pub at: bool,
-    /// Why a position is needed, for the diagnostic.
-    pub reason: Option<&'static str>,
+    /// An executor is needed.
+    pub this: Option<Need>,
+    /// A position is needed.
+    pub at: Option<Need>,
 }
+
+/// One requirement: the byte range, in the line, of the word that raises
+/// it, and why it does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Need {
+    pub range: Range<usize>,
+    pub reason: &'static str,
+}
+
+impl Needs {
+    fn this(&mut self, range: Range<usize>, reason: &'static str) {
+        self.this.get_or_insert(Need { range, reason });
+    }
+
+    fn at(&mut self, range: Range<usize>, reason: &'static str) {
+        self.at.get_or_insert(Need { range, reason });
+    }
+}
+
+const EXECUTOR_SELECTOR: &str = "`@s` is the executor";
+const EXECUTOR_RELATION: &str = "`on` starts from the executor";
+const EXECUTOR_DEFAULT: &str = "without a target this command acts on the executor";
+const POSITION_COORDS: &str = "`~` and `^` coordinates measure from the executor's position";
+const POSITION_NEAREST: &str = "`@p` and `@n` pick the entity nearest to the executor's position";
+const POSITION_DISTANCE: &str =
+    "`distance`, `dx`/`dy`/`dz` and `sort=nearest` measure from the executor's position";
+const POSITION_DEFAULT: &str = "without a position this command acts at the executor's position";
+const POSITION_SUBCOMMAND: &str = "this `execute` subcommand uses the executor's position";
 
 /// Commands that act on the executor when their target is left out, with
 /// the number of words (command name included) at which the target is
@@ -150,62 +190,349 @@ const POSITION_DEFAULTS: &[(&str, &[usize])] = &[
 const EXECUTOR_DEFAULT_PAIRS: &[(&str, &str, usize)] =
     &[("effect", "clear", 2), ("team", "join", 3)];
 
-pub fn needs(command: &str) -> Needs {
-    let mut needs = Needs::default();
-    let words: Vec<&str> = command.split_whitespace().collect();
-    if let Some(&first) = words.first() {
-        if let Some((_, counts)) = EXECUTOR_DEFAULTS.iter().find(|(name, _)| *name == first)
-            && counts.contains(&words.len())
-        {
-            needs.this = true;
+/// The subcommands of `execute`. Inside an `execute` line, a word equal to
+/// one of these starts a subcommand; the words between two of them are the
+/// arguments of the first.
+const EXECUTE_SUBCOMMANDS: &[&str] = &[
+    "align",
+    "anchored",
+    "as",
+    "at",
+    "facing",
+    "if",
+    "in",
+    "on",
+    "positioned",
+    "rotated",
+    "run",
+    "store",
+    "summon",
+    "unless",
+];
+
+/// The component keys whose string values the game resolves against the
+/// executor: a selector, or a position.
+const VISIBLE_KEYS: &[&str] = &["selector", "name", "entity", "block"];
+
+/// What an `execute` prefix has provided so far.
+#[derive(Clone, Copy, Debug, Default)]
+struct Provided {
+    this: bool,
+    at: bool,
+}
+
+/// A word of a command line: its text and where it starts in the line.
+#[derive(Clone, Copy, Debug)]
+struct Word<'a> {
+    text: &'a str,
+    start: usize,
+}
+
+impl Word<'_> {
+    fn range(&self) -> Range<usize> {
+        self.start..self.start + self.text.len()
+    }
+}
+
+/// The words of a line: separated by whitespace outside double quotes and
+/// outside `{ }` and `[ ]`, so that a selector with a quoted name, an SNBT
+/// compound or a text component is one word.
+fn words(line: &str) -> Vec<Word<'_>> {
+    let bytes = line.as_bytes();
+    let mut words = Vec::new();
+    let mut start: Option<usize> = None;
+    let mut depth: i32 = 0;
+    let mut quoted = false;
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if quoted {
+            match b {
+                b'\\' => i += 1,
+                b'"' => quoted = false,
+                _ => {}
+            }
+        } else {
+            match b {
+                b'"' => quoted = true,
+                b'{' | b'[' => depth += 1,
+                b'}' | b']' => depth -= 1,
+                b' ' | b'\t' if depth <= 0 => {
+                    if let Some(s) = start.take() {
+                        words.push(Word {
+                            text: &line[s..i],
+                            start: s,
+                        });
+                    }
+                    i += 1;
+                    continue;
+                }
+                _ => {}
+            }
         }
-        if let Some((_, counts)) = POSITION_DEFAULTS.iter().find(|(name, _)| *name == first)
-            && counts.contains(&words.len())
-        {
-            needs.at = true;
-            needs
-                .reason
-                .get_or_insert("without a position this command acts at the executor's position");
+        if start.is_none() {
+            start = Some(i);
         }
-        if let Some(&second) = words.get(1)
-            && EXECUTOR_DEFAULT_PAIRS
-                .iter()
-                .any(|(a, b, count)| *a == first && *b == second && *count == words.len())
-        {
-            needs.this = true;
+        i += 1;
+    }
+    if let Some(s) = start {
+        words.push(Word {
+            text: &line[s..],
+            start: s,
+        });
+    }
+    words
+}
+
+/// The parts of a word that the game reads as a target or a position: the
+/// text outside double quotes, and the quoted strings that a text component
+/// resolves against the executor (the values of the [`VISIBLE_KEYS`]).
+/// Each part comes with its byte offset in the word.
+fn visible(word: &str) -> Vec<(usize, &str)> {
+    let bytes = word.as_bytes();
+    let mut parts = Vec::new();
+    let mut piece_start = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] != b'"' {
+            i += 1;
+            continue;
+        }
+        if i > piece_start {
+            parts.push((piece_start, &word[piece_start..i]));
+        }
+        let open = i;
+        let mut close = open + 1;
+        while close < bytes.len() && bytes[close] != b'"' {
+            if bytes[close] == b'\\' {
+                close += 1;
+            }
+            close += 1;
+        }
+        let close = close.min(bytes.len());
+        if key_before(word, open).is_some_and(|key| VISIBLE_KEYS.contains(&key)) {
+            parts.push((open + 1, &word[open + 1..close]));
+        }
+        piece_start = (close + 1).min(bytes.len());
+        i = piece_start;
+    }
+    if piece_start < bytes.len() {
+        parts.push((piece_start, &word[piece_start..]));
+    }
+    parts
+}
+
+/// The key a quoted string at `quote` is the value of: the word before the
+/// `:` that precedes it, with or without its own quotes.
+fn key_before(word: &str, quote: usize) -> Option<&str> {
+    let bytes = word.as_bytes();
+    let mut i = quote;
+    while i > 0 && bytes[i - 1] == b' ' {
+        i -= 1;
+    }
+    if i == 0 || bytes[i - 1] != b':' {
+        return None;
+    }
+    i -= 1;
+    while i > 0 && bytes[i - 1] == b' ' {
+        i -= 1;
+    }
+    if i == 0 {
+        return None;
+    }
+    if bytes[i - 1] == b'"' {
+        let end = i - 1;
+        let start = word[..end].rfind('"')?;
+        return Some(&word[start + 1..end]);
+    }
+    let end = i;
+    let mut start = end;
+    while start > 0 && (bytes[start - 1].is_ascii_alphanumeric() || bytes[start - 1] == b'_') {
+        start -= 1;
+    }
+    (start < end).then(|| &word[start..end])
+}
+
+/// What one word needs, against what the prefix has provided.
+fn scan(word: &Word, provided: Provided, needs: &mut Needs) {
+    for (offset, piece) in visible(word.text) {
+        let range = word.start + offset..word.start + offset + piece.len();
+        if !provided.at {
+            if piece.starts_with('~') || piece.starts_with('^') {
+                needs.at(range.clone(), POSITION_COORDS);
+            }
+            if piece.starts_with("@p") || piece.starts_with("@n") {
+                needs.at(range.clone(), POSITION_NEAREST);
+            }
+            if [
+                "distance=",
+                "dx=",
+                "dy=",
+                "dz=",
+                "sort=nearest",
+                "sort=furthest",
+            ]
+            .iter()
+            .any(|key| piece.contains(key))
+            {
+                needs.at(range.clone(), POSITION_DISTANCE);
+            }
+        }
+        if !provided.this && piece.starts_with("@s") {
+            needs.this(range, EXECUTOR_SELECTOR);
         }
     }
-    for word in &words {
-        if word.starts_with('~') || word.starts_with('^') {
-            needs.at = true;
-            needs
-                .reason
-                .get_or_insert("`~` and `^` coordinates measure from the executor's position");
-        }
-        if word.starts_with("@s") {
-            needs.this = true;
-        }
-        if word.starts_with("@p") || word.starts_with("@n") {
-            needs.at = true;
-            needs
-                .reason
-                .get_or_insert("`@p` and `@n` pick the entity nearest to the executor's position");
-        }
-        for key in [
-            "distance=",
-            "dx=",
-            "dy=",
-            "dz=",
-            "sort=nearest",
-            "sort=furthest",
-        ] {
-            if word.contains(key) {
-                needs.at = true;
-                needs.reason.get_or_insert("`distance`, `dx`/`dy`/`dz` and `sort=nearest` measure from the executor's position");
+}
+
+/// What a command line needs from its context (design 3.11).
+pub fn needs(command: &str) -> Needs {
+    let mut needs = Needs::default();
+    walk(&words(command), Provided::default(), &mut needs);
+    needs
+}
+
+/// A command, `execute` or not, under what a prefix has provided.
+fn walk(words: &[Word], provided: Provided, needs: &mut Needs) {
+    let Some(first) = words.first() else {
+        return;
+    };
+    if first.text != "execute" {
+        plain(words, provided, needs);
+        return;
+    }
+    let mut provided = provided;
+    let mut i = 1;
+    while i < words.len() {
+        let sub = words[i];
+        i += 1;
+        let next = |k: usize| words.get(i + k).map(|w| w.text);
+        match sub.text {
+            "as" | "at" => {
+                if let Some(target) = words.get(i) {
+                    scan(target, provided, needs);
+                }
+                i += 1;
+                if sub.text == "as" {
+                    provided.this = true;
+                } else {
+                    provided.at = true;
+                }
+            }
+            "on" => {
+                if !provided.this {
+                    needs.this(sub.range(), EXECUTOR_RELATION);
+                }
+                i += 1;
+                provided.this = true;
+            }
+            "summon" => {
+                if !provided.at {
+                    needs.at(sub.range(), POSITION_SUBCOMMAND);
+                }
+                i += 1;
+                provided.this = true;
+            }
+            "positioned" => {
+                match next(0) {
+                    Some("as") => {
+                        if let Some(target) = words.get(i + 1) {
+                            scan(target, provided, needs);
+                        }
+                        i += 2;
+                    }
+                    Some("over") => {
+                        if !provided.at {
+                            needs.at(sub.range(), POSITION_SUBCOMMAND);
+                        }
+                        i += 2;
+                    }
+                    _ => {
+                        for coordinate in words.iter().skip(i).take(3) {
+                            scan(coordinate, provided, needs);
+                        }
+                        i += 3;
+                    }
+                }
+                provided.at = true;
+            }
+            "align" => {
+                if !provided.at {
+                    needs.at(sub.range(), POSITION_SUBCOMMAND);
+                }
+                i += 1;
+            }
+            "anchored" | "in" => i += 1,
+            "rotated" => {
+                if next(0) == Some("as") {
+                    if let Some(target) = words.get(i + 1) {
+                        scan(target, provided, needs);
+                    }
+                } else {
+                    for rotation in words.iter().skip(i).take(2) {
+                        scan(rotation, provided, needs);
+                    }
+                }
+                i += 2;
+            }
+            "facing" => {
+                if next(0) == Some("entity") {
+                    if let Some(target) = words.get(i + 1) {
+                        scan(target, provided, needs);
+                    }
+                } else {
+                    for coordinate in words.iter().skip(i).take(3) {
+                        scan(coordinate, provided, needs);
+                    }
+                }
+                i += 3;
+            }
+            "run" => {
+                walk(&words[i..], provided, needs);
+                return;
+            }
+            // `if`, `unless`, `store`: their arguments run to the next
+            // subcommand, and so do the words of anything unknown.
+            _ => {
+                while i < words.len() && !EXECUTE_SUBCOMMANDS.contains(&words[i].text) {
+                    scan(&words[i], provided, needs);
+                    i += 1;
+                }
             }
         }
     }
-    needs
+}
+
+/// A command that is not `execute`: the executor and position defaults of
+/// its first word, then every word.
+fn plain(words: &[Word], provided: Provided, needs: &mut Needs) {
+    let first = words[0];
+    if !provided.this {
+        if let Some((_, counts)) = EXECUTOR_DEFAULTS
+            .iter()
+            .find(|(name, _)| *name == first.text)
+            && counts.contains(&words.len())
+        {
+            needs.this(first.range(), EXECUTOR_DEFAULT);
+        }
+        if let Some(second) = words.get(1)
+            && EXECUTOR_DEFAULT_PAIRS
+                .iter()
+                .any(|(a, b, count)| *a == first.text && *b == second.text && *count == words.len())
+        {
+            needs.this(first.range(), EXECUTOR_DEFAULT);
+        }
+    }
+    if !provided.at
+        && let Some((_, counts)) = POSITION_DEFAULTS
+            .iter()
+            .find(|(name, _)| *name == first.text)
+        && counts.contains(&words.len())
+    {
+        needs.at(first.range(), POSITION_DEFAULT);
+    }
+    for word in words {
+        scan(word, provided, needs);
+    }
 }
 
 /// What makes a command line's cost opaque to a compiler that counts
@@ -240,6 +567,14 @@ pub fn opaque(text: &str) -> Option<Opaque> {
 mod tests {
     use super::*;
 
+    fn this(command: &str) -> bool {
+        needs(command).this.is_some()
+    }
+
+    fn at(command: &str) -> bool {
+        needs(command).at.is_some()
+    }
+
     #[test]
     fn the_table_is_sorted() {
         assert!(VANILLA_COMMANDS.windows(2).all(|pair| pair[0] < pair[1]));
@@ -256,34 +591,104 @@ mod tests {
 
     #[test]
     fn coordinates_and_selectors_need_a_position() {
-        assert!(needs("tp @s ~ ~1 ~").at);
-        assert!(needs("tp @s ~ ~1 ~").this);
-        assert!(needs("particle minecraft:flame ^ ^ ^1").at);
-        assert!(needs("kill @p").at);
-        assert!(!needs("kill @p").this);
-        assert!(needs("kill @e[tag=x,distance=..10]").at);
-        assert!(needs("kill @e[tag=x, sort=nearest, limit=1]").at);
+        assert!(at("tp @s ~ ~1 ~"));
+        assert!(this("tp @s ~ ~1 ~"));
+        assert!(at("particle minecraft:flame ^ ^ ^1"));
+        assert!(at("kill @p"));
+        assert!(!this("kill @p"));
+        assert!(at("kill @e[tag=x,distance=..10]"));
+        assert!(at("kill @e[tag=x, sort=nearest, limit=1]"));
         assert_eq!(needs("say hello"), Needs::default());
-        assert!(!needs("tellraw @a \"x\"").this);
+        assert!(!this("tellraw @a \"x\""));
     }
 
     #[test]
     fn left_out_targets_and_positions_default_to_the_executor() {
-        assert!(needs("kill").this);
-        assert!(!needs("kill @e[tag=x]").this);
-        assert!(needs("gamemode creative").this);
-        assert!(!needs("gamemode creative @a").this);
-        assert!(needs("tp 0 64 0").this);
-        assert!(!needs("tp 0 64 0").at);
-        assert!(!needs("tp @e[tag=x] 0 64 0").this);
-        assert!(needs("effect clear").this);
-        assert!(!needs("effect clear @a").this);
-        assert!(needs("team join red").this);
-        assert!(needs("summon zombie").at);
-        assert!(!needs("summon zombie 0 64 0").at);
-        assert!(needs("particle minecraft:flame").at);
-        assert!(needs("spawnpoint").this && needs("spawnpoint").at);
-        assert!(needs("locate structure minecraft:village").at);
+        assert!(this("kill"));
+        assert!(!this("kill @e[tag=x]"));
+        assert!(this("gamemode creative"));
+        assert!(!this("gamemode creative @a"));
+        assert!(this("tp 0 64 0"));
+        assert!(!at("tp 0 64 0"));
+        assert!(!this("tp @e[tag=x] 0 64 0"));
+        assert!(this("effect clear"));
+        assert!(!this("effect clear @a"));
+        assert!(this("team join red"));
+        assert!(at("summon zombie"));
+        assert!(!at("summon zombie 0 64 0"));
+        assert!(at("particle minecraft:flame"));
+        assert!(this("spawnpoint") && at("spawnpoint"));
+        assert!(at("locate structure minecraft:village"));
+    }
+
+    #[test]
+    fn an_execute_prefix_provides_what_follows_it() {
+        // The four programs of #45.
+        assert_eq!(
+            needs("execute as @e[type=zombie] run kill @s"),
+            Needs::default()
+        );
+        assert_eq!(
+            needs("execute positioned 0 0 0 run setblock ~ ~ ~ minecraft:stone"),
+            Needs::default()
+        );
+        assert_eq!(needs("tellraw @a \"~ @s\""), Needs::default());
+        assert_eq!(
+            needs("execute as @e[type=zombie] at @s run setblock ~ ~ ~ minecraft:stone"),
+            Needs::default()
+        );
+        // What a prefix needs itself, and what it does not provide.
+        assert!(at("execute as @e[distance=..5] run say hi"));
+        assert!(!this("execute as @e[distance=..5] run say hi"));
+        assert!(this("execute if entity @s run say hi"));
+        let n = needs("execute at @s run setblock ~ ~ ~ stone");
+        assert!(n.this.is_some() && n.at.is_none());
+        assert!(at("execute as @e run setblock ~ ~ ~ stone"));
+        assert!(this("execute on attacker run say hi"));
+        assert!(!this("execute as @e on attacker run kill @s"));
+        assert!(at("execute summon zombie run say hi"));
+        assert!(!this("execute summon zombie run kill @s"));
+        assert!(this("execute positioned as @e run kill @s"));
+        assert!(!at("execute positioned as @e run setblock ~ ~ ~ stone"));
+        assert!(at("execute positioned over world_surface run say hi"));
+        assert!(at("execute align xyz run say hi"));
+        assert!(at("execute facing ~ ~1 ~ run say hi"));
+        assert!(!this("execute facing entity @e[tag=x] eyes run say hi"));
+        assert!(this("execute facing entity @s eyes run say hi"));
+        assert!(this(
+            "execute store result score @s obj run time query gametime"
+        ));
+        assert!(at("execute if block ~ ~-1 ~ minecraft:stone run say hi"));
+        assert!(!this("execute as @e run execute if entity @s run say hi"));
+        // The requirement points at the word that raised it.
+        let n = needs("execute as @e[type=zombie] run tp @s ~ ~1 ~");
+        assert_eq!(n.this, None);
+        assert_eq!(n.at.unwrap().range, 37..38);
+        let n = needs("kill");
+        assert_eq!(n.this.unwrap().range, 0..4);
+        let n = needs("execute if score @s hp matches 1 run say hi");
+        assert_eq!(n.this.unwrap().range, 17..19);
+    }
+
+    #[test]
+    fn quoted_text_does_not_count_unless_a_component_resolves_it() {
+        assert_eq!(needs("say \"@s ~\""), Needs::default());
+        assert_eq!(needs("tellraw @a \"go to @p\""), Needs::default());
+        assert_eq!(needs("tellraw @a {\"text\":\"~ ~ ~\"}"), Needs::default());
+        assert!(this("tellraw @a {\"selector\":\"@s\"}"));
+        assert!(this(
+            "tellraw @a {\"score\":{\"name\":\"@s\",\"objective\":\"hp\"}}"
+        ));
+        assert!(at("tellraw @a {\"selector\":\"@p\"}"));
+        assert!(at("tellraw @a {\"nbt\":\"Pos\",\"block\":\"~ ~ ~\"}"));
+        assert!(this("tellraw @a {\"nbt\":\"Health\",\"entity\":\"@s\"}"));
+        assert!(this("tellraw @a {selector:\"@s\"}"));
+        assert!(this(
+            "tellraw @a [\"\",{\"text\":\"HP \"},{\"score\":{\"name\":\"@s\",\"objective\":\"hp\"}}]"
+        ));
+        assert!(!this("tellraw @a {\"text\":\"@s\"}"));
+        // A quoted name inside a selector keeps the selector one word.
+        assert!(at("kill @e[name=\"a b\",distance=..3]"));
     }
 
     #[test]
