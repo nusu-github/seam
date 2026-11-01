@@ -860,7 +860,13 @@ point together with the lowering it chose.
   (`data remove storage <ns>:seam/stack frames`, 3.5), sets every
   global without an initializer to 0 or `false` when it is unset, so that
   no score is ever read unset and the state survives `/reload`. A global
-  with an initializer is set on every load.
+  with an initializer is set on every load. `load` is one entry of
+  `#minecraft:load`, and the game runs that tag's functions in the data
+  pack order, which is the world's: a pack listed before this one (a
+  library that initialises through Lantern Load, such as Bookshelf) has
+  loaded when `load` runs, a pack listed after it has not (measured in
+  both orders, `tools/scenarios/bookshelf.txt`), so `load` must not call
+  a function of another pack; `tick` and the program's functions may.
 - `tick` carries only the user's `tick` blocks.
 - `#$now` is the game time, read with
   `execute store result score #$now ns.seam run time query gametime` by the
@@ -1238,9 +1244,15 @@ lowering (6.1, `bench/results.md`); on 2026-11-01, the width of the float
 providers and what a result that is not finite becomes (2.2,
 `tools/scenarios/facts-width.txt`), which selector arguments keep a
 query in the execution dimension (2.2 and 3.2,
-`tools/scenarios/facts-dimension.txt`), and that a recursion cut short by
+`tools/scenarios/facts-dimension.txt`), that a recursion cut short by
 the chain limit leaves its frames on the stack until `load` clears them
-(3.5, `tools/scenarios/frames-reload.txt`).
+(3.5, `tools/scenarios/frames-reload.txt`), and that the functions of
+`#minecraft:load` run in the data pack order, so that a Seam `load` sees
+a library pack initialised only when that pack is listed first (3.10,
+`tools/scenarios/bookshelf.txt`, with Bookshelf v4.2.1, which also showed
+a Seam method calling `#bs.raycast:run` with macro arguments and a
+`bs.schedule` callback running as the scheduling entity at the position
+it had when it scheduled).
 
 An external review on 2026-10-31 settled the other items that used to be
 listed here from the game's sources: the `schedule` context, the floor

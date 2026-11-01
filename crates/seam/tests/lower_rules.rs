@@ -412,6 +412,12 @@ fn a_cost_the_compiler_cannot_count_is_marked() {
         cost_of("fn f() { execute as @e[tag=x] run say hi }\n", "f"),
         "2 + ?"
     );
+    // A `result of` over such a line is marked too: the call, the zeroing
+    // set, and the stored line (its `store` modifier and the line).
+    assert_eq!(
+        cost_of("fn f() { score r = result of function other:thing }\n", "f"),
+        "4 + ?"
+    );
     // The mark survives the calls that reach the line.
     assert_eq!(
         cost_of(

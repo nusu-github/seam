@@ -223,9 +223,12 @@ and that `store success` on the call reads 0. The chat report that a debug
 build also prints for such a violation goes to `tellraw @a`, which only a
 player receives; join the server at `localhost:25599` during a run to see
 it. The scenarios passed on 2026-10-31 (`facts-width.txt`,
-`facts-dimension.txt` and `hoist.txt` on 2026-11-01). `boss-player.txt`
+`facts-dimension.txt`, `hoist.txt`, `frames-reload.txt` and
+`bookshelf.txt` on 2026-11-01). `boss-player.txt`
 needs `tools/packs/seam-test-tick` installed as well, a tick function that
-pulses the boss every tick as a player standing next to it would. The
+pulses the boss every tick as a player standing next to it would, and
+`bookshelf.txt` needs the Bookshelf suite (v4.2.1 for 26.3) as a second
+`--pack`, as its header says. The
 driver stops the server at the end.
 
 [tools/programs/](tools/programs/) holds the probe programs that verified
