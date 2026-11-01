@@ -6,11 +6,8 @@ copy each snippet into a `.seam` file on your machine, run the compiler, and
 inspect the generated `.mcfunction` files or load them into a Java Edition 26.3
 world with `/reload`.
 
-::: tip Looking for the reference?
-See [Syntax, Built-ins & CLI Reference](syntax.md) for lookup tables of
-statements, selectors, and built-in functions, or [Language Specification](spec.md)
-for the complete semantic rules.
-:::
+> [!TIP]
+> **Looking for the reference?** See [Syntax, Built-ins & CLI Reference](syntax.md) for lookup tables of statements, selectors, and built-in functions, or [Language Specification](spec.md) for the complete semantic rules.
 
 ## 0. Install the CLI
 
@@ -287,12 +284,8 @@ counters in per-entity scores, and wakes sleeping entities using `/schedule`
 and game-time timestamps so coroutines survive chunk unloads and cancel cleanly
 if the program changes on `/reload`.
 
-::: info Why is `at this` inside the loop?
-Because `schedule` drops the execution context across ticks and the entity is
-moving upward during flight, its position changes after every `await`. Wrapping
-the particle commands in `at this { ... }` re-anchors `~ ~ ~` to where the
-entity is on the current tick, not where it launched from.
-:::
+> [!NOTE]
+> **Why is `at this` inside the loop?** Because `schedule` drops the execution context across ticks and the entity is moving upward during flight, its position changes after every `await`. Wrapping the particle commands in `at this { ... }` re-anchors `~ ~ ~` to where the entity is on the current tick, not where it launched from.
 
 ## 5. Contracts and `--debug` builds
 

@@ -235,8 +235,8 @@ Inside a vanilla command, `${expr}` substitutes the compiled form of `expr`:
 
 | Spliced expression | Substituted syntax in `.mcfunction` | Example |
 |---|---|---|
-| `const` value `${BASE_DAMAGE}` | Literal constant text | `particle ... ^ ^ ^${DISTANCE}` $\rightarrow$ `^ ^ ^5` |
-| `score` local, global, or field `${hp}` | `<holder> <objective>` pair | `scoreboard players set ${hp} 0` $\rightarrow$ `@s hp 0` |
+| `const` value `${BASE_DAMAGE}` | Literal constant text | `particle ... ^ ^ ^${DISTANCE}` → `^ ^ ^5` |
+| `score` local, global, or field `${hp}` | `<holder> <objective>` pair | `scoreboard players set ${hp} 0` → `@s hp 0` |
 | Computed integer expression `${hp / 2}` | Temporary `<holder> <objective>` evaluated before the line | `scoreboard players operation ... = ${hp / 2}` |
 | `nbt` variable `${v}` | `storage <ns>:seam <path>` triple | `data get ${v}` |
 | Executor `${this}`, bound entity `${b}`, query `${q}` | Entity selector (`@s`, `@e[...]`) | `effect give ${b} minecraft:speed 5 1` |
@@ -266,11 +266,8 @@ tellraw @a ["", {"text": "Boss: ", "color": "red"}, ${this}, " has ", ${hp}, " H
 | Entity (`this`, `b`, `q`) | `{"selector": "<selector>"}` |
 | `const` | Folded directly into the surrounding string literal |
 
-::: warning Splices in non-component strings
-In plain string arguments such as `say "HP: ${hp}"`, the game does not evaluate
-JSON components, so splicing a runtime `score` or `nbt` place without `dyn` is a
-compile error (write `say "HP: ${dyn hp}"` or use `tellraw`).
-:::
+> [!WARNING]
+> **Splices in non-component strings:** In plain string arguments such as `say "HP: ${hp}"`, the game does not evaluate JSON components, so splicing a runtime `score` or `nbt` place without `dyn` is a compile error (write `say "HP: ${dyn hp}"` or use `tellraw`).
 
 ### 6.2 Unchecked commands
 
@@ -325,21 +322,21 @@ leading indentation and counts `1` toward the function's `chain` cost.
 
 | Function | Signature | Description |
 |---|---|---|
-| `sqrt(x)` | `(float) -> float` | Square root ($\sqrt{x}$). Negative input is a contract violation in `--debug` builds. |
+| `sqrt(x)` | `(float) -> float` | Square root (`√x`). Negative input is a contract violation in `--debug` builds. |
 | `sin(x)` | `(float) -> float` | Sine of `x` (in radians), evaluated via 26.3 float provider. |
 | `cos(x)` | `(float) -> float` | Cosine of `x` (in radians), evaluated via 26.3 float provider. |
-| `pow(base, exp)` | `(float, float) -> float` | Exponentiation ($\text{base}^{\text{exp}}$). |
-| `floor(x)` | `(float) -> float` | Largest integer value $\le x$ (rounds toward $-\infty$). |
-| `ceil(x)` | `(float) -> float` | Smallest integer value $\ge x$ (rounds toward $+\infty$). |
+| `pow(base, exp)` | `(float, float) -> float` | Exponentiation (`base` raised to `exp`). |
+| `floor(x)` | `(float) -> float` | Largest integer value `≤ x` (rounds toward `−∞`). |
+| `ceil(x)` | `(float) -> float` | Smallest integer value `≥ x` (rounds toward `+∞`). |
 | `round(x)` | `(float) -> float` | Rounds to nearest integer value (half up). |
-| `truncate(x)` | `(float) -> float` | Drops fractional part (rounds toward $0$). |
-| `avg(a, b)` | `(float, float) -> float` | Arithmetic mean $\frac{a + b}{2}$. |
+| `truncate(x)` | `(float) -> float` | Drops fractional part (rounds toward `0`). |
+| `avg(a, b)` | `(float, float) -> float` | Arithmetic mean `(a + b) / 2`. |
 
 #### Type conversions
 
 | Function | Signature | Description |
 |---|---|---|
-| `float(x)` | `(int) -> float` | Converts 32-bit `int` to 32-bit `float` (exact up to $\pm 16,777,216$). |
+| `float(x)` | `(int) -> float` | Converts 32-bit `int` to 32-bit `float` (exact up to `±16,777,216`). |
 | `int(x)` | `(float) -> int` or `(Enum) -> int` | Converts `float` to `int` by truncating toward zero, or extracts the underlying integer discriminant of an `enum`. |
 
 #### World queries, strings, and contracts
@@ -361,14 +358,14 @@ declared entity class:
 
 | Relation field | Type | Narrowed form | Underlying `execute on` target |
 |---|---|---|---|
-| `this.attacker` | `Entity?` | `this.attacker[Player]` $\rightarrow$ `Player?` | Last entity that damaged `@s` in the previous 5 seconds |
-| `this.controller` | `Entity?` | `this.controller[Player]` $\rightarrow$ `Player?` | Entity riding and controlling `@s` |
-| `this.leasher` | `Entity?` | `this.leasher[Player]` $\rightarrow$ `Player?` | Entity holding `@s` on a lead |
-| `this.origin` | `Entity?` | `this.origin[Boss]` $\rightarrow$ `Boss?` | Entity that shot, threw, or summoned `@s` (projectiles, area effect clouds, evoker fangs) |
-| `this.owner` | `Entity?` | `this.owner[Player]` $\rightarrow$ `Player?` | Owner of a tameable mob or projectile |
-| `this.target` | `Entity?` | `this.target[Player]` $\rightarrow$ `Player?` | Current attack target of a mob |
-| `this.vehicle` | `Entity?` | `this.vehicle[Entity]` $\rightarrow$ `Entity?` | Vehicle entity that `@s` is riding |
-| `this.passengers` | `Query<Entity>` | `this.passengers[Player]` $\rightarrow$ `Query<Player>` | All entities directly riding `@s` (bound with `for p in this.passengers`) |
+| `this.attacker` | `Entity?` | `this.attacker[Player]` → `Player?` | Last entity that damaged `@s` in the previous 5 seconds |
+| `this.controller` | `Entity?` | `this.controller[Player]` → `Player?` | Entity riding and controlling `@s` |
+| `this.leasher` | `Entity?` | `this.leasher[Player]` → `Player?` | Entity holding `@s` on a lead |
+| `this.origin` | `Entity?` | `this.origin[Boss]` → `Boss?` | Entity that shot, threw, or summoned `@s` (projectiles, area effect clouds, evoker fangs) |
+| `this.owner` | `Entity?` | `this.owner[Player]` → `Player?` | Owner of a tameable mob or projectile |
+| `this.target` | `Entity?` | `this.target[Player]` → `Player?` | Current attack target of a mob |
+| `this.vehicle` | `Entity?` | `this.vehicle[Entity]` → `Entity?` | Vehicle entity that `@s` is riding |
+| `this.passengers` | `Query<Entity>` | `this.passengers[Player]` → `Query<Player>` | All entities directly riding `@s` (bound with `for p in this.passengers`) |
 
 ---
 
@@ -391,11 +388,11 @@ declared entity class:
 | `distance <= 10`, `5 <= distance <= 10`, `level >= 5` | Vanilla numeric range key (`distance`, `x_rotation`, `y_rotation`, `level`) | `distance=..10`, `distance=5..10`, `level=5..` |
 | `key = value` / `key = !value` | Vanilla key-value filter (`limit`, `sort`, `gamemode`, `team`, `type`, `tag`, `name`, `predicate`, `nbt={...}`) | Passed through (`limit=1`, `gamemode=!spectator`, etc.) |
 
-::: info Selector range rules
-- Selector intervals in Minecraft are closed (`a..b` includes both `a` and `b`).
-- On integer `score` fields, `<` and `>` are adjusted automatically (`hp < 100` compiles to `..99`). `!=` is not supported on score fields because vanilla selectors have no negated score range.
-- On floating-point keys such as `distance`, strict `<` and `>` are compile errors; use `<=` and `>=`.
-:::
+> [!NOTE]
+> **Selector range rules:**
+> - Selector intervals in Minecraft are closed (`a..b` includes both `a` and `b`).
+> - On integer `score` fields, `<` and `>` are adjusted automatically (`hp < 100` compiles to `..99`). `!=` is not supported on score fields because vanilla selectors have no negated score range.
+> - On floating-point keys such as `distance`, strict `<` and `>` are compile errors; use `<=` and `>=`.
 
 ### Selector multiplicity and types
 

@@ -23,7 +23,7 @@ The compiler is structured as a five-stage pipeline across the Cargo workspace:
    error and warning is reported here. The checker outputs the resolved symbol
    tables, expression types, call targets, and folded constant values so that
    lowering performs no name or type resolution a second time.
-3. **Lower (`seam-lower` $\rightarrow$ `seam-mir`):** Translates the checked
+3. **Lower (`seam-lower` → `seam-mir`):** Translates the checked
    module into the MIR command graph, whose nodes are commands carrying a
    structured `execute` modifier prefix and whose edges represent sequencing and
    calls. Function boundaries are determined here: multi-command fork bodies,
@@ -142,7 +142,7 @@ Verified against the Minecraft Wiki, the 26.3 server data generator
     `environment_attribute`, `conditional`, `number_dispatcher`,
     `weighted_list`.
   - Int `div`, `mod`, and `avg` round toward zero; `floor_div` and `floor_mod`
-    round toward $-\infty$. An integer result outside 32 bits or a division by
+    round toward `−∞`. An integer result outside 32 bits or a division by
     zero cancels the calculation (`invalid value`), causing an enclosing
     `execute store` to write `0`.
   - Because `score` exists only in the integer provider registry, float
@@ -529,13 +529,13 @@ Measured on a 26.3 dedicated server using the `bench/` data pack
 | Operation | Relative time weight | Lowering consequence |
 |---|---|---|
 | 1 scoreboard operation (`+=`, `=`, `if score`) | `1.0` | Keep single-operation integer expressions on the scoreboard |
-| Inline `/compute` (small provider tree) | `1.6` | Any integer expression requiring $\ge 2$ scoreboard commands lowers to one inline `/compute` |
+| Inline `/compute` (small provider tree) | `1.6` | Any integer expression requiring `≥ 2` scoreboard commands lowers to one inline `/compute` |
 | Provider by registry ID | `2.4` | Always emit providers inline as SNBT, never as registry files |
 | Inline `int_value_check` predicate | `2.3` | Use for comparisons with arithmetic on either side (vs `4.5` via scoreboard temporaries) |
 | Storage write (`data modify storage`) | `0.9` | Store `nbt` globals, locals, and entity records in command storage |
 | Entity NBT write (`data modify entity`) | `16.3` | Never store entity fields in entity NBT |
-| Macro call (cache hit, $\le 8$ args) | `6.2` | Cheap when argument sets repeat |
-| Macro call (cache miss, re-parse) | `17.9` | Expected cost at miss rate $p$ is $6.2(1 - p) + 17.9p$; beats a 16-way dispatch tree (`8.2`) below $p \approx 17\%$ |
+| Macro call (cache hit, `≤ 8` args) | `6.2` | Cheap when argument sets repeat |
+| Macro call (cache miss, re-parse) | `17.9` | Expected cost at miss rate `p` is `6.2(1 − p) + 17.9p`; beats a 16-way dispatch tree (`8.2`) below `p ≈ 17%` |
 | `execute as @e[...]` fork | `0.7` per matched entity + `0.05` per scanned entity | Hoist invariant work out of forks whenever possible |
 
 ## 6. Server verification

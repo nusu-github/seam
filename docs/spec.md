@@ -59,7 +59,7 @@ comparison model.
 
 | mcfunction property | Consequence for Seam |
 |---|---|
-| Registers are unbounded (fake player $\times$ objective). There is no register allocation; the currency is command count and tick time. | The cost model counts commands (`chain`) and estimates execution time (`time`). Functions may declare static `cost <= N` budgets ([3.9](#_3-9-cost-model)). |
+| Registers are unbounded (fake player × objective). There is no register allocation; the currency is command count and tick time. | The cost model counts commands (`chain`) and estimates execution time (`time`). Functions may declare static `cost <= N` budgets ([3.9](#_3-9-cost-model)). |
 | There is no indirect addressing. Dynamic indices and function values exist only through macro functions (`$(x)`), which re-parse on a cache miss. | `dyn` marks every macro splice requested at a use site ([3.6](#_3-6-dynamic-features-dyn)); a macro required by storage layout (an entity's `nbt` field) is opted into at its field declaration ([3.4](#_3-4-values-and-locations)). |
 | The execution context (`@s`, position, rotation, dimension) is an implicit register set that `execute` modifies for a single command. A called function cannot change its caller's context. | Every named function declares an explicit context requirement row ([3.2](#_3-2-context-rows)). |
 | Scoreboard arithmetic is 32-bit two's complement with floor division and wraps on overflow. Number providers (26.3) evaluate `int` and `float` expression trees in one command and cancel on `int` overflow. | `int` is `i32` with floor division; overflow is a contract violation. `float` lives in NBT storage and is computed with float providers ([3.4](#_3-4-values-and-locations)). |
@@ -84,9 +84,9 @@ are documented in [Compiler Internals & Game Model](internals.md#2-java-edition-
   location ([3.4](#_3-4-values-and-locations)).
 - **The seam:** constructs that move information between the world and
   computation. Every crossing is explicit in the source:
-  - *Computation $\rightarrow$ World:* command splices (`${expr}`, `dyn ${expr}`),
+  - *Computation → World:* command splices (`${expr}`, `dyn ${expr}`),
     branch conditions (`if`, `while`, `match`), and `await`.
-  - *World $\rightarrow$ Computation:* `result of <command>`, `success of <command>`,
+  - *World → Computation:* `result of <command>`, `success of <command>`,
     `count(<query>)`, `exists(<query>)`, and reading entity fields.
   - *Entering a world context:* `for`, `if let`, `at this`, `positioned`, `in`,
     `anchored`, `summon`, and `attach`.
@@ -281,7 +281,7 @@ Every computation-side variable or field declares where it lives:
   migrates variable locations behind the scenes.
 - **`int`.**
   32-bit signed two's-complement integer (`-2147483648` to `2147483647`).
-  Division `/` and modulo `%` are floor-based (rounding toward $-\infty$,
+  Division `/` and modulo `%` are floor-based (rounding toward `−∞`,
   matching scoreboard `/=` and `%=` and the `floor_div` / `floor_mod`
   providers). Integer overflow and division by zero are contract violations:
   - In debug builds (`seam build --debug`), every arithmetic operation is
@@ -317,13 +317,13 @@ Every computation-side variable or field declares where it lives:
   - Built-in functions: `sqrt`, `sin`, `cos`, `pow(base, exp)`, `floor`,
     `ceil`, `round` (half up), `truncate`, `avg`, `min`, `max`, `abs`.
   - Conversions: `float(i)` converts an `int` to `float` (exact up to
-    $2^{24} = 16,777,216$; larger integers round to the nearest representable
+    `2²⁴ = 16,777,216`; larger integers round to the nearest representable
     32-bit float, so unbounded counters such as game time should be reduced
     first, e.g. `float(t % 1200)`). `int(f)` converts a `float` to `int` by
     truncating toward zero.
   - In `--debug` builds, every computed `float` expression and `int(f)`
     conversion is watched: a result that is not finite (overflow to
-    $\pm\infty$, division by zero, `sqrt` of a negative number) or an `int(f)`
+    `±∞`, division by zero, `sqrt` of a negative number) or an `int(f)`
     outside 32-bit `int` range reports the expression to chat and stores `0.0`
     (or `0`).
 - **`string`.**
@@ -524,12 +524,12 @@ clause.
   Seam pack in the world; therefore, `load` should not call functions of other
   packs (`tick` and regular functions may).
 - **Stable public names.**
-  - Free function `fn f()` $\rightarrow$ `<ns>:f`
-  - Method `fn hit()` on `entity Boss` $\rightarrow$ `<ns>:boss/hit` (class name in
+  - Free function `fn f()` → `<ns>:f`
+  - Method `fn hit()` on `entity Boss` → `<ns>:boss/hit` (class name in
     lowercase)
-  - Entry points $\rightarrow$ `<ns>:tick` and `<ns>:load`
-  - Class tag for `entity Boss` $\rightarrow$ `<ns>.Boss`
-  - Entity `score` and `tag` fields $\rightarrow$ the bare field name (`hp`, `enraged`),
+  - Entry points → `<ns>:tick` and `<ns>:load`
+  - Class tag for `entity Boss` → `<ns>.Boss`
+  - Entity `score` and `tag` fields → the bare field name (`hp`, `enraged`),
     so vanilla commands and external packs share them directly without
     translation.
   - All other generated functions (`.body`, `.k<n>`, `.m<n>`, `.arm<n>`,

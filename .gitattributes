@@ -1,1 +1,2 @@
-* text=auto eol=lf
+*.seam linguist-language=Rust
+*.mcfunction linguist-language=Shell

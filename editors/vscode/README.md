@@ -14,7 +14,7 @@ command text.
 Each release on the
 [releases page](https://github.com/nusu-github/seam/releases) includes a
 prebuilt `seam-language-<version>.vsix`. Install it from the VS Code Extensions
-menu (`...` $\rightarrow$ **Install from VSIX...**) or from a terminal:
+menu (`...` → **Install from VSIX...**) or from a terminal:
 
 ```sh
 code --install-extension seam-language-<version>.vsix

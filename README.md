@@ -40,7 +40,7 @@ language to Minecraft, Seam is designed directly around the execution model of
 
 ## At a glance
 
-```seam
+```rust
 namespace boss_fight
 
 const BASE_DAMAGE = 5
@@ -93,7 +93,7 @@ fn pulse() at
 Running `seam build` verifies all context requirements and static cost budgets,
 then emits readable `.mcfunction` files:
 
-```mcfunction
+```sh
 # boss_fight:pulse  { at }
 scoreboard players set #boss.hit.dmg boss_fight.seam 5
 execute as @e[type=zombie,tag=boss_fight.Boss,distance=..10] run function boss_fight:boss/hit
@@ -144,11 +144,8 @@ code --install-extension seam-language-<version>.vsix
 | `seam build <file.seam> -o <dir>` | Writes the compiled data pack to `<dir>` and prints function costs.<br>• `--debug`: Emits runtime checks for `requires`, `ensures`, `invariant`, `assume`, and watched arithmetic.<br>• `--merge <pack-dir>` (repeatable): Merges a hand-written data pack directory into `<dir>`, combining shared function tag JSON files. |
 | `seam cost <file.seam>` | Prints the symbolic worst-case `chain` cost of every function (`--debug` for the debug build). |
 
-::: warning Note on output directories
-`seam build` owns `<dir>/data/<ns>/function/` and clears it before writing so
-renamed functions leave no stale files behind. Keep hand-written data pack files
-in a separate directory and pass `--merge <pack-dir>`.
-:::
+> [!WARNING]
+> **Note on output directories:** `seam build` owns `<dir>/data/<ns>/function/` and clears it before writing so renamed functions leave no stale files behind. Keep hand-written data pack files in a separate directory and pass `--merge <pack-dir>`.
 
 ---
 

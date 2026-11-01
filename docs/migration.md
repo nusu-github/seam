@@ -32,15 +32,10 @@ Here is how `seam build --merge` handles files:
 | `pack.mcmeta` | The compiler's generated `pack.mcmeta` (format `121.0`) is used; `old-pack/pack.mcmeta` is ignored. |
 | Path collisions | Any other file path written by both sides is a build error, preventing a hand-written file from silently shadowing a generated function. |
 
-::: warning Output directory ownership
-The output directory `<out>/data/<ns>/function/` belongs to the compiler and is
-cleared before each build so renamed functions do not leave stale `.mcfunction`
-files behind. **Never edit files directly inside the `-o` output directory**—keep
-all hand-written files inside your `--merge` source directory.
-
-To avoid path collisions, give your `.seam` file its own `namespace` distinct
-from your hand-written namespace, or migrate one namespace at a time.
-:::
+> [!WARNING]
+> **Output directory ownership:** The output directory `<out>/data/<ns>/function/` belongs to the compiler and is cleared before each build so renamed functions do not leave stale `.mcfunction` files behind. **Never edit files directly inside the `-o` output directory**—keep all hand-written files inside your `--merge` source directory.
+>
+> To avoid path collisions, give your `.seam` file its own `namespace` distinct from your hand-written namespace, or migrate one namespace at a time.
 
 ## 2. Public naming and ABI boundary
 
@@ -56,12 +51,8 @@ so your existing `.mcfunction` files can interact with Seam code directly:
 | `score hp: int` on an entity class | Scoreboard objective `hp` (exact field name) |
 | `tag enraged` on an entity class | Entity tag `enraged` (exact field name) |
 
-::: info Compiler-internal names
-Generated helper functions (`.body`, `.k<n>`, `.m<n>`, `.arm<n>`, `.<n>`,
-`_rt/*`, `_dbg/*`), internal objectives (`<ns>.seam`, `<ns>.id`, `<ns>.co.*`),
-and `$`-prefixed score holders belong to the compiler and may change between
-builds. Do not call or read them from hand-written functions.
-:::
+> [!NOTE]
+> **Compiler-internal names:** Generated helper functions (`.body`, `.k<n>`, `.m<n>`, `.arm<n>`, `.<n>`, `_rt/*`, `_dbg/*`), internal objectives (`<ns>.seam`, `<ns>.id`, `<ns>.co.*`), and `$`-prefixed score holders belong to the compiler and may change between builds. Do not call or read them from hand-written functions.
 
 ## 3. Calling Seam from vanilla `.mcfunction`
 
@@ -135,7 +126,7 @@ line. Build and test: the pack behaves identically to before.
 Next, move lines out of the backtick fence one by one so the compiler can
 type-check and optimize them:
 
-### Step 1: Comments (`#` $\rightarrow$ `//`)
+### Step 1: Comments (`#` → `//`)
 
 In Seam, `#` is reserved for fake player score holders (`#timer`) and function
 tags (`#minecraft:tick`), so comments use `//` or `/* ... */`.
@@ -145,7 +136,7 @@ tags (`#minecraft:tick`), so comments use `//` or `/* ... */`.
 particle minecraft:flame ~ ~1 ~ 1 1 1 0 50
 ```
 
-### Step 2: Macro lines (`$(x)`) $\rightarrow$ Splices (`${expr}` and `dyn ${expr}`)
+### Step 2: Macro lines (`$(x)`) → Splices (`${expr}` and `dyn ${expr}`)
 
 Replace manual macro functions and `with storage` boilerplate with inline
 splices:
@@ -164,7 +155,7 @@ splices:
   The compiler generates the helper macro function and `with storage` arguments
   automatically.
 
-### Step 3: `return run` $\rightarrow$ `return result of`
+### Step 3: `return run` → `return result of`
 
 Seam uses `return` as its language keyword. To return the integer result or
 success of a vanilla command, write `return result of <command>` or
@@ -179,7 +170,7 @@ fn query_daytime() -> int {
 At the top level of a function, `return result of <command>` compiles to a
 single `return run <command>` line.
 
-### Step 4: Entity fan-out (`execute as ... run function`) $\rightarrow$ `for` and `if let`
+### Step 4: Entity fan-out (`execute as ... run function`) → `for` and `if let`
 
 Replace manual `execute as` helper functions with `for` and `if let` blocks:
 
@@ -194,7 +185,7 @@ Replace manual `execute as` helper functions with `for` and `if let` blocks:
   }
   ```
 
-### Step 5: Per-entity objectives and tags $\rightarrow$ `entity` fields
+### Step 5: Per-entity objectives and tags → `entity` fields
 
 Declare the objectives and tags your entities already use as `score` and `tag`
 fields on an `entity` class:
@@ -210,14 +201,10 @@ Because `score hp: int` uses the scoreboard objective `hp` directly and
 `tag enraged` uses the entity tag `enraged`, your unmigrated `.mcfunction` files
 can continue reading and writing `@s hp` and `@s[tag=enraged]` without changes.
 
-::: warning Migrating storage (`nbt`) fields
-Unlike `score` and `tag` fields, an `nbt` field on an `entity` class is stored
-in the compiler's per-entity record (`<ns>:seam/e/<id>`). When moving a custom
-storage path into an entity `nbt` field, migrate all readers and writers of that
-path in the same step.
-:::
+> [!WARNING]
+> **Migrating storage (`nbt`) fields:** Unlike `score` and `tag` fields, an `nbt` field on an `entity` class is stored in the compiler's per-entity record (`<ns>:seam/e/<id>`). When moving a custom storage path into an entity `nbt` field, migrate all readers and writers of that path in the same step.
 
-### Step 6: `schedule` chains $\rightarrow$ `async fn` and `await`
+### Step 6: `schedule` chains → `async fn` and `await`
 
 Multi-file `schedule function` chains and scoreboard countdown timers can be collapsed into a single `async fn`:
 
