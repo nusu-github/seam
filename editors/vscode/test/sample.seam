@@ -1,0 +1,110 @@
+// Every construct once, for the grammar snapshot (vscode-tmgrammar-snap).
+/* a block
+   comment */
+namespace sample
+
+const BASE_DAMAGE = 5
+const PI = 3.5
+const NAME = "boss"
+score gametime: int
+nbt speed: float = 1.5
+nbt title: string = "x\"y"
+
+enum Phase { Idle, Charge = 5, Laser, Exhausted }
+
+entity Boss : minecraft:zombie {
+    score hp: int = 500
+    score phase: Phase = Phase.Idle
+    tag   enraged
+    invariant hp >= 0
+
+    fn hit(dmg: int)
+        requires dmg > 0
+        ensures  hp == old(hp) - dmg || hp == 0
+    {
+        hp = max(hp - dmg, 0)
+        if hp < 100 && !enraged {
+            enraged = true
+            start phase2()
+        }
+        if let a = this.attacker at a {
+            particle minecraft:angry_villager ~ ~2 ~ 0 0 0 0 5
+        }
+        match phase {
+            Idle => { phase = Phase.Charge }
+            Charge, Laser => { say busy }
+            _ => { phase = Phase.Idle }
+        }
+    }
+
+    fn burst() at this in minecraft:overworld {
+        anchored eyes {
+            particle minecraft:flame ^ ^ ^${BASE_DAMAGE} 1 1 1 0 50
+        }
+        positioned ~ ~1 ~ {
+            tellraw @a "HP: ${hp} / ${BASE_DAMAGE}"
+            tellraw @a[distance <= 10] {"text":"near"}
+        }
+        scoreboard players set @s hp 0
+        tp @s ~ ~5 ~
+        execute as @e[type=zombie,tag=x] run kill @s
+        `kill @s`
+        ```
+        bossbar add sample:boss "Boss"
+        $data get storage sample:seam $(path)
+        ```
+    }
+
+    async fn phase2() {
+        tellraw @a "The boss is enraged"
+        await 40t
+        for i in 0..3 {
+            burst()
+            await 10t
+        }
+        await until hp == 0
+        kill @s
+    }
+}
+
+entity Elite : Boss {
+    fn aura() at this {
+        summon Boss {
+            tellraw @a "A boss has appeared"
+        }
+        attach Elite { hp += 1 }
+        detach Elite
+    }
+}
+
+fn spawn_boss() at {
+    summon Boss
+}
+
+fn pulse() at
+    assume count(@e[Boss, distance <= 10]) <= 8
+    cost <= 150
+{
+    for b in @e[Boss, distance <= 10] at b { b.hit(BASE_DAMAGE) }
+    while gametime % 2 == 0 { break }
+    let q = @e[Boss, limit = 1]
+    if exists(q) { continue }
+}
+
+tick {
+    gametime = result of time query gametime
+    score ok = success of execute if entity @e[Boss]
+    nbt f: float = float(gametime) / 2.0
+    score i = int(sqrt(f))
+    time = 5
+    swap(gametime, i)
+    for p in @a at p { pulse() }
+    if let b = @e[Boss, limit = 1] { kill ${b} } else { say none }
+    execute store result score ${i} run scoreboard players get ${gametime}
+    summon zombie ~ ~ ~ {CustomName:"${hp * 2}"}
+    say dyn ${i}
+}
+
+load {
+    scoreboard objectives add sample dummy
+}

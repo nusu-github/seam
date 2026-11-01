@@ -1,9 +1,9 @@
 name: Release
 
-# Builds the `seam` binary for four targets and attaches the archives and
-# their checksums to the release of the tag (#54). A manual run builds the
-# archives as workflow artifacts and attaches nothing: a dry run of the
-# matrix before a tag is pushed.
+# Builds the `seam` binary for four targets and the VS Code extension
+# (editors/vscode, #49), and attaches the archives, the `.vsix` and their
+# checksums to the release of the tag (#54). A manual run builds them as
+# workflow artifacts and attaches nothing: a dry run before a tag is pushed.
 
 on:
   push:
@@ -78,10 +78,37 @@ jobs:
             dist/*.zip
           if-no-files-found: error
 
+  vsix:
+    name: VS Code extension
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Grammar in step with the command tree
+        run: python3 tools/gamedata.py grammar --check
+      - name: Install
+        working-directory: editors/vscode
+        run: npm install
+      - name: Snapshot test
+        working-directory: editors/vscode
+        run: npm test
+      - name: Package
+        working-directory: editors/vscode
+        run: |
+          mkdir -p ../../dist
+          npx vsce package --out ../../dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vsix
+          path: dist/*.vsix
+          if-no-files-found: error
+
   release:
     name: Attach to the release
     if: startsWith(github.ref, 'refs/tags/')
-    needs: build
+    needs: [build, vsix]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -91,7 +118,7 @@ jobs:
       - name: Checksums
         run: |
           cd dist
-          sha256sum *.tar.gz *.zip > sha256sums.txt
+          sha256sum *.tar.gz *.zip *.vsix > sha256sums.txt
           cat sha256sums.txt
       # The release is created as a draft when the tag has none yet, so that
       # the notes are written by hand before it is published.

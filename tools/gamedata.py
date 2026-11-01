@@ -15,6 +15,13 @@
         Mojang's manifest and exit 1 when a newer release exists, so that a
         weekly workflow notices a game update (#13).
 
+    gamedata.py grammar [--data crates/seam-mc/data] [--check]
+        Write the vanilla command names of the newest embedded version into
+        the two patterns of the VS Code grammar that recognise a command
+        line (editors/vscode/syntaxes/seam.tmLanguage.json, #49), so that
+        the editor and the compiler agree on what a command is; `generate`
+        does this too. `--check` exits 1 when the grammar is out of date.
+
 The two files are game data of Minecraft (see NOTICE), regenerated, never
 edited by hand.
 """
@@ -24,6 +31,7 @@ from __future__ import annotations
 import datetime
 import json
 import pathlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -119,6 +127,52 @@ def generate(server: pathlib.Path, out: pathlib.Path) -> int:
     write_json(target / "registries.json", {"_source": source, "registries": kept})
     roots = len(tree["children"])
     print(f"game version {version}: {roots} root commands, {len(kept)} registries")
+    if GRAMMAR.exists():
+        grammar(out, GRAMMAR, check=False)
+    return 0
+
+
+GRAMMAR = pathlib.Path("editors/vscode/syntaxes/seam.tmLanguage.json")
+
+# The `begin` patterns of the grammar's two command rules, with `__C__` for
+# the alternation of command names (syntax 6.1): a statement that starts
+# with a command name is a command unless the name is followed by an
+# assignment operator or directly by `(`, `.` or `[`; and `result of` /
+# `success of` take a command to the end of the line. Four names are also
+# Seam keywords, and the keyword wins where the parser reads it: `return`
+# always (the vanilla `return` is not available, syntax 6.1), `tick`
+# before `{`, `tag` before an identifier (a field), `summon` before a class
+# name (UpperCamelCase by convention).
+COMMAND_LINE_BEGIN = (
+    r"^\s*(?!return\b)(?!tick\s*\{)(?!tag\s+[A-Za-z_])(?!summon\s+[A-Z])"
+    r"(?!(?:__C__)\s*(?:[-+*/%]?=(?!=)))(?!(?:__C__)[(.\[])\b(__C__)\b"
+)
+COMMAND_RESULT_BEGIN = r"\b(result|success)\s+(of)\s+(__C__)\b"
+
+
+def grammar(data: pathlib.Path, path: pathlib.Path, check: bool) -> int:
+    version = sorted(p.name for p in data.iterdir() if p.is_dir())[-1]
+    tree = json.loads((data / version / "commands.json").read_text(encoding="utf-8"))["tree"]
+    # Longer names first, so that `ban-ip` is not read as `ban`.
+    names = sorted(tree["children"], key=lambda name: (-len(name), name))
+    alternation = "|".join(re.escape(name) for name in names)
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    rules = doc["repository"]
+    wanted = {
+        "command-line": COMMAND_LINE_BEGIN.replace("__C__", alternation),
+        "command-result": COMMAND_RESULT_BEGIN.replace("__C__", alternation),
+    }
+    stale = [rule for rule, begin in wanted.items() if rules[rule].get("begin") != begin]
+    if check:
+        if stale:
+            print(f"{path} is out of date ({', '.join(stale)}): run `gamedata.py grammar`")
+            return 1
+        print(f"{path} names the {len(names)} commands of {version}")
+        return 0
+    for rule, begin in wanted.items():
+        rules[rule]["begin"] = begin
+    path.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+    print(f"{path}: {len(names)} command names of {version}")
     return 0
 
 
@@ -166,6 +220,19 @@ def main(argv: list[str]) -> int:
             else:
                 sys.exit(f"unknown argument {flag}")
         return check_latest(data)
+    if argv and argv[0] == "grammar":
+        data = pathlib.Path("crates/seam-mc/data")
+        check = False
+        rest = argv[1:]
+        while rest:
+            flag = rest.pop(0)
+            if flag == "--data":
+                data = pathlib.Path(rest.pop(0))
+            elif flag == "--check":
+                check = True
+            else:
+                sys.exit(f"unknown argument {flag}")
+        return grammar(data, GRAMMAR, check)
     print(__doc__)
     return 2
 
