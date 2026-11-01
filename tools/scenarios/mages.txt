@@ -37,3 +37,28 @@ execute as @e[type=zombie,tag=mg.Mage,scores={mg.id=1}] run function mg:mage/spr
 data get storage mg:seam/e/2 mana
 !expect 0.0f
 kill @e[type=zombie]
+# A mage killed through the program loses its record (#22, D30): `kill @s`, `kill ${this}`, a fork; a vanilla `kill @e` keeps it
+function mg:spawn
+function mg:spawn
+function mg:spawn
+data get storage mg:seam/e/3 mana
+!expect 1.0f
+execute as @e[type=zombie,tag=mg.Mage,scores={mg.id=3}] run function mg:mage/die
+data get storage mg:seam/e/3
+!expect {}
+execute as @e[type=zombie,tag=mg.Mage,scores={mg.id=4}] run function mg:mage/vanish
+data get storage mg:seam/e/4
+!expect {}
+data get storage mg:seam/e/5 title
+!expect apprentice
+kill @e[type=zombie,tag=mg.Mage,scores={mg.id=5}]
+data get storage mg:seam/e/5 title
+!expect apprentice
+function mg:spawn
+data get storage mg:seam/e/6 uses
+!expect 0
+function mg:cull
+data get storage mg:seam/e/6
+!expect {}
+execute if entity @e[type=zombie,tag=mg.Mage]
+!expect Test failed

@@ -1575,3 +1575,50 @@ fn debug_builds_watch_float_results() {
         "{lowered:?}"
     );
 }
+
+#[test]
+fn a_kill_of_the_executor_drops_its_record() {
+    // D30: a `kill` of the executor, as a whole statement, calls
+    // `<class>/drop` first, which removes the `nbt` fields of the class
+    // and its ancestors through a macro naming the record; an entity
+    // without an id has no record and skips the macro.
+    let mage = "entity Mage : minecraft:zombie {\n nbt mana: float = 1.0\n nbt title: string = \"x\"\n fn die() { kill @s }\n fn vanish() { kill ${this} }\n}\nentity Arch : Mage {\n nbt depth: int\n fn die() { kill }\n}\nfn cull() { for m in @e[Mage] { kill @s } }\n";
+    insta::assert_snapshot!(function(mage, "mage/die").join("\n"), @"
+    function t:mage/drop
+    kill @s
+    ");
+    assert_eq!(function(mage, "mage/vanish"), function(mage, "mage/die"));
+    insta::assert_snapshot!(function(mage, "mage/drop").join("\n"), @"
+    execute store result storage t:seam/args mage.drop.m0.id0 int 1 run scoreboard players get @s t.id
+    execute if score @s t.id = @s t.id run function t:mage/drop.m0 with storage t:seam/args mage.drop.m0
+    ");
+    insta::assert_snapshot!(function(mage, "mage/drop.m0").join("\n"), @"
+    $data remove storage t:seam/e/$(id0) mana
+    $data remove storage t:seam/e/$(id0) title
+    ");
+    // A subclass drops its own fields and the inherited ones.
+    insta::assert_snapshot!(function(mage, "arch/drop.m0").join("\n"), @"
+    $data remove storage t:seam/e/$(id0) mana
+    $data remove storage t:seam/e/$(id0) title
+    $data remove storage t:seam/e/$(id0) depth
+    ");
+    insta::assert_snapshot!(function(mage, "cull.0").join("\n"), @"
+    function t:mage/drop
+    kill @s
+    ");
+    // Nothing to drop: a class without `nbt` fields, a filtered or another
+    // target, a `kill` under a prefix, a player.
+    assert_eq!(
+        function("fn f() as Boss { kill @s }\n", "f"),
+        vec!["kill @s"]
+    );
+    let others = "entity Mage : minecraft:zombie {\n nbt mana: float\n fn f() { kill @s[tag=x]\n kill @e[tag=x]\n execute if score @s hp matches ..0 run kill @s }\n}\nentity Hero : Player {\n nbt gold: int\n fn g() { kill @s }\n}\n";
+    assert!(
+        function(others, "mage/f")
+            .iter()
+            .all(|line| !line.contains("drop")),
+        "{:?}",
+        function(others, "mage/f")
+    );
+    assert_eq!(function(others, "hero/g"), vec!["kill @s"]);
+}

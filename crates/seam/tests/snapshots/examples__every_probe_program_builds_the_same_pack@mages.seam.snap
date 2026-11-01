@@ -10,6 +10,15 @@ input_file: tools/programs/mages.seam
 scoreboard players add #$id mg.seam 1
 scoreboard players operation @s mg.id = #$id mg.seam
 
+==> data/mg/function/cull.0.mcfunction <==
+# mg:cull.0  { this: Mage, at }
+function mg:mage/drop
+kill @s
+
+==> data/mg/function/cull.mcfunction <==
+# mg:cull  {}
+execute as @e[type=zombie,tag=mg.Mage] run function mg:cull.0
+
 ==> data/mg/function/load.mcfunction <==
 # mg:load  {}
 scoreboard objectives add mg.id dummy
@@ -64,6 +73,22 @@ execute unless score @s mg.id = @s mg.id run function mg:_rt/id
 execute store result storage mg:seam/args mage.cast.m3.id0 int 1 run scoreboard players get @s mg.id
 function mg:mage/cast.m3 with storage mg:seam/args mage.cast.m3
 
+==> data/mg/function/mage/die.mcfunction <==
+# mg:mage/die  { this: Mage }
+function mg:mage/drop
+kill @s
+
+==> data/mg/function/mage/drop.m0.mcfunction <==
+# mg:mage/drop.m0  { this: Mage }
+$data remove storage mg:seam/e/$(id0) mana
+$data remove storage mg:seam/e/$(id0) title
+$data remove storage mg:seam/e/$(id0) uses
+
+==> data/mg/function/mage/drop.mcfunction <==
+# mg:mage/drop  { this: Mage }
+execute store result storage mg:seam/args mage.drop.m0.id0 int 1 run scoreboard players get @s mg.id
+execute if score @s mg.id = @s mg.id run function mg:mage/drop.m0 with storage mg:seam/args mage.drop.m0
+
 ==> data/mg/function/mage/new.m0.mcfunction <==
 # mg:mage/new.m0  { this: Mage }
 $data modify storage mg:seam/e/$(id0) mana set value 1.0f
@@ -93,6 +118,11 @@ $data modify storage mg:seam/e/$(id0) mana set from storage mg:seam/e/$(cap0) ma
 execute unless score @s mg.id = @s mg.id run function mg:_rt/id
 scoreboard players operation #mage.spread.$cap0 mg.seam = @s mg.id
 execute as @e[type=zombie,tag=mg.Mage] run function mg:mage/spread.0
+
+==> data/mg/function/mage/vanish.mcfunction <==
+# mg:mage/vanish  { this: Mage }
+function mg:mage/drop
+kill @s
 
 ==> data/mg/function/spawn.mcfunction <==
 # mg:spawn  { at }
@@ -141,6 +171,15 @@ execute as @e[type=zombie,tag=mg.Mage] run function mg:tick_cast.0
 scoreboard players add #$id mg.seam 1
 scoreboard players operation @s mg.id = #$id mg.seam
 
+==> data/mg/function/cull.0.mcfunction <==
+# mg:cull.0  { this: Mage, at }
+function mg:mage/drop
+kill @s
+
+==> data/mg/function/cull.mcfunction <==
+# mg:cull  {}
+execute as @e[type=zombie,tag=mg.Mage] run function mg:cull.0
+
 ==> data/mg/function/load.mcfunction <==
 # mg:load  {}
 scoreboard objectives add mg.id dummy
@@ -195,6 +234,22 @@ execute unless score @s mg.id = @s mg.id run function mg:_rt/id
 execute store result storage mg:seam/args mage.cast.m3.id0 int 1 run scoreboard players get @s mg.id
 function mg:mage/cast.m3 with storage mg:seam/args mage.cast.m3
 
+==> data/mg/function/mage/die.mcfunction <==
+# mg:mage/die  { this: Mage }
+function mg:mage/drop
+kill @s
+
+==> data/mg/function/mage/drop.m0.mcfunction <==
+# mg:mage/drop.m0  { this: Mage }
+$data remove storage mg:seam/e/$(id0) mana
+$data remove storage mg:seam/e/$(id0) title
+$data remove storage mg:seam/e/$(id0) uses
+
+==> data/mg/function/mage/drop.mcfunction <==
+# mg:mage/drop  { this: Mage }
+execute store result storage mg:seam/args mage.drop.m0.id0 int 1 run scoreboard players get @s mg.id
+execute if score @s mg.id = @s mg.id run function mg:mage/drop.m0 with storage mg:seam/args mage.drop.m0
+
 ==> data/mg/function/mage/new.m0.mcfunction <==
 # mg:mage/new.m0  { this: Mage }
 $data modify storage mg:seam/e/$(id0) mana set value 1.0f
@@ -224,6 +279,11 @@ $data modify storage mg:seam/e/$(id0) mana set from storage mg:seam/e/$(cap0) ma
 execute unless score @s mg.id = @s mg.id run function mg:_rt/id
 scoreboard players operation #mage.spread.$cap0 mg.seam = @s mg.id
 execute as @e[type=zombie,tag=mg.Mage] run function mg:mage/spread.0
+
+==> data/mg/function/mage/vanish.mcfunction <==
+# mg:mage/vanish  { this: Mage }
+function mg:mage/drop
+kill @s
 
 ==> data/mg/function/spawn.mcfunction <==
 # mg:spawn  { at }
