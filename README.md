@@ -2,79 +2,188 @@
 
 Seam is a language that compiles to Minecraft Java Edition data packs. It is
 designed around the execution model of mcfunction rather than around an
-existing language: context requirement rows, value locations, selector
-multiplicity, a command cost model, and multi-tick control flow. The name is
-the thesis: the seam between the world side and the computation side is
-explicit in the source.
+existing language: every function declares which execution context it needs
+(an executor, a position, a dimension), values are typed by where they live
+(a scoreboard, NBT storage, an entity), selectors carry their multiplicity,
+every function has a command cost the compiler reports, and a function can
+run across several ticks. The name refers to the boundary between the game
+world and the computation, which the source makes explicit.
 
 Status: version 1 of the design is implemented and verified on a 26.3
 dedicated server; the language is still changing (0.x). Target: Java
-Edition 26.3 and later.
+Edition 26.3 and later. There is no binary release yet: the compiler is
+built from this repository with Cargo (Rust 1.85 or later).
 
-- [docs/design.md](docs/design.md): the language as designed so far.
-- [docs/syntax.md](docs/syntax.md): the surface syntax, with a grammar.
-- [docs/decisions.md](docs/decisions.md): the decision log, with alternatives.
-- [Issues](https://github.com/nusu-github/seam/issues): the work after
-  version 1, the features deferred from it, the proposals of the reviews
-  (D19 to D21) and the facts still to verify on the server; the documents
-  point at them.
-- [bench/](bench/README.md): a data pack that measures the cost of each
-  lowering, to fill the compiler's weight table; `bench/results.md` holds
-  the measurements of 2026-10-31.
-- [tools/](tools/mcserver.py): the server driver, its scenarios
-  (`tools/scenarios/`), the probe packs (`tools/packs/`) and the probe
-  programs (`tools/programs/`) that verified the facts of design 2.2.
+The sections below are written for three kinds of reader: someone who
+makes data packs and wants to [write a program](#writing-a-program) in
+Seam, someone who wants to [work on the compiler](#working-on-the-compiler),
+and someone who wants to know which facts about the game the compiler
+relies on and [how they were verified](#verifying-against-the-game).
+
+## Writing a program
+
+A Seam program is a file of vanilla commands, functions and entity classes.
+Vanilla commands are written as they are. For each one, the compiler works
+out what it needs from the execution context and refuses to build a
+function that does not provide it. This is `examples/01_gaze.seam`, less
+its comments:
+
+```
+namespace gaze
+
+const DISTANCE = 5
+
+tick {
+    for p in @a at p {
+        anchored eyes {
+            particle minecraft:flame ^ ^ ^${DISTANCE} 0 0 0 0 10
+        }
+    }
+}
+
+fn midas() as Entity at this {
+    anchored eyes {
+        setblock ^ ^ ^${DISTANCE} minecraft:diamond_block
+    }
+}
+```
+
+`^` needs a position, so if `at p` is deleted the build fails, where a
+hand-written `execute as @a run particle ...` would run at the world spawn
+without a word.
+
+What this check is, precisely: the compiler recognises a vanilla command by
+its first word and scans the arguments for the things that need a context:
+`~` and `^` coordinates, `@s`, `@p` and `@n`, distance-based selector keys,
+and the commands that act on the executor or at its position when their
+target is left out, such as `kill` or `particle`. It does not parse the
+arguments against the game's command tree
+([#13](https://github.com/nusu-github/seam/issues/13)): an unknown
+subcommand or a misspelled argument is passed to the game unchanged and
+fails there.
+
+Build the example into a world:
+
+```
+cargo run -p seam-cli -- build examples/01_gaze.seam -o <world>/datapacks/gaze
+```
+
+The compiler writes the pack and prints the chain cost of every function.
+This is the number of commands the game counts against its
+`max_command_sequence_length` limit when the function runs, as measured on
+a server; `|@a|` stands for the number of players the selector matches.
+
+```
+cost gaze:midas = 3
+cost gaze:tick = 4 + |@a|
+cost gaze:load = 2
+```
+
+The generated functions read like the source. `gaze:midas` is one line,
+`execute anchored eyes run setblock ^ ^ ^5 minecraft:diamond_block`, under a
+comment that states its context. Then `/reload` in the world and
+`/function gaze:midas` while looking at a block.
+
+The `seam` binary has three commands for everyday use.
+`cargo install --path crates/seam-cli` puts it on your path;
+`cargo run -p seam-cli --` runs it from the checkout.
+
+| Command | What it does |
+|---|---|
+| `seam check <file>` | parses, checks and lowers the file as a release build and prints the diagnostics; this also verifies every `cost <= n` clause in the file |
+| `seam build <file> -o <dir>` | writes the data pack and prints the costs; `--debug` adds run-time checks of the `requires`, `ensures` and `invariant` clauses, whose reports go to chat |
+| `seam cost <file>` | prints the chain cost of every function; `--debug` for the debug build |
+
+Where to read next:
+
 - [examples/](examples/README.md): ten programs by level, from a flame on
-  your gaze to a ray tracer;
-  [examples/boss.seam](examples/boss.seam): the complete example of the
+  your gaze to a ray tracer, each with what to try in its header comment.
+  [examples/boss.seam](examples/boss.seam) is the complete example of the
   syntax document.
+- [docs/syntax.md](docs/syntax.md): the surface syntax, with a grammar. The
+  reference when you write.
+- [docs/design.md](docs/design.md): what each construct means, why it is
+  lowered the way it is, and which facts about the game it rests on. The
+  reference when you want to know why a program is rejected or what a
+  construct costs.
+- [Issues](https://github.com/nusu-github/seam/issues): the features
+  deferred from version 1 and the known limitations.
 
-## Compiler
+## Working on the compiler
 
-A Cargo workspace, one crate per stage of the pipeline, so that each crate
-depends only on the stages before it and a change stays inside the crate
-it concerns. None of the libraries does I/O except the data pack writer, so
-a language server can reuse all of them; the binary is a thin front end.
+The compiler is a Cargo workspace of several crates. They are ordered by
+dependency: each crate in the table depends only on crates above it, and
+Cargo enforces that order. The split follows the pipeline (parse, check,
+lower, emit), with one exception: `seam-mir` holds the command graph that
+the lowering produces together with its cost model, its rendering as
+mcfunction text and the pack writer, so it sits above `seam-lower`, which
+produces it. The libraries read nothing from disk. The one place a library
+writes is the pack writer, `Datapack::write_to`, which the CLI calls after
+building the pack in memory; a language server could reuse everything up
+to that point.
 
 | Crate | Contents | Depends on |
 |---|---|---|
-| `crates/seam-base` | `source` (files, spans), `diag` (diagnostics and their rendering), `ctx` (context rows and the call check of design 3.2), `types` (locations, multiplicities) | nothing |
-| `crates/seam-mc` | Minecraft Java Edition 26.3 as text, with nothing of the language: SNBT literals, scores and storage paths, number providers and value-check predicates as trees rendered inline, score ranges, the selector keys, the vanilla command names and what a command line needs from its context | nothing |
+| `crates/seam-base` | `source` (files, spans), `diag` (diagnostics and their rendering), `ctx` (execution context requirements and the check at each call), `types` (value locations, multiplicities) | nothing |
+| `crates/seam-mc` | the text forms of Minecraft Java Edition 26.3, independent of the language: SNBT literals, score and storage paths, number providers and value-check predicates as trees rendered inline, score ranges, the selector keys, the vanilla command names and the scan that finds what a command line needs from its context | nothing |
 | `crates/seam-syntax` | tokens, the AST, the parser of `docs/syntax.md` | `seam-base`, `seam-mc`, `logos` |
-| `crates/seam-check` | the checker: names, rows, types, multiplicities, contracts, the async rules; its result records the target of every call and the value of every constant for the lowering | `seam-base`, `seam-mc`, `seam-syntax` |
-| `crates/seam-mir` | `mir` (the command graph), `cost` (chain cost, symbolic in selector cardinalities), `emit` (the data pack), `examples` (hand-built programs) | `seam-base`, `seam-mc`, `serde_json` |
+| `crates/seam-check` | the checker: names, context requirements, types, multiplicities, contracts, the async rules; its result records the target of every call and the value of every constant for the lowering | `seam-base`, `seam-mc`, `seam-syntax` |
+| `crates/seam-mir` | `mir` (the command graph), `cost` (chain cost, symbolic in selector cardinalities), `emit` (the data pack and its writer), `examples` (the hand-built program of the design document's worked example, used as a test oracle) | `seam-base`, `seam-mc`, `serde_json` |
 | `crates/seam-lower` | the checked program to the command graph; `contract` adds the checks of a debug build, `coroutine` the state machines, `provider` the `compute` and predicate forms | all of the above |
 | `crates/seam` | the facade: every stage re-exported under its design-document name (`seam::syntax`, `seam::check`, `seam::lower`, `seam::emit`, ...), and the end-to-end tests | all of the above |
 | `crates/seam-cli` | the `seam` binary: `check`, `build`, `cost`, `example` | `seam`, `clap` |
 
-The pipeline runs end to end: the parser builds the AST of `docs/syntax.md`,
-the checker verifies names, context rows, types, multiplicities, contracts
-and the async rules, and the lowering turns the checked program into the
-command graph that the emitter writes as a data pack. `seam build` compiles a
-file (`--debug` adds the contract checks of design 3.7), `seam cost` prints
-the chain cost of every function (`--debug` for the debug build), and
-`seam check` runs the checker and the release lowering, so that it also
-verifies the `cost <= n` clauses. `await` inside forks and context blocks
-is rejected by design (3.8). The
-chain cost counts what the game counts against
-`max_command_sequence_length`, as measured on the server (design 3.9).
+The pipeline runs end to end: the parser builds the AST, the checker
+verifies names, context requirements, types, multiplicities, contracts and
+the async rules, and the lowering turns the checked program into the
+command graph that the emitter writes as a data pack. Section 4 of
+`docs/design.md` sketches the same pipeline from the language's side.
+
+The design document is the specification, and the code cites it by section
+number wherever it implements a rule. A change to what the compiler
+accepts or emits changes `docs/design.md` or `docs/syntax.md` in the same
+pull request, and a decision taken against alternatives gets an entry in
+[docs/decisions.md](docs/decisions.md). The open work is tracked in the
+[issues](https://github.com/nusu-github/seam/issues): the features deferred
+from version 1, the proposals from the design reviews, the optimization
+plan, and the facts still to verify on the server.
+
+Two things exist for testing rather than for use. The hand-built program in
+`seam-mir`'s `examples` module is the worked example of the design document
+written out command by command; a test checks that the lowering of
+`examples/boss.seam` reproduces it exactly, and `seam example boss` writes
+it as a pack for inspection. The golden tests use
+[insta](https://insta.rs): the expected commands of
+`crates/seam/tests/lower_rules.rs` are inline snapshots next to the source
+that produces them, and `crates/seam/tests/examples.rs` pins the release and
+debug pack of every program in `examples/` and `tools/programs/`. After an
+intended change to the generated output, review the diffs with
+`cargo insta review` (or accept them all with `cargo insta test --accept`);
+`cargo install cargo-insta` provides the command. A refactor that must not
+change the output leaves every snapshot untouched.
+
+CI runs `cargo fmt --all --check`, `cargo clippy --workspace --all-targets
+-- -D warnings`, `cargo test --workspace`, and `seam check` over every
+program in `examples/` and `tools/programs/`. Locally:
 
 ```
 cargo test --workspace
-cargo run -p seam-cli -- build examples/boss.seam -o target/boss-pack
-cargo run -p seam-cli -- build examples/boss.seam -o target/boss-debug --debug
-cargo run -p seam-cli -- cost examples/boss.seam
 cargo run -p seam-cli -- check examples/boss.seam
 ```
 
-## Running it
+## Verifying against the game
 
-`tools/mcserver.py` drives a headless 26.3 dedicated server for the examples
-and, later, the benchmark. `setup` downloads the server jar named by Mojang's
-version manifest (SHA-1 verified) and accepts the Minecraft EULA on your
-behalf, so run it only if you agree to the EULA. Java 25 is required; the
-driver takes it from `JAVA_HOME`, or from the Adoptium path on the
-development machine, or from `PATH`.
+The compiler embeds a model of Java Edition 26.3: what each `execute`
+modifier costs, how wide a float provider computes, which selector keys
+keep a query in its dimension, and so on. Section 2.2 of `docs/design.md`
+lists these facts, and section 7 says which of them have been run on a
+server. Three things in this repository exist to check them.
+
+[tools/mcserver.py](tools/mcserver.py) drives a headless 26.3 dedicated
+server. `setup` downloads the server jar named by Mojang's version manifest
+(SHA-1 verified) and accepts the Minecraft EULA on your behalf, so run it
+only if you agree to the EULA. Java 25 is required, taken from `JAVA_HOME`
+or from `PATH`. `server/` is ignored by git.
 
 ```
 python tools/mcserver.py setup server
@@ -82,28 +191,29 @@ cargo run -p seam-cli -- build examples/boss.seam -o target/seam-boss-debug --de
 python tools/mcserver.py run server tools/scenarios/boss-debug.txt --pack target/seam-boss-debug --report server/reports/boss-debug
 ```
 
-A scenario is a list of console commands with `!wait <seconds>` and
-`!expect <text>` lines; the report lists every command with its output and
-marks each expectation PASS or FAIL. `server/` is ignored by git. The
-scenarios in `tools/scenarios/` passed on 2026-10-31 (`facts-width.txt` and
-`facts-dimension.txt` on 2026-11-01); `boss-player.txt`
-needs `tools/packs/seam-test-tick` installed as well (a tick function that
-pulses the boss every tick, as a player standing next to it does). The driver stops the
-server at the end; the debug reports go to `tellraw @a`, so only a player
-who joins the server at `localhost:25599` during a run sees them.
+A scenario (`tools/scenarios/`) is a list of console commands with
+`!wait <seconds>` and `!expect <text>` lines; the report lists every
+command with its output and marks each expectation PASS or FAIL. The
+scenarios run without a player, so they check behaviour through scores,
+tags and selectors, not through chat: `boss-debug.txt`, for instance,
+checks that a call violating its `requires` clause leaves `hp` unchanged
+and that `store success` on the call reads 0. The chat report that a debug
+build also prints for such a violation goes to `tellraw @a`, which only a
+player receives; join the server at `localhost:25599` during a run to see
+it. The scenarios passed on 2026-10-31 (`facts-width.txt`,
+`facts-dimension.txt` and `hoist.txt` on 2026-11-01). `boss-player.txt`
+needs `tools/packs/seam-test-tick` installed as well, a tick function that
+pulses the boss every tick as a player standing next to it would. The
+driver stops the server at the end.
 
-`build` writes the data pack and prints the chain cost of each function,
-for instance `boss_fight:pulse = 3 + 17*|@e[type=zombie,tag=boss_fight.Boss,distance=..10]|`.
-`example boss` writes the hand-built program of design section 5, which the
-lowering of the same source reproduces exactly.
+[tools/programs/](tools/programs/) holds the probe programs that verified
+the facts of section 2.2, and [tools/packs/](tools/packs/) the hand-written
+probe packs that have no Seam source.
 
-Golden tests use [insta](https://insta.rs). The expected commands of
-`crates/seam/tests/lower_rules.rs` are inline snapshots next to the source
-that produces them, and `crates/seam/tests/examples.rs` pins the release and
-debug pack of every program in `examples/` and `tools/programs/`. After an
-intended change to the generated output, review the diffs with
-`cargo insta review` (or accept them all with `cargo insta test --accept`);
-`cargo install cargo-insta` provides the command.
+[bench/](bench/README.md) is a data pack that measures the cost of each
+lowering alternative the compiler can choose between, to fill the weight
+table it chooses by (section 6.1 of the design); `bench/results.md` holds
+the measurements of 2026-10-31.
 
 ## License
 
