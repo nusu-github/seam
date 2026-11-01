@@ -1031,3 +1031,41 @@ stand: every competitor installs without a toolchain, and nothing else in
 the release reaches a user who cannot install it. Keeping #18 in v0.2.0:
 compile-time loops need the mutability rules of `const` across files (#9),
 and the authors who need them most are the ones bolt already serves.
+
+## D23. Row inference reads an `execute` prefix and skips quoted text (2026-11-01)
+
+Context. The row requirement of a vanilla command was read from every
+word of the line (3.11), so `execute as @e run kill @s` needed an executor
+from the function, `execute positioned 0 0 0 run setblock ~ ~ ~ stone`
+needed a position, and `tellraw @a "~ @s"` needed both: three correct
+programs rejected, with a help that told the author to declare `as Class`.
+A pasted `execute` line is the commonest shape in a migrated pack
+([#30](https://github.com/nusu-github/seam/issues/30)), and the survey of
+D22 named this the most visible false positive
+([#45](https://github.com/nusu-github/seam/issues/45)).
+
+Decision. The scan walks the line from the left with what the prefix has
+provided so far: `as` provides the executor, `at` and `positioned` a
+position, `on` the executor of the relation, `summon` the new entity;
+`if`, `unless`, `store`, `facing` and `rotated` are scanned for what their
+arguments need and provide nothing; `align` and `positioned over` need
+the position. A word raises a requirement on the row only when nothing
+before it has provided what it needs. Quoted text is not read, except the
+string values of the component keys the game resolves against the
+executor (`selector`, the `name` of a `score`, `entity`, `block`), in the
+JSON or the SNBT spelling. The diagnostic points at the word that raised
+the requirement. Once [#13](https://github.com/nusu-github/seam/issues/13)
+resolves the `run` target to a function of the program, an executor
+provided by a vanilla `as` satisfies any class requirement, since a
+vanilla line is outside the class guarantees anyway (3.11).
+
+Consequences. The four programs of #45 compile; no generated pack changes.
+The quote rule is an approximation until #13 parses components: a `@s`
+inside a `text` value is not read, and a selector under another key is
+not either. Single-quoted strings are still read as text, as before.
+
+Alternatives. Modelling the `execute` modifiers with their arities from
+the command tree: that is #13, and the scan has to be right before it
+lands. Treating every quoted string as opaque: `tellraw @a
+{"selector":"@s"}` would then pass without an executor and fail in the
+game.

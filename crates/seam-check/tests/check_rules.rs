@@ -376,6 +376,42 @@ fn commands_that_default_to_the_executor_need_one() {
 }
 
 #[test]
+fn an_execute_prefix_provides_its_own_context() {
+    // The four correct programs of #45.
+    accepts("fn f() { execute as @e[type=zombie] run kill @s }\n");
+    accepts("fn f() { execute positioned 0 0 0 run setblock ~ ~ ~ minecraft:stone }\n");
+    accepts("fn f() { tellraw @a \"~ @s\" }\n");
+    accepts("fn f() { execute as @e[type=zombie] at @s run setblock ~ ~ ~ minecraft:stone }\n");
+    // What the prefix needs itself is still needed from the function.
+    rejects(
+        "fn f() { execute as @e[distance=..5] run say hi }\n",
+        "needs a position, but `f` has none",
+    );
+    rejects(
+        "fn f() { execute if entity @s run say hi }\n",
+        "needs an executor, but `f` has none",
+    );
+    rejects(
+        "fn f() { execute at @s run setblock ~ ~ ~ minecraft:stone }\n",
+        "needs an executor, but `f` has none",
+    );
+    accepts("fn f() as Boss { execute at @s run setblock ~ ~ ~ minecraft:stone }\n");
+    // A text component that names the executor resolves it.
+    rejects(
+        "fn f() { tellraw @a {\"selector\":\"@s\"} }\n",
+        "needs an executor, but `f` has none",
+    );
+    // The label points at the word that raised the requirement.
+    let output = rendered("fn f() { execute as @e[type=zombie] run tp @s ~ ~1 ~ }\n");
+    assert!(
+        output.contains("needs a position, but `f` has none"),
+        "{output}"
+    );
+    assert!(output.contains("^ "), "{output}");
+    assert!(!output.contains("^^^^^^^^^^"), "{output}");
+}
+
+#[test]
 fn loop_exits_follow_the_rules() {
     accepts("score n: int\nfn f() { for i in 0..3 { if i == 1 { continue }\n n += i } }\n");
     accepts("score n: int\nfn f() { while n > 0 { n -= 1\n if n == 2 { break } } }\n");

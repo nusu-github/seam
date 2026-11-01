@@ -211,7 +211,8 @@ Rules:
 
 - Rows are requirements only. A function never changes its caller's context,
   because `execute` modifiers scope to one command. Blocks are the only
-  providers.
+  providers; a vanilla `execute` prefix provides context to the rest of
+  its own line (3.11), never to the statements after it.
 - `anchored eyes { }` changes the anchor of `^` coordinates and nothing in
   the row.
 - A call type-checks when the caller's current row contains the callee's row:
@@ -896,9 +897,20 @@ left out, which the tree only marks optional: `kill`, `clear`,
 `particle <effect>`, `setworldspawn`, `spawnpoint`, `locate` and `place`
 need `at` (the compiler keeps that table, because what an omitted
 argument defaults to is the game's meaning, not the tree's). The scan
-reads the whole line, quoted text and `execute` prefixes included, so an
-`as` or a `positioned` that provides the context still raises the
-requirement ([#45](https://github.com/nusu-github/seam/issues/45)). Names
+walks the line from the left and keeps what an `execute` prefix has
+provided so far: `as` provides the executor, `at` and `positioned` a
+position, `on` the executor of the relation, `summon` the new entity; a
+word raises a requirement on the row only when nothing before it has
+provided what it needs, so `execute as @e run kill @s` needs nothing and
+`execute as @e[distance=..5] run say hi` still needs a position for its
+own selector. The arguments of `if`, `unless`, `store`, `facing` and
+`rotated` are scanned and provide nothing; `align` and `positioned over`
+use the position and need it. Quoted text is not read, except the strings
+a text component resolves against the executor: the values of its
+`selector`, `name` (of a `score`), `entity` and `block` keys, so
+`tellraw @a "~ @s"` needs nothing and `tellraw @a {"selector":"@s"}`
+needs the executor. The diagnostic points at the word that raised the
+requirement (D23). Names
 the program declares need no translation: a field's objective and a
 `tag` field's tag are the bare names (3.10), so
 `scoreboard players set @s hp 0` and `tag @s add enraged` name them as
@@ -909,12 +921,15 @@ own functions, is [#13](https://github.com/nusu-github/seam/issues/13);
 until it lands, a misspelled subcommand or argument passes to the game
 unchanged and fails there. The `${...}` splices are described below. A
 vanilla command counts as the game counts it (3.9): one per `execute`
-modifier and one for the command. `execute` modifiers are not modelled in
-this version: the requirement is inferred from the whole line and the
-context inside `run` is not checked again.
+modifier and one for the command. An `execute` prefix is read for what it
+provides to its own line and for nothing else: the command after `run`
+is not checked against a row of its own, a `function` it names is not
+followed, and the modifiers are not counted as forks ([#13](https://github.com/nusu-github/seam/issues/13),
+[#47](https://github.com/nusu-github/seam/issues/47)).
 
 What a checked command guarantees in this version: that its first word
-is a command of 26.3, and that the row requirement read from its text is
+is a command of 26.3, and that the row requirement read from its text,
+less what its own prefix provides, is
 counted. It does not
 keep the language's other guarantees: a command may add or remove a class
 tag, reset a field the program owns, call a function of the program

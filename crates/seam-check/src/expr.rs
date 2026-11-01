@@ -1093,6 +1093,10 @@ impl Checker {
         }
     }
 
+    /// The row requirement of a vanilla command line (design 3.11): what
+    /// its text needs beyond what its own `execute` prefix provides. The
+    /// label points at the word that raised the requirement; `span` ends
+    /// with the command's text, whatever precedes it (`result of`).
     fn command_needs(&mut self, cx: &FnCtx, row: &Row, command: &str, span: Span) {
         let needs = seam_mc::command::needs(command);
         let shown: String = if command.chars().count() > 40 {
@@ -1100,26 +1104,31 @@ impl Checker {
         } else {
             command.to_owned()
         };
-        if needs.this && row.this == This::None {
+        let text_start = (span.end as usize).saturating_sub(command.len());
+        let word = |range: &std::ops::Range<usize>| {
+            Span::new(text_start + range.start, text_start + range.end)
+        };
+        if let Some(need) = &needs.this
+            && row.this == This::None
+        {
             self.error(
                 Diagnostic::error(format!(
                     "`{shown}` needs an executor, but `{}` has none",
                     cx.name
                 ))
-                .with_label(span, "`@s` is used here")
+                .with_label(word(&need.range), need.reason)
                 .with_help(
                     "declare `as Class` on the function, or run it inside `for b in q { ... }`",
                 ),
             );
         }
-        if needs.at
+        if let Some(need) = &needs.at
             && row.at == At::None
-            && let Some(reason) = needs.reason
         {
             self.error(
                 Diagnostic::error(format!("`{shown}` needs a position, but `{}` has none", cx.name))
-                    .with_label(span, "command")
-                    .with_note(reason)
+                    .with_label(word(&need.range), "needs a position")
+                    .with_note(need.reason)
                     .with_help("run it inside `for p in @a at p { ... }`, `at this { ... }` or a function that declares `at`"),
             );
         }

@@ -284,9 +284,14 @@ be a command of Java Edition 26.3, and keeps the rest of the line as text:
   `team join`, `trigger`, `spectate`, `transfer`) requires `this`, and one
   that acts at the executor's position when its position is left out
   (`summon <type>`, `particle <effect>`, `setworldspawn`, `spawnpoint`,
-  `locate`, `place`) requires `at` (design 3.11). The scan does not know
-  yet what an `execute as` or `positioned` prefix provides, nor where
-  quoted text begins ([#45](https://github.com/nusu-github/seam/issues/45)).
+  `locate`, `place`) requires `at` (design 3.11). An `execute` prefix
+  provides what it establishes to the rest of its own line: after `as`,
+  the `@s` of the command after `run` needs nothing from the function;
+  after `at` or `positioned`, neither does a `~`; what the prefix's own
+  arguments need (`execute as @e[distance=..5]`) is still required.
+  Quoted text does not count, except the strings a text component
+  resolves against the executor: the values of `selector`, of the `name`
+  of a `score`, of `entity` and of `block`.
 - Names the program declares are their own objective and tag names
   (design 3.10), so `hp` in `scoreboard players set @s hp 0` and `enraged`
   in `tag @s add enraged` work as written, and so do the objectives and
