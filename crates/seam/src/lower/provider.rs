@@ -35,7 +35,7 @@ impl Lowerer<'_> {
     /// The provider for an expression, when every leaf and operator has one.
     /// Emits nothing.
     pub(super) fn provider(&mut self, fx: &mut FnLower, expr: &Expr) -> Option<Provider> {
-        if let Some(value) = self.const_int(Some(fx), expr) {
+        if let Some(value) = self.const_int(expr) {
             return Some(Provider {
                 snbt: value.to_string(),
                 ops: 0,

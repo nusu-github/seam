@@ -98,6 +98,7 @@ impl Checker {
                         ty: Ty::Int,
                         location: Location::Score,
                         assignable: false,
+                        value: None,
                     },
                 );
                 cx.loops.push(LoopEntry {
@@ -297,12 +298,17 @@ impl Checker {
                 "second declaration",
             );
         }
+        let value = match location {
+            Location::Const => self.consts.get(&init.span()).cloned(),
+            _ => None,
+        };
         cx.declare(
             &name.name,
             Binding::Local {
                 ty,
                 location,
                 assignable: location != Location::Const,
+                value,
             },
         );
     }
@@ -353,6 +359,7 @@ impl Checker {
                             ty,
                             location,
                             assignable: true,
+                            ..
                         } => Some((ty, location)),
                         Binding::Local {
                             location: Location::Const,

@@ -944,8 +944,11 @@ is [#16](https://github.com/nusu-github/seam/issues/16).
    embedded 26.3 command tree (3.11).
 2. The checker (`check`): names, context rows, types, locations,
    multiplicities, contracts and the async rules. Every error in this
-   document is reported here. It produces the symbol tables and the type of
-   every expression for the lowering.
+   document is reported here. It produces, for the lowering, the symbol
+   tables (each declaration with its index in the module), the type of
+   every expression, the target of every call (a built-in or a declared
+   function) and the value of every expression that folds to a constant;
+   the lowering resolves nothing a second time.
 3. The lowering (`lower`): from the checked program to the MIR, a command
    graph whose nodes are commands with an explicit `execute` prefix (the
    context) and whose edges are sequencing. Function boundaries are decided

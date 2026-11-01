@@ -259,7 +259,7 @@ impl Lowerer<'_> {
         place: &Nbt,
         expr: &Expr,
     ) -> Lowered<()> {
-        if let Some(value) = self.const_int(Some(fx), expr) {
+        if let Some(value) = self.const_int(expr) {
             fx.emit(Command::raw(format!(
                 "data modify {} set value {value}",
                 place.render()

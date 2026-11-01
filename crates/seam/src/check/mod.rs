@@ -33,6 +33,72 @@ pub enum CallTarget {
     Fn(FnRef),
 }
 
+/// A value known at compile time.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Const {
+    /// An `int`, or a `bool` as 0 or 1.
+    Int(i32),
+    Float(f64),
+    Str(String),
+}
+
+/// The value of a constant expression, as the lowering folds it: `int`
+/// arithmetic is 32-bit with floor division and modulo and folds only when
+/// it does not overflow; a `float` folds as a literal or its negation; a
+/// string as a literal. `name` gives the value of a constant binding, or
+/// `None` for any other name. Nothing else folds.
+pub(crate) fn fold(expr: &Expr, name: &dyn Fn(&str) -> Option<Const>) -> Option<Const> {
+    match expr {
+        Expr::Int(value, _) => i32::try_from(*value).ok().map(Const::Int),
+        Expr::Bool(value, _) => Some(Const::Int(i32::from(*value))),
+        Expr::Float(value, _) => Some(Const::Float(*value)),
+        Expr::Str(text, _) => Some(Const::Str(text.clone())),
+        Expr::Name(ident) => name(&ident.name),
+        Expr::Unary {
+            op: UnaryOp::Neg,
+            expr: inner,
+            ..
+        } => match fold(inner, name)? {
+            Const::Int(value) => value.checked_neg().map(Const::Int),
+            Const::Float(value) => Some(Const::Float(-value)),
+            Const::Str(_) => None,
+        },
+        Expr::Unary {
+            op: UnaryOp::Not,
+            expr: inner,
+            ..
+        } => match fold(inner, name)? {
+            Const::Int(value) => Some(Const::Int(i32::from(value == 0))),
+            _ => None,
+        },
+        Expr::Binary { op, lhs, rhs, .. } => {
+            let (Const::Int(l), Const::Int(r)) = (fold(lhs, name)?, fold(rhs, name)?) else {
+                return None;
+            };
+            match op {
+                BinaryOp::Add => l.checked_add(r),
+                BinaryOp::Sub => l.checked_sub(r),
+                BinaryOp::Mul => l.checked_mul(r),
+                BinaryOp::Div if r != 0 => {
+                    Some(l.div_euclid(r) - i32::from(r < 0 && l.rem_euclid(r) != 0))
+                }
+                BinaryOp::Rem if r != 0 => Some(l - r * (l as i64).div_euclid(r as i64) as i32),
+                BinaryOp::Eq => Some(i32::from(l == r)),
+                BinaryOp::Ne => Some(i32::from(l != r)),
+                BinaryOp::Lt => Some(i32::from(l < r)),
+                BinaryOp::Le => Some(i32::from(l <= r)),
+                BinaryOp::Gt => Some(i32::from(l > r)),
+                BinaryOp::Ge => Some(i32::from(l >= r)),
+                BinaryOp::And => Some(i32::from(l != 0 && r != 0)),
+                BinaryOp::Or => Some(i32::from(l != 0 || r != 0)),
+                _ => None,
+            }
+            .map(Const::Int)
+        }
+        _ => None,
+    }
+}
+
 /// A program that passed the checker.
 #[derive(Clone, Debug)]
 pub struct Checked {
@@ -41,10 +107,25 @@ pub struct Checked {
     pub types: HashMap<Span, Ty>,
     /// The target of every call expression, by the span of the call.
     pub calls: HashMap<Span, CallTarget>,
+    /// The value of every expression that folds to a constant, by its span.
+    pub consts: HashMap<Span, Const>,
     pub warnings: Vec<Diagnostic>,
 }
 
 impl Checked {
+    /// The constant value of the expression at `span`, if it has one.
+    pub fn const_at(&self, span: Span) -> Option<&Const> {
+        self.consts.get(&span)
+    }
+
+    /// The `int` (or `bool`) constant at `span`, if the expression is one.
+    pub fn const_int(&self, span: Span) -> Option<i32> {
+        match self.consts.get(&span) {
+            Some(Const::Int(value)) => Some(*value),
+            _ => None,
+        }
+    }
+
     /// The target of the call expression at `span`.
     pub fn call_target(&self, span: Span) -> Option<CallTarget> {
         self.calls.get(&span).copied()
@@ -75,6 +156,7 @@ pub fn check(module: &Module) -> Result<Checked, Vec<Diagnostic>> {
         symbols,
         types: HashMap::new(),
         calls: HashMap::new(),
+        consts: HashMap::new(),
         errors,
         warnings: Vec::new(),
         await_edges: Vec::new(),
@@ -87,6 +169,7 @@ pub fn check(module: &Module) -> Result<Checked, Vec<Diagnostic>> {
             symbols: checker.symbols,
             types: checker.types,
             calls: checker.calls,
+            consts: checker.consts,
             warnings: checker.warnings,
         })
     } else {
@@ -99,6 +182,7 @@ struct Checker {
     symbols: Symbols,
     types: HashMap<Span, Ty>,
     calls: HashMap<Span, CallTarget>,
+    consts: HashMap<Span, Const>,
     errors: Vec<Diagnostic>,
     warnings: Vec<Diagnostic>,
     /// Every `await f()`: the caller, the callee and the call's span, for
@@ -114,6 +198,8 @@ enum Binding {
         ty: Ty,
         location: Location,
         assignable: bool,
+        /// The value of a `const` local whose initializer folds.
+        value: Option<Const>,
     },
     /// A world-side name: a bound entity, or a `let` of a query, a relation
     /// or `this`. `executor` is set when the name is an entity that was the
@@ -394,6 +480,7 @@ impl Checker {
                     ty: ty.clone(),
                     location: Location::Score,
                     assignable: false,
+                    value: None,
                 },
             );
         }

@@ -58,8 +58,21 @@ impl Checker {
         let ty = self.expr_inner(cx, row, expr);
         if let Some(ty) = &ty {
             self.types.insert(expr.span(), ty.clone());
+            if let Some(value) = self.fold(cx, expr) {
+                self.consts.insert(expr.span(), value);
+            }
         }
         ty
+    }
+
+    /// The constant value of an expression, if it folds: a `const` local
+    /// by its binding, a global `const` by its declaration.
+    pub(super) fn fold(&self, cx: &FnCtx, expr: &Expr) -> Option<Const> {
+        fold(expr, &|name| match cx.lookup(name) {
+            Some(Binding::Local { value, .. }) => value.clone(),
+            Some(Binding::World { .. }) => None,
+            None => self.symbols.const_named(name).and_then(|c| c.value.clone()),
+        })
     }
 
     /// Type an expression and require a type.

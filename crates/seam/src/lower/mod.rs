@@ -25,7 +25,7 @@ mod stmt;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use crate::check::{CallTarget, Checked, FnInfo, FnRef, VarInfo};
+use crate::check::{CallTarget, Checked, Const, FnInfo, FnRef};
 use crate::ctx::{At, ClassId, In, Row, This};
 use crate::diag::Diagnostic;
 use crate::mir::{Body, Command, FnId, Function, Modifier, Program};
@@ -521,15 +521,6 @@ impl<'a> Lowerer<'a> {
         }
     }
 
-    /// The declaration of a constant, from the module.
-    fn const_decl(&self, constant: &VarInfo) -> &'a ConstDecl {
-        let module: &'a Module = self.module;
-        match &module.items[constant.item] {
-            Item::Const(decl) => decl,
-            _ => unreachable!("the checker indexed the declaration of every constant"),
-        }
-    }
-
     /// Every declared function with its declaration, in source order.
     fn declared_functions(&self) -> Vec<(FnRef, &'a FnDecl)> {
         let symbols = &self.checked.symbols;
@@ -792,29 +783,24 @@ impl<'a> Lowerer<'a> {
                     if field.kind == FieldKind::Nbt {
                         // Into the entity's record, through the macro below.
                         let text = match default {
-                            Some(expr) => {
-                                match (self.const_int(None, expr), self.const_value(None, expr)) {
-                                    (Some(value), _) => value.to_string(),
-                                    (None, Some(expr::Value::Float(value))) => {
-                                        format!("{}f", nbt::render_float(value))
-                                    }
-                                    (None, Some(expr::Value::Str(text))) => nbt::snbt_string(&text),
-                                    _ => {
-                                        self.unsupported(
-                                            expr.span(),
-                                            "a non-constant field default",
-                                        );
-                                        nbt::zero_of(&field.ty).to_owned()
-                                    }
+                            Some(expr) => match (self.const_int(expr), self.const_value(expr)) {
+                                (Some(value), _) => value.to_string(),
+                                (None, Some(expr::Value::Float(value))) => {
+                                    format!("{}f", nbt::render_float(value))
                                 }
-                            }
+                                (None, Some(expr::Value::Str(text))) => nbt::snbt_string(&text),
+                                _ => {
+                                    self.unsupported(expr.span(), "a non-constant field default");
+                                    nbt::zero_of(&field.ty).to_owned()
+                                }
+                            },
                             None => nbt::zero_of(&field.ty).to_owned(),
                         };
                         nbt_defaults.push((field.name.clone(), text));
                         continue;
                     }
                     let value = match default {
-                        Some(expr) => match self.const_int(None, expr) {
+                        Some(expr) => match self.const_int(expr) {
                             Some(value) => value,
                             None => {
                                 self.unsupported(expr.span(), "a non-constant field default");
@@ -1019,32 +1005,18 @@ impl<'a> Lowerer<'a> {
     }
 
     /// The value of a constant expression, if it is an integer constant.
-    /// A `float` or `string` constant: a literal, or a `const` of one.
-    fn const_value(&self, fx: Option<&FnLower>, expr: &Expr) -> Option<expr::Value> {
-        match expr {
-            Expr::Float(value, _) => Some(expr::Value::Float(*value)),
-            Expr::Str(text, _) => Some(expr::Value::Str(text.clone())),
-            Expr::Unary {
-                op: UnaryOp::Neg,
-                expr: inner,
-                ..
-            } => match self.const_value(fx, inner)? {
-                expr::Value::Float(value) => Some(expr::Value::Float(-value)),
-                _ => None,
-            },
-            Expr::Name(ident) => {
-                match fx.and_then(|fx| fx.lookup(&ident.name)) {
-                    Some(Var::ConstFloat(value)) => return Some(expr::Value::Float(*value)),
-                    Some(Var::ConstStr(text)) => return Some(expr::Value::Str(text.clone())),
-                    Some(_) => return None,
-                    None => {}
-                }
-                let constant = self.checked.symbols.const_named(&ident.name)?;
-                let decl = self.const_decl(constant);
-                self.const_value(None, &decl.init)
-            }
-            _ => None,
+    /// A `float` or `string` constant, as the checker folded it.
+    fn const_value(&self, expr: &Expr) -> Option<expr::Value> {
+        match self.checked.const_at(expr.span())? {
+            Const::Float(value) => Some(expr::Value::Float(*value)),
+            Const::Str(text) => Some(expr::Value::Str(text.clone())),
+            Const::Int(_) => None,
         }
+    }
+
+    /// An `int` or `bool` constant, as the checker folded it.
+    pub(crate) fn const_int(&self, expr: &Expr) -> Option<i32> {
+        self.checked.const_int(expr.span())
     }
 
     /// The `nbt` place a name denotes: an `nbt` local or an `nbt` global.
@@ -1064,53 +1036,6 @@ impl<'a> Lowerer<'a> {
                 global.ty.clone(),
             )
         })
-    }
-
-    pub(crate) fn const_int(&self, fx: Option<&FnLower>, expr: &Expr) -> Option<i32> {
-        match expr {
-            Expr::Int(value, _) => i32::try_from(*value).ok(),
-            Expr::Bool(value, _) => Some(i32::from(*value)),
-            Expr::Name(ident) => {
-                if let Some(Var::Const(value)) = fx.and_then(|fx| fx.lookup(&ident.name)) {
-                    return Some(*value);
-                }
-                let constant = self.checked.symbols.const_named(&ident.name)?;
-                let decl = self.const_decl(constant);
-                self.const_int(None, &decl.init)
-            }
-            Expr::Unary {
-                op: UnaryOp::Neg,
-                expr: inner,
-                ..
-            } => self.const_int(fx, inner)?.checked_neg(),
-            Expr::Unary {
-                op: UnaryOp::Not,
-                expr: inner,
-                ..
-            } => Some(i32::from(self.const_int(fx, inner)? == 0)),
-            Expr::Binary { op, lhs, rhs, .. } => {
-                let (l, r) = (self.const_int(fx, lhs)?, self.const_int(fx, rhs)?);
-                match op {
-                    BinaryOp::Add => l.checked_add(r),
-                    BinaryOp::Sub => l.checked_sub(r),
-                    BinaryOp::Mul => l.checked_mul(r),
-                    BinaryOp::Div if r != 0 => {
-                        Some(l.div_euclid(r) - i32::from(r < 0 && l.rem_euclid(r) != 0))
-                    }
-                    BinaryOp::Rem if r != 0 => Some(l - r * (l as i64).div_euclid(r as i64) as i32),
-                    BinaryOp::Eq => Some(i32::from(l == r)),
-                    BinaryOp::Ne => Some(i32::from(l != r)),
-                    BinaryOp::Lt => Some(i32::from(l < r)),
-                    BinaryOp::Le => Some(i32::from(l <= r)),
-                    BinaryOp::Gt => Some(i32::from(l > r)),
-                    BinaryOp::Ge => Some(i32::from(l >= r)),
-                    BinaryOp::And => Some(i32::from(l != 0 && r != 0)),
-                    BinaryOp::Or => Some(i32::from(l != 0 || r != 0)),
-                    _ => None,
-                }
-            }
-            _ => None,
-        }
     }
 
     /// `${NAME}` in a vanilla command: constants spliced in.

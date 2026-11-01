@@ -324,7 +324,7 @@ impl Lowerer<'_> {
                 let counter = fx.local(&name.name);
                 self.note_objective(&counter);
                 self.lower_into(fx, &counter, from)?;
-                let condition = match self.const_int(Some(fx), to) {
+                let condition = match self.const_int(to) {
                     Some(value) => Cond::ScoreMatches {
                         holder: counter.holder.clone(),
                         objective: counter.objective.clone(),

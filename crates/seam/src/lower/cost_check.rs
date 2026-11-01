@@ -176,7 +176,7 @@ impl Lowerer<'_> {
             }
             _ => return,
         };
-        let Some(value) = self.const_int(Some(fx), constant) else {
+        let Some(value) = self.const_int(constant) else {
             return;
         };
         let bound = match op {

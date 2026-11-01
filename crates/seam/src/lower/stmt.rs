@@ -187,11 +187,11 @@ impl Lowerer<'_> {
                 init,
             } => match location {
                 Location::Const => {
-                    if let Some(value) = self.const_int(Some(fx), init) {
+                    if let Some(value) = self.const_int(init) {
                         fx.declare(&name.name, Var::Const(value));
                         return Ok(());
                     }
-                    match self.const_value(Some(fx), init) {
+                    match self.const_value(init) {
                         Some(Value::Float(value)) => fx.declare(&name.name, Var::ConstFloat(value)),
                         Some(Value::Str(text)) => fx.declare(&name.name, Var::ConstStr(text)),
                         _ => return Err(self.unsupported(init.span(), "a non-constant `const`")),
@@ -400,7 +400,7 @@ impl Lowerer<'_> {
                 let counter = fx.local(&name.name);
                 self.note_objective(&counter);
                 self.lower_into(fx, &counter, from)?;
-                let bound = match self.const_int(Some(fx), to) {
+                let bound = match self.const_int(to) {
                     Some(value) => Value::Const(value),
                     None => Value::Score(self.score(fx, to)?),
                 };
@@ -1001,7 +1001,10 @@ impl Lowerer<'_> {
                             op,
                             lhs: Box::new(place.clone()),
                             rhs: Box::new(value.clone()),
-                            span: value.span(),
+                            // The span of the whole statement: no expression
+                            // of the source has it, so the checker's tables
+                            // hold nothing for the synthesized operation.
+                            span: place.span().merge(value.span()),
                         };
                         return self.lower_into(fx, &target, &combined);
                     }
@@ -1027,7 +1030,10 @@ impl Lowerer<'_> {
                             op,
                             lhs: Box::new(place.clone()),
                             rhs: Box::new(value.clone()),
-                            span: value.span(),
+                            // The span of the whole statement: no expression
+                            // of the source has it, so the checker's tables
+                            // hold nothing for the synthesized operation.
+                            span: place.span().merge(value.span()),
                         };
                         self.float_into(fx, &target, &combined)
                     }

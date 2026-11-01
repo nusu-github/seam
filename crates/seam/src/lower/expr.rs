@@ -228,7 +228,7 @@ impl Lowerer<'_> {
 
     /// Lower an expression to a value.
     pub(super) fn value(&mut self, fx: &mut FnLower, expr: &Expr) -> Lowered<Value> {
-        if let Some(value) = self.const_int(Some(fx), expr) {
+        if let Some(value) = self.const_int(expr) {
             return Ok(Value::Const(value));
         }
         match expr {
@@ -425,11 +425,11 @@ impl Lowerer<'_> {
         if self.checked.symbols.global_named(&ident.name).is_some() {
             return Ok(Value::Score(fx.register(format!("#{}", ident.name))));
         }
-        if let Some(value) = self.const_int(Some(fx), &Expr::Name(ident.clone())) {
-            return Ok(Value::Const(value));
-        }
-        if let Some(value) = self.const_value(Some(fx), &Expr::Name(ident.clone())) {
-            return Ok(value);
+        match self.checked.const_at(ident.span) {
+            Some(Const::Int(value)) => return Ok(Value::Const(*value)),
+            Some(Const::Float(value)) => return Ok(Value::Float(*value)),
+            Some(Const::Str(text)) => return Ok(Value::Str(text.clone())),
+            None => {}
         }
         Err(self.unsupported(ident.span, "this name"))
     }
@@ -612,7 +612,7 @@ impl Lowerer<'_> {
         target: &Score,
         expr: &Expr,
     ) -> Lowered<()> {
-        if let Some(value) = self.const_int(Some(fx), expr) {
+        if let Some(value) = self.const_int(expr) {
             fx.emit(set(target, value));
             return Ok(());
         }
@@ -949,7 +949,7 @@ impl Lowerer<'_> {
 
     /// A boolean expression as conditions.
     pub(super) fn test(&mut self, fx: &mut FnLower, expr: &Expr) -> Lowered<Test> {
-        if let Some(value) = self.const_int(Some(fx), expr) {
+        if let Some(value) = self.const_int(expr) {
             return Ok(if value != 0 {
                 Test::default()
             } else {

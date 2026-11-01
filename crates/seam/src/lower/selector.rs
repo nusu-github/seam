@@ -52,7 +52,7 @@ impl Lowerer<'_> {
                 }
                 SelectorArg::Not(ident) => parts.push(format!("tag=!{}", ident.name)),
                 SelectorArg::Compare { key, op, value } => {
-                    let value = self.selector_bound(fx, value)?;
+                    let value = self.selector_bound(value)?;
                     let range = match (op, value) {
                         (BinaryOp::Eq, value) => value.to_string(),
                         (BinaryOp::Le, value) => format!("..{value}"),
@@ -80,8 +80,8 @@ impl Lowerer<'_> {
                     high_op,
                     high,
                 } => {
-                    let mut lo = self.selector_bound(fx, low)?;
-                    let mut hi = self.selector_bound(fx, high)?;
+                    let mut lo = self.selector_bound(low)?;
+                    let mut hi = self.selector_bound(high)?;
                     if let (BinaryOp::Lt, Bound::Int(value)) = (low_op, &mut lo) {
                         *value += 1;
                     }
@@ -112,11 +112,11 @@ impl Lowerer<'_> {
     }
 
     /// Selector arguments are compile-time constants in this version.
-    fn selector_bound(&mut self, fx: &FnLower, expr: &Expr) -> Lowered<Bound> {
-        if let Some(value) = self.const_int(Some(fx), expr) {
+    fn selector_bound(&mut self, expr: &Expr) -> Lowered<Bound> {
+        if let Some(value) = self.const_int(expr) {
             return Ok(Bound::Int(value));
         }
-        match self.const_value(Some(fx), expr) {
+        match self.const_value(expr) {
             Some(expr::Value::Float(value)) => Ok(Bound::Float(value)),
             _ => Err(self.unsupported(expr.span(), "a run-time value in a selector")),
         }

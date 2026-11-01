@@ -2,6 +2,7 @@
 //! constants, collected before any body is checked so that order does not
 //! matter.
 
+use super::{Const, fold};
 use crate::ctx::{At, ClassId, Classes, In, Row, This};
 use crate::diag::Diagnostic;
 use crate::source::Span;
@@ -45,13 +46,15 @@ pub struct ClassInfo {
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct VarInfo {
     pub name: String,
     /// The index in `Module::items` of the declaration.
     pub item: usize,
     pub location: Location,
     pub ty: Ty,
+    /// The value of a `const` whose initializer folds; `None` for a global.
+    pub value: Option<Const>,
     pub span: Span,
 }
 
@@ -61,7 +64,7 @@ pub enum FnRef {
     Method(ClassId, usize),
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Symbols {
     pub classes: Classes,
     /// One entry per class, parallel to `classes`.
@@ -654,6 +657,7 @@ pub fn collect(module: &Module) -> (Symbols, Vec<Diagnostic>) {
                     item: index,
                     location: decl.location,
                     ty,
+                    value: None,
                     span: decl.span,
                 });
             }
@@ -707,11 +711,15 @@ pub fn collect(module: &Module) -> (Symbols, Vec<Diagnostic>) {
                         }
                     },
                 };
+                let value = fold(&decl.init, &|name| {
+                    symbols.const_named(name).and_then(|c| c.value.clone())
+                });
                 symbols.consts.push(VarInfo {
                     name: decl.name.name.clone(),
                     item: index,
                     location: Location::Const,
                     ty,
+                    value,
                     span: decl.span,
                 });
             }
