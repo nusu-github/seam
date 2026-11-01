@@ -300,41 +300,7 @@ fn spelling(token: &Token) -> &'static str {
 /// away: insertions, deletions, substitutions and adjacent transpositions.
 /// The command table is sorted, so a tie goes to the alphabetically first.
 fn closest_command(name: &str) -> Option<&'static str> {
-    let mut best: Option<(usize, &'static str)> = None;
-    for candidate in seam_mc::command::commands() {
-        let distance = edit_distance(name, candidate);
-        if distance <= 2 && best.is_none_or(|(nearest, _)| distance < nearest) {
-            best = Some((distance, candidate));
-        }
-    }
-    best.map(|(_, command)| command)
-}
-
-/// Optimal string alignment distance: Levenshtein with adjacent
-/// transpositions counted as one edit.
-fn edit_distance(a: &str, b: &str) -> usize {
-    let a: Vec<char> = a.chars().collect();
-    let b: Vec<char> = b.chars().collect();
-    let mut rows = vec![vec![0usize; b.len() + 1]; a.len() + 1];
-    for (i, row) in rows.iter_mut().enumerate() {
-        row[0] = i;
-    }
-    for (j, cell) in rows[0].iter_mut().enumerate() {
-        *cell = j;
-    }
-    for i in 1..=a.len() {
-        for j in 1..=b.len() {
-            let substitution = usize::from(a[i - 1] != b[j - 1]);
-            let mut distance = (rows[i - 1][j] + 1)
-                .min(rows[i][j - 1] + 1)
-                .min(rows[i - 1][j - 1] + substitution);
-            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
-                distance = distance.min(rows[i - 2][j - 2] + 1);
-            }
-            rows[i][j] = distance;
-        }
-    }
-    rows[a.len()][b.len()]
+    seam_mc::distance::nearest(name, seam_mc::command::commands(), 2)
 }
 
 fn describe(token: &Token) -> String {
@@ -2084,10 +2050,6 @@ mod tests {
             errors("x = 5\nf(1)\nb.hit(5)\nhit (5)\nx"),
             Vec::<String>::new()
         );
-        assert_eq!(edit_distance("kil", "kill"), 1);
-        assert_eq!(edit_distance("tellrwa", "tellraw"), 1);
-        assert_eq!(edit_distance("abc", "abc"), 0);
-        assert_eq!(edit_distance("", "say"), 3);
     }
 
     #[test]

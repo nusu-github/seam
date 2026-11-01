@@ -1048,14 +1048,17 @@ impl Checker {
         );
     }
 
-    /// Check what a vanilla command line needs against the row.
     /// A vanilla command: its row requirement, then each `${...}` splice,
     /// which names an entity (its selector) or a value (its place, or a
-    /// temporary that holds it); see design 3.11.
+    /// temporary that holds it), then the line against the command tree;
+    /// see design 3.11.
     pub(super) fn command(&mut self, cx: &mut FnCtx, row: &Row, command: &CommandText, span: Span) {
         self.command_needs(cx, row, &command.text, span);
+        let mut types = Vec::with_capacity(command.splices.len());
         for splice in &command.splices {
-            match self.expr(cx, row, &splice.expr) {
+            let ty = self.expr(cx, row, &splice.expr);
+            types.push(ty.clone());
+            match ty {
                 Some(Ty::Unit) => self.error_at(
                     splice.expr.span(),
                     "this call returns nothing, so there is no value to splice",
@@ -1097,6 +1100,137 @@ impl Checker {
                 }
                 Some(_) => {}
             }
+        }
+        self.command_syntax(cx, row, command, &types, span);
+    }
+
+    /// The command read against the command tree (design 3.11, #13). Each
+    /// `${...}` splice stands in as a placeholder shaped like what it lowers
+    /// to (a selector, a `holder objective` pair, a `storage id path`
+    /// triple, a constant's text, or one unread word for `dyn`), so that the
+    /// arity and the multiplicity are checked while the placeholder's own
+    /// content is not; the error's range is mapped back to the source.
+    fn command_syntax(
+        &mut self,
+        cx: &FnCtx,
+        row: &Row,
+        command: &CommandText,
+        types: &[Option<Ty>],
+        span: Span,
+    ) {
+        let mut text = String::new();
+        let mut placed: Vec<(std::ops::Range<usize>, std::ops::Range<usize>)> = Vec::new();
+        let mut unchecked = Vec::new();
+        let mut from = 0;
+        for (splice, ty) in command.splices.iter().zip(types) {
+            text.push_str(&command.text[from..splice.start]);
+            let start = text.len();
+            let (placeholder, checked) = self.placeholder(cx, row, splice, ty.as_ref());
+            text.push_str(&placeholder);
+            if !checked {
+                unchecked.push(start..text.len());
+            }
+            placed.push((start..text.len(), splice.start..splice.end));
+            from = splice.end;
+        }
+        text.push_str(&command.text[from..]);
+        let Err(error) = seam_mc::parse::parse(&text, &unchecked) else {
+            return;
+        };
+        // Inside a placeholder the message names the splice as written.
+        let message = match placed
+            .iter()
+            .find(|(new, _)| error.range.start >= new.start && error.range.start < new.end)
+        {
+            Some((new, old)) => name_splice(
+                &error.message,
+                &text[new.clone()],
+                &command.text[old.clone()],
+            ),
+            None => error.message,
+        };
+        let range = source_range(&placed, error.range);
+        let text_start = (span.end as usize).saturating_sub(command.text.len());
+        let mut diagnostic = Diagnostic::error(message).with_label(
+            Span::new(text_start + range.start, text_start + range.end),
+            "here",
+        );
+        if let Some(note) = error.note {
+            diagnostic = diagnostic.with_note(note);
+        }
+        if let Some(help) = error.help {
+            diagnostic = diagnostic.with_help(help);
+        }
+        self.error(diagnostic);
+    }
+
+    /// What a splice stands for in the text the tree reads, and whether that
+    /// text is to be checked.
+    fn placeholder(
+        &self,
+        cx: &FnCtx,
+        row: &Row,
+        splice: &Splice,
+        ty: Option<&Ty>,
+    ) -> (String, bool) {
+        if splice.dynamic {
+            return ("$seam_splice".to_owned(), false);
+        }
+        match ty {
+            Some(Ty::Entity(_, Multiplicity::Many)) => return ("@e".to_owned(), true),
+            Some(Ty::Entity(..)) => return ("@s".to_owned(), true),
+            Some(Ty::Unit) | None => return ("$seam_splice".to_owned(), false),
+            _ => {}
+        }
+        if let Some(value) = self.consts.get(&splice.expr.span()) {
+            let text = match value {
+                Const::Int(n) => n.to_string(),
+                Const::Float(f) => seam_mc::snbt::float(*f),
+                Const::Str(s) => s.clone(),
+            };
+            return (text, true);
+        }
+        let location = match ty {
+            Some(Ty::Float | Ty::Str) => Location::Nbt,
+            _ => self
+                .place_location(cx, row, &splice.expr)
+                .unwrap_or(Location::Score),
+        };
+        let text = match location {
+            Location::Nbt => "storage seam:splice x",
+            _ => "#seam.splice seam.splice",
+        };
+        (text.to_owned(), true)
+    }
+
+    /// The location of a named place: a local, a global, or a field of the
+    /// executor or of a bound entity.
+    fn place_location(&self, cx: &FnCtx, row: &Row, expr: &Expr) -> Option<Location> {
+        let field_location = |class: ClassId, name: &str| {
+            self.symbols
+                .field(class, name)
+                .map(|field| match field.kind {
+                    FieldKind::Nbt => Location::Nbt,
+                    _ => Location::Score,
+                })
+        };
+        match expr {
+            Expr::Name(ident) => match cx.lookup(&ident.name) {
+                Some(Binding::Local { location, .. }) => Some(*location),
+                Some(Binding::World { .. }) => None,
+                None => match self.symbols.global_named(&ident.name) {
+                    Some(global) => Some(global.location),
+                    None => match row.this {
+                        This::Entity(class) => field_location(class, &ident.name),
+                        This::None => None,
+                    },
+                },
+            },
+            Expr::Field { base, name } => match self.types.get(&base.span()) {
+                Some(Ty::Entity(class, _)) => field_location(*class, &name.name),
+                _ => None,
+            },
+            _ => None,
         }
     }
 
@@ -1162,6 +1296,46 @@ impl Checker {
             _ => false,
         }
     }
+}
+
+/// A diagnostic's message with the placeholder of a splice, or any part of
+/// it, replaced by the splice as the source writes it.
+fn name_splice(message: &str, placeholder: &str, source: &str) -> String {
+    let mut message = message.replace(placeholder, source);
+    for fragment in [
+        "#seam.splice",
+        "seam.splice",
+        "storage seam:splice x",
+        "seam:splice",
+        "$seam_splice",
+    ] {
+        message = message.replace(fragment, source);
+    }
+    message
+}
+
+/// A byte range of the text with placeholders, as a range of the command's
+/// own text: inside a placeholder it is the splice, elsewhere the same
+/// bytes shifted by the placeholders before them.
+fn source_range(
+    placed: &[(std::ops::Range<usize>, std::ops::Range<usize>)],
+    range: std::ops::Range<usize>,
+) -> std::ops::Range<usize> {
+    for (new, old) in placed {
+        if range.start >= new.start && range.start < new.end {
+            return old.clone();
+        }
+    }
+    let shift = |position: usize| -> usize {
+        let mut shifted = position as isize;
+        for (new, old) in placed {
+            if new.end <= position {
+                shifted += old.len() as isize - new.len() as isize;
+            }
+        }
+        shifted.max(0) as usize
+    };
+    shift(range.start)..shift(range.end)
 }
 
 /// Whether byte `at` of a command line lies inside a double-quoted string.

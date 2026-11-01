@@ -901,10 +901,11 @@ fn splices_fill_in_places_selectors_and_values() {
     execute store result bossbar b value run scoreboard players get #f.$t0 t.seam
     "#);
     // An entity splice is its selector: `this`, a bound name, a query.
-    let entities = "fn f() as Boss at this { let q = @e[Boss, distance <= 4]\n tp ${this} ~ ~1 ~\n for b in q { tp ${b} ${q} } }\n";
+    let entities = "fn f() as Boss at this { let q = @e[Boss, distance <= 4]\n tp ${this} ~ ~1 ~\n kill ${q}\n for b in q { tp ${b} ${@e[Boss, limit = 1]} } }\n";
     insta::assert_snapshot!(function(entities, "f").join("\n"), @"
     tp @s ~ ~1 ~
-    execute as @e[type=zombie,tag=t.Boss,distance=..4] run tp @s @e[type=zombie,tag=t.Boss,distance=..4]
+    kill @e[type=zombie,tag=t.Boss,distance=..4]
+    execute as @e[type=zombie,tag=t.Boss,distance=..4] run tp @s @e[type=zombie,tag=t.Boss,limit=1]
     ");
     // `result of` splices too.
     insta::assert_snapshot!(function(
@@ -1084,18 +1085,18 @@ fn entity_nbt_fields_live_in_records_behind_one_macro_per_statement() {
 fn dyn_splices_pass_values_through_a_macro() {
     // The command becomes a macro function with `$(a<n>)` for each `dyn`
     // splice; the call site writes the values into the macro's compound.
-    let program = "const K = 7\nnbt s: string = \"abc\"\nfn f(x: int) { tellraw @a \"x is dyn ${x}, k is dyn ${K}, s is dyn ${s}\" ${x} }\n";
+    let program = "const K = 7\nnbt s: string = \"abc\"\nfn f(x: int) { tellraw @a \"x is dyn ${x}, k is dyn ${K}, s is dyn ${s}\" }\n";
     insta::assert_snapshot!(function(program, "f").join("\n"), @"
     execute store result storage t:seam/args f.m0.a0 int 1 run scoreboard players get #f.x t.seam
     data modify storage t:seam/args f.m0.a1 set value 7
     data modify storage t:seam/args f.m0.a2 set from storage t:seam g.s
     function t:f.m0 with storage t:seam/args f.m0
     ");
-    insta::assert_snapshot!(function(program, "f.m0").join("\n"), @r#"$tellraw @a "x is $(a0), k is $(a1), s is $(a2)" #f.x t.seam"#);
+    insta::assert_snapshot!(function(program, "f.m0").join("\n"), @r#"$tellraw @a "x is $(a0), k is $(a1), s is $(a2)""#);
     // `result of` with a `dyn` splice is a macro too.
-    let result = "fn g(x: int) { score y = result of scoreboard players get #a t.seam ${x}\n score z = result of data get storage t:other dyn ${x} }\n";
+    let result = "fn g(x: int) { score y = result of scoreboard players get ${x}\n score z = result of data get storage t:other dyn ${x} }\n";
     insta::assert_snapshot!(function(result, "g").join("\n"), @"
-    execute store result score #g.y t.seam run scoreboard players get #a t.seam #g.x t.seam
+    execute store result score #g.y t.seam run scoreboard players get #g.x t.seam
     execute store result storage t:seam/args g.m0.a0 int 1 run scoreboard players get #g.x t.seam
     function t:g.m0 with storage t:seam/args g.m0
     ");

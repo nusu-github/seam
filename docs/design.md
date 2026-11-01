@@ -909,9 +909,29 @@ point together with the lowering it chose.
 ### 3.11 Vanilla commands in source
 
 A statement that starts with a vanilla command name is a vanilla command
-(syntax 6.1). In this version the compiler recognises it by its first
-word, which must be one of the 94 roots of the 26.3 command tree, and
-keeps the arguments as text. From the text it infers a row requirement:
+(syntax 6.1). The compiler reads it against the embedded command tree
+(2.2): the words of the line are matched to the tree's literals and
+consumed by the shape of each argument's parser (one word for most, two
+for a rotation or a column, three for a position, the rest of the line
+for a message), so that an unknown subcommand, a missing or an extra
+argument is an error, with the nearest subcommand suggested. The content
+of these kinds is checked too: numbers and their bounds, ranges, times,
+selectors (their keys, `limit`, `sort`, `gamemode`, the ranges, and
+whether a `single` or `players` argument gets one entity or players),
+resource locations, the `minecraft:` ids of the code-defined registries
+(an item, a block, an entity type, a mob effect, a particle, an
+attribute, a point of interest type), objective names, scoreboard
+operations, coordinates (`^` not mixed with `~` or absolute values).
+Everything else is consumed by shape and not read: text components,
+NBT, paths, item components and block states, loot tables, dimensions,
+teams, the data-driven registries. A `${...}` splice stands in as a
+placeholder shaped like what it lowers to (a selector, a `holder
+objective` pair, a `storage id path` triple, a constant's text, one
+unread word for `dyn`), so that the arity and the multiplicity are
+checked and the splice's own content is not, and a diagnostic names the
+splice as written (D24). Other namespaces, `#tags` and undeclared names
+pass, so that a library pack's objectives and functions can be named.
+From the text it also infers a row requirement:
 `@s` means `this`; relative or local coordinates, `@p`, `@n` and the
 distance-based selector arguments (`distance`, `dx`, `dy`, `dz`,
 `sort=nearest`, `sort=furthest`) mean `at`; and so do the commands that
@@ -939,12 +959,11 @@ requirement (D23). Names
 the program declares need no translation: a field's objective and a
 `tag` field's tag are the bare names (3.10), so
 `scoreboard players set @s hp 0` and `tag @s add enraged` name them as
-written, and a name the program does not declare passes through. Parsing
-the arguments against the tree, with the kind of each argument, the
-registry ids and the resolution of `function` targets to the program's
-own functions, is [#13](https://github.com/nusu-github/seam/issues/13);
-until it lands, a misspelled subcommand or argument passes to the game
-unchanged and fails there. The `${...}` splices are described below. A
+written, and a name the program does not declare passes through. A
+`function` argument that names a function of this program is not yet
+resolved to it ([#13](https://github.com/nusu-github/seam/issues/13),
+second phase), so its row and cost are unknown. The `${...}` splices are
+described below. A
 vanilla command counts as the game counts it (3.9): one per `execute`
 modifier and one for the command. An `execute` prefix is read for what it
 provides to its own line and for nothing else: the command after `run`
@@ -952,9 +971,9 @@ is not checked against a row of its own, a `function` it names is not
 followed, and the modifiers are not counted as forks ([#13](https://github.com/nusu-github/seam/issues/13),
 [#47](https://github.com/nusu-github/seam/issues/47)).
 
-What a checked command guarantees in this version: that its first word
-is a command of 26.3, and that the row requirement read from its text,
-less what its own prefix provides, is
+What a checked command guarantees: that it parses against the tree of
+26.3 with the kinds listed above checked, and that the row requirement
+read from its text, less what its own prefix provides, is
 counted. It does not
 keep the language's other guarantees: a command may add or remove a class
 tag, reset a field the program owns, call a function of the program
@@ -1001,8 +1020,8 @@ is [#16](https://github.com/nusu-github/seam/issues/16).
 ## 4. Compilation pipeline (sketch)
 
 1. Parse to an AST. A vanilla command statement is recognised by its
-   first word and kept as text (3.11); parsing its arguments against the
-   command tree is [#13](https://github.com/nusu-github/seam/issues/13).
+   first word and kept as text with its `${...}` splices parsed; the
+   checker reads the text against the command tree (3.11).
 2. The checker (`check`): names, context rows, types, locations,
    multiplicities, contracts and the async rules. Every error in this
    document is reported here. It produces, for the lowering, the symbol
@@ -1185,9 +1204,11 @@ issue.
    ([#11](https://github.com/nusu-github/seam/issues/11)).
 8. **Handles (`ref T`).** Deferred from v1 (D2):
    [#8](https://github.com/nusu-github/seam/issues/8).
-9. **Command argument parsers.** The parser recognises a vanilla command
-   by its root name only (3.11); parsing the arguments against the command
-   tree and modelling `execute` modifiers is
+9. **Command argument parsers.** Decided in D24 and implemented (3.11):
+   the arguments are read against the embedded tree by shape and, for
+   the listed kinds, by content. Resolving `function` targets to the
+   program's functions and modelling `execute` modifiers from the parsed
+   arguments is the second phase of
    [#13](https://github.com/nusu-github/seam/issues/13).
 10. **Resolved by D10.** Constructors with field defaults, `result of` and
     `success of`, `if let ... at`, `result` in `ensures`, and `anchored`

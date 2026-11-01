@@ -266,16 +266,24 @@ quotes and outside any `{ }` or `[ ]`, so a one-line block such as
 `for b in q { kill @s }` works and SNBT arrays such as `[I; 1, 2]` survive.
 So `kill @s` is a command
 and `kill(this)` a call; `time = 5` is an assignment and `time set day` a
-command. The compiler recognises the command by its first word, which must
-be a command of Java Edition 26.3, and keeps the rest of the line as text:
+command. The compiler reads the command against the command tree of Java
+Edition 26.3, the game's own description of its command syntax:
 
-- What is checked in this version is the first word and the row
-  requirement below. Subcommands, the number and the syntax of the
-  arguments and registry ids are not checked yet
-  ([#13](https://github.com/nusu-github/seam/issues/13)): a misspelled
-  argument passes to the game unchanged and fails at `/reload` or when
-  the function runs. A command the compiler cannot express otherwise goes
-  in an unchecked command (6.2), which hands it to the game as written.
+- The shape is checked: an unknown subcommand (with the nearest one
+  suggested), a missing or an extra argument is an error. The content of
+  these argument kinds is checked too: numbers and their bounds, ranges,
+  times (`40t`, `2s`), selectors (their keys, `limit`, `sort`, `gamemode`,
+  the ranges, and that an argument for one entity or for players gets
+  one), resource locations, the `minecraft:` ids of items, blocks, entity
+  types, mob effects, particles, attributes and points of interest (with
+  the nearest id suggested), objective names, scoreboard operations, and
+  coordinates. Everything else is read for its shape only: text
+  components, NBT and paths, item components and block states, loot
+  tables, dimensions, teams, and the ids of the data-driven registries
+  (enchantments, damage types, biomes, ...). Ids in other namespaces and
+  `#tags` always pass. A command the compiler cannot express otherwise
+  goes in an unchecked command (6.2), which hands it to the game as
+  written.
 - Its row requirement is inferred from the text. `@s` anywhere requires
   `this`. Relative or local coordinates, `@p`, `@n`, and the selector
   arguments `distance`, `dx`, `dy`, `dz` and `sort = nearest` require
