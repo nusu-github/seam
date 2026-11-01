@@ -144,13 +144,16 @@ impl Row {
     }
 
     /// `for b in q at b { ... }`: executor and position both become `b`'s.
-    /// `execute at` also moves the dimension to the entity's, and `b` may
-    /// be anywhere, so a known dimension is lost.
-    pub fn enter_as_at(&self, class: ClassId) -> Row {
+    /// `execute at` also moves the dimension to the entity's. A query
+    /// bounded by `distance`, `dx`/`dy`/`dz` or `x`/`y`/`z` matches only
+    /// entities in the dimension it runs in (design 2.2), so `b` is in the
+    /// known dimension and the row keeps it; otherwise `b` may be anywhere
+    /// and a known dimension is lost.
+    pub fn enter_as_at(&self, class: ClassId, bounded: bool) -> Row {
         Row {
             this: This::Entity(class),
             at: At::This,
-            dim: In::Any,
+            dim: if bounded { self.dim.clone() } else { In::Any },
         }
     }
 
@@ -346,7 +349,7 @@ mod tests {
             }]
         );
 
-        let body_at = pulse.enter_as_at(w.boss);
+        let body_at = pulse.enter_as_at(w.boss, false);
         assert_eq!(body_at.render(&w.classes), "{ this: Boss, at: this }");
         assert!(check_call(&w.classes, &body_at, &burst).is_empty());
     }
@@ -375,7 +378,7 @@ mod tests {
     #[test]
     fn changing_the_executor_degrades_its_own_position() {
         let w = world();
-        let player_here = Row::EMPTY.enter_as_at(w.player);
+        let player_here = Row::EMPTY.enter_as_at(w.player, false);
         assert_eq!(player_here.at, At::This);
         let inner = player_here.enter_as(w.boss);
         assert_eq!(inner.at, At::Some);
@@ -393,11 +396,19 @@ mod tests {
             in_nether.enter_as(w.boss).dim,
             In::Dim("minecraft:the_nether".to_owned())
         );
-        assert_eq!(in_nether.enter_as_at(w.boss).dim, In::Any);
+        assert_eq!(in_nether.enter_as_at(w.boss, false).dim, In::Any);
+        // A query bounded to the dimension cannot lead out of it.
+        assert_eq!(
+            in_nether.enter_as_at(w.boss, true).dim,
+            In::Dim("minecraft:the_nether".to_owned())
+        );
+        assert_eq!(Row::EMPTY.enter_as_at(w.boss, true).dim, In::Any);
         let as_boss = in_nether.enter_as(w.boss);
         assert_eq!(as_boss.enter_at_this().map(|r| r.dim), Some(In::Any));
         // Already at the executor: the block changes nothing.
-        let here = in_nether.enter_as_at(w.boss).enter_in("minecraft:the_end");
+        let here = in_nether
+            .enter_as_at(w.boss, false)
+            .enter_in("minecraft:the_end");
         assert_eq!(here.enter_at_this(), Some(here.clone()));
         // Absolute coordinates keep the dimension.
         assert_eq!(

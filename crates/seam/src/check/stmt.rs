@@ -1,6 +1,7 @@
 //! Statement checking: scopes, assignments, the row at each statement, and
 //! the rules of forks, context blocks, coroutines and constructors.
 
+use super::expr::bounds_dimension;
 use super::symbols::resolve_type;
 use super::*;
 use crate::types::Multiplicity;
@@ -520,7 +521,7 @@ impl Checker {
             None => self.symbols.entity(),
         };
         let inner = if at {
-            row.enter_as_at(class)
+            row.enter_as_at(class, bounds_dimension(value))
         } else {
             row.enter_as(class)
         };

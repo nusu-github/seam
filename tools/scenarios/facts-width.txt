@@ -1,0 +1,106 @@
+# Facts about the width of the float providers and of the tag `data modify ... compute float` writes (#14)
+forceload add -32 -32 32 32
+!wait 1
+scoreboard objectives add seam dummy
+data remove storage t:t w
+# 2^24 + 1 is exact in f64 and rounds to 2^24 in f32
+data modify storage t:t w.a set compute default float {type:"minecraft:add",inputs:[16777216.0,1.0]}
+data get storage t:t w.a
+!expect 1.6777216E7f
+# A double tag read through a storage leaf: 16777217.0d
+data modify storage t:t w.d set value 16777217.0d
+data get storage t:t w.d
+!expect 1.6777217E7d
+data modify storage t:t w.b set compute default float {type:"minecraft:add",inputs:[{type:"minecraft:storage",storage:"t:t",path:"w.d"},0.0]}
+data get storage t:t w.b
+!expect 1.6777216E7f
+# A literal with more than 24 bits of mantissa inside the provider
+data modify storage t:t w.c set compute default float {type:"minecraft:add",inputs:[16777217.0,0.0]}
+data get storage t:t w.c
+!expect 1.6777216E7f
+# 0.1 + 0.2: f32 prints 0.3, f64 prints 0.30000000000000004
+data modify storage t:t w.e set compute default float {type:"minecraft:add",inputs:[0.1,0.2]}
+data get storage t:t w.e
+!expect 0.3f
+# An int tag beyond 24 bits read by a float provider loses precision too
+data modify storage t:t w.i set value 16777217
+data modify storage t:t w.j set compute default float {type:"minecraft:add",inputs:[{type:"minecraft:storage",storage:"t:t",path:"w.i"},0.0]}
+data get storage t:t w.j
+!expect 1.6777216E7f
+# The `compute float` command with a scale on a value at the f32 edge
+execute store result score #w seam run compute default float {type:"minecraft:add",inputs:[16777216.0,1.0]} 1
+scoreboard players get #w seam
+!expect has 16777216
+# A large finite value is kept
+data modify storage t:t w.l set compute default float {type:"minecraft:mul",inputs:[300000000000000000000000000000000000000.0,1.0]}
+data get storage t:t w.l
+!expect 3.0E38f
+# Overflow of f32: 3e38 * 10 is Infinity in f32 (3.0E39 in f64); the tag written is 0.0f
+data modify storage t:t w.f set compute default float {type:"minecraft:mul",inputs:[300000000000000000000000000000000000000.0,10.0]}
+data get storage t:t w.f
+!expect 0.0f
+# The overflowing command succeeds
+execute store success score #s seam run data modify storage t:t w.f2 set compute default float {type:"minecraft:mul",inputs:[300000000000000000000000000000000000000.0,10.0]}
+scoreboard players get #s seam
+!expect has 1
+# The intermediate value is infinite, not 0: min(3e38 * 10, 1.0) is 1.0
+data modify storage t:t w.k set compute default float {type:"minecraft:min",inputs:[{type:"minecraft:mul",inputs:[300000000000000000000000000000000000000.0,10.0]},1.0]}
+data get storage t:t w.k
+!expect 1.0f
+# (3e38 * 10) / 10 is Infinity / 10 in f32 (3e38 in f64): 0.0f, so each node is f32
+data modify storage t:t w.k2 set compute default float {type:"minecraft:div",left:{type:"minecraft:mul",inputs:[300000000000000000000000000000000000000.0,10.0]},right:10.0}
+data get storage t:t w.k2
+!expect 0.0f
+# pow beyond the f32 range
+data modify storage t:t w.h set compute default float {type:"minecraft:pow",base:10.0,exponent:40.0}
+data get storage t:t w.h
+!expect 0.0f
+# A double tag far beyond the f32 range read through a storage leaf
+data modify storage t:t w.big set value 1.0e300d
+data get storage t:t w.big
+!expect 1.0E300d
+data modify storage t:t w.g set compute default float {type:"minecraft:add",inputs:[{type:"minecraft:storage",storage:"t:t",path:"w.big"},0.0]}
+data get storage t:t w.g
+!expect 0.0f
+# Division by zero: 1/0, -1/0, 0/0 all land as 0.0f, and the command succeeds
+data modify storage t:t w.z set compute default float {type:"minecraft:div",left:1.0,right:0.0}
+data get storage t:t w.z
+!expect 0.0f
+data modify storage t:t w.z2 set compute default float {type:"minecraft:div",left:-1.0,right:0.0}
+data get storage t:t w.z2
+!expect 0.0f
+data modify storage t:t w.z3 set compute default float {type:"minecraft:div",left:0.0,right:0.0}
+data get storage t:t w.z3
+!expect 0.0f
+execute store success score #s2 seam run data modify storage t:t w.z4 set compute default float {type:"minecraft:div",left:1.0,right:0.0}
+scoreboard players get #s2 seam
+!expect has 1
+# A division by zero inside a larger expression propagates as Infinity: min(1/0, 5.0) is 5.0
+data modify storage t:t w.z5 set compute default float {type:"minecraft:min",inputs:[{type:"minecraft:div",left:1.0,right:0.0},5.0]}
+data get storage t:t w.z5
+!expect 5.0f
+# NaN: sqrt(-1) lands as 0.0f, and propagates as NaN (min(NaN, 5.0) is NaN, so 0.0f)
+data modify storage t:t w.m set compute default float {type:"minecraft:sqrt",input:-1.0}
+data get storage t:t w.m
+!expect 0.0f
+data modify storage t:t w.m2 set compute default float {type:"minecraft:min",inputs:[{type:"minecraft:sqrt",input:-1.0},5.0]}
+data get storage t:t w.m2
+!expect 0.0f
+# The /compute command fails on an infinite value, and a score store then stores 0
+compute default float {type:"minecraft:mul",inputs:[300000000000000000000000000000000000000.0,10.0]} 1
+!expect invalid value (Infinity)
+execute store result score #inf seam run compute default float {type:"minecraft:mul",inputs:[300000000000000000000000000000000000000.0,10.0]} 1
+!expect invalid value (Infinity)
+scoreboard players get #inf seam
+!expect has 0
+execute store result score #inf2 seam run compute default integer {type:"minecraft:from_float",input:{type:"minecraft:mul",inputs:[300000000000000000000000000000000000000.0,10.0]}}
+!expect can't be safely converted to int
+scoreboard players get #inf2 seam
+!expect has 0
+# A predicate compares an infinite value as 0.0
+execute if predicate {type:"minecraft:float_value_check",value:{type:"minecraft:mul",inputs:[300000000000000000000000000000000000000.0,10.0]},test:{min:1.0}}
+!expect Test failed
+execute if predicate {type:"minecraft:float_value_check",value:{type:"minecraft:mul",inputs:[300000000000000000000000000000000000000.0,10.0]},test:{max:0.0}}
+!expect Test passed
+execute if predicate {type:"minecraft:float_value_check",value:{type:"minecraft:mul",inputs:[300000000000000000000000000000000000000.0,10.0]},test:0.0}
+!expect Test passed

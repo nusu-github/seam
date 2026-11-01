@@ -1,0 +1,92 @@
+# Facts about which selector arguments keep a query in the execution dimension (#21)
+forceload add -32 -32 32 32
+execute in minecraft:the_nether run forceload add -16 -16 16 16
+!wait 3
+scoreboard objectives add seam dummy
+kill @e[tag=dim_probe]
+# A marker in the Nether at 0.5 64.5 0.5 and one in the Overworld at 0.5 64.5 100.5
+execute in minecraft:the_nether run summon minecraft:marker 0.5 64.5 0.5 {Tags:["dim_probe","n"]}
+execute in minecraft:overworld run summon minecraft:marker 0.5 64.5 100.5 {Tags:["dim_probe","o"]}
+# An armor stand (it has a hitbox, a marker has none) in the Nether at the same spot
+execute in minecraft:the_nether run summon minecraft:armor_stand 0.5 64.5 0.5 {Tags:["dim_probe","s"],NoGravity:1b,Invulnerable:1b,Invisible:1b}
+execute in minecraft:the_nether if entity @e[tag=n]
+!expect Test passed
+# Control: an unbounded query sees every dimension
+execute in minecraft:overworld positioned 0.5 64.5 0.5 if entity @e[tag=n]
+!expect Test passed
+execute in minecraft:overworld positioned 0.5 64.5 0.5 if entity @e[tag=n,type=marker]
+!expect Test passed
+# distance: documented to stay in the dimension
+execute in minecraft:the_nether positioned 0.5 64.5 0.5 if entity @e[tag=n,distance=..10]
+!expect Test passed
+execute in minecraft:overworld positioned 0.5 64.5 0.5 if entity @e[tag=n,distance=..10]
+!expect Test failed
+execute in minecraft:overworld positioned 0.5 64.5 0.5 if entity @e[tag=n,distance=0..]
+!expect Test failed
+execute in minecraft:the_nether positioned 0.5 64.5 0.5 if entity @e[tag=s,distance=..1]
+!expect Test passed
+execute in minecraft:overworld positioned 0.5 64.5 0.5 if entity @e[tag=s,distance=..1]
+!expect Test failed
+# dx/dy/dz: the box 0..1, 64..65, 0..1 contains the armor stand
+execute in minecraft:the_nether positioned 0 64 0 if entity @e[tag=s,dx=0]
+!expect Test passed
+execute in minecraft:overworld positioned 0 64 0 if entity @e[tag=s,dx=0]
+!expect Test failed
+execute in minecraft:the_nether positioned 0 64 0 if entity @e[tag=s,dz=0]
+!expect Test passed
+execute in minecraft:overworld positioned 0 64 0 if entity @e[tag=s,dz=0]
+!expect Test failed
+# Aside: a marker, whose hitbox is a point, is missed by the same box even in its own dimension, and found by a bigger one
+execute in minecraft:the_nether positioned 0 64 0 if entity @e[tag=n,dx=0]
+!expect Test failed
+execute in minecraft:the_nether positioned -1 63 -1 if entity @e[tag=n,dx=2,dy=2,dz=2]
+!expect Test passed
+execute in minecraft:overworld positioned -1 63 -1 if entity @e[tag=n,dx=2,dy=2,dz=2]
+!expect Test failed
+# x/y/z alone: they move the origin and bound nothing, yet they limit the dimension
+execute in minecraft:the_nether positioned 0.5 64.5 0.5 if entity @e[tag=n,x=0.5,y=64.5,z=0.5]
+!expect Test passed
+execute in minecraft:overworld positioned 0.5 64.5 0.5 if entity @e[tag=n,x=0.5,y=64.5,z=0.5]
+!expect Test failed
+execute in minecraft:the_nether positioned 100 64.5 100 if entity @e[tag=n,x=0.5]
+!expect Test passed
+execute in minecraft:overworld positioned 100 64.5 100 if entity @e[tag=n,x=0.5]
+!expect Test failed
+execute in minecraft:the_nether positioned 100 64.5 100 if entity @e[tag=n,y=0.0]
+!expect Test passed
+execute in minecraft:overworld positioned 100 64.5 100 if entity @e[tag=n,y=0.0]
+!expect Test failed
+# sort and limit do not limit the dimension
+execute in minecraft:overworld positioned 0.5 64.5 0.5 if entity @e[tag=n,sort=nearest,limit=1]
+!expect Test passed
+execute in minecraft:overworld positioned 0.5 64.5 0.5 if entity @e[tag=n,sort=nearest]
+!expect Test passed
+execute in minecraft:overworld positioned 0.5 64.5 0.5 if entity @e[tag=n,sort=furthest]
+!expect Test passed
+execute in minecraft:overworld positioned 0.5 64.5 0.5 if entity @e[tag=n,limit=1]
+!expect Test passed
+# @n does not either
+execute in minecraft:overworld positioned 0.5 64.5 0.5 if entity @n[tag=n]
+!expect Test passed
+# Across dimensions, nearest means raw coordinates: the Nether marker at distance 0 beats the Overworld one at 100
+execute in minecraft:overworld positioned 0.5 64.5 0.5 run data get entity @n[tag=dim_probe] Tags
+!expect "n"
+execute in minecraft:overworld positioned 0.5 64.5 0.5 run data get entity @e[tag=dim_probe,sort=nearest,limit=1] Tags
+!expect "n"
+execute in minecraft:overworld positioned 0.5 64.5 0.5 run data get entity @e[tag=dim_probe,sort=furthest,limit=1] Tags
+!expect "o"
+# A rotation key does not limit the dimension
+execute in minecraft:overworld positioned 0.5 64.5 0.5 if entity @e[tag=n,x_rotation=0]
+!expect Test passed
+# `at` an entity in another dimension moves the execution dimension
+execute in minecraft:overworld at @e[tag=n,limit=1] if dimension minecraft:the_nether
+!expect Test passed
+execute in minecraft:overworld at @e[tag=n,limit=1] if entity @e[tag=n,distance=..1]
+!expect Test passed
+# `as` does not move it
+execute in minecraft:overworld as @e[tag=n,limit=1] if dimension minecraft:overworld
+!expect Test passed
+execute in minecraft:overworld positioned 0.5 64.5 0.5 store success score #as seam as @e[tag=n,limit=1] if entity @e[tag=n,distance=..1]
+scoreboard players get #as seam
+!expect has 0
+kill @e[tag=dim_probe]

@@ -62,8 +62,18 @@ items are collected in section 7.
   be evaluated in the given context.
 - `/data modify <target> <path> (set|append|insert|merge|prepend) compute (default | block <pos> | entity <target>) (float | integer) <provider>`
   writes int tags or float tags. The float providers compute in 32-bit
-  floats and write `TAG_Float` *(verify)*. The context and the mode are
-  mandatory and there is no scale argument.
+  floats, node by node, and write `TAG_Float` (verified on a 26.3 server,
+  2026-11-01, `tools/scenarios/facts-width.txt`: `16777216 + 1`, and a
+  `16777217.0d` or `16777217` tag read by a `storage` leaf, give
+  `1.6777216E7f`; `0.1 + 0.2` gives `0.3f`; `3e38 * 10 / 10` gives `0.0f`).
+  A result that is not finite (an overflow, a division by zero, `sqrt` of
+  a negative) propagates through the tree as the IEEE infinity or NaN
+  (`min(3e38 * 10, 1.0)` is `1.0`), and `data modify ... compute float`
+  then writes `0.0f` and succeeds. `/compute ... float` on the same
+  provider fails with `invalid value (Infinity)`, so an `execute store`
+  around it stores 0; `from_float` of it fails the same way; and
+  `float_value_check` compares it as `0.0` ([#40](https://github.com/nusu-github/seam/issues/40)). The context and the
+  mode are mandatory and there is no scale argument.
 - Predicates compare numbers with `int_value_check` and `float_value_check`:
   fields `value` and `test`, each an inline value or a provider; `test` is a
   range with `min` and `max`, or a single value. The older `value_check` was
@@ -135,6 +145,15 @@ items are collected in section 7.
   `max_command_forks`.
 - Selector ranges are closed intervals: `distance=..10` includes 10. There is
   no strict inequality in selectors.
+- A selector with `distance`, `dx`/`dy`/`dz` or `x`/`y`/`z` matches only
+  entities in the execution dimension. `@n`, `sort`, `limit` and the
+  rotation keys do not restrict it, and across dimensions `@n` and
+  `sort=nearest` compare raw coordinates: an entity at the same
+  coordinates in the Nether is nearer than one 100 blocks away in the
+  Overworld. `execute at` moves the dimension to the entity's; `execute
+  as` does not (verified on a 26.3 server, 2026-11-01,
+  `tools/scenarios/facts-dimension.txt`; `@p` was not measured, the test
+  server has no player).
 - Verified on a 26.3 server (`tools/scenarios/chain-limit.txt`,
   `chain-limit-2.txt`): `max_command_sequence_length` counts, per command
   line, one for every `execute` modifier (once, however many contexts the
@@ -209,7 +228,7 @@ Rules:
   | Construct | `this` | `at` | `in` |
   |---|---|---|---|
   | `for b in q { }`, `if let b = r { }` | `b` | `this` weakens to `some`; `some` and `none` stay | unchanged |
-  | `for b in q at b { }`, `if let b = r at b { }` | `b` | `this` | forgotten: `execute at` moves to the entity's dimension |
+  | `for b in q at b { }`, `if let b = r at b { }` | `b` | `this` | kept when `q` is a selector with `distance`, `dx`/`dy`/`dz` or `x`/`y`/`z`; otherwise forgotten: `execute at` moves to the entity's dimension |
   | `at this { }` | unchanged | `this` | forgotten, unless `at` already was `this` |
   | `positioned x y z { }` | unchanged | `some` | unchanged |
   | `in d { }` | unchanged | unchanged | `d` |
@@ -221,9 +240,11 @@ Rules:
   rotation and `^` coordinates measure from it; `positioned` keeps the
   rotation of the context it is in. The row does not track rotation
   separately: `^` after `positioned` uses whatever rotation the context
-  had, as in mcfunction. A query bounded by `distance` cannot leave the
-  dimension; the checker does not use that yet and forgets the dimension
-  on every `at b` ([#21](https://github.com/nusu-github/seam/issues/21)).
+  had, as in mcfunction. A selector with `distance`, `dx`/`dy`/`dz` or
+  `x`/`y`/`z` matches only entities in the execution dimension (2.2), so
+  `for b in q at b` and `if let b = q at b` keep a known `in` when `q` is
+  such a selector; a relation, a spliced query and an unbounded selector
+  forget it.
 - Rows are explicit on every named function (D5). Inside an
   `entity T { ... }` block `this: T` is implicit. Free functions default to
   `{ this: none, at: none, in: any }`. `tick` and `load` are fixed at that
@@ -406,7 +427,9 @@ and strings (limited, see 3.6). Every variable declares where it lives.
   which truncates toward zero; the built-ins map one to one onto `sqrt`,
   `sin`, `cos`, `pow` (`base`, `exponent`), `floor`, `ceil`, `round`
   (half up), `truncate`, `avg`, `min`, `max`, `abs`. A debug build does not
-  watch float arithmetic, which does not fail. Fixed-point is a library
+  watch float arithmetic, which does not fail: a result that is not finite
+  lands as `0.0f` (2.2), and `int(f)` or a fixed-point store of one fails
+  and stores 0, unwatched ([#40](https://github.com/nusu-github/seam/issues/40)). Fixed-point is a library
   type over `int` ([#27](https://github.com/nusu-github/seam/issues/27)) for values that must be compared cheaply
   or looped on; storing a float expression as fixed-point is one command:
   `execute store result score ... run compute default float <p> 100`.
@@ -1117,8 +1140,8 @@ issue.
 17. **Library.** Fixed-point, random providers and interpolation as a
     standard library are [#27](https://github.com/nusu-github/seam/issues/27).
 18. **Checker refinements.** A warning for a `~` after `tp` has moved the
-    executor under `at: this` is [#20](https://github.com/nusu-github/seam/issues/20); keeping the dimension across
-    `at b` when the query is bounded by `distance` is [#21](https://github.com/nusu-github/seam/issues/21).
+    executor under `at: this` is [#20](https://github.com/nusu-github/seam/issues/20). The dimension is kept across
+    `at b` when the query is bounded (3.2, settled 2026-11-01).
 19. **Tools.** An in-game inspector for debug builds is [#28](https://github.com/nusu-github/seam/issues/28), a
     language server [#29](https://github.com/nusu-github/seam/issues/29), and the migration path from an existing
     data pack [#30](https://github.com/nusu-github/seam/issues/30).
@@ -1137,12 +1160,6 @@ issue.
 
 ## 7. Assumptions to verify in-game
 
-- The width of the float providers' arithmetic and of the tag that
-  `data modify ... compute float` writes (32-bit assumed):
-  [#14](https://github.com/nusu-github/seam/issues/14).
-- Which selector arguments restrict a query to the execution dimension:
-  `distance` and `dx`/`dy`/`dz` are documented to; `@p`, `@n`,
-  `sort = nearest` and `x`/`y`/`z` alone are to check ([#21](https://github.com/nusu-github/seam/issues/21)).
 - The arity of the `length` float provider, and whether a list of
   `TAG_Float` written into `Pos` or `Motion` is read as the doubles the
   game stores there ([#24](https://github.com/nusu-github/seam/issues/24)).
@@ -1159,7 +1176,11 @@ issue.
 
 Settled: how `execute store result` combines the results of a forking
 command (2.2: the last context's result), and the relative cost of every
-lowering (6.1, `bench/results.md`).
+lowering (6.1, `bench/results.md`); on 2026-11-01, the width of the float
+providers and what a result that is not finite becomes (2.2,
+`tools/scenarios/facts-width.txt`), and which selector arguments keep a
+query in the execution dimension (2.2 and 3.2,
+`tools/scenarios/facts-dimension.txt`).
 
 An external review on 2026-10-31 settled the other items that used to be
 listed here from the game's sources: the `schedule` context, the floor
@@ -1193,7 +1214,9 @@ global coroutine, and the build id that cancels the instances of a
 changed program on `/reload`) and `awaits` (`await f()`: an inlined
 callee that loops and returns, its locals apart from those of the same
 callee started on its own, and a global coroutine awaiting a global one);
-`facts-float.txt` measured the float providers themselves.
+`facts-float.txt` measured the float providers themselves; `facts-width.txt`
+and `facts-dimension.txt` (2026-11-01) pinned their width and the selector
+arguments that keep a query in the execution dimension.
 
 ## References
 
