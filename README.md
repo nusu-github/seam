@@ -133,6 +133,9 @@ Where to read next:
   your gaze to a ray tracer, each with what to try in its header comment.
   [examples/boss.seam](examples/boss.seam) is the complete example of the
   syntax document.
+- [docs/tutorial.md](docs/tutorial.md): fifteen minutes through the
+  examples, from a vanilla line and its row error to a debug build's
+  report, for someone who writes mcfunction.
 - [docs/migration.md](docs/migration.md): how to bring an existing data
   pack over, one function at a time, and how the two call each other.
 - [docs/syntax.md](docs/syntax.md): the surface syntax, with a grammar. The
@@ -143,6 +146,32 @@ Where to read next:
   construct costs.
 - [Issues](https://github.com/nusu-github/seam/issues): the features
   deferred from version 1 and the known limitations.
+
+### Skip Seam when
+
+Seam is one tool among several, and the wrong one in these cases:
+
+- Your pack is small and an editor's checks are enough. Spyglass catches
+  the typos and the malformed arguments in plain `.mcfunction`, with no
+  build step.
+- You want ready-made helpers and interfaces: raycasts, schedulers, GUIs,
+  a math library. Bookshelf is a library of those for vanilla data packs;
+  Seam ships none and can call into it.
+- Your world runs a version before 26.3. The compiler targets one release
+  and relies on `/compute` and the number providers that arrived with it.
+- Your server can run mods. A mod reaches anything in the game; a data
+  pack, and so Seam, reaches what commands reach.
+- Build-time generation is the main thing you need: loops unrolled into
+  commands, tables computed when the pack is built, many files from one
+  template. bolt and mc-build are built for that; Seam generates what its
+  constructs need and no more.
+- You want to step through commands as they run. Sniffer and
+  CommandCrafter debug a running pack; Seam's debug build reports contract
+  violations to chat and stops there.
+
+What Seam is for is the rest: a pack with entity-heavy `tick` work where
+the context of each command, the chain cost of each function and the
+state on each entity are worth checking before the game runs.
 
 ## Working on the compiler
 
