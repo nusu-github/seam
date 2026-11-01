@@ -11,8 +11,9 @@ world and the computation, which the source makes explicit.
 
 Status: version 1 of the design is implemented and verified on a 26.3
 dedicated server; the language is still changing (0.x). Target: Java
-Edition 26.3 and later. There is no binary release yet: the compiler is
-built from this repository with Cargo (Rust 1.85 or later).
+Edition 26.3. The pack that `seam build` writes is pinned to the pack
+format of the 26.3 release, and the compiler moves to a newer release only
+after its scenarios have passed there (D1 in `docs/decisions.md`).
 
 The sections below are written for three kinds of reader: someone who
 makes data packs and wants to [write a program](#writing-a-program) in
@@ -21,6 +22,22 @@ and someone who wants to know which facts about the game the compiler
 relies on and [how they were verified](#verifying-against-the-game).
 
 ## Writing a program
+
+### Installing
+
+Each release on the
+[releases page](https://github.com/nusu-github/seam/releases) carries an
+archive per platform (Windows x64, Linux x64, macOS on Apple silicon and on
+Intel) with the `seam` binary, and a `sha256sums.txt` to check it against.
+Unpack the archive and put `seam` on your `PATH`. Windows may show a
+SmartScreen warning the first time, because the binary is not signed. With
+Rust installed (1.88 or later), `cargo binstall --git
+https://github.com/nusu-github/seam seam-cli` fetches the same archive,
+`cargo install --path crates/seam-cli` builds the binary from a checkout,
+and `cargo run -p seam-cli --` runs it from the checkout without
+installing.
+
+### A first program
 
 A Seam program is a file of vanilla commands, functions and entity classes.
 Vanilla commands are written as they are. For each one, the compiler works
@@ -65,7 +82,7 @@ fails there.
 Build the example into a world:
 
 ```
-cargo run -p seam-cli -- build examples/01_gaze.seam -o <world>/datapacks/gaze
+seam build examples/01_gaze.seam -o <world>/datapacks/gaze
 ```
 
 The compiler writes the pack and prints the chain cost of every function.
@@ -85,8 +102,6 @@ comment that states its context. Then `/reload` in the world and
 `/function gaze:midas` while looking at a block.
 
 The `seam` binary has three commands for everyday use.
-`cargo install --path crates/seam-cli` puts it on your path;
-`cargo run -p seam-cli --` runs it from the checkout.
 
 | Command | What it does |
 |---|---|
@@ -163,8 +178,12 @@ intended change to the generated output, review the diffs with
 change the output leaves every snapshot untouched.
 
 CI runs `cargo fmt --all --check`, `cargo clippy --workspace --all-targets
--- -D warnings`, `cargo test --workspace`, and `seam check` over every
-program in `examples/` and `tools/programs/`. Locally:
+-- -D warnings`, `cargo test --workspace`, `seam check` over every
+program in `examples/` and `tools/programs/`, and `cargo check` on the
+minimum supported Rust version, 1.88. A tag `v*` runs the release
+workflow, which builds the binary for the four platforms of the Install
+section and attaches the archives and their checksums to the tag's
+release, created as a draft when it does not exist yet. Locally:
 
 ```
 cargo test --workspace

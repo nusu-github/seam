@@ -12,9 +12,11 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
-rust-version = "1.85"
+# The `let` chains need 1.88; CI checks the workspace on this version.
+rust-version = "1.88"
+repository = "https://github.com/nusu-github/seam"
 
 [workspace.dependencies]
 seam-base = { path = "crates/seam-base" }

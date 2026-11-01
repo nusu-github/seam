@@ -30,6 +30,15 @@ Alternatives. Support 1.20.3 and later with a scoreboard-only backend and
 treat providers as an optimization. Rejected: it doubles the expression
 compiler and gives up `float`.
 
+Addendum (2026-11-01): the pack format. `pack.mcmeta` carries
+`min_format = max_format = [121, 0]`, the format of the 26.3 release
+(design 2.2), so a world on a later release refuses the pack until the
+compiler is updated. The compiler moves to a new game version only after
+every scenario of `tools/scenarios/` has passed on it, and `max_format` is
+raised in that same change; until then the documents say "26.3", not
+"26.3 and later", because the pack would not load there. The facts of 2.2
+are measured per version, and a new version may change them (D21, item 7).
+
 ## D2. Entity references: context, relation and query only; handles deferred (2026-10-31)
 
 Context. mcfunction has no first-class entity values. An entity is reachable
@@ -185,6 +194,12 @@ attributes for cost, vanilla range syntax inside selectors. Rejected for the
 reasons above.
 
 ## D8. Vanilla commands are statements; backticks are inline assembly (2026-10-31)
+
+Status (2026-11-01): the decision stands; the argument parsers that its
+consequences describe are not written yet. The compiler checks the first
+word and scans the text for what needs a context (design 3.11); the parse
+against the tree is [#13](https://github.com/nusu-github/seam/issues/13),
+whose first phase is in v0.2.0.
 
 Context. Under D7 as first written, every vanilla command had to be put
 between backticks and was invisible to the compiler. Most lines of a data
@@ -953,3 +968,66 @@ poll would hide its cost. Supporting several game versions (7): D1's
 reason stands, it is a second backend. Deciding the four alternatives in
 this entry: each needs a design or a measurement of its own, so they go
 the way of D19 and D20, one issue each.
+
+## D22. Binaries with every release; the scope of v0.2.0 (2026-11-01)
+
+Context. An internal survey of 2026-11-01 compared Seam with the data pack
+tools in use: Spyglass with the vanilla schemas, Bookshelf, beet with
+mecha and bolt, Kore, Sandstone, mc-build, JMC, MCFPP, CBScript,
+wasmcraft2, and the two in-game debuggers, CommandCrafter and Sniffer. Its
+findings for this version: the reasons an author would not adopt Seam
+are, in order, no binary to install, command arguments unchecked beyond
+the first word, no editor support, no tutorial; the row inference rejects
+correct `execute` lines whose prefix provides the context; and the
+milestone v0.2.0 as filed spent its largest item on `const for`
+([#18](https://github.com/nusu-github/seam/issues/18)), which none of
+those reasons needs. The survey also recorded what Seam leaves to other
+tools: ready-made helper libraries and interfaces (Bookshelf), build-time
+scripting in a host language (bolt, mc-build), typed JSON builders and
+resource generation (Kore, Sandstone, StewBeet), a live debugger, and
+versions before 26.3.
+
+Decisions.
+
+- Every release carries prebuilt binaries for Windows x64, Linux x64 and
+  macOS on Apple silicon and on Intel, with a `sha256sums.txt`, built by a
+  workflow on the tag, and a `cargo binstall` path through the repository
+  ([#54](https://github.com/nusu-github/seam/issues/54)). The binaries are
+  not signed. v0.1.2 is this alone, so that the first binaries carry the
+  hoisting fix of v0.1.1 and nothing untested.
+- The minimum supported Rust version is what the code needs, 1.88 for the
+  `let` chains, and CI checks it.
+- v0.2.0 keeps [#16](https://github.com/nusu-github/seam/issues/16)
+  (values only), [#17](https://github.com/nusu-github/seam/issues/17) (one
+  lowering), [#20](https://github.com/nusu-github/seam/issues/20),
+  [#22](https://github.com/nusu-github/seam/issues/22) (the eager removal
+  only), [#30](https://github.com/nusu-github/seam/issues/30) and
+  [#40](https://github.com/nusu-github/seam/issues/40); adds the first
+  phase of [#13](https://github.com/nusu-github/seam/issues/13),
+  time-boxed to two weeks, the row inference through `execute` prefixes
+  ([#45](https://github.com/nusu-github/seam/issues/45)), the `+ ?` of the
+  cost display ([#47](https://github.com/nusu-github/seam/issues/47)), the
+  frame clear on `load` ([#46](https://github.com/nusu-github/seam/issues/46)),
+  four diagnostics ([#48](https://github.com/nusu-github/seam/issues/48)),
+  a grammar-only editor extension
+  ([#49](https://github.com/nusu-github/seam/issues/49)), `--merge` for
+  coexistence with a hand-written pack
+  ([#50](https://github.com/nusu-github/seam/issues/50)), a tutorial
+  ([#51](https://github.com/nusu-github/seam/issues/51)) and two
+  measurements ([#52](https://github.com/nusu-github/seam/issues/52),
+  [#53](https://github.com/nusu-github/seam/issues/53)); and moves #18 to
+  v0.3.0, to be designed with the `const` rules of
+  [#9](https://github.com/nusu-github/seam/issues/9).
+- The documents describe the check that exists (design 3.11, syntax 6.1):
+  the first word and a text scan; the parse against the tree is #13.
+
+Consequences. Each item's design is in its issue, and each lands with its
+own entry here when it changes a document. The pack format rule is the
+addendum to D1. The list of what is left to other tools becomes the
+README's "Skip Seam when" section with #51.
+
+Alternatives. Shipping v0.2.0 without binaries and letting the Cargo path
+stand: every competitor installs without a toolchain, and nothing else in
+the release reaches a user who cannot install it. Keeping #18 in v0.2.0:
+compile-time loops need the mutability rules of `const` across files (#9),
+and the authors who need them most are the ones bolt already serves.

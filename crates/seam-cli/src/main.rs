@@ -90,13 +90,6 @@ fn check_file(path: &Path) -> Option<(SourceFile, seam::syntax::ast::Module, che
     match check::check(&module) {
         Ok(checked) => {
             eprint!("{}", diag::render(&file, &checked.warnings));
-            println!(
-                "ok: {} items in namespace `{}`, {} classes, {} functions",
-                module.items.len(),
-                module.namespace.name,
-                checked.symbols.info.len(),
-                checked.symbols.functions.len()
-            );
             Some((file, module, checked))
         }
         Err(diagnostics) => {
@@ -114,11 +107,22 @@ fn profile(debug: bool) -> Profile {
     }
 }
 
-/// Parse, check and lower.
+/// Parse, check and lower. The `ok` line comes after the lowering, which
+/// also verifies the `cost` clauses, so that a failed one is not preceded by
+/// it (#48).
 fn compile(path: &Path, profile: Profile) -> Option<Program> {
     let (file, module, checked) = check_file(path)?;
     match lower::lower(&module, &checked, profile) {
-        Ok(program) => Some(program),
+        Ok(program) => {
+            println!(
+                "ok: {} items in namespace `{}`, {} classes, {} functions",
+                module.items.len(),
+                module.namespace.name,
+                checked.symbols.info.len(),
+                checked.symbols.functions.len()
+            );
+            Some(program)
+        }
         Err(diagnostics) => {
             eprint!("{}", diag::render(&file, &diagnostics));
             None
