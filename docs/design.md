@@ -480,7 +480,11 @@ and strings (limited, see 3.6). Every variable declares where it lives.
   call, every argument is evaluated into a temporary of the caller first
   and then moved into the callee's registers, so that `f(1, f(2, 3))`
   does not clobber the outer call's first argument.
-- Loop-invariant arguments are hoisted out of forks.
+- The constant arguments of a fork body that is one call and nothing else
+  are hoisted out of the fork. Any other body keeps its sets: a later call
+  could overwrite an argument between iterations, and a set of a local or a
+  global must not run when the fork matches nothing
+  (`tools/scenarios/hoist.txt`).
 - Return values use `return <int>`; callers read them with
   `execute store result score ... run function ...`.
 - What crosses a function boundary (D18): `int` and `bool` parameters
@@ -949,7 +953,8 @@ is [#16](https://github.com/nusu-github/seam/issues/16).
    contract wrappers of debug builds (3.7), and the recursion stacks (3.5). Arithmetic is lowered into
    its destination (`hp = max(hp - dmg, 0)` is one `compute` into `@s hp`),
    conditions fold into `execute if` chains, and the constant argument sets
-   of a fork body are hoisted so that the body stays one command.
+   of a fork body that is one call are hoisted, so that the body stays one
+   command (3.5).
 4. Lowering selection, by the weights of 6.1: an integer expression whose
    scoreboard lowering takes two or more commands becomes one inline
    `compute`; a comparison with arithmetic on either side becomes one

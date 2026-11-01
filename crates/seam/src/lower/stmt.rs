@@ -920,10 +920,10 @@ impl Lowerer<'_> {
             .collect()
     }
 
-    /// `execute as ... run <body>`, with loop-invariant register sets hoisted
-    /// in front of the fork so that a one-command body can be inlined. With
-    /// `clear_continue`, the body starts by clearing the continue flag,
-    /// after the hoisting, so that each iteration starts afresh.
+    /// `execute as ... run <body>`, with the constant arguments of a body
+    /// that is one call hoisted in front of the fork, so that the call can be
+    /// inlined. With `clear_continue`, the body starts by clearing the
+    /// continue flag, after the hoisting, so that each iteration starts afresh.
     fn fork(
         &mut self,
         fx: &mut FnLower,
@@ -933,21 +933,11 @@ impl Lowerer<'_> {
         at: bool,
         clear_continue: bool,
     ) {
-        let mut hoisted = Vec::new();
-        while let Some(first) = commands.first() {
-            let Some(register) = const_register_set(first) else {
-                break;
-            };
-            let written_later = commands[1..]
-                .iter()
-                .any(|command| writes(command, &register));
-            if written_later {
-                break;
+        if self.only_sets_arguments(&commands) {
+            let call = commands.split_off(commands.len() - 1);
+            for command in std::mem::replace(&mut commands, call) {
+                fx.emit(command);
             }
-            hoisted.push(commands.remove(0));
-        }
-        for command in hoisted {
-            fx.emit(command);
         }
         if clear_continue {
             commands.insert(0, set(&fx.continued_flag(), 0));
@@ -958,6 +948,39 @@ impl Lowerer<'_> {
             dim: In::Any,
         };
         wrap(self, fx, modifiers, commands, row);
+    }
+
+    /// Whether `commands` are constant sets of the parameter registers of
+    /// one function, then the call to it, and nothing else. Only then is a
+    /// set safe outside a fork: it also runs when the fork matches nothing,
+    /// which only a parameter register survives (a local or a global would
+    /// change), and no iteration can overwrite it, since only a call writes
+    /// a function's parameters, and a call that comes back to this function
+    /// saves them on the stack (3.5).
+    fn only_sets_arguments(&self, commands: &[Command]) -> bool {
+        let Some((call, sets)) = commands.split_last() else {
+            return false;
+        };
+        let Body::Call(id) = call.body else {
+            return false;
+        };
+        let Some(reference) = self
+            .fn_ids
+            .iter()
+            .find_map(|(reference, callee)| (*callee == id).then_some(*reference))
+        else {
+            return false;
+        };
+        let prefix = self.program.function(id).path.replace('/', ".");
+        let info = self.checked.symbols.function(reference);
+        !sets.is_empty()
+            && sets.iter().all(|command| {
+                const_register_set(command).is_some_and(|holder| {
+                    info.params
+                        .iter()
+                        .any(|(name, _)| holder == format!("#{prefix}.{name}"))
+                })
+            })
     }
 
     fn assign(
@@ -1190,13 +1213,7 @@ fn const_register_set(command: &Command) -> Option<String> {
     let holder = words.next()?;
     let objective = words.next()?;
     let value = words.next()?;
-    // A flag is set only when the body runs: a `return`, `continue` or
-    // `break` inside the body must not fire when the fork matches nothing.
-    let flag = [".$ret", ".$returned", ".$continued", ".$broke"]
-        .iter()
-        .any(|suffix| holder.ends_with(suffix));
     if holder.starts_with('#')
-        && !flag
         && !objective.is_empty()
         && value.parse::<i64>().is_ok()
         && words.next().is_none()
@@ -1204,15 +1221,6 @@ fn const_register_set(command: &Command) -> Option<String> {
         Some(holder.to_owned())
     } else {
         None
-    }
-}
-
-/// Whether a command mentions the register at all (conservative).
-fn writes(command: &Command, register: &str) -> bool {
-    match &command.body {
-        Body::Raw(text) => text.split_whitespace().any(|word| word == register),
-        Body::ReturnRun(inner) => writes(inner, register),
-        Body::Call(_) | Body::CallWith(..) | Body::Return(_) | Body::ReturnFail => false,
     }
 }
 

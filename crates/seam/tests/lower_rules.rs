@@ -154,6 +154,65 @@ fn forks_inline_one_command_and_hoist_constant_arguments() {
     );
 }
 
+const NESTED: &str = "entity Inner : minecraft:zombie {\n  score hp: int\n  fn leaf(x: int) { hp = hp - x }\n  fn mid() { this.leaf(9) }\n}\n";
+
+#[test]
+fn an_argument_stays_in_the_fork_when_another_call_can_overwrite_it() {
+    for (body, expected) in [
+        (
+            "b.leaf(5); b.mid()",
+            [
+                "scoreboard players set #inner.leaf.x t.seam 5",
+                "function t:inner/leaf",
+                "function t:inner/mid",
+            ],
+        ),
+        (
+            "b.mid(); b.leaf(5)",
+            [
+                "function t:inner/mid",
+                "scoreboard players set #inner.leaf.x t.seam 5",
+                "function t:inner/leaf",
+            ],
+        ),
+    ] {
+        let source = format!("{NESTED}fn f() {{ for b in @e[Inner] {{ {body} }} }}\n");
+        assert_eq!(function(&source, "f.0"), expected, "{body}");
+        assert_eq!(
+            function(&source, "f"),
+            ["execute as @e[type=zombie,tag=t.Inner] run function t:f.0"],
+            "{body}"
+        );
+    }
+}
+
+#[test]
+fn a_set_that_is_not_an_argument_runs_only_when_the_fork_matches() {
+    assert_eq!(
+        function(
+            "score found: int\nfn f() { if let b = @e[Boss, limit = 1] { found = 1 } }\n",
+            "f"
+        ),
+        [
+            "execute as @e[type=zombie,tag=t.Boss,limit=1] run scoreboard players set #found t.seam 1"
+        ]
+    );
+    assert_eq!(
+        function("fn f() { score n = 0; for b in @e[Boss] { n = 1 } }\n", "f"),
+        [
+            "scoreboard players set #f.n t.seam 0",
+            "execute as @e[type=zombie,tag=t.Boss] run scoreboard players set #f.n t.seam 1",
+        ]
+    );
+    assert_eq!(
+        function(
+            "score g: int\nfn bump() { g = g + 1 }\nfn f() { for b in @e[Boss] { g = 5; bump() } }\n",
+            "f.0"
+        ),
+        ["scoreboard players set #g t.seam 5", "function t:bump"]
+    );
+}
+
 #[test]
 fn if_let_uses_a_flag_when_there_is_an_else() {
     assert_eq!(
