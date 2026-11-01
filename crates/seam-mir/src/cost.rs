@@ -165,7 +165,9 @@ fn command_cost(
             body
         }
         Body::ReturnRun(inner) => command_cost(program, inner, stack)?,
-        Body::Raw(_) | Body::Return(_) | Body::ReturnFail => Cost::constant(1),
+        Body::Raw(_) | Body::ScoreSet { .. } | Body::Return(_) | Body::ReturnFail => {
+            Cost::constant(1)
+        }
     };
     total.add(&contexts.mul(&body));
     Ok(total)

@@ -134,10 +134,7 @@ pub(super) enum CallMode {
 }
 
 pub(super) fn set(target: &Score, value: i32) -> Command {
-    Command::raw(format!(
-        "scoreboard players set {} {value}",
-        target.render()
-    ))
+    Command::score_set(target, value)
 }
 
 pub(super) fn add(target: &Score, value: i32) -> Command {
@@ -264,18 +261,12 @@ impl Lowerer<'_> {
                     let mut modifiers = modifiers;
                     return Ok(match field.kind {
                         FieldKind::Tag => {
-                            modifiers.insert(
-                                0,
-                                Modifier::StoreSuccessScore {
-                                    holder: temp.holder.clone(),
-                                    objective: temp.objective.clone(),
-                                },
-                            );
+                            modifiers.insert(0, Modifier::store_success(&temp));
                             modifiers
                                 .push(Modifier::If(Cond::Entity(format!("@s[tag={}]", name.name))));
                             let text = modifiers
                                 .iter()
-                                .map(render_modifier)
+                                .map(seam_mir::emit::render_modifier)
                                 .collect::<Vec<_>>()
                                 .join(" ");
                             fx.emit(Command::raw(format!("execute {text}")));
@@ -284,10 +275,7 @@ impl Lowerer<'_> {
                         _ => {
                             let mut read =
                                 Command::raw(format!("scoreboard players get @s {}", name.name));
-                            read.modifiers.push(Modifier::StoreResultScore {
-                                holder: temp.holder.clone(),
-                                objective: temp.objective.clone(),
-                            });
+                            read.modifiers.push(Modifier::store_result(&temp));
                             read.modifiers.extend(modifiers);
                             fx.emit(read);
                             Value::Score(temp)
@@ -588,15 +576,12 @@ impl Lowerer<'_> {
             fx.emit(set(target, 1));
             return;
         }
-        let mut modifiers = vec![Modifier::StoreSuccessScore {
-            holder: target.holder.clone(),
-            objective: target.objective.clone(),
-        }];
+        let mut modifiers = vec![Modifier::store_success(target)];
         modifiers.extend(test.modifiers());
         // `execute store ... if ...` has no `run` part, so it is rendered as text.
         let text = modifiers
             .iter()
-            .map(render_modifier)
+            .map(seam_mir::emit::render_modifier)
             .collect::<Vec<_>>()
             .join(" ");
         fx.emit(Command::raw(format!("execute {text}")));
@@ -761,15 +746,9 @@ impl Lowerer<'_> {
             fx.emit(set(target, 0));
         }
         let modifier = if success {
-            Modifier::StoreSuccessScore {
-                holder: target.holder.clone(),
-                objective: target.objective.clone(),
-            }
+            Modifier::store_success(target)
         } else {
-            Modifier::StoreResultScore {
-                holder: target.holder.clone(),
-                objective: target.objective.clone(),
-            }
+            Modifier::store_result(target)
         };
         fx.emit(Command::raw(text).with(modifier));
         for command in after {
@@ -1040,15 +1019,12 @@ impl Lowerer<'_> {
                     World::Relation(chain) => {
                         // `execute on a on b if entity @s` has no direct test form; store it.
                         let temp = fx.temp();
-                        let mut modifiers = vec![Modifier::StoreSuccessScore {
-                            holder: temp.holder.clone(),
-                            objective: temp.objective.clone(),
-                        }];
+                        let mut modifiers = vec![Modifier::store_success(&temp)];
                         modifiers.extend(chain.iter().map(Hop::modifier));
                         modifiers.push(Modifier::If(Cond::Entity("@s".to_owned())));
                         let text = modifiers
                             .iter()
-                            .map(render_modifier)
+                            .map(seam_mir::emit::render_modifier)
                             .collect::<Vec<_>>()
                             .join(" ");
                         fx.emit(Command::raw(format!("execute {text}")));
@@ -1057,15 +1033,12 @@ impl Lowerer<'_> {
                     World::Executor => Ok(Test::single(Cond::Entity("@s".to_owned()))),
                     World::Capture { modifiers, .. } => {
                         let temp = fx.temp();
-                        let mut all = vec![Modifier::StoreSuccessScore {
-                            holder: temp.holder.clone(),
-                            objective: temp.objective.clone(),
-                        }];
+                        let mut all = vec![Modifier::store_success(&temp)];
                         all.extend(modifiers);
                         all.push(Modifier::If(Cond::Entity("@s".to_owned())));
                         let text = all
                             .iter()
-                            .map(render_modifier)
+                            .map(seam_mir::emit::render_modifier)
                             .collect::<Vec<_>>()
                             .join(" ");
                         fx.emit(Command::raw(format!("execute {text}")));
@@ -1321,13 +1294,7 @@ impl Lowerer<'_> {
         if let Some(target) = store
             && result.is_none()
         {
-            command.modifiers.insert(
-                0,
-                Modifier::StoreResultScore {
-                    holder: target.holder.clone(),
-                    objective: target.objective.clone(),
-                },
-            );
+            command.modifiers.insert(0, Modifier::store_result(target));
         }
         fx.emit(command);
         if framed {
@@ -1390,10 +1357,7 @@ impl Lowerer<'_> {
                         "compute default integer {}",
                         Provider::unary("from_float", provider).render()
                     ))
-                    .with(Modifier::StoreResultScore {
-                        holder: temp.holder.clone(),
-                        objective: temp.objective.clone(),
-                    }),
+                    .with(Modifier::store_result(&temp)),
                 );
                 Ok(Value::Score(temp))
             }
@@ -1472,51 +1436,5 @@ fn range_test(score: &Score, op: BinaryOp, value: i32) -> Test {
             matches(score, seam_mc::range::int(cmp, value)),
             cmp == Cmp::Ne,
         )],
-    }
-}
-
-pub(super) fn render_modifier(modifier: &Modifier) -> String {
-    match modifier {
-        Modifier::As(selector) => format!("as {selector}"),
-        Modifier::At(selector) => format!("at {selector}"),
-        Modifier::On(relation) => format!("on {relation}"),
-        Modifier::Positioned(position) => format!("positioned {position}"),
-        Modifier::In(dimension) => format!("in {dimension}"),
-        Modifier::Anchored(anchor) => format!("anchored {anchor}"),
-        Modifier::Summon(entity) => format!("summon {entity}"),
-        Modifier::If(cond) => format!("if {}", render_cond(cond)),
-        Modifier::Unless(cond) => format!("unless {}", render_cond(cond)),
-        Modifier::StoreResultScore { holder, objective } => {
-            format!("store result score {holder} {objective}")
-        }
-        Modifier::StoreSuccessScore { holder, objective } => {
-            format!("store success score {holder} {objective}")
-        }
-    }
-}
-
-fn render_cond(cond: &Cond) -> String {
-    match cond {
-        Cond::ScoreMatches {
-            holder,
-            objective,
-            range,
-        } => format!("score {holder} {objective} matches {range}"),
-        Cond::ScoreCmp {
-            holder,
-            objective,
-            op,
-            other_holder,
-            other_objective,
-        } => {
-            format!(
-                "score {holder} {objective} {} {other_holder} {other_objective}",
-                op.as_str()
-            )
-        }
-        Cond::Entity(selector) => format!("entity {selector}"),
-        Cond::Predicate(id) => format!("predicate {id}"),
-        Cond::Function(id) => format!("function {id}"),
-        Cond::Raw(text) => text.clone(),
     }
 }

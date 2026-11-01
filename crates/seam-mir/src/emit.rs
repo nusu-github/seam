@@ -115,7 +115,8 @@ pub fn render_command(program: &Program, command: &Command) -> String {
     format!("{prefix}execute {} run {body}", modifiers.join(" "))
 }
 
-fn render_modifier(modifier: &Modifier) -> String {
+/// One `execute` subcommand as text.
+pub fn render_modifier(modifier: &Modifier) -> String {
     match modifier {
         Modifier::As(selector) => format!("as {selector}"),
         Modifier::At(selector) => format!("at {selector}"),
@@ -135,7 +136,8 @@ fn render_modifier(modifier: &Modifier) -> String {
     }
 }
 
-fn render_cond(cond: &Cond) -> String {
+/// The condition of an `if` or `unless` as text.
+pub fn render_cond(cond: &Cond) -> String {
     match cond {
         Cond::ScoreMatches {
             holder,
@@ -164,6 +166,11 @@ fn render_cond(cond: &Cond) -> String {
 fn render_body(program: &Program, body: &Body) -> String {
     match body {
         Body::Raw(text) => text.clone(),
+        Body::ScoreSet {
+            holder,
+            objective,
+            value,
+        } => format!("scoreboard players set {holder} {objective} {value}"),
         Body::Call(id) => format!("function {}", program.resource(*id)),
         Body::CallWith(id, with) => {
             format!("function {} with storage {with}", program.resource(*id))

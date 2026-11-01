@@ -282,7 +282,7 @@ impl Lowerer<'_> {
                             flag.render(),
                             test.modifiers()
                                 .iter()
-                                .map(super::expr::render_modifier)
+                                .map(seam_mir::emit::render_modifier)
                                 .collect::<Vec<_>>()
                                 .join(" ")
                         );
@@ -715,7 +715,7 @@ impl Lowerer<'_> {
                                 temp.render(),
                                 test.modifiers()
                                     .iter()
-                                    .map(super::expr::render_modifier)
+                                    .map(seam_mir::emit::render_modifier)
                                     .collect::<Vec<_>>()
                                     .join(" ")
                             );
@@ -1196,30 +1196,13 @@ impl Lowerer<'_> {
 
 /// `scoreboard players set #register seam <int>`: the register it writes.
 fn const_register_set(command: &Command) -> Option<String> {
-    if !command.modifiers.is_empty() {
-        return None;
-    }
-    let Body::Raw(text) = &command.body else {
-        return None;
-    };
-    let mut words = text.split_whitespace();
-    if words.next() != Some("scoreboard")
-        || words.next() != Some("players")
-        || words.next() != Some("set")
-    {
-        return None;
-    }
-    let holder = words.next()?;
-    let objective = words.next()?;
-    let value = words.next()?;
-    if holder.starts_with('#')
-        && !objective.is_empty()
-        && value.parse::<i64>().is_ok()
-        && words.next().is_none()
-    {
-        Some(holder.to_owned())
-    } else {
-        None
+    match &command.body {
+        Body::ScoreSet { holder, .. }
+            if command.modifiers.is_empty() && holder.starts_with('#') =>
+        {
+            Some(holder.clone())
+        }
+        _ => None,
     }
 }
 

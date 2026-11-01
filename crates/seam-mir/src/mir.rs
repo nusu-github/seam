@@ -7,6 +7,7 @@
 //! understand yet are kept as text ([`Body::Raw`]).
 
 use seam_base::ctx::{Classes, Row};
+use seam_mc::Score;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct FnId(pub usize);
@@ -78,6 +79,15 @@ impl Command {
         Self::new(Body::Raw(text.into()))
     }
 
+    /// `scoreboard players set <score> <value>`
+    pub fn score_set(score: &Score, value: i32) -> Self {
+        Self::new(Body::ScoreSet {
+            holder: score.holder.clone(),
+            objective: score.objective.clone(),
+            value,
+        })
+    }
+
     pub fn with(mut self, modifier: Modifier) -> Self {
         self.modifiers.push(modifier);
         self
@@ -108,6 +118,24 @@ pub enum Modifier {
     },
 }
 
+impl Modifier {
+    /// `store result score <score>`
+    pub fn store_result(score: &Score) -> Self {
+        Modifier::StoreResultScore {
+            holder: score.holder.clone(),
+            objective: score.objective.clone(),
+        }
+    }
+
+    /// `store success score <score>`
+    pub fn store_success(score: &Score) -> Self {
+        Modifier::StoreSuccessScore {
+            holder: score.holder.clone(),
+            objective: score.objective.clone(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Cond {
     ScoreMatches {
@@ -126,6 +154,17 @@ pub enum Cond {
     Predicate(String),
     Function(String),
     Raw(String),
+}
+
+impl Cond {
+    /// `score <score> matches <range>`
+    pub fn score_matches(score: &Score, range: impl Into<String>) -> Self {
+        Cond::ScoreMatches {
+            holder: score.holder.clone(),
+            objective: score.objective.clone(),
+            range: range.into(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -153,6 +192,14 @@ impl CmpOp {
 pub enum Body {
     /// A complete command as text.
     Raw(String),
+    /// `scoreboard players set <holder> <objective> <value>`: a register
+    /// written with a constant, which the lowering inspects when it hoists
+    /// a fork's argument sets (design 3.5).
+    ScoreSet {
+        holder: String,
+        objective: String,
+        value: i32,
+    },
     /// `function <id>`; the cost model follows it.
     Call(FnId),
     /// `function <id> with storage <id> <path>`: a macro call with its

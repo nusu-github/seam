@@ -193,13 +193,7 @@ impl Lowerer<'_> {
         let ok = fx.ok_flag();
         let report = self.arith_report(fx, expr)?;
         let mut command = Self::compute_into(target, provider);
-        command.modifiers.insert(
-            0,
-            Modifier::StoreSuccessScore {
-                holder: ok.holder.clone(),
-                objective: ok.objective.clone(),
-            },
-        );
+        command.modifiers.insert(0, Modifier::store_success(&ok));
         fx.emit(command);
         fx.emit(
             Command::new(Body::Call(report)).with(Modifier::If(super::expr::matches(&ok, "0"))),
@@ -209,12 +203,8 @@ impl Lowerer<'_> {
 
     /// `execute store result score <target> run compute default integer <p>`
     pub(super) fn compute_into(target: &Score, provider: &Provider) -> Command {
-        Command::raw(format!("compute default integer {}", provider.render())).with(
-            Modifier::StoreResultScore {
-                holder: target.holder.clone(),
-                objective: target.objective.clone(),
-            },
-        )
+        Command::raw(format!("compute default integer {}", provider.render()))
+            .with(Modifier::store_result(target))
     }
 
     /// `int_value_check`: `left op right` as one predicate, the right side as

@@ -156,10 +156,7 @@ impl<'a> Lowerer<'a> {
         }
         let mut call = Command::new(Body::Call(body_id));
         if let Some(ret) = &fx.ret {
-            call.modifiers.push(Modifier::StoreResultScore {
-                holder: ret.holder.clone(),
-                objective: ret.objective.clone(),
-            });
+            call.modifiers.push(Modifier::store_result(ret));
         }
         fx.emit(call);
         self.exit_checks(fx, decl, info)?;
