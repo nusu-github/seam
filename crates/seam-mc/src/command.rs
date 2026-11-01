@@ -403,13 +403,6 @@ impl Scan<'_> {
             });
             return;
         }
-        if self
-            .spliced
-            .iter()
-            .any(|s| s.start < arg.range.end && arg.range.start < s.end)
-        {
-            return;
-        }
         let text = &self.line[arg.range.clone()];
         let start = arg.range.start;
         match arg.parser.as_str() {
@@ -447,8 +440,6 @@ impl Scan<'_> {
         }
     }
 
-    /// What one piece of text that the game reads as a target or a
-    /// position needs, against what the prefix has provided.
     /// Whether a command moves the executor itself (#20): `tp` and
     /// `teleport` whose target is `@s` or left out (`tp <destination>`,
     /// `tp <x> <y> <z>`), `ride @s mount`, and `spreadplayers` on `@s`.
@@ -483,8 +474,20 @@ impl Scan<'_> {
         moves.then_some(command)
     }
 
+    /// What one piece of text that the game reads as a target or a
+    /// position needs, against what the prefix has provided. A piece that
+    /// stands in for a `${...}` splice is not read: its placeholder says
+    /// nothing about the row; the other pieces of the same argument are
+    /// (`^ ^ ^${D}` still needs a position).
     fn piece(&mut self, start: usize, piece: &str, provided: Provided) {
         let range = start..start + piece.len();
+        if self
+            .spliced
+            .iter()
+            .any(|s| s.start < range.end && range.start < s.end)
+        {
+            return;
+        }
         if !provided.at {
             if piece.starts_with(['~', '^']) {
                 self.needs.at(range.clone(), POSITION_COORDS);
@@ -826,6 +829,18 @@ mod tests {
         // The `@s` after `as` stands for a splice: it raises nothing, but
         // `as` still provides the executor.
         let n = needs_in(line, &parsed, std::slice::from_ref(&(11..13)));
+        assert_eq!(n.this, None);
+        assert!(n.at.is_some());
+        // The other pieces of a partly spliced argument are still read:
+        // `^ ^ ^5` with the `5` standing for `${DISTANCE}` needs a position,
+        // and `@e[tag=x]` with a spliced `x` names no executor.
+        let line = "particle minecraft:flame ^ ^ ^5 0 0 0 0 10";
+        let parsed = crate::parse::parse(line, &[]).unwrap();
+        let n = needs_in(line, &parsed, std::slice::from_ref(&(30..31)));
+        assert!(n.at.is_some(), "{n:?}");
+        let line = "tp @s ~ ~5 ~";
+        let parsed = crate::parse::parse(line, &[]).unwrap();
+        let n = needs_in(line, &parsed, std::slice::from_ref(&(3..5)));
         assert_eq!(n.this, None);
         assert!(n.at.is_some());
     }

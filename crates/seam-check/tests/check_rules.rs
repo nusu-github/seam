@@ -1012,3 +1012,16 @@ fn return_takes_a_command_result() {
         "`f` returns nothing",
     );
 }
+
+#[test]
+fn a_partly_spliced_argument_still_needs_its_position() {
+    // A splice stands in for its own word only: `^ ^ ^${D}` needs a
+    // position as `^ ^ ^5` does.
+    rejects(
+        "const D = 5\nfn f() as Boss { particle minecraft:flame ^ ^ ^${D} 0 0 0 0 10 }\n",
+        "needs a position, but `f` has none",
+    );
+    accepts(
+        "const D = 5\nfn f() as Boss at this { particle minecraft:flame ^ ^ ^${D} 0 0 0 0 10 }\n",
+    );
+}
