@@ -17,7 +17,7 @@
 //! body, whose continuation is the head again, or continues after the loop.
 //!
 //! Locals that are used after an `await`, or anywhere in a loop that
-//! awaits, are per-entity scores in objectives `co.<function>.<name>`, and
+//! awaits, are per-entity scores in objectives `<ns>.co.<function>.<name>`, and
 //! the parameters among them are copied there when the coroutine starts;
 //! everything else stays in the function's registers.
 //!
@@ -25,7 +25,7 @@
 //! the callee's parameter places, its body is cut into the caller's
 //! automaton like any block, with the statements after the call as its
 //! continuation, and its locals are namespaced under the caller
-//! (`co.<caller>.<callee>.<name>`, `#<caller>.<callee>.<name>`), so that
+//! (`<ns>.co.<caller>.<callee>.<name>`, `#<caller>.<callee>.<name>`), so that
 //! the same callee started on its own shares nothing with the inlined
 //! copy. A `return` in the callee runs the continuation.
 

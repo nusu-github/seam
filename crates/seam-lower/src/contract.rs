@@ -421,8 +421,8 @@ impl<'a> Lowerer<'a> {
     }
 
     /// The registers of every `old(e)` of the `ensures` clauses:
-    /// `#<function>.old.<name>` for a name or a field of `this`,
-    /// `#<function>.old<n>` for any other expression.
+    /// `#<function>.$old.<name>` for a name or a field of `this`,
+    /// `#<function>.$old<n>` for any other expression.
     fn snapshot_plan<'e>(&self, fx: &FnLower, decl: &'e FnDecl) -> Vec<(String, Score, &'e Expr)> {
         let mut operands = Vec::new();
         for clause in &decl.ensures {
