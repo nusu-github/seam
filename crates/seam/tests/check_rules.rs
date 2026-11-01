@@ -336,6 +336,38 @@ fn moving_to_an_entity_forgets_the_dimension() {
 }
 
 #[test]
+fn a_bounded_query_keeps_the_dimension_across_at() {
+    // A selector with `distance`, `dx`/`dy`/`dz` or `x`/`y`/`z` matches only
+    // entities in the execution dimension (2.2), so `at b` stays in it.
+    accepts(
+        "fn n() in minecraft:the_nether {}\nfn f() at in minecraft:the_nether { for b in @e[Boss, distance <= 10] at b { n() } }\n",
+    );
+    accepts(
+        "fn n() in minecraft:the_nether {}\nfn f() at in minecraft:the_nether { for b in @e[Boss, 5 <= distance <= 10] at b { n() } }\n",
+    );
+    accepts(
+        "fn n() in minecraft:the_nether {}\nfn f() at in minecraft:the_nether { if let b = @e[Boss, distance <= 10, limit = 1] at b { n() } }\n",
+    );
+    accepts(
+        "fn n() in minecraft:the_nether {}\nfn f() at in minecraft:the_nether { for b in @e[Boss, dx <= 4] at b { n() } }\n",
+    );
+    // A relation and an unbounded query may lead anywhere.
+    rejects(
+        "fn n() in minecraft:the_nether {}\nfn f() as Boss at in minecraft:the_nether { if let a = this.attacker at a { n() } }\n",
+        "requires dimension `minecraft:the_nether`, but the dimension is not known",
+    );
+    rejects(
+        "fn n() in minecraft:the_nether {}\nfn f() at in minecraft:the_nether { for b in @e[Boss, sort = nearest, limit = 1] at b { n() } }\n",
+        "requires dimension `minecraft:the_nether`, but the dimension is not known",
+    );
+    // An unknown dimension stays unknown.
+    rejects(
+        "fn n() in minecraft:the_nether {}\nfn f() at { for b in @e[Boss, distance <= 10] at b { n() } }\n",
+        "requires dimension `minecraft:the_nether`, but the dimension is not known",
+    );
+}
+
+#[test]
 fn commands_that_default_to_the_executor_need_one() {
     rejects("fn f() { kill }\n", "needs an executor");
     rejects("fn f() { summon zombie }\n", "needs a position");

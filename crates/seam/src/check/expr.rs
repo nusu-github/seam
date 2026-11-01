@@ -19,6 +19,8 @@ const FLOAT_KEYS: &[&str] = &[
     "y_rotation",
 ];
 const INT_KEYS: &[&str] = &["level"];
+/// The keys that keep a selector in the execution dimension (design 2.2).
+const DIMENSION_KEYS: &[&str] = &["distance", "x", "y", "z", "dx", "dy", "dz"];
 /// Vanilla keys passed through as `key = value`.
 const VANILLA_KEYS: &[&str] = &[
     "advancements",
@@ -33,6 +35,22 @@ const VANILLA_KEYS: &[&str] = &[
     "team",
     "type",
 ];
+
+/// Whether `expr` is a selector that matches only entities in the dimension
+/// it runs in: an entity it binds is in that dimension, so `at b` stays
+/// there (3.2). A relation, a spliced query or an unbounded selector may
+/// lead anywhere.
+pub(super) fn bounds_dimension(expr: &Expr) -> bool {
+    let Expr::Selector { args, .. } = expr else {
+        return false;
+    };
+    args.iter().any(|arg| match arg {
+        SelectorArg::Compare { key, .. } | SelectorArg::Between { key, .. } => {
+            DIMENSION_KEYS.contains(&key.name.as_str())
+        }
+        _ => false,
+    })
+}
 
 impl Checker {
     /// Type an expression and remember the type.
