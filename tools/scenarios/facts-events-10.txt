@@ -1,0 +1,67 @@
+# Facts for the layer-2 events (#90): does `enable` create a score (a resting trigger matches `scores={o=-2147483648..}`); what the selector sees of a trigger after `reset`; `time_since_death` around a death
+# Server: Carpet (`setup-carpet`). No pack: the objectives are created by the scenario. Run with `--fresh-world`.
+forceload add -32 -32 32 32
+!wait 2
+gamerule advance_time false
+gamerule spawn_mobs false
+kill @e[type=!player]
+scoreboard objectives add f.t trigger
+scoreboard objectives add f.death deathCount
+scoreboard objectives add f.live minecraft.custom:minecraft.time_since_death
+scoreboard objectives add f.hp health
+scoreboard objectives add f.leave minecraft.custom:minecraft.leave_game
+scoreboard objectives add f.jump minecraft.custom:minecraft.jump
+scoreboard objectives add f dummy
+player B10 spawn at 0 -60 0 facing 0 0 in minecraft:survival
+player B10 spawn at 0 -60 0 facing 0 0 in minecraft:overworld in survival
+!wait 5
+list
+!expect B10
+# An unset trigger score does not match the all-values selector
+execute if entity @a[name=B10,scores={f.t=-2147483648..}]
+scoreboard players get B10 f.t
+# `enable` on an unset score: does it create it, and with which value?
+scoreboard players enable B10 f.t
+scoreboard players get B10 f.t
+execute if entity @a[name=B10,scores={f.t=-2147483648..}]
+execute if entity @a[name=B10,scores={f.t=0}]
+# Reset while enabled: is the score unset, and may the player still trigger?
+scoreboard players reset B10 f.t
+scoreboard players get B10 f.t
+execute as B10 run trigger f.t set 3
+scoreboard players get B10 f.t
+# `enable` on a score already set: the value stays
+scoreboard players enable B10 f.t
+scoreboard players get B10 f.t
+execute as B10 run trigger f.t set 0
+scoreboard players get B10 f.t
+scoreboard players enable B10 f.t
+execute as B10 run trigger f.t
+scoreboard players get B10 f.t
+# Without `enable`, a second trigger is refused
+execute as B10 run trigger f.t
+scoreboard players get B10 f.t
+# `enable` on a value the handler set to 0 by `set`
+scoreboard players set B10 f.t 0
+scoreboard players enable B10 f.t
+execute as B10 run trigger f.t set -7
+scoreboard players get B10 f.t
+# time_since_death: counts while alive
+!wait 1
+scoreboard players get B10 f.live
+scoreboard players get B10 f.hp
+# A death by the damage command: deathCount, time_since_death and health right after, in the same chain
+summon zombie 3 -60 4 {Tags:["f.K"],NoAI:1b,Silent:1b}
+damage B10 100 minecraft:mob_attack by @e[tag=f.K,limit=1]
+scoreboard players get B10 f.death
+scoreboard players get B10 f.live
+scoreboard players get B10 f.hp
+list
+!wait 2
+list
+scoreboard players get B10 f.death
+scoreboard players get B10 f.live
+scoreboard players get B10 f.hp
+execute if entity @a[name=B10]
+execute if entity @e[type=player,name=B10]
+kill @e[type=!player]

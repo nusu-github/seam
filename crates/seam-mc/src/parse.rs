@@ -537,6 +537,11 @@ fn check(
                 return Err(not_a_resource(text, range, name));
             }
         }
+        "minecraft:objective_criteria" => {
+            if let Some(problem) = criterion_problem(text) {
+                return Err(Error::new(range, problem));
+            }
+        }
         "minecraft:function" => {
             let id = text.strip_prefix('#').unwrap_or(text);
             if !resource_syntax(id) {
@@ -756,6 +761,105 @@ fn not_a_resource(text: &str, range: Range<usize>, name: &str) -> Error {
             "`{text}` is not a resource location, which <{name}> takes: `namespace:path` in lower case"
         ),
     )
+}
+
+/// What is wrong with a scoreboard criterion, or `None` when the game takes
+/// it (spec 3.12; `ObjectiveCriteria.byName`). A wrong criterion in a
+/// function makes the whole function fail to load, so that a `load` with one
+/// creates nothing. Other namespaces' stats pass, as ids do.
+pub fn criterion_problem(text: &str) -> Option<String> {
+    const SIMPLE: &[&str] = &[
+        "dummy",
+        "trigger",
+        "deathCount",
+        "playerKillCount",
+        "totalKillCount",
+        "health",
+        "food",
+        "air",
+        "armor",
+        "xp",
+        "level",
+    ];
+    const COLORS: &[&str] = &[
+        "black",
+        "dark_blue",
+        "dark_green",
+        "dark_aqua",
+        "dark_red",
+        "dark_purple",
+        "gold",
+        "gray",
+        "dark_gray",
+        "blue",
+        "green",
+        "aqua",
+        "red",
+        "light_purple",
+        "yellow",
+        "white",
+    ];
+    if SIMPLE.contains(&text) {
+        return None;
+    }
+    if let Some(color) = text
+        .strip_prefix("teamkill.")
+        .or_else(|| text.strip_prefix("killedByTeam."))
+    {
+        return (!COLORS.contains(&color)).then(|| format!("`{color}` is not a team color"));
+    }
+    let shape = || {
+        format!(
+            "`{text}` is not a scoreboard criterion: a stat is `minecraft.<type>:minecraft.<name>`, as in `minecraft.custom:minecraft.jump`, and the others are single names, as in `deathCount`"
+        )
+    };
+    let Some((kind, stat)) = text.split_once(':') else {
+        return Some(shape());
+    };
+    // The namespace and the path of each side are joined by `.`, not `:`.
+    if stat.contains(':') {
+        return Some(shape());
+    }
+    let id = |part: &str| match part.split_once('.') {
+        Some((namespace, path)) => format!("{namespace}:{path}"),
+        None => format!("minecraft:{part}"),
+    };
+    let (kind, stat) = (id(kind), id(stat));
+    if !resource_syntax(&kind) || !resource_syntax(&stat) {
+        return Some(shape());
+    }
+    if !kind.starts_with("minecraft:") {
+        return None;
+    }
+    let registries = registries();
+    if !registries.contains("minecraft:stat_type", &kind) {
+        return Some(format!(
+            "`{kind}` is not a stat type of {GAME_VERSION}: `custom`, `mined`, `crafted`, `used`, `broken`, `picked_up`, `dropped`, `killed` or `killed_by`"
+        ));
+    }
+    if !stat.starts_with("minecraft:") {
+        return None;
+    }
+    let (registry, what) = match kind.as_str() {
+        "minecraft:custom" => ("minecraft:custom_stat", "a custom stat"),
+        "minecraft:mined" => ("minecraft:block", "a block"),
+        "minecraft:killed" | "minecraft:killed_by" => ("minecraft:entity_type", "an entity type"),
+        _ => ("minecraft:item", "an item"),
+    };
+    if registries.contains(registry, &stat) {
+        return None;
+    }
+    let name = stat.strip_prefix("minecraft:").unwrap_or(&stat);
+    let candidates = registries
+        .entries(registry)
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(|entry| entry.strip_prefix("minecraft:"));
+    let mut message = format!("`{name}` is not {what} of {GAME_VERSION}");
+    if let Some(candidate) = nearest(name, candidates, 2) {
+        message.push_str(&format!("; did you mean `{candidate}`?"));
+    }
+    Some(message)
 }
 
 /// An id of a code-defined registry, in the `minecraft` namespace, must be

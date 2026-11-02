@@ -2125,3 +2125,77 @@ player, paying `2` per non-matching occurrence; the condition is evaluated
 by the game and costs nothing measurable. A class filter through `nbt`
 (`{Tags:[...]}`): serializes the player on every evaluation (9 µs and up);
 `entity_tags` is free.
+
+## D40. Scanned events: `death`, `join`, `leave`, `stat`, `on trigger`, and a client that can die (2026-11-02)
+
+Context. [#90](https://github.com/nusu-github/seam/issues/90) is the second
+layer of the events: the game keeps a score up to date and Seam reads it once
+per tick. The design assumed three things that a real client shows to be false
+or undecided. `tools/scenarios/facts-events-10.txt` and `-11.txt` measured them;
+a Carpet bot disconnects when it dies, so `tools/mcclient.py` was written, a
+client of protocol 777 that stays connected on the vanilla server, dies, waits on
+the death screen and clicks Respawn.
+
+Decision.
+
+- **Every scanned handler runs for a live player.** `@a` selects a player on the
+  death screen and `deathCount` is written at the death, so a scan with `@a` runs
+  on the next tick for a dead player, where a `tp` or an `effect` is lost with the
+  body. `@e` skips a dead player, and `@e[type=player,...]` costs what `@a` costs:
+  the `type` option clears `includesEntities` and the selector walks the player
+  list. The scan uses it for every event, not just `death`, because a fatal stat,
+  a `/trigger` typed on the death screen and a return of a player who quit there
+  would lose their effects the same way. They wait in their scores for the respawn;
+  a player who never clicks Respawn runs none of them.
+- **A trigger rests at `0`.** `scoreboard players enable` makes an unset score `0`,
+  which a selector `=-2147483648..` matches, so the design's "rest unset, match
+  every value" fires every tick. The score rests at `0` and `set 0` is the one
+  value that cannot be told from nothing: choices count from `1`. Without a
+  parameter the scan is `1..`; with one a second line takes `..-1` too, which
+  costs one command per tick while nobody is negative. `/trigger` is player input:
+  a non-op may send any value, which the handler has to treat as input.
+- **One reader per score.** The design's one line per handler with the reset in
+  the handler would run only the first of two handlers, because the first reset
+  hides the score from the second line. A single `Player` handler resets the score
+  itself and is called directly, which is what an expert writes;
+  anything else goes through `_ev/death` or `_ev/stat_<n>`, which resets for every
+  player and calls in declaration order. Filtering the scan by class would leave a player's
+  old death in the score, to fire the tick they become a `Hero`.
+- **One handler per trigger name.** The name is a declaration, as a function's is.
+  A handler that wants several effects calls them. Allowing several is a later,
+  compatible change.
+- **A criterion is checked against the release.** A wrong criterion makes the
+  whole `load` function fail to load, silently. `seam_mc::parse::criterion_problem`
+  checks the shape, the stat type and the name against `minecraft:stat_type`,
+  `minecraft:custom_stat` and the block, item and entity registries, and the
+  `objective_criteria` argument of a vanilla `scoreboard` line goes through it too.
+  `stat` refuses the criteria it could never reset. Its objective is named after the
+  criterion, not numbered, because an objective stays in the world with the
+  criterion it was created with.
+- **A function's path.** A capital in a name makes a path the game cannot load, and
+  a line that calls it fails to parse, which takes the whole caller away: `fn fooBar`
+  is now an error, as is `on trigger Menu`. Two functions on one path, as with a
+  class `On` and the handler `on/death_0`, are an error too, where one file used to
+  replace the other.
+- **`join` and `leave`** are as designed: a generation in `#$epoch`, advanced by a
+  `load` that sees nobody, and `leave_game`. `leave_game` counts a closed
+  connection, a kick and a keep-alive timeout, and not a server stop with a player
+  online. `MinecraftServer.runServer` sets `isReady` only after its first tick,
+  which is when `#minecraft:load` runs, and a single-player client waits for it to
+  connect; that integrated-server order is read from the code, not measured.
+
+Consequences. `HandlerFilter::{Criterion, Trigger}`, `HandlerMeta::scanned`,
+`crates/seam-lower/src/events.rs`; registries `custom_stat` and `stat_type` in
+the embedded data; `mcserver.py` runs `!client` lines;
+`tools/programs/events2.seam` with `tools/scenarios/events2*.txt`; spec 3.12;
+syntax 9, 11; internals 3. Output of every existing program is unchanged, except
+that a vanilla `scoreboard objectives add` with an unknown criterion, and a
+function name with a capital, are now refused.
+
+Alternatives. `@a` with a second score that tells a live player:
+`time_since_death` is exact, but it is an objective more, for `death` alone; the
+`health` criterion is written in the player's tick, so a kill from an earlier
+pack's tick function would see the old health. A sentinel rest value
+(`-2147483648`) so that `set 0` could fire: a new player's `enable` still makes `0`,
+so every player would need a third line per tick to be set to the sentinel, and
+`/trigger <name>` (add 1) would hand the handler a value near the sentinel.

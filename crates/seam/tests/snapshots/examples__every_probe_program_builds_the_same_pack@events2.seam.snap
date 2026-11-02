@@ -1,0 +1,323 @@
+---
+source: crates/seam/tests/examples.rs
+expression: packs(path)
+input_file: tools/programs/events2.seam
+---
+######## release
+
+==> data/eb/function/_ev/back.mcfunction <==
+# eb:_ev/back  { this: Player, at: this }
+execute if score @s eb.ev.epoch = @s eb.ev.epoch run function eb:on/leave_0
+function eb:on/join_0
+execute if entity @s[tag=eb.Hero] run function eb:on/join_1
+scoreboard players operation @s eb.ev.epoch = #$epoch eb.seam
+scoreboard players set @s eb.ev.leave 0
+
+==> data/eb/function/_ev/death.mcfunction <==
+# eb:_ev/death  { this: Player, at: this }
+scoreboard players set @s eb.ev.death 0
+function eb:on/death_0
+execute if entity @s[tag=eb.Hero] run function eb:on/death_1
+
+==> data/eb/function/_ev/scan.mcfunction <==
+# eb:_ev/scan  {}
+execute as @e[type=player] unless score @s eb.ev.epoch = #$epoch eb.seam at @s run function eb:_ev/back
+execute as @e[type=player,scores={eb.ev.leave=1..}] at @s run function eb:_ev/back
+execute as @e[type=player,scores={eb.ev.death=1..}] at @s run function eb:_ev/death
+execute as @e[type=player,scores={eb.ev.minecraft.custom+minecraft.jump=1..}] at @s run function eb:on/stat_0
+execute as @e[type=player,scores={eb.t.ready=1..}] at @s run function eb:on/trigger_ready
+scoreboard players enable @a eb.t.ready
+execute as @e[type=player,scores={eb.t.menu=1..}] at @s run function eb:on/trigger_menu
+execute as @e[type=player,scores={eb.t.menu=..-1}] at @s run function eb:on/trigger_menu
+scoreboard players enable @a eb.t.menu
+
+==> data/eb/function/hero/attach.mcfunction <==
+# eb:hero/attach  { this: Hero }
+tag @s add eb.Hero
+execute unless score @s coins = @s coins run scoreboard players set @s coins 0
+
+==> data/eb/function/hero/new.mcfunction <==
+# eb:hero/new  { this: Hero, at: this }
+tag @s add eb.Hero
+scoreboard players set @s coins 0
+
+==> data/eb/function/load.mcfunction <==
+# eb:load  {}
+scoreboard objectives add coins dummy
+scoreboard objectives add eb.ev.epoch dummy
+scoreboard objectives add eb.seam dummy
+scoreboard objectives add eb.ev.death deathCount
+scoreboard objectives add eb.ev.leave minecraft.custom:minecraft.leave_game
+scoreboard objectives add eb.ev.minecraft.custom+minecraft.jump minecraft.custom:minecraft.jump
+scoreboard objectives add eb.t.menu trigger
+scoreboard objectives add eb.t.ready trigger
+scoreboard players set #$c10 eb.seam 10
+scoreboard players add #$epoch eb.seam 0
+execute unless entity @a run scoreboard players add #$epoch eb.seam 1
+execute unless score #deaths eb.seam = #deaths eb.seam run scoreboard players set #deaths eb.seam 0
+execute unless score #hero_deaths eb.seam = #hero_deaths eb.seam run scoreboard players set #hero_deaths eb.seam 0
+execute unless score #joins eb.seam = #joins eb.seam run scoreboard players set #joins eb.seam 0
+execute unless score #hero_joins eb.seam = #hero_joins eb.seam run scoreboard players set #hero_joins eb.seam 0
+execute unless score #leaves eb.seam = #leaves eb.seam run scoreboard players set #leaves eb.seam 0
+execute unless score #jumps eb.seam = #jumps eb.seam run scoreboard players set #jumps eb.seam 0
+execute unless score #ready eb.seam = #ready eb.seam run scoreboard players set #ready eb.seam 0
+execute unless score #choice_seen eb.seam = #choice_seen eb.seam run scoreboard players set #choice_seen eb.seam 0
+execute unless score #choices eb.seam = #choices eb.seam run scoreboard players set #choices eb.seam 0
+execute unless score #order eb.seam = #order eb.seam run scoreboard players set #order eb.seam 0
+
+==> data/eb/function/on/death_0.mcfunction <==
+# eb:on/death_0  { this: Player, at: this }
+scoreboard players add #deaths eb.seam 1
+tag @s add eb.respawned
+
+==> data/eb/function/on/death_1.mcfunction <==
+# eb:on/death_1  { this: Hero, at: this }
+scoreboard players add #hero_deaths eb.seam 1
+
+==> data/eb/function/on/join_0.mcfunction <==
+# eb:on/join_0  { this: Player, at: this }
+scoreboard players add #joins eb.seam 1
+execute store result score #order eb.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:mul",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#order"},score:"eb.seam"},10]},2]}
+
+==> data/eb/function/on/join_1.mcfunction <==
+# eb:on/join_1  { this: Hero, at: this }
+scoreboard players add #hero_joins eb.seam 1
+
+==> data/eb/function/on/leave_0.mcfunction <==
+# eb:on/leave_0  { this: Player, at: this }
+scoreboard players add #leaves eb.seam 1
+execute store result score #order eb.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:mul",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#order"},score:"eb.seam"},10]},1]}
+
+==> data/eb/function/on/stat_0.mcfunction <==
+# eb:on/stat_0  { this: Player, at: this }
+scoreboard players set @s eb.ev.minecraft.custom+minecraft.jump 0
+scoreboard players add #jumps eb.seam 1
+
+==> data/eb/function/on/trigger_menu.mcfunction <==
+# eb:on/trigger_menu  { this: Player, at: this }
+scoreboard players operation #on.trigger_menu.choice eb.seam = @s eb.t.menu
+scoreboard players set @s eb.t.menu 0
+scoreboard players operation #choice_seen eb.seam = #on.trigger_menu.choice eb.seam
+scoreboard players add #choices eb.seam 1
+
+==> data/eb/function/on/trigger_ready.mcfunction <==
+# eb:on/trigger_ready  { this: Player, at: this }
+scoreboard players set @s eb.t.ready 0
+scoreboard players add #ready eb.seam 1
+
+==> data/eb/function/tick.mcfunction <==
+# eb:tick  {}
+function eb:_ev/scan
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "eb:load"
+  ]
+}
+
+==> data/minecraft/tags/function/tick.json <==
+{
+  "values": [
+    "eb:tick"
+  ]
+}
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "eb (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}
+
+######## debug
+
+==> data/eb/function/_dbg/on.death_0.arith.mcfunction <==
+# eb:_dbg/on.death_0.arith  { this: Player }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"on/death_0: deaths + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/eb/function/_dbg/on.death_1.arith.mcfunction <==
+# eb:_dbg/on.death_1.arith  { this: Hero }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"on/death_1: hero_deaths + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/eb/function/_dbg/on.join_0.arith.1.mcfunction <==
+# eb:_dbg/on.join_0.arith.1  { this: Player }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"on/join_0: order * 10 + 2 overflowed or divided by zero; the result is 0"}]
+
+==> data/eb/function/_dbg/on.join_0.arith.mcfunction <==
+# eb:_dbg/on.join_0.arith  { this: Player }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"on/join_0: joins + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/eb/function/_dbg/on.join_1.arith.mcfunction <==
+# eb:_dbg/on.join_1.arith  { this: Hero }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"on/join_1: hero_joins + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/eb/function/_dbg/on.leave_0.arith.1.mcfunction <==
+# eb:_dbg/on.leave_0.arith.1  { this: Player }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"on/leave_0: order * 10 + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/eb/function/_dbg/on.leave_0.arith.mcfunction <==
+# eb:_dbg/on.leave_0.arith  { this: Player }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"on/leave_0: leaves + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/eb/function/_dbg/on.stat_0.arith.mcfunction <==
+# eb:_dbg/on.stat_0.arith  { this: Player }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"on/stat_0: jumps + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/eb/function/_dbg/on.trigger_menu.arith.mcfunction <==
+# eb:_dbg/on.trigger_menu.arith  { this: Player }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"on/trigger_menu: choices + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/eb/function/_dbg/on.trigger_ready.arith.mcfunction <==
+# eb:_dbg/on.trigger_ready.arith  { this: Player }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"on/trigger_ready: ready + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/eb/function/_ev/back.mcfunction <==
+# eb:_ev/back  { this: Player, at: this }
+execute if score @s eb.ev.epoch = @s eb.ev.epoch run function eb:on/leave_0
+function eb:on/join_0
+execute if entity @s[tag=eb.Hero] run function eb:on/join_1
+scoreboard players operation @s eb.ev.epoch = #$epoch eb.seam
+scoreboard players set @s eb.ev.leave 0
+
+==> data/eb/function/_ev/death.mcfunction <==
+# eb:_ev/death  { this: Player, at: this }
+scoreboard players set @s eb.ev.death 0
+function eb:on/death_0
+execute if entity @s[tag=eb.Hero] run function eb:on/death_1
+
+==> data/eb/function/_ev/scan.mcfunction <==
+# eb:_ev/scan  {}
+execute as @e[type=player] unless score @s eb.ev.epoch = #$epoch eb.seam at @s run function eb:_ev/back
+execute as @e[type=player,scores={eb.ev.leave=1..}] at @s run function eb:_ev/back
+execute as @e[type=player,scores={eb.ev.death=1..}] at @s run function eb:_ev/death
+execute as @e[type=player,scores={eb.ev.minecraft.custom+minecraft.jump=1..}] at @s run function eb:on/stat_0
+execute as @e[type=player,scores={eb.t.ready=1..}] at @s run function eb:on/trigger_ready
+scoreboard players enable @a eb.t.ready
+execute as @e[type=player,scores={eb.t.menu=1..}] at @s run function eb:on/trigger_menu
+execute as @e[type=player,scores={eb.t.menu=..-1}] at @s run function eb:on/trigger_menu
+scoreboard players enable @a eb.t.menu
+
+==> data/eb/function/hero/attach.mcfunction <==
+# eb:hero/attach  { this: Hero }
+tag @s add eb.Hero
+execute unless score @s coins = @s coins run scoreboard players set @s coins 0
+
+==> data/eb/function/hero/new.mcfunction <==
+# eb:hero/new  { this: Hero, at: this }
+tag @s add eb.Hero
+scoreboard players set @s coins 0
+
+==> data/eb/function/load.mcfunction <==
+# eb:load  {}
+scoreboard objectives add coins dummy
+scoreboard objectives add eb.ev.epoch dummy
+scoreboard objectives add eb.seam dummy
+scoreboard objectives add eb.ev.death deathCount
+scoreboard objectives add eb.ev.leave minecraft.custom:minecraft.leave_game
+scoreboard objectives add eb.ev.minecraft.custom+minecraft.jump minecraft.custom:minecraft.jump
+scoreboard objectives add eb.t.menu trigger
+scoreboard objectives add eb.t.ready trigger
+scoreboard players add #$epoch eb.seam 0
+execute unless entity @a run scoreboard players add #$epoch eb.seam 1
+execute unless score #deaths eb.seam = #deaths eb.seam run scoreboard players set #deaths eb.seam 0
+execute unless score #hero_deaths eb.seam = #hero_deaths eb.seam run scoreboard players set #hero_deaths eb.seam 0
+execute unless score #joins eb.seam = #joins eb.seam run scoreboard players set #joins eb.seam 0
+execute unless score #hero_joins eb.seam = #hero_joins eb.seam run scoreboard players set #hero_joins eb.seam 0
+execute unless score #leaves eb.seam = #leaves eb.seam run scoreboard players set #leaves eb.seam 0
+execute unless score #jumps eb.seam = #jumps eb.seam run scoreboard players set #jumps eb.seam 0
+execute unless score #ready eb.seam = #ready eb.seam run scoreboard players set #ready eb.seam 0
+execute unless score #choice_seen eb.seam = #choice_seen eb.seam run scoreboard players set #choice_seen eb.seam 0
+execute unless score #choices eb.seam = #choices eb.seam run scoreboard players set #choices eb.seam 0
+execute unless score #order eb.seam = #order eb.seam run scoreboard players set #order eb.seam 0
+
+==> data/eb/function/on/death_0.mcfunction <==
+# eb:on/death_0  { this: Player, at: this }
+execute store success score #on.death_0.$ok eb.seam store result score #deaths eb.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#deaths"},score:"eb.seam"},1]}
+execute if score #on.death_0.$ok eb.seam matches 0 run function eb:_dbg/on.death_0.arith
+tag @s add eb.respawned
+
+==> data/eb/function/on/death_1.mcfunction <==
+# eb:on/death_1  { this: Hero, at: this }
+execute store success score #on.death_1.$ok eb.seam store result score #hero_deaths eb.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#hero_deaths"},score:"eb.seam"},1]}
+execute if score #on.death_1.$ok eb.seam matches 0 run function eb:_dbg/on.death_1.arith
+
+==> data/eb/function/on/join_0.mcfunction <==
+# eb:on/join_0  { this: Player, at: this }
+execute store success score #on.join_0.$ok eb.seam store result score #joins eb.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#joins"},score:"eb.seam"},1]}
+execute if score #on.join_0.$ok eb.seam matches 0 run function eb:_dbg/on.join_0.arith
+execute store success score #on.join_0.$ok eb.seam store result score #order eb.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:mul",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#order"},score:"eb.seam"},10]},2]}
+execute if score #on.join_0.$ok eb.seam matches 0 run function eb:_dbg/on.join_0.arith.1
+
+==> data/eb/function/on/join_1.mcfunction <==
+# eb:on/join_1  { this: Hero, at: this }
+execute store success score #on.join_1.$ok eb.seam store result score #hero_joins eb.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#hero_joins"},score:"eb.seam"},1]}
+execute if score #on.join_1.$ok eb.seam matches 0 run function eb:_dbg/on.join_1.arith
+
+==> data/eb/function/on/leave_0.mcfunction <==
+# eb:on/leave_0  { this: Player, at: this }
+execute store success score #on.leave_0.$ok eb.seam store result score #leaves eb.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#leaves"},score:"eb.seam"},1]}
+execute if score #on.leave_0.$ok eb.seam matches 0 run function eb:_dbg/on.leave_0.arith
+execute store success score #on.leave_0.$ok eb.seam store result score #order eb.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:mul",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#order"},score:"eb.seam"},10]},1]}
+execute if score #on.leave_0.$ok eb.seam matches 0 run function eb:_dbg/on.leave_0.arith.1
+
+==> data/eb/function/on/stat_0.mcfunction <==
+# eb:on/stat_0  { this: Player, at: this }
+scoreboard players set @s eb.ev.minecraft.custom+minecraft.jump 0
+execute store success score #on.stat_0.$ok eb.seam store result score #jumps eb.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#jumps"},score:"eb.seam"},1]}
+execute if score #on.stat_0.$ok eb.seam matches 0 run function eb:_dbg/on.stat_0.arith
+
+==> data/eb/function/on/trigger_menu.mcfunction <==
+# eb:on/trigger_menu  { this: Player, at: this }
+scoreboard players operation #on.trigger_menu.choice eb.seam = @s eb.t.menu
+scoreboard players set @s eb.t.menu 0
+scoreboard players operation #choice_seen eb.seam = #on.trigger_menu.choice eb.seam
+execute store success score #on.trigger_menu.$ok eb.seam store result score #choices eb.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#choices"},score:"eb.seam"},1]}
+execute if score #on.trigger_menu.$ok eb.seam matches 0 run function eb:_dbg/on.trigger_menu.arith
+
+==> data/eb/function/on/trigger_ready.mcfunction <==
+# eb:on/trigger_ready  { this: Player, at: this }
+scoreboard players set @s eb.t.ready 0
+execute store success score #on.trigger_ready.$ok eb.seam store result score #ready eb.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#ready"},score:"eb.seam"},1]}
+execute if score #on.trigger_ready.$ok eb.seam matches 0 run function eb:_dbg/on.trigger_ready.arith
+
+==> data/eb/function/tick.mcfunction <==
+# eb:tick  {}
+function eb:_ev/scan
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "eb:load"
+  ]
+}
+
+==> data/minecraft/tags/function/tick.json <==
+{
+  "values": [
+    "eb:tick"
+  ]
+}
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "eb (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}

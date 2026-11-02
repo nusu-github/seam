@@ -1770,6 +1770,180 @@ fn a_handler_is_a_reward_function_that_revokes_its_advancement_first() {
     assert_eq!(cost_of(body, "on/kill_0"), "3");
 }
 
+#[test]
+fn a_counted_event_is_scanned_first_in_the_tick_and_resets_its_score() {
+    // #90, D40: one handler on `Player` resets the score itself and the scan
+    // calls it; `@e` does not select a player who has not respawned yet.
+    let body = "score n: int\non Player.death at this { n = n + 1 }\non Player.stat minecraft.custom:minecraft.jump { n = 0 }\ntick { n = 9 }\n";
+    assert_eq!(
+        function(body, "_ev/scan"),
+        [
+            "execute as @e[type=player,scores={t.ev.death=1..}] at @s run function t:on/death_0",
+            "execute as @e[type=player,scores={t.ev.minecraft.custom+minecraft.jump=1..}] at @s run function t:on/stat_0",
+        ]
+    );
+    let tick = function(body, "tick");
+    assert_eq!(tick[0], "function t:_ev/scan", "{tick:?}");
+    assert_eq!(
+        tick[1], "scoreboard players set #n t.seam 9",
+        "the user's block comes after the scan: {tick:?}"
+    );
+    let death = function(body, "on/death_0");
+    assert_eq!(death[0], "scoreboard players set @s t.ev.death 0");
+    let load = function(body, "load");
+    for line in [
+        "scoreboard objectives add t.ev.death deathCount",
+        "scoreboard objectives add t.ev.minecraft.custom+minecraft.jump minecraft.custom:minecraft.jump",
+    ] {
+        assert!(load.iter().any(|l| l == line), "{line} in {load:?}");
+    }
+    // No advancement: the game pushes nothing here.
+    assert!(
+        !pack_of(body)
+            .files
+            .keys()
+            .any(|key| key.contains("advancement")),
+        "a scanned event has no advancement"
+    );
+    assert!(cost_of(body, "on/death_0") == "3");
+}
+
+#[test]
+fn several_readers_of_a_score_go_through_one_function_that_resets_it_for_everyone() {
+    // A class handler or a second handler: `_ev/<event>` resets first and
+    // calls in declaration order, so that a player's old death does not fire
+    // `on Hero.death` when they become a `Hero`.
+    let body = "score n: int\nentity Hero : Player { }\non Hero.death { n = 1 }\n";
+    assert_eq!(
+        function(body, "_ev/scan"),
+        ["execute as @e[type=player,scores={t.ev.death=1..}] at @s run function t:_ev/death"]
+    );
+    assert_eq!(
+        function(body, "_ev/death"),
+        [
+            "scoreboard players set @s t.ev.death 0",
+            "execute if entity @s[tag=t.Hero] run function t:on/death_0",
+        ]
+    );
+    assert_eq!(
+        function(body, "on/death_0"),
+        ["scoreboard players set #n t.seam 1"]
+    );
+    let body = "score n: int\nentity Hero : Player { }\non Player.death { n = 1 }\non Hero.death { n = 2 }\non Player.death { n = 3 }\n";
+    assert_eq!(
+        function(body, "_ev/death"),
+        [
+            "scoreboard players set @s t.ev.death 0",
+            "function t:on/death_0",
+            "execute if entity @s[tag=t.Hero] run function t:on/death_1",
+            "function t:on/death_2",
+        ]
+    );
+}
+
+#[test]
+fn a_counted_score_with_capitals_has_a_function_path_the_game_can_load() {
+    // `deathCount` is the game's only spelling, and a path has no capitals.
+    let body = "score n: int\non Player.stat deathCount { n = 1 }\non Player.stat deathCount { n = 2 }\non Player.stat minecraft.custom:minecraft.jump { n = 3 }\non Player.stat minecraft.custom:minecraft.jump { n = 4 }\non Player.death { n = 5 }\n";
+    let scan = function(body, "_ev/scan");
+    assert_eq!(
+        scan,
+        [
+            "execute as @e[type=player,scores={t.ev.death=1..}] at @s run function t:on/death_0",
+            "execute as @e[type=player,scores={t.ev.deathCount=1..}] at @s run function t:_ev/stat_0",
+            "execute as @e[type=player,scores={t.ev.minecraft.custom+minecraft.jump=1..}] at @s run function t:_ev/stat_1",
+        ]
+    );
+}
+
+#[test]
+fn two_functions_on_one_path_are_an_error() {
+    let errors = lowering_errors("entity On : Player { fn death_0() { } }\non Player.death { }\n");
+    assert!(
+        errors.iter().any(|m| m.contains("would be `t:on/death_0`")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn a_trigger_rests_at_zero_and_a_parameter_takes_every_other_value() {
+    // `enable` makes an unset score 0, so the all-values selector of the
+    // first design would fire every tick (`facts-events-10.txt`).
+    let body = "score n: int\non trigger ready { n = 1 }\non trigger menu(choice: int) cost <= 5 { n = choice }\n";
+    assert_eq!(
+        function(body, "_ev/scan"),
+        [
+            "execute as @e[type=player,scores={t.t.ready=1..}] at @s run function t:on/trigger_ready",
+            "scoreboard players enable @a t.t.ready",
+            "execute as @e[type=player,scores={t.t.menu=1..}] at @s run function t:on/trigger_menu",
+            "execute as @e[type=player,scores={t.t.menu=..-1}] at @s run function t:on/trigger_menu",
+            "scoreboard players enable @a t.t.menu",
+        ]
+    );
+    assert_eq!(
+        function(body, "on/trigger_ready")[0],
+        "scoreboard players set @s t.t.ready 0"
+    );
+    assert_eq!(
+        function(body, "on/trigger_menu"),
+        [
+            "scoreboard players operation #on.trigger_menu.choice t.seam = @s t.t.menu",
+            "scoreboard players set @s t.t.menu 0",
+            "scoreboard players operation #n t.seam = #on.trigger_menu.choice t.seam",
+        ]
+    );
+    let load = function(body, "load");
+    assert!(
+        load.iter()
+            .any(|l| l == "scoreboard objectives add t.t.menu trigger"),
+        "{load:?}"
+    );
+}
+
+#[test]
+fn join_and_leave_read_the_generation_and_leave_game() {
+    // Two signals: `leave_game` is not written when the server stops with a
+    // player online, which is how a single-player world closes.
+    let body = "score n: int\nentity Hero : Player { }\non Player.join { n = 1 }\non Hero.leave { n = 2 }\non Player.leave { n = 3 }\n";
+    assert_eq!(
+        function(body, "_ev/scan"),
+        [
+            "execute as @e[type=player] unless score @s t.ev.epoch = #$epoch t.seam at @s run function t:_ev/back",
+            "execute as @e[type=player,scores={t.ev.leave=1..}] at @s run function t:_ev/back",
+        ]
+    );
+    assert_eq!(
+        function(body, "_ev/back"),
+        [
+            "execute if entity @s[tag=t.Hero] if score @s t.ev.epoch = @s t.ev.epoch run function t:on/leave_0",
+            "execute if score @s t.ev.epoch = @s t.ev.epoch run function t:on/leave_1",
+            "function t:on/join_0",
+            "scoreboard players operation @s t.ev.epoch = #$epoch t.seam",
+            "scoreboard players set @s t.ev.leave 0",
+        ]
+    );
+    let load = function(body, "load");
+    let add = load
+        .iter()
+        .position(|l| l == "scoreboard players add #$epoch t.seam 0")
+        .expect("the generation always has a value");
+    assert_eq!(
+        load[add + 1],
+        "execute unless entity @a run scoreboard players add #$epoch t.seam 1"
+    );
+    let objective = load
+        .iter()
+        .position(|l| l == "scoreboard objectives add t.seam dummy")
+        .expect("the registers' objective");
+    assert!(objective < add, "{load:?}");
+    assert!(
+        load.iter()
+            .any(|l| l
+                == "scoreboard objectives add t.ev.leave minecraft.custom:minecraft.leave_game"),
+        "{load:?}"
+    );
+}
+
 fn pack_of(body: &str) -> seam::emit::Datapack {
     let source = format!("{HEADER}{body}");
     let file = SourceFile::new("t.seam", source);

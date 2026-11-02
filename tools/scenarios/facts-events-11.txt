@@ -1,0 +1,91 @@
+# Facts for the layer-2 events (#90) with a real client on the vanilla server: what the game shows between a death and the respawn, `/trigger` from a non-op, and `leave_game` for each way of leaving
+# Server: vanilla (`setup`). No pack. Run with `--fresh-world`.
+forceload add -32 -32 32 32
+!wait 2
+gamerule spawn_mobs false
+kill @e[type=!player]
+scoreboard objectives add f.t trigger
+scoreboard objectives add f.death deathCount
+scoreboard objectives add f.live minecraft.custom:minecraft.time_since_death
+scoreboard objectives add f.hp health
+scoreboard objectives add f.leave minecraft.custom:minecraft.leave_game
+scoreboard objectives add f.epoch dummy
+!client Ann join
+list
+!expect Ann
+gamemode survival Ann
+!wait 1
+scoreboard players get Ann f.live
+scoreboard players get Ann f.hp
+scoreboard players get Ann f.leave
+scoreboard players get Ann f.death
+# A non-op's `/trigger` when enabled and when not
+!client Ann cmd trigger f.t set 3
+scoreboard players get Ann f.t
+scoreboard players enable Ann f.t
+!client Ann cmd trigger f.t set 3
+scoreboard players get Ann f.t
+!expect has 3
+!client Ann cmd function minecraft:nothing
+# The death screen: a real death; the client does not click Respawn yet
+summon zombie 3 -60 4 {Tags:["f.K"],NoAI:1b,Silent:1b}
+damage Ann 100 minecraft:mob_attack by @e[tag=f.K,limit=1]
+scoreboard players get Ann f.death
+!expect has 1
+scoreboard players get Ann f.live
+scoreboard players get Ann f.hp
+execute if entity @a[name=Ann]
+!expect Count: 1
+execute if entity @e[type=player,name=Ann]
+execute if entity @a[name=Ann,scores={f.death=1..,f.live=1..}]
+!wait 3
+!client Ann state
+!expect dead
+list
+scoreboard players get Ann f.live
+scoreboard players get Ann f.hp
+execute if entity @a[name=Ann]
+execute if entity @e[type=player,name=Ann]
+execute if entity @a[name=Ann,scores={f.death=1..,f.live=1..}]
+# Commands on the dead player: a tag and a tp
+tag Ann add f.tagged
+tp Ann 10 -60 10
+execute as @a[name=Ann] at @s run tp @s ~ ~ ~
+# Respawn
+!client Ann respawn
+!wait 1
+!client Ann state
+!expect alive
+scoreboard players get Ann f.death
+scoreboard players get Ann f.live
+scoreboard players get Ann f.hp
+execute if entity @a[name=Ann]
+execute if entity @e[type=player,name=Ann]
+execute if entity @a[name=Ann,scores={f.death=1..,f.live=1..}]
+!expect Count: 1
+execute if entity @a[name=Ann,tag=f.tagged]
+# Each way of leaving: a closed connection, a kick
+scoreboard players get Ann f.leave
+!client Ann quit
+!wait 1
+scoreboard players get Ann f.leave
+!expect has 1
+!client Ann join
+!wait 1
+scoreboard players get Ann f.leave
+kick Ann
+!wait 1
+scoreboard players get Ann f.leave
+!expect has 2
+!client Ann quit
+!client Ann join
+!wait 1
+scoreboard players get Ann f.leave
+# A client that stops answering keep-alives is dropped after 30 seconds (Timed out)
+!client Ann mute
+!wait 37
+!client Ann state
+!expect disconnected
+scoreboard players get Ann f.leave
+!expect has 3
+kill @e[type=!player]

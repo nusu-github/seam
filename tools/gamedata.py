@@ -43,17 +43,20 @@ import mcserver  # noqa: E402  (java(), sha1(), MANIFEST, USER_AGENT)
 
 # The code-defined registries that command arguments name through a
 # `minecraft:resource*` parser, or through the id part of an item stack, a
-# block state or a particle. Data-driven registries (enchantments, damage
+# block state or a particle, and the two that scoreboard criteria name.
+# Data-driven registries (enchantments, damage
 # types, biomes, ...) are not in the generator's registries.json and are
 # never checked (spec 3.11).
 REGISTRIES = [
     "minecraft:attribute",
     "minecraft:block",
+    "minecraft:custom_stat",
     "minecraft:entity_type",
     "minecraft:item",
     "minecraft:mob_effect",
     "minecraft:particle_type",
     "minecraft:point_of_interest_type",
+    "minecraft:stat_type",
 ]
 
 NODE_KEYS = ("type", "parser", "properties", "executable", "redirect")

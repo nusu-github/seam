@@ -22,7 +22,8 @@
         for scenarios about a player's first join or a world's first load.
 
 Scenario lines: a command; `# text` (kept as a heading); `!wait <seconds>`;
-`!expect <text>` (passes when the previous command's output contains it).
+`!expect <text>` (passes when the previous command's output contains it);
+`!client <name> <verb>` (a real player, see mcclient.py).
 """
 
 import hashlib
@@ -34,6 +35,8 @@ import subprocess
 import sys
 import threading
 import time
+
+import mcclient
 
 MANIFEST = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
 VERSION = "26.3"
@@ -293,6 +296,14 @@ class Server:
         self.drain(settle=0.5, limit=5)
 
 
+def server_port(server: pathlib.Path) -> int:
+    """`server-port` of the server's server.properties."""
+    for line in (server / "server.properties").read_text(encoding="utf-8").splitlines():
+        if line.startswith("server-port="):
+            return int(line.partition("=")[2])
+    return 25565
+
+
 def strip_prefix(line: str) -> str:
     """`[12:34:56] [Server thread/INFO]: text` to `text`."""
     if line.startswith("[") and "]: " in line:
@@ -334,6 +345,7 @@ def run(
         time.sleep(1.0)
         srv.drain(settle=0.3, limit=2)
         last: list[str] = []
+        clients: dict[str, mcclient.Client] = {}
         for raw in scenario.read_text(encoding="utf-8").splitlines():
             line = raw.strip()
             if not line:
@@ -350,11 +362,15 @@ def run(
                 ok = any(text in output for output in last)
                 failures += not ok
                 results.append(("expect", text, ok))
+            elif line.startswith("!client"):
+                said = mcclient.scenario_line(clients, server_port(server), line)
+                last = said + [strip_prefix(output) for output in srv.drain()]
+                results.append(("cmd", line, last))
             else:
                 srv.send(line)
                 last = [strip_prefix(output) for output in srv.drain()]
                 results.append(("cmd", line, last))
-    except (RuntimeError, TimeoutError, OSError, ValueError) as error:
+    except (RuntimeError, TimeoutError, OSError, ValueError, IndexError) as error:
         results.append(("#", f"ABORTED: {error!r}"))
         failures += 1
     finally:

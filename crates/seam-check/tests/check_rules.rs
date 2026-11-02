@@ -1147,6 +1147,56 @@ on Player.kill of Boss at this { k = k + 1; particle minecraft:flame ~ ~1 ~ 0 0 
         "only a player class has events; `Boss` is a mob",
     );
     rejects("on Player.jump { }\n", "unknown event `Player.jump`");
+    // The events the tick scans (#90).
+    accepts(
+        "entity Hero : Player { }\non Player.death at this { }\non Hero.death cost <= 9 { }\non Player.join { }\non Hero.leave { }\n",
+    );
+    accepts(
+        "on Player.stat minecraft.custom:minecraft.jump { }\non Player.stat minecraft.killed:minecraft.zombie { }\non Player.stat minecraft.used:minecraft.stone { }\non Player.stat deathCount { }\non Player.stat teamkill.red { }\non Player.stat pack.kind:pack.thing { }\n",
+    );
+    accepts("on trigger ready { }\non trigger menu(choice: int) at this { score n = choice }\n");
+    rejects("on Boss.death { }\n", "only a player class has events");
+    rejects("on Player.death of Boss { }\n", "`death` takes no filter");
+    rejects(
+        "on Player.stat minecraft.custom:minecraft:jump { }\n",
+        "is not a scoreboard criterion",
+    );
+    rejects(
+        "on Player.stat minecraft.custom:minecraft.jumpp { }\n",
+        "`jumpp` is not a custom stat of 26.3; did you mean `jump`?",
+    );
+    rejects(
+        "on Player.stat minecraft.killed:minecraft.stone { }\n",
+        "`stone` is not an entity type of 26.3",
+    );
+    rejects(
+        "on Player.stat minecraft.nope:minecraft.stone { }\n",
+        "is not a stat type",
+    );
+    rejects("on Player.stat health { }\n", "`health` is not a counter");
+    rejects("on Player.stat dummy { }\n", "`dummy` is not a counter");
+    rejects(
+        "on Player.stat teamkill.pink { }\n",
+        "`pink` is not a team color",
+    );
+    rejects(
+        "on trigger ready { }\non trigger ready { }\n",
+        "`on trigger ready` is declared twice",
+    );
+    rejects(
+        "on trigger menu(v: float) { }\n",
+        "a trigger's value is an `int`",
+    );
+    rejects(
+        "on trigger Menu { }\n",
+        "`on/trigger_Menu` cannot name a function",
+    );
+    rejects("fn fooBar() { }\n", "`fooBar` cannot name a function");
+    rejects("on Player.trigger { }\n", "unknown event `Player.trigger`");
+    rejects(
+        "load { scoreboard objectives add x minecraft.custom:minecraft:jump }\n",
+        "is not a scoreboard criterion",
+    );
     rejects(
         "on Player.kill minecraft:zombie { }\n",
         "`kill` takes `of <Class>`",

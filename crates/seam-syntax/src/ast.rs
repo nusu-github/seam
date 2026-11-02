@@ -93,6 +93,11 @@ pub enum HandlerFilter {
         trigger: Resource,
         conditions: Option<(String, Span)>,
     },
+    /// `minecraft.custom:minecraft.jump`: the scoreboard criterion of `stat`.
+    Criterion(String, Span),
+    /// `on trigger menu(choice: int)`: the objective's name and the
+    /// parameter that takes its value.
+    Trigger { name: Ident, param: Option<Param> },
 }
 
 /// `enum Phase { Idle, Charge = 5, Laser }` (syntax 9, design 3.4).
