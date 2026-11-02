@@ -23,7 +23,7 @@ use seam_check::{FnRef, HandlerMeta, HandlerTarget};
 use seam_mc::Score;
 use seam_mir::mir::{Body, Command, Cond, FnId, Modifier};
 use seam_syntax::ast::Item;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 const DEATH: &str = "deathCount";
 const LEAVE_GAME: &str = "minecraft.custom:minecraft.leave_game";
@@ -293,14 +293,16 @@ impl Lowerer<'_> {
     /// `<ns>:every/<k>` for each `every` block (spec 3.12, D42), and the lines
     /// of `load` that start them. The function reschedules itself first, so
     /// that the period survives a body cut short by the chain limit. `load`
-    /// starts each at its own phase, so that blocks of one period do not all
-    /// fire on one tick; `replace` keeps a `/reload` from doubling them. A
-    /// block removed from the program needs nothing: its pending `schedule`
-    /// finds no function, does nothing and does not come back.
+    /// starts each at its own phase among the blocks of its period, so that
+    /// they do not all fire on one tick; `replace` keeps a `/reload` from
+    /// doubling them, and restarts the period. A block removed from the
+    /// program needs nothing: its pending `schedule` finds no function, does
+    /// nothing and does not come back.
     pub(super) fn every_functions(&mut self) -> Vec<Command> {
         let module = self.module;
         let mut starts = Vec::new();
         let mut k = 0;
+        let mut of_period: HashMap<u64, u64> = HashMap::new();
         for item in &module.items {
             let Item::Every(period, _, block) = item else {
                 continue;
@@ -316,7 +318,9 @@ impl Lowerer<'_> {
             let id = self.add_function(path, Row::EMPTY);
             self.set_commands(id, commands);
             self.program.periodic.push((id, *period));
-            let phase = 1 + k % period;
+            let nth = of_period.entry(*period).or_insert(0);
+            let phase = 1 + *nth % period;
+            *nth += 1;
             starts.push(Command::raw(format!(
                 "schedule function {resource} {phase}t replace"
             )));

@@ -53,6 +53,12 @@ function ev2:sleeper
 ==> data/ev2/function/load.mcfunction <==
 # ev2:load  {}
 scoreboard objectives add ev2.seam dummy
+schedule function ev2:every/0 1t replace
+schedule function ev2:every/1 2t replace
+schedule function ev2:every/2 3t replace
+schedule function ev2:every/3 1t replace
+schedule function ev2:every/4 1t replace
+schedule function ev2:every/5 1t replace
 execute unless data storage ev2:seam {"$build":"ec7bbf6f9697e300"} run function ev2:_rt/rebuild
 data modify storage ev2:seam $build set value "ec7bbf6f9697e300"
 execute unless score #a ev2.seam = #a ev2.seam run scoreboard players set #a ev2.seam 0
@@ -64,12 +70,6 @@ execute unless score #long_end ev2.seam = #long_end ev2.seam run scoreboard play
 execute unless score #sleepers ev2.seam = #sleepers ev2.seam run scoreboard players set #sleepers ev2.seam 0
 execute unless score #fired ev2.seam = #fired ev2.seam run scoreboard players set #fired ev2.seam 0
 execute unless score #most ev2.seam = #most ev2.seam run scoreboard players set #most ev2.seam 0
-schedule function ev2:every/0 1t replace
-schedule function ev2:every/1 2t replace
-schedule function ev2:every/2 3t replace
-schedule function ev2:every/3 4t replace
-schedule function ev2:every/4 2t replace
-schedule function ev2:every/5 6t replace
 
 ==> data/ev2/function/sleeper.mcfunction <==
 # ev2:sleeper  {}
@@ -226,6 +226,12 @@ function ev2:sleeper
 ==> data/ev2/function/load.mcfunction <==
 # ev2:load  {}
 scoreboard objectives add ev2.seam dummy
+schedule function ev2:every/0 1t replace
+schedule function ev2:every/1 2t replace
+schedule function ev2:every/2 3t replace
+schedule function ev2:every/3 1t replace
+schedule function ev2:every/4 1t replace
+schedule function ev2:every/5 1t replace
 execute unless data storage ev2:seam {"$build":"ec7bbf6f9697e300"} run function ev2:_rt/rebuild
 data modify storage ev2:seam $build set value "ec7bbf6f9697e300"
 execute unless score #a ev2.seam = #a ev2.seam run scoreboard players set #a ev2.seam 0
@@ -237,12 +243,6 @@ execute unless score #long_end ev2.seam = #long_end ev2.seam run scoreboard play
 execute unless score #sleepers ev2.seam = #sleepers ev2.seam run scoreboard players set #sleepers ev2.seam 0
 execute unless score #fired ev2.seam = #fired ev2.seam run scoreboard players set #fired ev2.seam 0
 execute unless score #most ev2.seam = #most ev2.seam run scoreboard players set #most ev2.seam 0
-schedule function ev2:every/0 1t replace
-schedule function ev2:every/1 2t replace
-schedule function ev2:every/2 3t replace
-schedule function ev2:every/3 4t replace
-schedule function ev2:every/4 2t replace
-schedule function ev2:every/5 6t replace
 
 ==> data/ev2/function/sleeper.mcfunction <==
 # ev2:sleeper  {}

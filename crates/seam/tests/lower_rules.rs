@@ -2064,22 +2064,26 @@ fn every_reschedules_itself_first_and_load_starts_each_at_its_phase() {
     );
     let load = function(body, "load");
     let starts: Vec<&String> = load.iter().filter(|l| l.starts_with("schedule")).collect();
+    // The phase counts among the blocks of one period.
     assert_eq!(
         starts,
         [
             "schedule function t:every/0 1t replace",
-            "schedule function t:every/1 2t replace",
-            "schedule function t:every/2 3t replace",
+            "schedule function t:every/1 1t replace",
+            "schedule function t:every/2 2t replace",
             "schedule function t:every/3 1t replace",
         ]
     );
-    // After the user's `load`, whose state the blocks may read.
+    // Before the user's `load`, which may return early or run out of chain.
     let user = load
         .iter()
         .position(|l| l == "scoreboard players set #n t.seam 1")
         .expect("the user's load");
-    let first = load.iter().position(|l| l.starts_with("schedule")).unwrap();
-    assert!(user < first, "{load:?}");
+    let last = load
+        .iter()
+        .rposition(|l| l.starts_with("schedule"))
+        .unwrap();
+    assert!(last < user, "{load:?}");
     // One command, the reschedule, and the body.
     assert_eq!(cost_of(body, "every/0"), "3");
 }

@@ -1032,6 +1032,8 @@ impl<'a> Lowerer<'a> {
             )));
         }
         load_commands.extend(self.epoch_commands());
+        // Before the user's `load`, which may return early or run out of chain.
+        load_commands.extend(everies);
         // A recursion cut short by the chain limit never reaches the pops
         // after its calls, so its frames stay on the stack with a stale
         // result (3.5); `load` clears them (#46).
@@ -1120,7 +1122,6 @@ impl<'a> Lowerer<'a> {
         }
         load_commands.append(&mut fx.out);
         load_commands.append(&mut load_user);
-        load_commands.extend(everies);
 
         if !tick_commands.is_empty() {
             let id = self.add_function("tick", Row::EMPTY);
