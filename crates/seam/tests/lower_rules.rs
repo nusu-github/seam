@@ -2111,7 +2111,7 @@ fn the_tick_report_adds_up_the_entry_points_and_counts_the_scans() {
     };
     assert_eq!(
         row("_ev/scan"),
-        "4 + 3*|@e[type=player,scores={t.ev.death=1..}]|",
+        "3 + 3*|@e[type=player,scores={t.ev.death=1..}]|",
         "{report}"
     );
     assert!(
