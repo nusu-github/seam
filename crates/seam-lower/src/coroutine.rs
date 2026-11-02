@@ -29,6 +29,7 @@
 //! the same callee started on its own shares nothing with the inlined
 //! copy. A `return` in the callee runs the continuation.
 
+use seam_syntax::names::names_after_await;
 use std::collections::HashSet;
 
 use super::expr::{add, operation, set};
@@ -188,8 +189,10 @@ impl Lowerer<'_> {
             }
             fx.emit(set(&running, 1));
         }
-        for (name, _) in &info.params {
-            if fx.entity_names.contains(name) {
+        for (name, ty) in &info.params {
+            // A `float` or `string` parameter is passed in storage and the
+            // checker keeps it out of the names that cross an await (#79).
+            if fx.entity_names.contains(name) && !matches!(ty, Ty::Float | Ty::Str) {
                 let register = fx.register(format!("#{prefix}.{name}"));
                 let stored = Score::new("@s", self.scoped(&format!("co.{prefix}.{name}")));
                 self.objectives.insert(stored.objective.clone());
@@ -613,218 +616,5 @@ fn block_span(stmt: &Stmt) -> Span {
         | Stmt::AwaitCall(expr)
         | Stmt::Start(expr)
         | Stmt::Cancel(expr) => expr.span(),
-    }
-}
-
-/// The names that must live per entity: those mentioned after the first
-/// `await` of the function, or anywhere in a loop that awaits, including
-/// the counter of such a loop. Returns whether an await was seen.
-fn names_after_await(stmts: &[Stmt], mut after: bool, out: &mut HashSet<String>) -> bool {
-    for stmt in stmts {
-        match stmt {
-            Stmt::AwaitTime(..) => after = true,
-            Stmt::AwaitUntil(cond) => {
-                // Rechecked at every resume.
-                names_in_expr(cond, out);
-                after = true;
-            }
-            Stmt::While { cond, body } => {
-                if after || body.awaits() {
-                    names_in_expr(cond, out);
-                    names_in_block(&body.stmts, out);
-                    after = true;
-                }
-            }
-            Stmt::ForRange {
-                name,
-                from,
-                to,
-                body,
-            } => {
-                if after || body.awaits() {
-                    out.insert(name.name.clone());
-                    names_in_expr(from, out);
-                    names_in_expr(to, out);
-                    names_in_block(&body.stmts, out);
-                    after = true;
-                }
-            }
-            Stmt::If {
-                cond,
-                then,
-                otherwise,
-            } => {
-                if after {
-                    names_in_expr(cond, out);
-                }
-                let after_then = names_after_await(&then.stmts, after, out);
-                let after_else = match otherwise {
-                    Some(block) => names_after_await(&block.stmts, after, out),
-                    None => after,
-                };
-                after = after_then || after_else;
-            }
-            other => {
-                if after {
-                    names_in_stmt(other, out);
-                }
-                if other.awaits() {
-                    after = true;
-                }
-            }
-        }
-    }
-    after
-}
-
-pub(super) fn names_in_block(stmts: &[Stmt], out: &mut HashSet<String>) {
-    for stmt in stmts {
-        names_in_stmt(stmt, out);
-    }
-}
-
-/// Every name an expression of the statement mentions, blocks included.
-fn names_in_stmt(stmt: &Stmt, out: &mut HashSet<String>) {
-    match stmt {
-        Stmt::Local { name, init, .. } => {
-            out.insert(name.name.clone());
-            names_in_expr(init, out);
-        }
-        Stmt::Let { name, init } => {
-            out.insert(name.name.clone());
-            names_in_expr(init, out);
-        }
-        Stmt::Assign { place, value, .. } => {
-            names_in_expr(place, out);
-            names_in_expr(value, out);
-        }
-        Stmt::Expr(expr)
-        | Stmt::AwaitUntil(expr)
-        | Stmt::AwaitCall(expr)
-        | Stmt::Start(expr)
-        | Stmt::Cancel(expr) => names_in_expr(expr, out),
-        Stmt::If {
-            cond,
-            then,
-            otherwise,
-        } => {
-            names_in_expr(cond, out);
-            names_in_block(&then.stmts, out);
-            if let Some(block) = otherwise {
-                names_in_block(&block.stmts, out);
-            }
-        }
-        Stmt::Match {
-            scrutinee, arms, ..
-        } => {
-            names_in_expr(scrutinee, out);
-            for arm in arms {
-                names_in_block(&arm.body.stmts, out);
-            }
-        }
-        Stmt::IfLet {
-            name,
-            value,
-            then,
-            otherwise,
-            ..
-        } => {
-            out.insert(name.name.clone());
-            names_in_expr(value, out);
-            names_in_block(&then.stmts, out);
-            if let Some(block) = otherwise {
-                names_in_block(&block.stmts, out);
-            }
-        }
-        Stmt::ForQuery {
-            name, query, body, ..
-        } => {
-            out.insert(name.name.clone());
-            names_in_expr(query, out);
-            names_in_block(&body.stmts, out);
-        }
-        Stmt::ForRange {
-            name,
-            from,
-            to,
-            body,
-        } => {
-            out.insert(name.name.clone());
-            names_in_expr(from, out);
-            names_in_expr(to, out);
-            names_in_block(&body.stmts, out);
-        }
-        Stmt::While { cond, body } => {
-            names_in_expr(cond, out);
-            names_in_block(&body.stmts, out);
-        }
-        Stmt::AtThis(body)
-        | Stmt::Positioned(_, body)
-        | Stmt::In(_, body)
-        | Stmt::Anchored(_, body) => names_in_block(&body.stmts, out),
-        Stmt::Summon { body, .. } | Stmt::Attach { body, .. } => {
-            if let Some(block) = body {
-                names_in_block(&block.stmts, out);
-            }
-        }
-        Stmt::Return(value, _) => {
-            if let Some(expr) = value {
-                names_in_expr(expr, out);
-            }
-        }
-        Stmt::Command(command, _) => {
-            for splice in &command.splices {
-                names_in_expr(&splice.expr, out);
-            }
-        }
-        Stmt::AwaitTime(..)
-        | Stmt::Unchecked(..)
-        | Stmt::Break(_)
-        | Stmt::Continue(_)
-        | Stmt::Detach { .. } => {}
-    }
-}
-
-fn names_in_expr(expr: &Expr, out: &mut HashSet<String>) {
-    match expr {
-        Expr::Name(ident) => {
-            out.insert(ident.name.clone());
-        }
-        Expr::Field { base, .. } => names_in_expr(base, out),
-        Expr::Index { base, index, .. } => {
-            names_in_expr(base, out);
-            names_in_expr(index, out);
-        }
-        Expr::Call { callee, args, .. } => {
-            names_in_expr(callee, out);
-            for arg in args {
-                names_in_expr(arg, out);
-            }
-        }
-        Expr::Unary { expr, .. } | Expr::Old(expr, _) | Expr::Dyn(expr, _) => {
-            names_in_expr(expr, out)
-        }
-        Expr::Binary { lhs, rhs, .. } => {
-            names_in_expr(lhs, out);
-            names_in_expr(rhs, out);
-        }
-        Expr::Selector { args, .. } => {
-            for arg in args {
-                match arg {
-                    SelectorArg::Compare { value, .. } => names_in_expr(value, out),
-                    SelectorArg::Between { low, high, .. } => {
-                        names_in_expr(low, out);
-                        names_in_expr(high, out);
-                    }
-                    _ => {}
-                }
-            }
-        }
-        Expr::CommandResult { command, .. } => {
-            for splice in &command.splices {
-                names_in_expr(&splice.expr, out);
-            }
-        }
-        Expr::Int(..) | Expr::Float(..) | Expr::Bool(..) | Expr::Str(..) | Expr::This(_) => {}
     }
 }

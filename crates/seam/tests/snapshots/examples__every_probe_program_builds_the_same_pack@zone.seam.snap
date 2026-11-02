@@ -1,0 +1,124 @@
+---
+source: crates/seam/tests/examples.rs
+expression: packs(path)
+input_file: tools/programs/zone.seam
+---
+######## release
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "zone:load"
+  ]
+}
+
+==> data/minecraft/tags/function/tick.json <==
+{
+  "values": [
+    "zone:tick"
+  ]
+}
+
+==> data/zone/function/load.mcfunction <==
+# zone:load  {}
+scoreboard objectives add inside dummy
+scoreboard objectives add zone.seam dummy
+execute unless score #in_box zone.seam = #in_box zone.seam run scoreboard players set #in_box zone.seam 0
+execute unless score #in_ball zone.seam = #in_ball zone.seam run scoreboard players set #in_ball zone.seam 0
+execute unless score #shifted zone.seam = #shifted zone.seam run scoreboard players set #shifted zone.seam 0
+
+==> data/zone/function/marker/attach.mcfunction <==
+# zone:marker/attach  { this: Marker }
+tag @s add zone.Marker
+execute unless score @s inside = @s inside run scoreboard players set @s inside 0
+
+==> data/zone/function/marker/new.mcfunction <==
+# zone:marker/new  { this: Marker, at: this }
+tag @s add zone.Marker
+scoreboard players set @s inside 0
+
+==> data/zone/function/tick.mcfunction <==
+# zone:tick  {}
+execute store result score #tick.$t0 zone.seam if entity @e[type=marker,tag=zone.Marker,x=0,y=60,z=0,dx=7,dy=7,dz=7]
+scoreboard players operation #in_box zone.seam = #tick.$t0 zone.seam
+execute store result score #tick.$t1 zone.seam if entity @e[type=marker,tag=zone.Marker,x=0.5,y=60.5,z=0.5,distance=..3]
+scoreboard players operation #in_ball zone.seam = #tick.$t1 zone.seam
+execute store result score #tick.$t2 zone.seam if entity @e[type=marker,tag=zone.Marker,x=8,y=60,z=0,dx=7,dy=7,dz=7]
+scoreboard players operation #shifted zone.seam = #tick.$t2 zone.seam
+execute as @e[type=marker,tag=zone.Marker] run scoreboard players set @s inside 0
+execute as @e[type=marker,tag=zone.Marker,x=0,y=60,z=0,dx=7,dy=7,dz=7] run scoreboard players set @s inside 1
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "zone (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}
+
+######## debug
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "zone:load"
+  ]
+}
+
+==> data/minecraft/tags/function/tick.json <==
+{
+  "values": [
+    "zone:tick"
+  ]
+}
+
+==> data/zone/function/load.mcfunction <==
+# zone:load  {}
+scoreboard objectives add inside dummy
+scoreboard objectives add zone.seam dummy
+execute unless score #in_box zone.seam = #in_box zone.seam run scoreboard players set #in_box zone.seam 0
+execute unless score #in_ball zone.seam = #in_ball zone.seam run scoreboard players set #in_ball zone.seam 0
+execute unless score #shifted zone.seam = #shifted zone.seam run scoreboard players set #shifted zone.seam 0
+
+==> data/zone/function/marker/attach.mcfunction <==
+# zone:marker/attach  { this: Marker }
+tag @s add zone.Marker
+execute unless score @s inside = @s inside run scoreboard players set @s inside 0
+
+==> data/zone/function/marker/new.mcfunction <==
+# zone:marker/new  { this: Marker, at: this }
+tag @s add zone.Marker
+scoreboard players set @s inside 0
+
+==> data/zone/function/tick.mcfunction <==
+# zone:tick  {}
+execute store result score #tick.$t0 zone.seam if entity @e[type=marker,tag=zone.Marker,x=0,y=60,z=0,dx=7,dy=7,dz=7]
+scoreboard players operation #in_box zone.seam = #tick.$t0 zone.seam
+execute store result score #tick.$t1 zone.seam if entity @e[type=marker,tag=zone.Marker,x=0.5,y=60.5,z=0.5,distance=..3]
+scoreboard players operation #in_ball zone.seam = #tick.$t1 zone.seam
+execute store result score #tick.$t2 zone.seam if entity @e[type=marker,tag=zone.Marker,x=8,y=60,z=0,dx=7,dy=7,dz=7]
+scoreboard players operation #shifted zone.seam = #tick.$t2 zone.seam
+execute as @e[type=marker,tag=zone.Marker] run scoreboard players set @s inside 0
+execute as @e[type=marker,tag=zone.Marker,x=0,y=60,z=0,dx=7,dy=7,dz=7] run scoreboard players set @s inside 1
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "zone (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}

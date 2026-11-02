@@ -610,6 +610,41 @@ impl Checker {
         }
     }
 
+    /// Spec 3.8: only `score` locals and `score`-backed parameters may be
+    /// live across an `await`. An `nbt` local and a `float` or `string`
+    /// parameter live in storage shared by every instance of the coroutine,
+    /// so a use of one with an `await` between its definition and the use
+    /// is an error (#79). A local declared and consumed between two awaits,
+    /// even inside a loop that awaits, is fine: nothing of it survives a
+    /// suspension.
+    fn storage_across_await(&mut self, decl: &FnDecl, info: &FnInfo) {
+        let mut walk = StorageWalk::default();
+        for (param, (_, ty)) in decl.params.iter().zip(&info.params) {
+            if matches!(ty, Ty::Float | Ty::Str) {
+                let kind = self.render(ty);
+                walk.declared.insert(
+                    param.name.name.clone(),
+                    (
+                        param.name.span,
+                        format!("a `{kind}` parameter, passed in storage"),
+                    ),
+                );
+            }
+        }
+        walk.block(&decl.body.stmts);
+        for (name, use_span, (decl_span, what)) in walk.crossings {
+            self.error(
+                Diagnostic::error(format!(
+                    "`{name}` is {what}; it cannot be used after an `await`"
+                ))
+                .with_label(use_span, "used here, after an `await`")
+                .with_label(decl_span, "defined here")
+                .with_note("storage is shared by every instance of the coroutine, so only `score` values survive a suspension (spec 3.8)")
+                .with_help("keep it in a `score` (`int(...)` for a fixed-point value), or define and use it between two awaits"),
+            );
+        }
+    }
+
     fn function(&mut self, decl: &FnDecl, reference: FnRef) {
         let info = self.symbols.function(reference).clone();
         let mut cx = FnCtx::new(
@@ -629,6 +664,9 @@ impl Checker {
                     value: None,
                 },
             );
+        }
+        if info.is_async && decl.body.awaits() {
+            self.storage_across_await(decl, &info);
         }
         if info.class.is_some() && info.row.at == At::Some {
             self.warn(
@@ -734,5 +772,162 @@ fn returns(block: &Block) -> bool {
             ..
         }) => returns(then) && returns(otherwise),
         _ => false,
+    }
+}
+
+/// The liveness walk of `storage_across_await`: storage-backed names that
+/// are defined, and which of them an `await` has been seen since.
+#[derive(Default)]
+struct StorageWalk {
+    /// Name to its definition span and what it is, for the message.
+    declared: HashMap<String, (Span, String)>,
+    /// Names whose definition lies before an `await` on the current path.
+    tainted: HashMap<String, (Span, String)>,
+    /// One report per name: (name, use span, definition).
+    crossings: Vec<(String, Span, (Span, String))>,
+    reported: HashSet<String>,
+}
+
+impl StorageWalk {
+    fn taint_all(&mut self) {
+        for (name, what) in &self.declared {
+            self.tainted.insert(name.clone(), what.clone());
+        }
+    }
+
+    fn uses(&mut self, expr: &Expr) {
+        let mut idents = Vec::new();
+        seam_syntax::names::idents_in_expr(expr, &mut idents);
+        for ident in idents {
+            if let Some(what) = self.tainted.get(&ident.name)
+                && self.reported.insert(ident.name.clone())
+            {
+                self.crossings
+                    .push((ident.name.clone(), ident.span, what.clone()));
+            }
+        }
+    }
+
+    fn uses_in_command(&mut self, command: &CommandText) {
+        for splice in &command.splices {
+            self.uses(&splice.expr);
+        }
+    }
+
+    fn block(&mut self, stmts: &[Stmt]) {
+        for stmt in stmts {
+            self.stmt(stmt);
+        }
+    }
+
+    fn stmt(&mut self, stmt: &Stmt) {
+        match stmt {
+            Stmt::Local {
+                location,
+                name,
+                init,
+                ..
+            } => {
+                self.uses(init);
+                if *location == Location::Nbt {
+                    // A fresh definition: whatever the name meant before is
+                    // not what a later use reads.
+                    self.tainted.remove(&name.name);
+                    self.declared
+                        .insert(name.name.clone(), (name.span, "an `nbt` local".to_owned()));
+                }
+            }
+            Stmt::Let { init, .. } => self.uses(init),
+            Stmt::Assign { place, value, .. } => {
+                self.uses(value);
+                self.uses(place);
+            }
+            Stmt::Expr(expr) | Stmt::Start(expr) | Stmt::Cancel(expr) => self.uses(expr),
+            Stmt::Return(value, _) => {
+                if let Some(expr) = value {
+                    self.uses(expr);
+                }
+            }
+            Stmt::Command(command, _) => self.uses_in_command(command),
+            Stmt::AwaitTime(..) => self.taint_all(),
+            Stmt::AwaitUntil(cond) => {
+                // Evaluated again at every resume.
+                self.taint_all();
+                self.uses(cond);
+            }
+            Stmt::AwaitCall(call) => {
+                self.uses(call);
+                self.taint_all();
+            }
+            Stmt::If {
+                cond,
+                then,
+                otherwise,
+            } => {
+                self.uses(cond);
+                let before = self.tainted.clone();
+                self.block(&then.stmts);
+                let after_then = std::mem::replace(&mut self.tainted, before);
+                if let Some(block) = otherwise {
+                    self.block(&block.stmts);
+                }
+                self.tainted.extend(after_then);
+            }
+            Stmt::While { cond, body } => {
+                if body.awaits() {
+                    // The next iteration reads the condition and the body
+                    // after the body's await.
+                    self.taint_all();
+                }
+                self.uses(cond);
+                self.block(&body.stmts);
+            }
+            Stmt::ForRange { from, to, body, .. } => {
+                self.uses(from);
+                self.uses(to);
+                if body.awaits() {
+                    self.taint_all();
+                    // The bound is read again at every iteration.
+                    self.uses(to);
+                }
+                self.block(&body.stmts);
+            }
+            // No await can appear inside these (3.8), so they read as
+            // straight-line code.
+            Stmt::IfLet {
+                value,
+                then,
+                otherwise,
+                ..
+            } => {
+                self.uses(value);
+                self.block(&then.stmts);
+                if let Some(block) = otherwise {
+                    self.block(&block.stmts);
+                }
+            }
+            Stmt::Match {
+                scrutinee, arms, ..
+            } => {
+                self.uses(scrutinee);
+                for arm in arms {
+                    self.block(&arm.body.stmts);
+                }
+            }
+            Stmt::ForQuery { query, body, .. } => {
+                self.uses(query);
+                self.block(&body.stmts);
+            }
+            Stmt::AtThis(body)
+            | Stmt::Positioned(_, body)
+            | Stmt::In(_, body)
+            | Stmt::Anchored(_, body) => self.block(&body.stmts),
+            Stmt::Summon { body, .. } | Stmt::Attach { body, .. } => {
+                if let Some(block) = body {
+                    self.block(&block.stmts);
+                }
+            }
+            Stmt::Unchecked(..) | Stmt::Break(_) | Stmt::Continue(_) | Stmt::Detach { .. } => {}
+        }
     }
 }

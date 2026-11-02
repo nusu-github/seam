@@ -1,4 +1,5 @@
 # Players round 2: tick-trigger advancements with nbt / items / score / location predicates (never passing) vs tick-function scans, 8 then 12 bots
+# Server: Carpet (`setup-carpet`). Pack: `python tools/gen_opt2_pack.py` then `--pack tools/packs/seam-test-opt2`
 forceload add -32 -32 32 32
 !wait 2
 gamerule advance_time false

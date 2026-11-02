@@ -173,7 +173,7 @@ Every named function declares a context requirement row with three slots:
 | Slot | Possible states | Requirement arises from | Provided by |
 |---|---|---|---|
 | `this` (`as`) | `none`, or an entity class `T` | `this`, field access, method calls, `@s`, targetless entity commands | `for b in <query>`, `if let b = <relation>`, `summon` and `attach` blocks, `entity` blocks (implicit) |
-| `at` | `none`, `some`, `this` | `~` and `^` coordinates, `@p`, `@n`, selectors with `distance`, `dx`/`dy`/`dz`, `sort=nearest` or `sort=furthest`, `summon`, and position-dependent vanilla commands ([3.11](#_3-11-vanilla-commands-in-source)) | `at this`, `positioned`, `for b in q at b`, `if let b = r at b`, `summon` blocks |
+| `at` | `none`, `some`, `this` | `~` and `^` coordinates, `@p`, `@n`, selectors with `distance` or `dx`/`dy`/`dz` that do not give their own origin (all three of `x`, `y`, `z`), `sort=nearest` or `sort=furthest`, `summon`, and position-dependent vanilla commands ([3.11](#_3-11-vanilla-commands-in-source)) | `at this`, `positioned`, `for b in q at b`, `if let b = r at b`, `summon` blocks |
 | `in` | a dimension ID, or `any` | calling a function that requires a specific dimension | `in <dimension>` blocks |
 
 #### Context checking rules
@@ -234,6 +234,14 @@ Every named function declares a context requirement row with three slots:
   matches entities in the current execution dimension, `at b` over such a
   selector preserves a known `in` dimension; an unbounded selector, a relation,
   or a spliced query resets `in` to `any`.
+- **Spatial selector keys.** `x`, `y`, `z`, `dx`, `dy`, `dz` take one number
+  each (the game has no range here), written `x = 0`, `dx = SIZE - 1` or
+  `x = X0 + 16` with any compile-time constant expression. `distance` and
+  `dx`/`dy`/`dz` measure from the execution position and so require `at`,
+  unless the selector gives all three of `x`, `y`, `z`: it then measures from
+  that point, and a world-context entry such as `tick` may use it. The
+  selector still searches the execution dimension, so a box in another
+  dimension is written inside `in <dimension> { ... }`.
 - **Defaults.** Context rows are explicit on every named function. Inside an
   `entity T { ... }` block, `this: T` is implicit. Free functions default to
   `{ this: none, at: none, in: any }`. `tick` and `load` are fixed at that
@@ -507,12 +515,16 @@ unknown external call (`+ ?`), or a total exceeding `N`, is a compile error.
 `await until <expr>`, and `await <call>()`:
 
 - **Signature and context reset.** Only functions whose declared row is
-  `{ this: T }` (an entity coroutine) or `{ this: none }` (a global coroutine)
-  may be `async`. Because `schedule` drops the caller's execution context,
-  resuming after any `await` resets the row to `{ this: T, at: this, in: any }`
-  for an entity coroutine and `{ this: none, at: none, in: any }` for a global
-  coroutine. When only one branch of an `if` awaits, the row after the `if` is
-  the meet of the two branches ([3.2](#_3-2-context-rows)).
+  `{ this: T }` or `{ this: T, at: this }` (an entity coroutine) or
+  `{ this: none }` (a global coroutine) may be `async`; a bare `at` or an `in`
+  names a position no resume can restore. Because `schedule` drops the
+  caller's execution context, resuming after any `await` resets the row to
+  `{ this: T, at: this, in: any }` for an entity coroutine and
+  `{ this: none, at: none, in: any }` for a global coroutine. An entity
+  coroutine declared `at this` starts with that same row: its caller needs only
+  the executor (`start b.launch()` inside `for b in q { }`), and the start, like
+  every resume, runs `at @s`. When only one branch of an `if` awaits, the row
+  after the `if` is the meet of the two branches ([3.2](#_3-2-context-rows)).
 - **Where `await` may appear.** `await` may appear at the top level of an
   `async fn` body and inside `if`/`else`, `while`, and integer-range `for`
   blocks where `this` is the coroutine's owner. It is a compile error inside
@@ -528,10 +540,14 @@ unknown external call (`+ ?`), or a total exceeding `N`, is a compile error.
     awaiting a coroutine on a different entity (`await b.f()`) or recursive
     `await` chains are compile errors.
 - **Locals across `await`.** Only `score` locals and `score`-backed parameters
-  (`int`, `bool`, `enum`) may be live across an `await`. An `nbt` local variable
-  or an NBT-passed parameter (`float`, `string`) used after an `await` (or
-  inside a loop that awaits) is a compile error because those locations live in
-  shared storage rather than per-entity scores.
+  (`int`, `bool`, `enum`) may be live across an `await`. An `nbt` local
+  variable or an NBT-passed parameter (`float`, `string`) lives in storage
+  shared by every instance of the coroutine, so a use of one with an `await`
+  between its definition and the use is a compile error: a parameter read
+  after the first `await`, a local declared before a loop that awaits and read
+  inside it, a `while` condition or range bound read after the body's `await`.
+  A local declared and consumed between two awaits, even inside a loop that
+  awaits, is allowed; nothing of it survives a suspension.
 - **Single instance per owner.** At most one instance of a given coroutine may
   run per entity (or globally for a global coroutine) at a time. Calling
   `start` while an instance is already running is a contract violation in
@@ -668,8 +684,8 @@ an assignment operator or `(`, `.`, `[`) is a vanilla command
   `execute` subcommands from left to right:
   - `@s` requires `this`.
   - Relative (`~`) or local (`^`) coordinates, `@p`, `@n`, and distance-based
-    selector keys (`distance`, `dx`, `dy`, `dz`, `sort=nearest`,
-    `sort=furthest`) require `at`.
+    selector keys (`distance`, `dx`, `dy`, `dz` without all of `x`, `y`, `z`;
+    `sort=nearest`, `sort=furthest`) require `at`.
   - Commands whose target or position argument is optional in the command tree
     require `this` or `at` when that argument is omitted:
     - Omitted target requires `this`: `kill`, `clear`, `gamemode <mode>`,

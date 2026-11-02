@@ -1,4 +1,5 @@
 # Player events on the Carpet 26.3 server: advancement rewards, criteria objectives, interaction entities
+# Server: Carpet (`setup-carpet`). Pack: `python tools/gen_events_pack.py` then `--pack tools/packs/seam-test-events`. The first-join expectations need `--fresh-world` (a bot's advancement progress persists in the world).
 forceload add -32 -32 32 32
 !wait 2
 gamerule advance_time false
@@ -7,12 +8,13 @@ gamerule send_command_feedback true
 time set noon
 kill @e[type=!player]
 scoreboard players reset * ev
+scoreboard players reset Bot
 scoreboard players set #mode ev 0
 scoreboard players set #tick_join.revoke ev 0
 !wait 1
 # A survival fake player at the spawn, facing south (+z)
 player Bot spawn at 0 -60 0 facing 0 0 in minecraft:overworld in survival
-!wait 3
+!wait 5
 list
 !expect Bot
 # tick trigger without revoke: fires once (first join) and never again
@@ -31,11 +33,12 @@ scoreboard players set #tick_join.revoke ev 0
 scoreboard players get Bot ev.joins
 !wait 1
 scoreboard players get Bot ev.joins
-# player_killed_entity: reward row (@s, position, dimension), timing, and chain accounting
-summon zombie 0 -60 2 {Tags:["ev.Target"],Health:1f,NoAI:1b,Silent:1b}
+# player_killed_entity: reward row (@s, position, dimension), timing, and chain accounting. A zombie has 2 armor, so a 1-damage punch leaves 0.08 of 1 hp; start at 0.5. It is noon here, so keep it from burning before the punch.
+summon zombie 0 -60 2 {Tags:["ev.Target"],Health:0.5f,NoAI:1b,Silent:1b}
+effect give @e[tag=ev.Target] minecraft:fire_resistance 60 0 true
 gamerule max_command_sequence_length 25
 player Bot look at 0 -59.2 2
-!wait 1
+!wait 2
 player Bot attack once
 !wait 2
 gamerule max_command_sequence_length 65536

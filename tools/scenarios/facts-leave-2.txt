@@ -1,4 +1,5 @@
 # Part 2: after the restart, read the offline bot's scores (a leave_game of 1 means the stop awarded and saved it)
+# Server: Carpet (`setup-carpet`). No pack: vanilla objectives created by the scenario
 scoreboard players get B30 ev.leave
 !expect B30 has 1
 scoreboard players get B30 ev.join

@@ -1,0 +1,26 @@
+// Probe: a zone without a `region` keyword (#88, D35). A box is six constants
+// over the spatial selector keys; with `x`, `y`, `z` given the selector has
+// its own origin, so `tick` needs no position. Scenario: tools/scenarios/zone.txt.
+namespace zone
+
+const X0 = 0
+const Y0 = 60
+const Z0 = 0
+const SIZE = 8
+
+entity Marker : minecraft:marker {
+    score inside: int
+}
+
+score in_box: int
+score in_ball: int
+score shifted: int
+
+tick {
+    in_box = count(@e[Marker, x = X0, y = Y0, z = Z0, dx = SIZE - 1, dy = SIZE - 1, dz = SIZE - 1])
+    in_ball = count(@e[Marker, x = 0.5, y = 60.5, z = 0.5, distance <= 3.0])
+    // A second box, shifted by one size along x: the constant folds in the argument.
+    shifted = count(@e[Marker, x = X0 + SIZE, y = Y0, z = Z0, dx = SIZE - 1, dy = SIZE - 1, dz = SIZE - 1])
+    for m in @e[Marker] { m.inside = 0 }
+    for m in @e[Marker, x = X0, y = Y0, z = Z0, dx = SIZE - 1, dy = SIZE - 1, dz = SIZE - 1] { m.inside = 1 }
+}

@@ -262,22 +262,16 @@ Create `rocket.seam`:
 ```seam
 namespace rocket
 
-async fn launch() as Entity {
+async fn launch() as Entity at this {
     for i in 0..3 {
-        at this {
-            playsound minecraft:block.note_block.pling master @a ~ ~ ~ 1 1
-            particle minecraft:campfire_cosy_smoke ~ ~ ~ 0.3 0.1 0.3 0.05 20
-        }
+        playsound minecraft:block.note_block.pling master @a ~ ~ ~ 1 1
+        particle minecraft:campfire_cosy_smoke ~ ~ ~ 0.3 0.1 0.3 0.05 20
         await 1s
     }
-    at this {
-        playsound minecraft:entity.generic.explode master @a ~ ~ ~ 1 1
-    }
+    playsound minecraft:entity.generic.explode master @a ~ ~ ~ 1 1
     effect give @s minecraft:levitation 2 30
     for t in 0..20 {
-        at this {
-            particle minecraft:firework ~ ~ ~ 0.2 0.2 0.2 0.1 15
-        }
+        particle minecraft:firework ~ ~ ~ 0.2 0.2 0.2 0.1 15
         await 2t
     }
     effect give @s minecraft:slow_falling 10 0
@@ -285,14 +279,14 @@ async fn launch() as Entity {
 ```
 
 Build and run `/function rocket:launch` (or
-`/execute as @e[type=pig,distance=..5] run function rocket:launch` to launch
+`/execute as @e[type=pig,distance=..5] at @s run function rocket:launch` to launch
 nearby pigs). The compiler splits `launch` at each `await`, stores loop
 counters in per-entity scores, and wakes sleeping entities using `/schedule`
 and game-time timestamps so coroutines survive chunk unloads and cancel cleanly
 if the program changes on `/reload`.
 
 > [!NOTE]
-> **Why is `at this` needed in `rocket.seam`?** Every `await` on an entity coroutine wakes with `execute as @e[...] at @s`, so resumption after a top-level `await` automatically provides `at: this`. However, an `async fn` signature only declares `as Entity` (not `at this`), so `launch` enters with `at: none`. Because the first iteration of `for i in 0..3` runs before any `await` (and a range loop's exit context merges its entry context with its body's context), `at` remains `none` outside a top-level `await`, and `at this { ... }` establishes the entity's current position for the positional commands.
+> **Why `at this` in the signature?** Every `await` on an entity coroutine wakes with `execute as @e[...] at @s`, so each resume has the entity's own position. Declaring `at this` gives the first segment the same row: the `~` coordinates measure from where the rocket is now, not where its caller stood, and the caller needs only the entity (`start b.launch()`, or the `/execute as ... run function` above), because the start runs `at @s` too. Without it, `launch` would enter with `at: none`, and every positional command before the first `await`, including the first iteration of `for i in 0..3`, would need an `at this { ... }` block.
 
 ## 5. Contracts and `--debug` builds
 
