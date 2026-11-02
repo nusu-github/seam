@@ -636,9 +636,11 @@ printed as `+ ?` (e.g. `6 + ?`). Declaring the target with `extern fn ... cost <
   state updates on a truncated chain, the compiler emits generated guard checks
   (`when` guards and `--debug` entry checks) at the start of a function before
   any user statements, and emits generated state commits (`<class>/drop`,
-  coroutine program-counter and wake updates, event epoch/leave resets, and
-  `on change` shadow copies) at the end of the function. User statement order is
-  never rearranged.
+  coroutine program-counter and wake updates) at the end of the function. A
+  scanned event settles its score before its handlers run instead (the reset, the
+  generation and `leave`, the `on change` shadow), so that a body that kills the
+  player or is cut short does not run again on the next tick. User statement order
+  is never rearranged.
 
 ### 3.10 Entry points and pack boundaries
 
@@ -942,9 +944,9 @@ tick over `@a` in `<ns>:_ev/scan` at the start of `<ns>:tick`:
   `leave_game`, `<ns>:load` increments a world-load epoch `#$epoch` in
   `<ns>.seam` whenever `@a` is empty at load time. A player whose stored
   `<ns>.ev.epoch` differs from `#$epoch` or whose `leave_game` score is `≥ 1`
-  has re-entered the world; `_ev/back` runs any `leave` handlers (except on
-  first join when `<ns>.ev.epoch` was unset), then any `join` handlers, and
-  updates `<ns>.ev.epoch` and `<ns>.ev.leave`. A `leave` handler cannot run while
+  has re-entered the world; `_ev/back` updates `<ns>.ev.epoch` and `<ns>.ev.leave`,
+  then runs any `leave` handlers (except on first join when `<ns>.ev.epoch` was
+  unset), then any `join` handlers. A `leave` handler cannot run while
   the player is gone: it runs at the return position, and the time of leaving is
   unknown. In single player, closing and reopening the world runs `leave` then
   `join` on the first tick. To act the moment someone leaves, count `@a` in an
@@ -958,23 +960,28 @@ boundaries:
 
 - **Shadow comparison:** `<ns>:load` creates a shadow objective
   `<ns>.prev.<field>`. In `<ns>:tick` (after `_ev/scan`), the compiler runs
-  `execute as @e[...,tag=<ns>.<Class>] unless score @s <field> = @s <ns>.prev.<field> at @s run function ...`
-  for every handler watching `<field>`, and then copies `@s <field>` into
-  `@s <ns>.prev.<field>`. Every instance of the class is scanned on every tick:
-  two writes in one tick are one change, and a write undone in the tick is none.
-  Handlers on one field run in declaration order, a class's and its subclass's
-  alike, and all see the same `old(<field>)`.
+  `execute as @e[...,tag=<ns>.<Class>,scores={<field>=-2147483648..}] unless score @s <field> = @s <ns>.prev.<field> at @s run function ...`
+  once per field and watched class. An instance that fired copies the shadow's
+  value into a register, for `old(<field>)`, and `@s <field>` into the shadow, and
+  then runs the handlers, so a handler that kills the player or is cut short by the
+  chain limit does not fire again. Every instance of the class is scanned on every
+  tick: two writes in one tick are one change, and a write undone in the tick is
+  none. Handlers on one field run in declaration order, a class's and its
+  subclass's alike, and all see the same `old(<field>)`.
 - **`old(<field>)` and edge detection:** Inside an `on change <field>` body,
   `old(<field>)` (or `old(this.<field>)`) reads `@s <ns>.prev.<field>`, allowing
   rising-edge (`if x > old(x)`), falling-edge (`if hp < old(hp)`), and threshold
   (`if hp <= 5 && old(hp) > 5`) checks without manual shadow variables. It reads
-  no other field, because no other has a shadow, and only with the handler's own
-  entity as the executor (not inside `for` or `if let`). A write to `<field>` in
-  the body is not seen as `old`, and is a change on the next tick.
-- **Initialization:** `summon` and `attach` initialize `@s <ns>.prev.<field>` to
-  `@s <field>`, after their block if they have one, so newly created or attached
-  entities do not fire a spurious change event on their first tick. An instance
-  from before the handler existed, whose shadow is unset, fires once.
+  no other field, and not inside `for` or `if let`, where the name means another
+  entity's field. A write to `<field>` in the body, on this instance or another, is
+  a change on the next tick, so `on change hp { hp = hp + 1 }` fires every tick.
+- **Initialization:** `summon` initializes `@s <ns>.prev.<field>` to `@s <field>`
+  after its block, so a new instance and the block's writes are not changes.
+  `attach` does so only if the shadow is unset: an instance already watched for the
+  field through another class keeps a change it has not reported. An instance whose
+  field is unset does not fire, and the field stays unset; one whose field is set
+  and whose shadow is not, such as an instance from before the handler existed,
+  fires once.
 
 #### 4. Periodic entry points (`every <time>`)
 

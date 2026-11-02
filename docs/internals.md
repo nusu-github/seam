@@ -296,17 +296,18 @@ entry points with staggered phases (`1 + (k mod period)` ticks).
 - **Constructors (`summon T`) and `attach T`:**
   - `summon Boss { ... }` lowers to `execute summon zombie run function <body-or-boss/new>`.
     `<ns>:boss/new` adds `<ns>.Boss` and all ancestor class tags, sets every
-    `score` field to its default (and copies it to `<ns>.prev.<field>` if watched
-    by `on change`), and—if the class has `nbt` fields—calls `<ns>:_rt/id` and
+    `score` field to its default, and—if the class has `nbt` fields—calls `<ns>:_rt/id` and
     `<ns>:boss/new.m0` to write initial `nbt` field values into
     `<ns>:seam/e/$(id0)` and append `{id: n}` to `<ns>:seam ids` (when
     `sweep every` is active).
   - `attach Boss { ... }` lowers to
     `execute if entity @s[type=zombie] unless entity @s[tag=<ns>.Boss] run ...`,
     calling `<ns>:boss/attach`, which adds the class tags, initializes only
-    unset fields (`execute unless score @s f = @s f run scoreboard players set @s f <default>`),
-    synchronizes `<ns>.prev.<field>`, and initializes unset `nbt` fields in
-    `<ns>:boss/attach.m0`.
+    unset fields (`execute unless score @s f = @s f run scoreboard players set @s f <default>`)
+    and initializes unset `nbt` fields in `<ns>:boss/attach.m0`. The statement copies
+    each watched field to `<ns>.prev.<field>` after `new` and any block (only when the
+    shadow is unset, for `attach`), with the block in its own function so that leaving
+    it early does not skip the copy.
   - `detach Boss` removes `<ns>.Boss` and the tags of any declared subclasses
     while leaving scores and `<ns>:seam/e/<id>` untouched.
 - **Record cleanup (`<class>/drop` and `_rt/sweep`):**
@@ -447,13 +448,15 @@ entry points with staggered phases (`1 + (k mod period)` ticks).
   parameter's register. Both return the score to `0`, its value at rest: `enable`
   makes an unset score `0`, so unset cannot mean "nothing happened".
 - **Field change scanners (`on change <field>`):**
-  Invoked in `<ns>:tick` immediately after `_ev/scan`. For each watched `score`
-  field, all handler dispatch lines
-  (`execute as @e[...,tag=<ns>.<Class>] at @s unless score @s <field> = @s <ns>.prev.<field> run function <ns>:<class>/change_<field>_<n>`)
-  run before the shadow copy line
-  (`execute as @e[...,tag=<ns>.<RootClass>] run scoreboard players operation @s <ns>.prev.<field> = @s <field>`),
-  so multiple handlers and subclass handlers on the same field all observe the
-  change and read `@s <ns>.prev.<field>` for `old(<field>)`.
+  Invoked in `<ns>:tick` immediately after `_ev/scan`. One line per field and
+  watched class
+  (`execute as @e[...,tag=<ns>.<Class>,scores={<field>=-2147483648..}] unless score @s <field> = @s <ns>.prev.<field> at @s run function ...`).
+  An instance that fired runs `scoreboard players operation #$old.<field> <ns>.seam = @s <ns>.prev.<field>`
+  and `scoreboard players operation @s <ns>.prev.<field> = @s <field>`, then the
+  handlers. The single handler of a field and class holds these two lines and is
+  what the line calls (`<ns>:<class>/change_<field>_<n>`); otherwise
+  `<ns>:_ev/change_<class>_<field>` holds them and calls the handlers, a subclass's
+  behind its tag. `old(<field>)` reads the register.
 - **Periodic entry points (`every <time>`):**
   Lower to `<ns>:every/<n>`, beginning with
   `schedule function <ns>:every/<n> <time> replace` followed by the body.
