@@ -2115,17 +2115,18 @@ fn the_tick_report_adds_up_the_entry_points_and_counts_the_scans() {
         "{report}"
     );
     assert!(
-        row("on change").contains("|@e[type=zombie,tag=t.G]|"),
+        row("on change").contains("|@e[type=zombie,tag=t.G,scores={hp=-2147483648..}]|"),
         "{report}"
     );
     assert!(row("every/0 (20t)").ends_with("/ 20"), "{report}");
     assert!(row("every/1 (5t)").contains(") / 5"), "{report}");
-    // Two lines of `on change`, the user's fork, a fork per period of `every/1`.
-    assert_eq!(row("scans per tick"), "3 + 1 / 5", "{report}");
+    // The `on change` line, the user's fork, `Boss`'s coroutine wake and poll
+    // (in `HEADER`), and a fork per period of `every/1`.
+    assert_eq!(row("scans per tick"), "4 + 1 / 5", "{report}");
     assert_eq!(row("chain limit"), "65536 (the default)", "{report}");
     assert_eq!(row("on Player.kill of Boss"), "3", "{report}");
     assert_eq!(row("on Player.death"), "3", "{report}");
-    assert_eq!(row("on change hp (G)"), "2", "{report}");
+    assert_eq!(row("on change hp (G)"), "4", "{report}");
     assert!(
         report.find("per tick").unwrap() < report.find("per event").unwrap(),
         "{report}"
