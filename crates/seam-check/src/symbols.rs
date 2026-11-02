@@ -481,14 +481,29 @@ fn fn_info(
         Some(resource) => In::Dim(resource.render()),
         None => In::Any,
     };
-    if decl.is_async && (at != At::None || dim != In::Any) {
+    // An entity coroutine may declare `at this` (#80): every resume has the
+    // executor's own position, and the start is given it by its caller's
+    // lowering. A bare `at`, an `in`, or `at this` on a global coroutine
+    // name a position no resume can restore.
+    if decl.is_async && (at == At::Some || dim != In::Any) {
         errors.push(
             error(
                 decl.name.span,
-                "an async function cannot require `at` or `in`",
+                "an async function cannot require a bare `at` or `in`",
                 "async",
             )
-            .with_note("after an `await` only the executor's own position is left; see design 3.8"),
+            .with_note("after an `await` only the executor's own position is left; see spec 3.8")
+            .with_help("an entity coroutine may declare `at this`"),
+        );
+    }
+    if decl.is_async && at == At::This && this == This::None {
+        errors.push(
+            error(
+                decl.name.span,
+                "only an entity coroutine can declare `at this`",
+                "async",
+            )
+            .with_note("a global coroutine resumes from `schedule`, which has no position"),
         );
     }
     if decl.is_async && !decl.ensures.is_empty() {

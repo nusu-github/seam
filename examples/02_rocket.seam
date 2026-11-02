@@ -5,31 +5,25 @@
 // loop counters live in scores on the entity, so any number of rockets can fly
 // at once. `seam build` prints what a waking tick costs.
 //
-//   /function rocket:launch                                           yourself
-//   /execute as @e[type=pig,distance=..5] run function rocket:launch  the pigs
+//   /function rocket:launch                                                 yourself
+//   /execute as @e[type=pig,distance=..5] at @s run function rocket:launch  the pigs
 //
 // Try: `await 1s` to `await 5t`; levitation strength 30 to 100.
 namespace rocket
 
-// `at this` is written out: an async function starts with no position of its
-// own, and `~` must not silently mean wherever the caller stood. Each block
-// measures from where the rocket is now, not where it took off.
-async fn launch() as Entity {
+// `at this` in the signature: every `~` below measures from where the rocket
+// is now, not where its caller stood. The caller needs only the entity; the
+// start and every wake-up run `at @s`.
+async fn launch() as Entity at this {
     for i in 0..3 {
-        at this {
-            playsound minecraft:block.note_block.pling master @a ~ ~ ~ 1 1
-            particle minecraft:campfire_cosy_smoke ~ ~ ~ 0.3 0.1 0.3 0.05 20
-        }
+        playsound minecraft:block.note_block.pling master @a ~ ~ ~ 1 1
+        particle minecraft:campfire_cosy_smoke ~ ~ ~ 0.3 0.1 0.3 0.05 20
         await 1s
     }
-    at this {
-        playsound minecraft:entity.generic.explode master @a ~ ~ ~ 1 1
-    }
+    playsound minecraft:entity.generic.explode master @a ~ ~ ~ 1 1
     effect give @s minecraft:levitation 2 30
     for t in 0..20 {
-        at this {
-            particle minecraft:firework ~ ~ ~ 0.2 0.2 0.2 0.1 15
-        }
+        particle minecraft:firework ~ ~ ~ 0.2 0.2 0.2 0.1 15
         await 2t
     }
     effect give @s minecraft:slow_falling 10 0

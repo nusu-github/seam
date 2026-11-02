@@ -131,7 +131,7 @@ fn pulse() at
 2. **Return type (`-> type`):** Supplied via `return expr`, `return result of <command>`, or `return success of <command>`.
 3. **Context requirement row ([spec 3.2](spec.md#_3-2-context-rows)):** Written after the parameter list and return type in this fixed order:
    - `as <Class>` — Required executor class (free functions only; implicit on methods).
-   - `at` or `at this` — Required execution position (`at` requires any valid position; `at this` requires the current executor's own position and rotation).
+   - `at` or `at this` — Required execution position (`at` requires any valid position; `at this` requires the current executor's own position and rotation). An `async fn` on an entity may declare `at this` and nothing else here ([spec 3.8](spec.md#_3-8-multi-tick-control-flow-flat-async)).
    - `in <dimension>` — Required dimension (e.g. `in minecraft:the_nether`).
    - Omitting the row requires no context (`{ this: none, at: none, in: any }`). `tick` and `load` cannot declare a row.
 4. **Contract & cost clauses ([spec 3.7](spec.md#_3-7-contracts)):** Follow the row in any order:
@@ -201,10 +201,11 @@ operator (`=`, `+=`, `-=`, `*=`, `/=`, `%=`) or `(`, `.`, `[` without whitespace
 (so `kill @s` is a command, `kill(this)` is a function call, and `time = 5` is
 an assignment).
 
-A command runs to the end of the line, `;`, or an unmatched `}` outside quotes
-and brackets. Comments (`//` or `/*`) cannot appear on the same line after a
-vanilla command because URLs and JSON strings inside commands may contain those
-characters; place comments on the line above.
+A command runs to the end of the line, `;`, an unmatched `}`, or a ` //`
+preceded by whitespace, all outside quotes (`"..."` and `'...'`) and brackets;
+the rest of such a line is a comment (`effect give @s minecraft:speed 5 1 true // dash buff`).
+A `//` inside quoted text or a JSON component (`"https://..."`) is part of the
+command. A block comment (`/* ... */`) cannot start on a command line.
 
 #### Command tree validation & context inference
 
@@ -222,7 +223,7 @@ command tree:
   (enchantments, biomes, damage types, etc.), non-`minecraft:` IDs, and `#tags`.
 - **Inferred context requirements:**
   - `@s` or omitted entity targets (`kill`, `clear`, `gamemode <mode>`, `tp <dest>`, `effect clear`, `team join`, `trigger`, `spectate`, `transfer`) require `this`.
-  - `~` or `^` coordinates, `@p`, `@n`, spatial selector keys (`distance`, `dx`, `dy`, `dz`, `sort=nearest`, `sort=furthest`), or omitted positions (`summon <type>`, `particle <effect>`, `setworldspawn`, `spawnpoint`, `locate`, `place`) require `at`.
+  - `~` or `^` coordinates, `@p`, `@n`, spatial selector keys (`distance`, `dx`, `dy`, `dz` without all of `x`, `y`, `z`; `sort=nearest`, `sort=furthest`), or omitted positions (`summon <type>`, `particle <effect>`, `setworldspawn`, `spawnpoint`, `locate`, `place`) require `at`.
   - An `execute` prefix (`as`, `at`, `positioned`, `on`, `summon`) provides what it establishes to the rest of its own line.
 - **Stale position warning after moving `@s`:**
   Moving the executor (`tp @s`, `teleport @s`, `ride @s mount`, `spreadplayers` on `@s`) inside an `at this` context leaves Minecraft's execution position at the old coordinates. Using `~`, `^`, `@p`, `distance`, or calling an `at` function afterwards emits a compile-time warning; wrap subsequent statements in `at this { ... }` to re-anchor at the new position, or `positioned ~ ~ ~ { ... }` to intentionally keep the old position.
@@ -377,6 +378,7 @@ declared entity class:
 @e[Boss, enraged, hp <= 100, distance <= 10]
 @e[Boss, !enraged, phase == Idle, limit = 1, sort = nearest]
 @a[5 <= distance <= 10, gamemode = survival]
+@a[x = X0, y = 64, z = X0 + 16, dx = SIZE - 1, dy = 10, dz = SIZE - 1]
 ```
 
 ### Selector argument forms
@@ -388,6 +390,7 @@ declared entity class:
 | `hp <= 100`, `hp < 100`, `hp == 100`, `10 <= hp <= 50` | `score` `int` field comparison (`<` on integers adjusts by 1) | `scores={hp=..100}`, `scores={hp=..99}`, `scores={hp=100}`, `scores={hp=10..50}` |
 | `phase == Idle` or `phase == Phase.Idle` | `score` `enum` field equality | `scores={phase=0}` |
 | `distance <= 10`, `5 <= distance <= 10`, `level >= 5` | Vanilla numeric range key (`distance`, `x_rotation`, `y_rotation`, `level`) | `distance=..10`, `distance=5..10`, `level=5..` |
+| `x = 0`, `dx = SIZE - 1`, `x = X0 + 16` | Spatial point key (`x`, `y`, `z`, `dx`, `dy`, `dz`): one number, a literal or a compile-time constant expression | `x=0`, `dx=7`, `x=116` |
 | `key = value` / `key = !value` | Vanilla key-value filter (`limit`, `sort`, `gamemode`, `team`, `type`, `tag`, `name`, `predicate`, `nbt={...}`) | Passed through (`limit=1`, `gamemode=!spectator`, etc.) |
 
 > [!NOTE]
@@ -395,6 +398,7 @@ declared entity class:
 > - Selector intervals in Minecraft are closed (`a..b` includes both `a` and `b`).
 > - On integer `score` fields, `<` and `>` are adjusted automatically (`hp < 100` compiles to `..99`). `!=` is not supported on score fields because vanilla selectors have no negated score range.
 > - On floating-point keys such as `distance`, strict `<` and `>` are compile errors; use `<=` and `>=`.
+> - `x`, `y`, `z`, `dx`, `dy`, `dz` take one number, never a range. A selector that gives all three of `x`, `y`, `z` measures from that point and needs no `at`; one with `distance` or `dx`/`dy`/`dz` alone measures from the execution position ([spec 3.2](spec.md#_3-2-context-rows)).
 
 ### Selector multiplicity and types
 
@@ -508,7 +512,7 @@ sel_arg     = ident
             | "!" ident
             | ident cmp_op add_expr
             | add_expr cmp_op ident cmp_op add_expr
-            | sel_key "=" sel_value ;
+            | sel_key "=" ( sel_value | add_expr ) ;
 sel_key     = ident | "tag" | "nbt" ;
 sel_value   = ident | resource | [ "-" ] ( INT | FLOAT ) | STRING | "!" sel_value
             | NBT ;

@@ -4,7 +4,6 @@
 use std::collections::HashSet;
 
 use super::contract::set_cond;
-use super::coroutine::names_in_block;
 use super::expr::{CallMode, Place, Value, World, add, operation, set};
 use super::*;
 use super::{MacroArg, Marks};
@@ -13,6 +12,7 @@ use seam_mc::execute::{Fork, Subcommand};
 use seam_mc::parse::Part;
 use seam_mir::mir::Cond;
 use seam_syntax::ast::AssignOp;
+use seam_syntax::names::names_in_block;
 
 /// Whether a vanilla line could write the score `name`: it names it as a
 /// word of its own (`scoreboard players set @s phase 5`,

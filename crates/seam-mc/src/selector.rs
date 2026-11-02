@@ -1,19 +1,15 @@
 //! Target selectors: the vanilla keys and the entity type argument.
 
-/// Vanilla selector keys that take a number, split by whether `<` and `>`
-/// make sense on them (they do not on floats, whose ranges are closed).
-pub const FLOAT_KEYS: &[&str] = &[
-    "distance",
-    "x",
-    "y",
-    "z",
-    "dx",
-    "dy",
-    "dz",
-    "x_rotation",
-    "y_rotation",
-];
+/// Vanilla selector keys that take a numeric range, split by whether `<`
+/// and `>` make sense on them (they do not on floats, whose ranges are
+/// closed).
+pub const FLOAT_KEYS: &[&str] = &["distance", "x_rotation", "y_rotation"];
 pub const INT_KEYS: &[&str] = &["level"];
+
+/// Vanilla selector keys that take one number, not a range: the origin and
+/// the extent of a box. A selector that gives all three of `x`, `y`, `z`
+/// measures from that point instead of the execution position.
+pub const POINT_KEYS: &[&str] = &["x", "y", "z", "dx", "dy", "dz"];
 
 /// The keys that keep a selector in the execution dimension (design 2.2).
 pub const DIMENSION_KEYS: &[&str] = &["distance", "x", "y", "z", "dx", "dy", "dz"];

@@ -1,0 +1,29 @@
+# Spatial selector keys as a zone (#88): a box and a ball with their own origin, counted from `tick` without a position. Pack: `cargo run -p seam-cli -- build tools/programs/zone.seam -o target/seam-zone`, then `--pack target/seam-zone` on the vanilla server.
+forceload add -32 -32 32 32
+!wait 2
+gamerule spawn_mobs false
+kill @e[type=!player]
+scoreboard players reset * in_box
+scoreboard players reset * in_ball
+scoreboard players reset * shifted
+# Three markers inside the box [0, 8) on each axis, two in the box shifted by SIZE (a marker is a point, so none sits on a face)
+summon marker 0.5 60.5 0.5 {Tags:["zone.Marker","m1"]}
+summon marker 4 64 4 {Tags:["zone.Marker","m2"]}
+summon marker 7.9 67.9 7.9 {Tags:["zone.Marker","m3"]}
+summon marker 8.1 60.5 0.5 {Tags:["zone.Marker","m4"]}
+summon marker 12 64 4 {Tags:["zone.Marker","m5"]}
+!wait 1
+scoreboard players get #in_box zone.seam
+!expect #in_box has 3
+# The ball of radius 3 around (0.5, 60.5, 0.5) holds the first marker only
+scoreboard players get #in_ball zone.seam
+!expect #in_ball has 1
+# The box shifted by SIZE holds the markers at x = 8.1 and 12
+scoreboard players get #shifted zone.seam
+!expect #shifted has 2
+# Per-marker flag set by the fork over the box
+scoreboard players get @e[tag=m2,limit=1] inside
+!expect has 1
+scoreboard players get @e[tag=m5,limit=1] inside
+!expect has 0
+kill @e[type=marker]
