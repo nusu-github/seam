@@ -44,6 +44,13 @@ impl Lowerer<'_> {
                     parts.push(format!("tag={}", ident.name));
                 }
                 SelectorArg::Not(ident) => parts.push(format!("tag=!{}", ident.name)),
+                SelectorArg::Compare { key, value, .. }
+                    if seam_mc::selector::POINT_KEYS.contains(&key.name.as_str()) =>
+                {
+                    // `x = X0 + 16`: one number, folded (#88).
+                    let value = self.selector_bound(value)?;
+                    parts.push(format!("{}={}", key.name, render_point(value)));
+                }
                 SelectorArg::Compare { key, op, value } => {
                     let value = self.selector_bound(value)?;
                     let range = cmp_of(*op)
@@ -83,6 +90,24 @@ impl Lowerer<'_> {
                         parts.push(format!("{}={range}", key.name));
                     }
                 }
+                SelectorArg::Vanilla {
+                    key,
+                    value: SelValue::Name(ident),
+                } if seam_mc::selector::POINT_KEYS.contains(&key.name.as_str()) => {
+                    // `x = X0`: the constant the checker folded at the name.
+                    let text = match self.checked.const_at(ident.span) {
+                        Some(seam_check::Const::Int(value)) => value.to_string(),
+                        Some(seam_check::Const::Float(value)) => render_point(Bound::Float(*value)),
+                        _ => {
+                            return Err(self.error(
+                                ident.span,
+                                "a selector's position needs a constant",
+                                "not constant",
+                            ));
+                        }
+                    };
+                    parts.push(format!("{}={text}", key.name));
+                }
                 SelectorArg::Vanilla { key, value } => {
                     parts.push(format!("{}={}", key.name, render_value(value)));
                 }
@@ -107,6 +132,21 @@ impl Lowerer<'_> {
         match self.const_value(expr) {
             Some(expr::Value::Float(value)) => Ok(Bound::Float(value)),
             _ => Err(self.unsupported(expr.span(), "a run-time value in a selector")),
+        }
+    }
+}
+
+/// One number of a point key: an integer as is, a float in the shortest
+/// form that reads back the same (`32`, `0.5`, `-1.5`).
+fn render_point(bound: Bound) -> String {
+    match bound {
+        Bound::Int(value) => value.to_string(),
+        Bound::Float(value) => {
+            if value.fract() == 0.0 && value.abs() < 1e15 {
+                format!("{}", value as i64)
+            } else {
+                format!("{value}")
+            }
         }
     }
 }

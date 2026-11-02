@@ -1266,6 +1266,10 @@ impl Lowerer<'_> {
         });
         let mut command = Command::new(Body::Call(id));
         command.modifiers = world.modifiers();
+        if info.is_async && info.row.at == At::This {
+            // The coroutine's body starts with the row every resume has (#80).
+            command.modifiers.push(Modifier::At("@s".to_owned()));
+        }
         if let Some(target) = store
             && result.is_none()
         {

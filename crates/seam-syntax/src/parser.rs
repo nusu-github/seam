@@ -117,36 +117,47 @@ fn is_place(expr: &Expr) -> bool {
 }
 
 /// Where a vanilla command that starts at `start` ends: at the line break,
-/// or at a `;` or an unmatched `}` outside double quotes and outside any
-/// `{ }` or `[ ]`, so that SNBT arrays such as `[I; 1, 2]` survive.
+/// at a `;` or an unmatched `}` outside quotes and outside any `{ }` or
+/// `[ ]` (so that SNBT arrays such as `[I; 1, 2]` survive), or at a ` //`
+/// that follows whitespace at that same depth, which starts a comment
+/// (#84): the `//` of a URL inside quoted text or a JSON component is
+/// never preceded by whitespace outside quotes.
 fn command_end(text: &str, start: usize) -> usize {
     let bytes = text.as_bytes();
     let mut i = start;
     let mut braces: i32 = 0;
     let mut brackets: i32 = 0;
-    let mut quoted = false;
+    let mut quote: Option<u8> = None;
     while i < bytes.len() {
         let b = bytes[i];
         if b == b'\n' {
             return i;
         }
-        if quoted {
+        if let Some(open) = quote {
             if b == b'\\' {
                 i += 2;
                 continue;
             }
-            if b == b'"' {
-                quoted = false;
+            if b == open {
+                quote = None;
             }
         } else {
             match b {
-                b'"' => quoted = true,
+                b'"' | b'\'' => quote = Some(b),
                 b'{' => braces += 1,
                 b'[' => brackets += 1,
                 b']' => brackets -= 1,
                 b'}' if braces == 0 && brackets == 0 => return i,
                 b'}' => braces -= 1,
                 b';' if braces == 0 && brackets == 0 => return i,
+                b'/' if braces == 0
+                    && brackets == 0
+                    && i > start
+                    && bytes[i - 1].is_ascii_whitespace()
+                    && bytes.get(i + 1) == Some(&b'/') =>
+                {
+                    return i;
+                }
                 _ => {}
             }
         }
@@ -1939,6 +1950,39 @@ impl<'a> Parser<'a> {
                 _ => self.expect_ident("a selector argument")?,
             };
             if self.eat(&Token::Assign).is_some() {
+                // `x = X0 + 16`, `x = -(A)`: a constant expression on a
+                // point key (#88) reads as `x == <expr>`; a bare literal or
+                // name stays a vanilla value, as `limit = 1` does.
+                let value_at = self.pos;
+                let expression = match self.peek() {
+                    Some(Token::LParen) => true,
+                    Some(Token::Int(_) | Token::Float(_) | Token::Ident(_) | Token::Minus) => {
+                        let mut look = self.pos + 1;
+                        if matches!(self.peek(), Some(Token::Minus)) {
+                            look += 1;
+                        }
+                        matches!(
+                            self.tokens.get(look).map(|(token, _)| token),
+                            Some(
+                                Token::Plus
+                                    | Token::Minus
+                                    | Token::Star
+                                    | Token::Slash
+                                    | Token::Percent
+                            )
+                        )
+                    }
+                    _ => false,
+                };
+                if expression {
+                    let value = self.expr_prec(PREC_ADD)?;
+                    return Ok(SelectorArg::Compare {
+                        key,
+                        op: BinaryOp::Eq,
+                        value: Box::new(value),
+                    });
+                }
+                self.pos = value_at;
                 let value = self.sel_value()?;
                 return Ok(SelectorArg::Vanilla { key, value });
             }
@@ -2590,6 +2634,58 @@ mod tests {
         assert_eq!(
             messages,
             vec!["cannot assign to this expression".to_owned()]
+        );
+    }
+
+    #[test]
+    fn a_trailing_comment_ends_a_command_but_a_url_does_not() {
+        // #84: ` //` after whitespace at depth 0 outside quotes starts a comment.
+        let stmts = body(
+            "effect give @s minecraft:speed 5 1 true // dash buff\ntellraw @a {\"text\":\"https://example.com/x\",\"color\":\"red\"} // link\nsay 'it''s // not a comment'\ntellraw @a [\"a //b\"]  //   c\n",
+        );
+        let texts: Vec<&str> = stmts
+            .iter()
+            .map(|stmt| match stmt {
+                Stmt::Command(command, _) => command.text.as_str(),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            texts,
+            [
+                "effect give @s minecraft:speed 5 1 true",
+                "tellraw @a {\"text\":\"https://example.com/x\",\"color\":\"red\"}",
+                "say 'it''s // not a comment'",
+                "tellraw @a [\"a //b\"]",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_point_key_takes_a_constant_expression() {
+        // #88: `x = X0 + 16` reads as `x == X0 + 16`; `x = 0` stays a value.
+        let stmts = body("let q = @e[x = X0 + 16, y = 64, z = -32, dx = 15.5, limit = 1]");
+        let Stmt::Let {
+            init: Expr::Selector { args, .. },
+            ..
+        } = &stmts[0]
+        else {
+            panic!("{:?}", stmts[0]);
+        };
+        assert!(
+            matches!(&args[0], SelectorArg::Compare { key, op: BinaryOp::Eq, .. } if key.name == "x")
+        );
+        assert!(
+            matches!(&args[1], SelectorArg::Vanilla { key, value: SelValue::Int(64) } if key.name == "y")
+        );
+        assert!(
+            matches!(&args[2], SelectorArg::Vanilla { key, value: SelValue::Int(-32) } if key.name == "z")
+        );
+        assert!(
+            matches!(&args[3], SelectorArg::Vanilla { key, value: SelValue::Float(f) } if key.name == "dx" && *f == 15.5)
+        );
+        assert!(
+            matches!(&args[4], SelectorArg::Vanilla { key, value: SelValue::Int(1) } if key.name == "limit")
         );
     }
 }

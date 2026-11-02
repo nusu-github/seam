@@ -221,7 +221,7 @@ fn coroutines_follow_the_async_rules() {
     accepts("fn f() as Boss { start phase2(); cancel phase2() }\n");
     rejects(
         "async fn f() as Boss at { }\n",
-        "an async function cannot require `at` or `in`",
+        "an async function cannot require a bare `at` or `in`",
     );
     rejects(
         "async fn f() as Boss ensures true { }\n",
@@ -352,7 +352,10 @@ fn a_bounded_query_keeps_the_dimension_across_at() {
         "fn n() in minecraft:the_nether {}\nfn f() at in minecraft:the_nether { if let b = @e[Boss, distance <= 10, limit = 1] at b { n() } }\n",
     );
     accepts(
-        "fn n() in minecraft:the_nether {}\nfn f() at in minecraft:the_nether { for b in @e[Boss, dx <= 4] at b { n() } }\n",
+        "fn n() in minecraft:the_nether {}\nfn f() at in minecraft:the_nether { for b in @e[Boss, dx = 4] at b { n() } }\n",
+    );
+    accepts(
+        "fn n() in minecraft:the_nether {}\nfn f() in minecraft:the_nether { for b in @e[Boss, x = 0, y = 64, z = 0, dx = 4] at b { n() } }\n",
     );
     // A relation and an unbounded query may lead anywhere.
     rejects(
@@ -1023,5 +1026,101 @@ fn a_partly_spliced_argument_still_needs_its_position() {
     );
     accepts(
         "const D = 5\nfn f() as Boss at this { particle minecraft:flame ^ ^ ^${D} 0 0 0 0 10 }\n",
+    );
+}
+
+#[test]
+fn spatial_keys_take_one_number_and_an_origin_needs_no_position() {
+    // #88: `x`, `y`, `z`, `dx`, `dy`, `dz` are single numbers, not ranges.
+    rejects(
+        "fn f() at { for b in @e[Boss, dx <= 4] { } }\n",
+        "`dx` takes one number, as in `dx = 0`",
+    );
+    rejects(
+        "fn f() at { for b in @e[Boss, 1 <= x <= 4] { } }\n",
+        "`x` takes one number",
+    );
+    // A box with its own origin measures from that point: no `at` needed.
+    accepts(
+        "const X0 = 100\ntick { for b in @e[Boss, x = X0 + 16, y = 64, z = -32, dx = 15, dy = 10, dz = 15] { b.hit(1) } }\n",
+    );
+    accepts("tick { for p in @a[x = 0, y = 64, z = 0, distance <= 24] { } }\n");
+    accepts("tick { for p in @a[x = 0.5, y = 64, z = -1.5, dx = 32.5] { } }\n");
+    // Without all three, the executor's position is the origin.
+    rejects(
+        "tick { for b in @e[Boss, x = 0, y = 64, dx = 4] { } }\n",
+        "this selector needs a position",
+    );
+    rejects(
+        "tick { for b in @e[Boss, dx = 4] { } }\n",
+        "this selector needs a position",
+    );
+    // The value is fixed at compile time.
+    rejects(
+        "score k: int\ntick { for b in @e[Boss, x = k, y = 0, z = 0] { } }\n",
+        "is not a constant",
+    );
+    rejects(
+        "score k: int\ntick { for b in @e[Boss, x = k + 1, y = 0, z = 0] { } }\n",
+        "not a constant",
+    );
+    rejects(
+        "tick { for b in @e[Boss, x = minecraft:stone, y = 0, z = 0] { } }\n",
+        "`x` takes a number or a constant",
+    );
+}
+
+#[test]
+fn an_entity_coroutine_may_declare_at_this() {
+    // #80: the body starts with the row every resume has.
+    accepts(
+        "entity Elite : Boss {\n  async fn launch() at this {\n    particle minecraft:flame ~ ~1 ~ 0 0 0 0 1\n    await 1t\n    for i in 0..3 { particle minecraft:flame ~ ~1 ~ 0 0 0 0 1; await 1t }\n  }\n}\nfn f() { for b in @e[Elite] { start b.launch() } }\n",
+    );
+    accepts(
+        "async fn launch() as Boss at this { particle minecraft:flame ~ ~1 ~ 0 0 0 0 1; await 1t }\nfn f() { for b in @e[Boss] { start launch() } }\n",
+    );
+    rejects(
+        "entity Elite : Boss {\n  async fn launch() at { await 1t }\n}\n",
+        "an async function cannot require a bare `at` or `in`",
+    );
+    rejects(
+        "async fn g() at this { await 1t }\n",
+        "only an entity coroutine can declare `at this`",
+    );
+}
+
+#[test]
+fn nbt_locals_and_storage_parameters_cannot_cross_an_await() {
+    // #79, spec 3.8.
+    rejects(
+        "entity Elite : Boss {\n  async fn f() {\n    nbt v: float = 1.5\n    await 1t\n    nbt w: float = v\n  }\n}\n",
+        "`v` is an `nbt` local",
+    );
+    rejects(
+        "entity Elite : Boss {\n  async fn f(speed: float) {\n    await 1t\n    nbt w: float = speed\n  }\n}\n",
+        "`speed` is a `float` parameter",
+    );
+    rejects(
+        "entity Elite : Boss {\n  async fn f(name: string) {\n    for i in 0..3 { tellraw @a \"${name}\"; await 1t }\n  }\n}\n",
+        "`name` is a `string` parameter",
+    );
+    accepts(
+        "entity Elite : Boss {\n  async fn f(speed: float) {\n    score s = int(speed)\n    nbt v: float = 1.5\n    nbt w: float = v\n    await 1t\n    hp = s\n  }\n}\n",
+    );
+    // Declared and consumed between two awaits, inside a loop that awaits:
+    // nothing survives a suspension (the shape of `examples/09_raytrace.seam`).
+    accepts(
+        "entity Elite : Boss {\n  async fn f() {\n    for i in 0..3 {\n      nbt v: float = float(i) * 0.5\n      nbt w: float = v + 1.0\n      hp = int(w)\n      await 1t\n    }\n  }\n}\n",
+    );
+    // Declared before the loop and read inside it: the second iteration
+    // reads it after the first iteration's await.
+    rejects(
+        "entity Elite : Boss {\n  async fn f() {\n    nbt v: float = 1.5\n    for i in 0..3 {\n      hp = int(v)\n      await 1t\n    }\n  }\n}\n",
+        "`v` is an `nbt` local",
+    );
+    // A `while` condition is re-read after the body's await.
+    rejects(
+        "entity Elite : Boss {\n  async fn f(s: string) {\n    while hp > 0 {\n      hp = hp - 1\n      await 1t\n      tellraw @a \"${s}\"\n    }\n  }\n}\n",
+        "`s` is a `string` parameter",
     );
 }

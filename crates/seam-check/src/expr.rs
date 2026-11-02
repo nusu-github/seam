@@ -4,7 +4,7 @@ use super::symbols::{BUILTIN_FUNCTIONS, RELATIONS};
 use super::*;
 use seam_base::ctx::check_call;
 use seam_base::types::Multiplicity;
-use seam_mc::selector::{DIMENSION_KEYS, FLOAT_KEYS, INT_KEYS, VANILLA_KEYS};
+use seam_mc::selector::{DIMENSION_KEYS, FLOAT_KEYS, INT_KEYS, POINT_KEYS, VANILLA_KEYS};
 
 /// Whether `expr` is a selector that matches only entities in the dimension
 /// it runs in: an entity it binds is in that dimension, so `at b` stays
@@ -15,9 +15,9 @@ pub(super) fn bounds_dimension(expr: &Expr) -> bool {
         return false;
     };
     args.iter().any(|arg| match arg {
-        SelectorArg::Compare { key, .. } | SelectorArg::Between { key, .. } => {
-            DIMENSION_KEYS.contains(&key.name.as_str())
-        }
+        SelectorArg::Compare { key, .. }
+        | SelectorArg::Between { key, .. }
+        | SelectorArg::Vanilla { key, .. } => DIMENSION_KEYS.contains(&key.name.as_str()),
         _ => false,
     })
 }
@@ -626,9 +626,17 @@ impl Checker {
                 );
             }
         }
-        let mismatches = check_call(&self.symbols.classes, &effective_row, &info.row);
+        // A coroutine that declares `at this` is started and called with
+        // `execute at @s` added by the lowering (#80), so its caller needs
+        // only the executor; an `await f()` inlines the body and must have
+        // the position itself.
+        let mut need = info.row.clone();
+        if info.is_async && info.row.at == At::This && mode != CallMode::Await {
+            need.at = At::None;
+        }
+        let mismatches = check_call(&self.symbols.classes, &effective_row, &need);
         self.report_mismatches(&info, &mismatches, span, &cx.name, receiver_name);
-        if info.row.at != At::None && mismatches.is_empty() {
+        if need.at != At::None && mismatches.is_empty() {
             self.stale_position(
                 cx,
                 span,
@@ -885,6 +893,11 @@ impl Checker {
         span: Span,
     ) -> Option<Ty> {
         let mut needs_at: Option<&'static str> = None;
+        // `distance` and `dx`/`dy`/`dz` measure from the execution position
+        // unless the selector gives its own origin with all of `x`, `y`,
+        // `z` (#88); decided after every argument is seen.
+        let mut spatial = false;
+        let mut origin = [false; 3];
         let mut limit_one = false;
         let base_class = match var {
             's' => match row.this {
@@ -966,9 +979,25 @@ impl Checker {
                         );
                     }
                 },
+                SelectorArg::Compare { key, op, value }
+                    if POINT_KEYS.contains(&key.name.as_str()) =>
+                {
+                    if *op != BinaryOp::Eq {
+                        self.error_at(
+                            key.span,
+                            format!(
+                                "`{}` takes one number, as in `{} = 0`; the game has no range here",
+                                key.name, key.name
+                            ),
+                            "range",
+                        );
+                    }
+                    let value_ty = self.expr(cx, row, value);
+                    self.point_key(cx, key, value, value_ty, &mut spatial, &mut origin);
+                }
                 SelectorArg::Compare { key, op, value } => {
                     let value_ty = self.selector_value(cx, row, class, key, value);
-                    self.selector_key(class, key, Some(*op), &[value_ty], &mut needs_at);
+                    self.selector_key(class, key, Some(*op), &[value_ty], &mut spatial);
                 }
                 SelectorArg::Between {
                     low,
@@ -993,7 +1022,18 @@ impl Checker {
                     } else {
                         BinaryOp::Le
                     };
-                    self.selector_key(class, key, Some(op), &[low_ty, high_ty], &mut needs_at);
+                    if POINT_KEYS.contains(&key.name.as_str()) {
+                        self.error_at(
+                            key.span,
+                            format!(
+                                "`{}` takes one number, as in `{} = 0`; the game has no range here",
+                                key.name, key.name
+                            ),
+                            "range",
+                        );
+                    } else {
+                        self.selector_key(class, key, Some(op), &[low_ty, high_ty], &mut spatial);
+                    }
                 }
                 SelectorArg::Vanilla { key, value } => match key.name.as_str() {
                     "limit" => {
@@ -1008,6 +1048,47 @@ impl Checker {
                         }
                     }
                     other if VANILLA_KEYS.contains(&other) => {}
+                    other if POINT_KEYS.contains(&other) => {
+                        // `x = 0`, `x = -32.5`, `x = X0`: a literal, or a
+                        // constant typed as the expression it names.
+                        let value_ty = match value {
+                            SelValue::Int(_) => Some(Ty::Int),
+                            SelValue::Float(_) => Some(Ty::Float),
+                            SelValue::Name(ident) => {
+                                let expr = Expr::Name(ident.clone());
+                                self.expr(cx, row, &expr)
+                            }
+                            _ => {
+                                self.error_at(
+                                    key.span,
+                                    format!("`{other}` takes a number or a constant, as in `{other} = 0` or `{other} = X0`"),
+                                    "value",
+                                );
+                                None
+                            }
+                        };
+                        if let SelValue::Name(ident) = value
+                            && value_ty.is_some()
+                            && !self.consts.contains_key(&ident.span)
+                        {
+                            self.error_at(
+                                ident.span,
+                                format!("`{}` is not a constant; a selector's `{other}` is fixed at compile time", ident.name),
+                                "not constant",
+                            );
+                        }
+                        if let Some(ty) = &value_ty
+                            && !ty.is_numeric()
+                        {
+                            let given = self.render(ty);
+                            self.error_at(
+                                key.span,
+                                format!("`{other}` takes a number, but this is `{given}`"),
+                                "value",
+                            );
+                        }
+                        self.note_origin(other, &mut spatial, &mut origin);
+                    }
                     other if FLOAT_KEYS.contains(&other) || INT_KEYS.contains(&other) => {
                         self.error_at(
                             key.span,
@@ -1024,6 +1105,11 @@ impl Checker {
                     }
                 },
             }
+        }
+        if spatial && !origin.iter().all(|given| *given) {
+            needs_at.get_or_insert(
+                "`distance` and `dx`/`dy`/`dz` measure from the executor's position unless the selector gives all of `x`, `y`, `z`",
+            );
         }
         if let Some(reason) = needs_at {
             if row.at < At::Some {
@@ -1048,6 +1134,49 @@ impl Checker {
             _ => Multiplicity::Many,
         };
         Some(Ty::Entity(class, multiplicity))
+    }
+
+    /// A point key of a selector (#88): `x`, `y`, `z` set the origin, the
+    /// extents only mark the selector spatial. The value must be numeric
+    /// and constant; the lowering reads its folded value.
+    fn point_key(
+        &mut self,
+        cx: &mut FnCtx,
+        key: &Ident,
+        value: &Expr,
+        value_ty: Option<Ty>,
+        spatial: &mut bool,
+        origin: &mut [bool; 3],
+    ) {
+        if let Some(ty) = &value_ty
+            && !ty.is_numeric()
+        {
+            let given = self.render(ty);
+            self.error_at(
+                key.span,
+                format!("`{}` takes a number, but this is `{given}`", key.name),
+                "value",
+            );
+        } else if value_ty.is_some() && !self.is_constant(cx, value) {
+            self.error_at(
+                value.span(),
+                format!(
+                    "a selector's `{}` is fixed at compile time; this is not a constant",
+                    key.name
+                ),
+                "not constant",
+            );
+        }
+        self.note_origin(&key.name, spatial, origin);
+    }
+
+    fn note_origin(&self, key: &str, spatial: &mut bool, origin: &mut [bool; 3]) {
+        match key {
+            "x" => origin[0] = true,
+            "y" => origin[1] = true,
+            "z" => origin[2] = true,
+            _ => *spatial = true,
+        }
     }
 
     /// The value a score field is compared with in a selector: a bare
@@ -1082,7 +1211,7 @@ impl Checker {
         key: &Ident,
         op: Option<BinaryOp>,
         values: &[Option<Ty>],
-        needs_at: &mut Option<&'static str>,
+        spatial: &mut bool,
     ) {
         let name = key.name.as_str();
         if let Some(field) = self.symbols.field(class, name).cloned() {
@@ -1158,10 +1287,8 @@ impl Checker {
                     );
                 }
             }
-            if matches!(name, "distance" | "dx" | "dy" | "dz") {
-                needs_at.get_or_insert(
-                    "`distance` and `dx`/`dy`/`dz` measure from the executor's position",
-                );
+            if name == "distance" {
+                *spatial = true;
             }
             return;
         }

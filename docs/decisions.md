@@ -1906,3 +1906,72 @@ the server directory: 60 MB of game jars under a license that forbids
 redistribution. A `--carpet` flag on `setup` instead of a subcommand: the
 two servers differ in jar, mods, port and player count, and a separate
 subcommand keeps the vanilla path untouched.
+
+## D37. Preparatory fixes for v0.3.0: spatial selector keys, `at this` on entity coroutines, storage across `await`, trailing comments (2026-11-02)
+
+Context. Four defects found by the v0.2 dogfood and by the framework test
+of D35, fixed ahead of the entry-point work of v0.3.0 (design item A2).
+The spatial selector keys `x`, `y`, `z`, `dx`, `dy`, `dz` were read as
+ranges (the game takes a single number), demanded `at` even when the
+selector gave its own origin, and emitted a `const` on the right side as
+its name, so a zone could not be written as a selector (#88); an entity
+`async fn` could not declare `at this`, so every positional command
+before its first `await` needed an `at this { }` block (#80, the shape of
+`examples/02_rocket.seam`); the checker did not enforce spec 3.8's rule
+that `nbt` locals and `float`/`string` parameters cannot be live across an
+`await`, and the lowering rebound such parameters as scores (#79);
+and a `//` comment could not follow a vanilla command on its line, which
+61% of the surveyed packs do (#84, #52).
+
+Decisions.
+
+- The six spatial keys take one number: a literal, or any compile-time
+  constant expression (`x = X0 + 16`, `dx = SIZE - 1`), folded by the
+  checker and written as a number. `FLOAT_KEYS` keeps the range keys
+  (`distance`, `x_rotation`, `y_rotation`); `POINT_KEYS` holds the six.
+  A selector that gives all three of `x`, `y`, `z` measures from that
+  point and does not require `at`; `distance` or `dx`/`dy`/`dz` without
+  the full origin still do. The dimension rule is unchanged: such a
+  selector searches the execution dimension, so a box in another
+  dimension is written inside `in <dimension> { }`. Spec 3.2, 3.11;
+  syntax 8, 10.
+- An entity coroutine may declare `at this` and nothing else in its row
+  (a bare `at` or an `in` names a position no resume can restore; a global
+  coroutine has no executor). Its body starts with
+  `{ this: T, at: this }`, the row of every resume. The caller needs only
+  the executor: the lowering adds `at @s` to a `start` and to a direct
+  call of such a coroutine, as the wake dispatch already does; an
+  `await f()` inlines the body and must have the position itself.
+  `examples/02_rocket.seam` and the tutorial drop their `at this { }`
+  blocks. Spec 3.8; syntax 4.
+- Spec 3.8's rule is enforced by a liveness walk, and its wording is
+  sharpened: a storage-backed name (an `nbt` local, a `float` or `string`
+  parameter) is rejected when an `await` lies between its definition and
+  a use. That covers a parameter read after the first `await`, a local
+  declared before a loop that awaits and read inside it, and a `while`
+  condition or range bound read after the body's await. A local declared
+  and consumed between two awaits is allowed even inside a loop that
+  awaits (nothing of it survives a suspension), which is what
+  `examples/09_raytrace.seam` does; the earlier wording ("or inside a
+  loop that awaits") would have rejected it. The name scan the lowering
+  used for per-entity scores moves to `seam_syntax::names` and is shared.
+- A ` //` preceded by whitespace, outside quotes (`"` and `'`) and
+  outside `{ }` and `[ ]`, ends a vanilla command and starts a comment.
+  The `//` of a URL sits inside quoted text or a JSON component and is
+  never preceded by whitespace at depth zero. Syntax 6.1.
+
+Consequences. `seam-mc` (`selector.rs`), `seam-syntax` (`parser.rs`,
+`names.rs`), `seam-check` (`expr.rs`, `symbols.rs`, `lib.rs`),
+`seam-lower` (`selector.rs`, `expr.rs`, `coroutine.rs`, `stmt.rs`); the
+probe `tools/programs/zone.seam` with `tools/scenarios/zone.txt`;
+`examples/02_rocket.seam` (its golden output changes: the start function
+no longer wraps its commands); `docs/spec.md`, `docs/syntax.md`,
+`docs/tutorial.md`. Output of every other program is unchanged.
+
+Alternatives. A `region` declaration (the earlier roadmap): rejected by
+D35; a zone is six constants over these keys. Requiring `at this` from
+the caller of a coroutine declared `at this`: correct but the friction the
+issue describes, and the wake dispatch already supplies the position, so
+the start does the same. Keeping the blanket "inside a loop that awaits"
+rule: rejects a correct program (the raytrace example), against the v0.2
+rule that correct programs are not refused.

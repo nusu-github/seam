@@ -1653,3 +1653,50 @@ fn return_result_of_is_the_games_return_run() {
         1
     );
 }
+
+#[test]
+fn a_box_selector_folds_its_constants_and_needs_no_position() {
+    // #88: point keys are single numbers; with `x`, `y`, `z` given, `tick`
+    // may use the box without `at`.
+    let body = "const X0 = 100\ntick {\n  for b in @e[Boss, x = X0 + 16, y = 64.5, z = -32, dx = 15, dy = 10.0, dz = 15] { b.hit(1) }\n  for p in @a[x = 0, y = 64, z = 0, distance <= 24] { tellraw @s \"in\" }\n}\n";
+    let lines = function(body, "tick");
+    assert!(
+        lines
+            .iter()
+            .any(|line| line
+                .contains("@e[type=zombie,tag=t.Boss,x=116,y=64.5,z=-32,dx=15,dy=10,dz=15]")),
+        "{lines:?}"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("@a[x=0,y=64,z=0,distance=..24]")),
+        "{lines:?}"
+    );
+}
+
+#[test]
+fn a_coroutine_declared_at_this_is_started_at_the_executor() {
+    // #80: the start is wrapped in `at @s`, so the body and every resume
+    // share the row `{ this: T, at: this }`.
+    let body = "entity Elite : Boss {\n  async fn launch() at this {\n    particle minecraft:flame ~ ~1 ~ 0 0 0 0 1\n    await 1t\n    particle minecraft:flame ~ ~2 ~ 0 0 0 0 1\n  }\n}\nfn f() { for b in @e[Elite] { start b.launch() } }\nfn g() as Elite { start launch() }\n";
+    let f = function(body, "f");
+    assert!(
+        f.iter().any(|line| line
+            == "execute as @e[type=zombie,tag=t.Elite] at @s run function t:elite/launch"),
+        "{f:?}"
+    );
+    let g = function(body, "g");
+    assert!(
+        g.iter()
+            .any(|line| line == "execute at @s run function t:elite/launch"),
+        "{g:?}"
+    );
+    let start = function(body, "elite/launch");
+    assert!(
+        start
+            .iter()
+            .any(|line| line.starts_with("particle minecraft:flame ~ ~1 ~")),
+        "{start:?}"
+    );
+}
