@@ -986,13 +986,18 @@ A top-level `every <time> { ... }` block runs periodically with context row
   whose first command is `schedule function <ns>:every/<n> <time> replace`
   followed by the block body. Placing `schedule` first ensures the periodic loop
   continues even if the body is cut short by `max_command_sequence_length`.
-- **Phase staggering:** To avoid firing all periodic tasks on the same tick,
-  `<ns>:load` starts the `k`-th periodic entry point (`k = 0, 1, ...`) with an
-  initial delay of `1 + (k mod period_ticks)` ticks using `replace`, so a
-  `/reload` restarts the phases instead of doubling the blocks. Blocks of coprime
-  periods (`5t` and `7t`) still coincide once per product of the periods. A block
-  removed from the program needs nothing: its pending `schedule` finds no function
-  and does nothing.
+- **Phase staggering:** To avoid firing the blocks of one period on the same tick,
+  `<ns>:load` starts the `k`-th block of each period (`k = 0, 1, ...`) with a delay
+  of `1 + (k mod period_ticks)` ticks using `replace`, before the user's `load`
+  blocks, which may return early. Blocks of coprime periods (`5t` and `7t`) still
+  coincide once per product of the periods. A block removed from the program needs
+  nothing: its pending `schedule` finds no function and does nothing.
+- **Every `load` restarts the period:** `replace` keeps a `/reload` from doubling a
+  block, and also drops what remained of its period. So a block fires within its
+  phase of every `/reload` and server start, the latter with no player online, and a
+  period longer than the time between restarts never completes. This is the same as
+  a self-rescheduling function written by hand. A body that must keep a long period
+  across restarts reads the game time and compares it with a score it stored.
 - **Row and order:** The row is `tick`'s, and `await` is an error; `start f()`
   starts a coroutine. Scheduled functions run after `#minecraft:tick` in the same
   server tick (spec 3.10). The `cost` of a block is one firing, `1 + body`.

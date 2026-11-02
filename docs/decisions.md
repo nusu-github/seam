@@ -2273,11 +2273,19 @@ Decision.
 - The function's first line is `schedule function <ns>:every/<k> <time> replace`,
   so that a body cut short by the chain limit does not stop the period, and the
   rest is the body. `cost` prints one firing, `1 + body`.
-- `load` ends with `schedule function <ns>:every/<k> <1 + k mod period>t replace`:
-  always at least `1t`, never a direct call, because a world still loading has no
-  players or chunks and a `/reload` must not fire outside the period. The phases
-  spread blocks of one period over its ticks; coprime periods still coincide, which
-  is arithmetic. `replace` keeps a `/reload` from doubling them.
+- `load` has `schedule function <ns>:every/<k> <1 + k mod period>t replace`, with `k`
+  counted among the blocks of that period, before the user's `load` blocks, which
+  may return early or run out of chain. The phases spread blocks of one period over
+  its ticks; coprime periods still coincide, which is arithmetic. `replace` keeps a
+  `/reload` from doubling them.
+- **Every `load` restarts the period, and this is documented, not hidden.** A block
+  fires within its phase of each `/reload` and server start, with no player online
+  at a start; a period longer than the time between restarts never completes. To
+  hold a period across them, the compiler would stamp the game time on every firing
+  (3 commands) for a check in `load`, a price every block pays for what a few need;
+  a marker without the stamp would leave a block stopped for good once its pack is
+  disabled across its due tick. The admission test asks for what an expert writes,
+  which is this; a body that needs the long period keeps it with `time query`.
 - No `schedule clear` for a block that was removed, against the design:
   `FunctionCallback` looks the function up and does nothing if it is gone, so the
   pending entry fires once to no effect and does not come back. The storage entry
