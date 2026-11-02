@@ -17,6 +17,6 @@ fn boss_example_parses() {
         Ok(module) => module,
         Err(diagnostics) => panic!("{}", diag::render(&file, &diagnostics)),
     };
-    assert_eq!(module.namespace.name, "boss_fight");
+    assert_eq!(module.namespace.as_ref().unwrap().name, "boss_fight");
     insta::assert_debug_snapshot!(module);
 }

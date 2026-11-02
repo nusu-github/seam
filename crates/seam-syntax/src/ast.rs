@@ -32,8 +32,19 @@ impl Resource {
 /// One source file: `namespace ns` followed by items.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Module {
-    pub namespace: Ident,
+    /// `namespace <ns>`: required of the root file, optional in a file
+    /// read through `import`, which inherits the root's (spec 3.10).
+    pub namespace: Option<Ident>,
     pub items: Vec<Item>,
+}
+
+/// `import "<path>"` at the top of a file: `path` is as written, relative to
+/// the importing file, `.seam` optional (spec 3.10).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ImportDecl {
+    pub path: String,
+    pub path_span: Span,
+    pub span: Span,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -45,6 +56,7 @@ pub enum Item {
     Enum(EnumDecl),
     Tick(Block),
     Load(Block),
+    Import(ImportDecl),
 }
 
 /// `enum Phase { Idle, Charge = 5, Laser }` (syntax 9, design 3.4).

@@ -75,6 +75,8 @@ pub enum Token {
     // Items
     #[token("namespace")]
     Namespace,
+    #[token("import")]
+    Import,
     #[token("entity")]
     Entity,
     #[token("fn")]

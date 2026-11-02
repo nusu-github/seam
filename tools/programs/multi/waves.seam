@@ -1,0 +1,19 @@
+// The wave logic. The namespace is written out here (it must match the
+// root's) and `main` is imported back: a cycle, which the loader reads once.
+namespace multi
+
+import "main"
+
+const WAVES = 5
+
+async fn waves() {
+    while round < WAVES {
+        round = round + 1
+        tellraw @a "Wave ${round} of ${WAVES}"
+        await 100t
+    }
+}
+
+tick {
+    if round == 0 && !exists(@e[Grunt]) { start waves() }
+}

@@ -3,13 +3,15 @@ source: crates/seam-syntax/tests/parse_boss.rs
 expression: module
 ---
 Module {
-    namespace: Ident {
-        name: "boss_fight",
-        span: Span {
-            start: 212,
-            end: 222,
+    namespace: Some(
+        Ident {
+            name: "boss_fight",
+            span: Span {
+                start: 212,
+                end: 222,
+            },
         },
-    },
+    ),
     items: [
         Const(
             ConstDecl {

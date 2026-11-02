@@ -1,0 +1,235 @@
+---
+source: crates/seam/tests/examples.rs
+expression: "packs_of(&loaded.map, &loaded.module)"
+---
+######## release
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "multi:load"
+  ]
+}
+
+==> data/minecraft/tags/function/tick.json <==
+{
+  "values": [
+    "multi:tick"
+  ]
+}
+
+==> data/multi/function/_rt/rebuild.mcfunction <==
+# multi:_rt/rebuild  {}
+scoreboard players set #waves.$running multi.seam 0
+
+==> data/multi/function/count_in_arena.mcfunction <==
+# multi:count_in_arena  { at }
+execute store result score #count_in_arena.$t0 multi.seam if entity @a[distance=..24]
+scoreboard players operation #in_arena multi.seam = #count_in_arena.$t0 multi.seam
+
+==> data/multi/function/grunt/attach.mcfunction <==
+# multi:grunt/attach  { this: Grunt }
+tag @s add multi.Grunt
+execute unless score @s hp = @s hp run scoreboard players set @s hp 20
+
+==> data/multi/function/grunt/hurt.mcfunction <==
+# multi:grunt/hurt  { this: Grunt }
+scoreboard players operation @s hp -= #grunt.hurt.dmg multi.seam
+execute if score @s hp matches ..0 run kill @s
+
+==> data/multi/function/grunt/new.mcfunction <==
+# multi:grunt/new  { this: Grunt, at: this }
+tag @s add multi.Grunt
+scoreboard players set @s hp 20
+
+==> data/multi/function/load.mcfunction <==
+# multi:load  {}
+scoreboard objectives add hp dummy
+scoreboard objectives add multi.seam dummy
+execute unless data storage multi:seam {"$build":"5addbcfe3aac2b4a"} run function multi:_rt/rebuild
+data modify storage multi:seam $build set value "5addbcfe3aac2b4a"
+execute unless score #in_arena multi.seam = #in_arena multi.seam run scoreboard players set #in_arena multi.seam 0
+execute unless score #round multi.seam = #round multi.seam run scoreboard players set #round multi.seam 0
+
+==> data/multi/function/tick.mcfunction <==
+# multi:tick  {}
+execute if score #round multi.seam matches 0 unless entity @e[type=zombie,tag=multi.Grunt] run function multi:waves
+execute as @a at @s run function multi:count_in_arena
+scoreboard players set #grunt.hurt.dmg multi.seam 1
+execute as @e[type=zombie,tag=multi.Grunt,scores={hp=..5}] run function multi:grunt/hurt
+execute if score #round multi.seam matches 5.. run scoreboard players set #round multi.seam 0
+
+==> data/multi/function/waves.0.0.mcfunction <==
+# multi:waves.0.0  {}
+scoreboard players add #round multi.seam 1
+tellraw @a ["Wave ",{"score":{"name":"#round","objective":"multi.seam"}}," of 5"]
+scoreboard players set #waves.$pc multi.seam 1
+execute store result score #waves.$wake multi.seam run time query gametime
+scoreboard players add #waves.$wake multi.seam 100
+schedule function multi:waves.wake 100t append
+
+==> data/multi/function/waves.0.mcfunction <==
+# multi:waves.0  {}
+execute store success score #waves.$t0 multi.seam if score #round multi.seam matches ..4
+execute if score #waves.$t0 multi.seam matches 1 run function multi:waves.0.0
+execute if score #waves.$t0 multi.seam matches 0 run scoreboard players set #waves.$running multi.seam 0
+
+==> data/multi/function/waves.mcfunction <==
+# multi:waves  {}
+scoreboard players set #waves.$running multi.seam 1
+function multi:waves.0
+
+==> data/multi/function/waves.poll.mcfunction <==
+# multi:waves.poll  {}
+execute store result score #$now multi.seam run time query gametime
+execute if score #waves.$running multi.seam matches 1 if score #waves.$wake multi.seam <= #$now multi.seam run function multi:waves.resume
+
+==> data/multi/function/waves.resume.mcfunction <==
+# multi:waves.resume  {}
+execute if score #waves.$pc multi.seam matches 1 run return run function multi:waves.0
+
+==> data/multi/function/waves.wake.mcfunction <==
+# multi:waves.wake  {}
+execute store result score #$now multi.seam run time query gametime
+execute if score #waves.$running multi.seam matches 1 if score #waves.$wake multi.seam <= #$now multi.seam run function multi:waves.resume
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "multi (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}
+
+######## debug
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "multi:load"
+  ]
+}
+
+==> data/minecraft/tags/function/tick.json <==
+{
+  "values": [
+    "multi:tick"
+  ]
+}
+
+==> data/multi/function/_dbg/grunt.hurt.arith.mcfunction <==
+# multi:_dbg/grunt.hurt.arith  { this: Grunt }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"grunt/hurt: hp - dmg overflowed or divided by zero; the result is 0"}]
+
+==> data/multi/function/_dbg/grunt.unset.mcfunction <==
+# multi:_dbg/grunt.unset  { this: Grunt }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"Grunt: a score field of this entity is unset; `summon Grunt` sets them"},{"text":": hp = "},{"score":{"name":"@s","objective":"hp"}}]
+return fail
+
+==> data/multi/function/_dbg/waves.arith.mcfunction <==
+# multi:_dbg/waves.arith  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"waves.0.0: round + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/multi/function/_rt/rebuild.mcfunction <==
+# multi:_rt/rebuild  {}
+scoreboard players set #waves.$running multi.seam 0
+
+==> data/multi/function/count_in_arena.mcfunction <==
+# multi:count_in_arena  { at }
+execute store result score #count_in_arena.$t0 multi.seam if entity @a[distance=..24]
+scoreboard players operation #in_arena multi.seam = #count_in_arena.$t0 multi.seam
+
+==> data/multi/function/grunt/attach.mcfunction <==
+# multi:grunt/attach  { this: Grunt }
+tag @s add multi.Grunt
+execute unless score @s hp = @s hp run scoreboard players set @s hp 20
+
+==> data/multi/function/grunt/hurt.mcfunction <==
+# multi:grunt/hurt  { this: Grunt }
+execute unless score @s hp = @s hp run return run function multi:_dbg/grunt.unset
+execute store success score #grunt.hurt.$ok multi.seam store result score @s hp run compute default integer {type:"minecraft:sub",left:{type:"minecraft:score",target:"this",score:"hp"},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#grunt.hurt.dmg"},score:"multi.seam"}}
+execute if score #grunt.hurt.$ok multi.seam matches 0 run function multi:_dbg/grunt.hurt.arith
+execute if score @s hp matches ..0 run kill @s
+
+==> data/multi/function/grunt/new.mcfunction <==
+# multi:grunt/new  { this: Grunt, at: this }
+tag @s add multi.Grunt
+scoreboard players set @s hp 20
+
+==> data/multi/function/load.mcfunction <==
+# multi:load  {}
+scoreboard objectives add hp dummy
+scoreboard objectives add multi.seam dummy
+execute unless data storage multi:seam {"$build":"5addbcfe3aac2b4a"} run function multi:_rt/rebuild
+data modify storage multi:seam $build set value "5addbcfe3aac2b4a"
+execute unless score #in_arena multi.seam = #in_arena multi.seam run scoreboard players set #in_arena multi.seam 0
+execute unless score #round multi.seam = #round multi.seam run scoreboard players set #round multi.seam 0
+
+==> data/multi/function/tick.mcfunction <==
+# multi:tick  {}
+execute if score #round multi.seam matches 0 unless entity @e[type=zombie,tag=multi.Grunt] run function multi:waves
+execute as @a at @s run function multi:count_in_arena
+scoreboard players set #grunt.hurt.dmg multi.seam 1
+execute as @e[type=zombie,tag=multi.Grunt,scores={hp=..5}] run function multi:grunt/hurt
+execute if score #round multi.seam matches 5.. run scoreboard players set #round multi.seam 0
+
+==> data/multi/function/waves.0.0.mcfunction <==
+# multi:waves.0.0  {}
+execute store success score #waves.$ok multi.seam store result score #round multi.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#round"},score:"multi.seam"},1]}
+execute if score #waves.$ok multi.seam matches 0 run function multi:_dbg/waves.arith
+tellraw @a ["Wave ",{"score":{"name":"#round","objective":"multi.seam"}}," of 5"]
+scoreboard players set #waves.$pc multi.seam 1
+execute store result score #waves.$wake multi.seam run time query gametime
+scoreboard players add #waves.$wake multi.seam 100
+schedule function multi:waves.wake 100t append
+
+==> data/multi/function/waves.0.mcfunction <==
+# multi:waves.0  {}
+execute store success score #waves.$t0 multi.seam if score #round multi.seam matches ..4
+execute if score #waves.$t0 multi.seam matches 1 run function multi:waves.0.0
+execute if score #waves.$t0 multi.seam matches 0 run scoreboard players set #waves.$running multi.seam 0
+
+==> data/multi/function/waves.mcfunction <==
+# multi:waves  {}
+scoreboard players set #waves.$running multi.seam 1
+function multi:waves.0
+
+==> data/multi/function/waves.poll.mcfunction <==
+# multi:waves.poll  {}
+execute store result score #$now multi.seam run time query gametime
+execute if score #waves.$running multi.seam matches 1 if score #waves.$wake multi.seam <= #$now multi.seam run function multi:waves.resume
+
+==> data/multi/function/waves.resume.mcfunction <==
+# multi:waves.resume  {}
+execute if score #waves.$pc multi.seam matches 1 run return run function multi:waves.s1
+
+==> data/multi/function/waves.s1.mcfunction <==
+# multi:waves.s1  {}
+function multi:waves.0
+
+==> data/multi/function/waves.wake.mcfunction <==
+# multi:waves.wake  {}
+execute store result score #$now multi.seam run time query gametime
+execute if score #waves.$running multi.seam matches 1 if score #waves.$wake multi.seam <= #$now multi.seam run function multi:waves.resume
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "multi (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}

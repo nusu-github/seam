@@ -181,10 +181,20 @@ impl Checked {
 /// Check a parsed module. Every error is reported; the result is returned
 /// only when there was none.
 pub fn check(module: &Module) -> Result<Checked, Vec<Diagnostic>> {
-    let (symbols, errors) = symbols::collect(module);
+    let (symbols, mut errors) = symbols::collect(module);
+    let namespace = match &module.namespace {
+        Some(namespace) => namespace.name.clone(),
+        None => {
+            errors.push(
+                Diagnostic::error("the program declares no `namespace`")
+                    .with_note("the root file starts with `namespace <name>`; only a file read through `import` may leave it out (spec 3.10)"),
+            );
+            String::new()
+        }
+    };
     let mut checker = Checker {
         symbols,
-        namespace: module.namespace.name.clone(),
+        namespace,
         types: HashMap::new(),
         calls: HashMap::new(),
         consts: HashMap::new(),
@@ -522,6 +532,8 @@ impl Checker {
                 Item::Const(_) | Item::Enum(_) => {}
                 Item::Tick(block) => self.entry("tick", block),
                 Item::Load(block) => self.entry("load", block),
+                // Resolved by the loader before checking (spec 3.10).
+                Item::Import(_) => {}
             }
         }
     }

@@ -23,6 +23,8 @@
 //! server can reuse all of it. [`examples`] holds hand-built MIR programs
 //! that double as golden tests of the back end.
 
+pub mod load;
+
 pub use seam_base::{ctx, diag, source, types};
 pub use seam_check as check;
 pub use seam_lower as lower;

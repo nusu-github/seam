@@ -361,6 +361,45 @@ structures) alongside the generated `.mcfunction` files, merges shared
 [Migrating a Data Pack](migration.md) for a step-by-step guide to calling across
 the boundary and lifting `.mcfunction` files into Seam one function at a time.
 
+## 7. Splitting a program into files
+
+A program grows past one file: the waves of an arena, its events, a library
+of helpers shared between packs. `import "<path>"` reads another file,
+relative to the one that imports it (`.seam` is optional), and every name
+declared in any file is visible from every other, as if the program were one
+file. Only the root file (the one you pass to `seam build`) has to declare the
+namespace; a file read through `import` may leave it out and inherits the
+root's, so a library file works in any pack unchanged.
+
+```seam
+// arena.seam (the root)
+namespace arena
+
+import "waves"
+import "lib/zone"
+
+entity Grunt : minecraft:zombie {
+    score hp: int = 20
+}
+```
+
+```seam
+// lib/zone.seam: no namespace, so it can be imported from any pack
+const ARENA_RADIUS = 24.0
+
+score in_arena: int
+
+fn count_in_arena() at {
+    in_arena = count(@a[distance <= ARENA_RADIUS])
+}
+```
+
+Build with the root: `seam build arena.seam -o out`. Imports are transitive
+and each file is read once, so two files may import each other. `tick` and
+`load` blocks may appear in any file; their bodies run in file order, an
+imported file's before the importer's, and a program should not depend on
+that order. A diagnostic names the file it points into.
+
 ## Next steps
 
 - Explore all ten complete programs in the
