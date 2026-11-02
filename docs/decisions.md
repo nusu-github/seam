@@ -2177,6 +2177,10 @@ Decision.
   is now an error, as is `on trigger Menu`. Two functions on one path, as with a
   class `On` and the handler `on/death_0`, are an error too, where one file used to
   replace the other.
+- **A score is settled before its handlers.** The reset comes first, and in
+  `_ev/back` the generation and `leave` too, with the old generation kept in a
+  register for `leave`. A handler that kills the player, or a chain cut short, must
+  not run the handlers again on the next tick.
 - **`join` and `leave`** are as designed: a generation in `#$epoch`, advanced by a
   `load` that sees nobody, and `leave_game`. `leave_game` counts a closed
   connection, a kick and a keep-alive timeout, and not a server stop with a player
@@ -2212,21 +2216,31 @@ Decision.
 - `on change <field> [at this] [cost <= N] { }` is a member of an `entity`; the
   field is a `score` field of the class or an ancestor. The row is
   `{ this: Class, at: this, in: any }`, as for every handler.
-- Per field, in `<ns>:tick` after `_ev/scan`: one line per handler,
-  `execute as @e[<class>] unless score @s f = @s <ns>.prev.f at @s run function ...`,
-  then one line that copies `f` into the shadow. The copy is last because a line
-  after it could not see the change: another handler of the field, or the same
-  field watched in a subclass. A subclass with a watched ancestor is copied with
-  the ancestor; separate subclasses each have their copy.
-- The `unless` comes before `at`, so an unchanged instance pays one command and
-  not two. This differs from the issue's line, which was also measured and costs
-  the same time per entity.
-- `old(<field>)` reads the shadow, and in this body it reads nothing else: only
-  that field has a shadow, and only the handler's own entity has the value meant.
-  Edges are written with it (`if hp < old(hp)`), so there is no `R_TRIG` construct.
-- `summon` and `attach` copy at their end, after the block when there is one, so
-  that a new instance and a block's writes are not changes. `<class>/new` and
-  `<class>/attach` copy too, so that a `summon` with no block stays one call.
+- Per field and watched class, in `<ns>:tick` after `_ev/scan`, one line:
+  `execute as @e[<class>,scores={f=-2147483648..}] unless score @s f = @s <ns>.prev.f at @s run function ...`.
+  An unchanged instance pays one command. What fires first keeps the shadow's value
+  in a register and copies the field into the shadow, then runs the handlers in
+  declaration order: the single handler of a field and class holds these lines
+  itself, and otherwise `_ev/change_<class>_<field>` holds them and calls the
+  handlers, a subclass's behind its tag.
+- **The shadow is settled per instance and first**, not in a copy line after the
+  handlers as the issue had it, which a review found wrong in four ways: the copy
+  absorbs a handler's write to the field, on this instance or another; it does not
+  select a player a handler killed, who then fires again on every respawn; and a
+  chain cut short before it repeats every handler of every instance on every tick,
+  starving the rest of the tick. Settled first, a write is a change on the next
+  tick, and a firing happens once.
+- **An unset field does not fire.** The `scores` key leaves it out: `operation`
+  creates a missing source as 0, which would lose its declared default and silence
+  the debug report of an unset field.
+- `old(<field>)` reads the register, and in this body nothing else: only that field
+  is kept. Not inside `for` or `if let`, where the name means another entity's field,
+  and not when a local hides the field. Edges are written with it
+  (`if hp < old(hp)`), so there is no `R_TRIG` construct.
+- `summon` copies after its block, and `attach` does so only if the shadow is unset,
+  because an instance watched through another class still has a change to report.
+  The block is in a function of its own when there is a shadow, so that leaving it
+  early does not skip the copy.
 - In the compiler the parser makes each `on change` an item after its entity, a
   handler like the others (`FnRef::Handler`). `EntityDecl` does not change, so a
   program without the construct keeps its output and its build id.
@@ -2236,11 +2250,12 @@ Consequences. `HandlerFilter::Change`, `HandlerTarget::Change`,
 `tools/scenarios/changes.txt`; spec 3.12. Output of every existing program is
 unchanged.
 
-Alternatives. A dispatch function per class (`chg_fn` in the measurements, chain
-`1 + 3|T|` against `3 + |T| + 1`), the same time per entity at a higher chain. Copying
-inside each handler: a handler that returns early, or a chain cut short, would
-leave the shadow behind and fire again. An `nbt` field: it has no shadow score, and
-a per-tick read of its storage is what the price tags warn about (#96).
+Alternatives. A copy line after the handlers (the issue): see above. Copying in
+each handler: the second handler would see no change. A second shadow that holds
+the value before the scan, to keep a copy line: one more objective and one more
+command per instance per tick for what settling first gets free. An `nbt` field: it
+has no shadow score, and a per-tick read of its storage is what the price tags warn
+about (#96).
 
 ## D42. `every <time> { }`: a periodic entry point over `schedule` (2026-11-03)
 
@@ -2275,4 +2290,3 @@ Output of every existing program is unchanged.
 Alternatives. A counter in the tick function: pays every tick and shows in the
 tick's chain. `every 1s as Grunt`: decided against on 2026-11-02, a `for` in the
 body says the same and shows its scan.
-

@@ -91,6 +91,22 @@ impl Lowerer<'_> {
             out.push(Command::raw(format!(
                 "scoreboard players set @s {objective} 0"
             )));
+        } else if let HandlerTarget::Change { field } = &meta.target {
+            // Alone on the field and its class, the handler is what the scan
+            // calls; otherwise a function has done this for all of them.
+            let symbols = &self.checked.symbols;
+            let readers = symbols
+                .handler_meta
+                .iter()
+                .filter(|other| {
+                    matches!(&other.target, HandlerTarget::Change { field: f } if f == field)
+                        && (symbols.classes.is_subclass(other.class, meta.class)
+                            || symbols.classes.is_subclass(meta.class, other.class))
+                })
+                .count();
+            if readers == 1 {
+                out.extend(self.settle_shadow(field));
+            }
         } else if let Some(objective) = self.counted_objective(meta)
             && self.counted_directly(&objective)
         {
@@ -259,11 +275,13 @@ impl Lowerer<'_> {
         starts
     }
 
-    /// `on change` (spec 3.12, D41): per field, a line per handler and then
-    /// the copy into the shadow, so that a handler or a subclass's scan after
-    /// the copy cannot miss the change. The shadow holds last tick's value
-    /// and is what `old(<field>)` reads. The `unless` comes before `at`, so
-    /// that an unchanged entity pays one command.
+    /// `on change` (spec 3.12, D41). One line per field and watched class:
+    /// the instances whose field differs from its shadow. Only those run
+    /// anything, and each settles its own shadow before its handlers, with the
+    /// old value kept in a register for `old(<field>)`. So a handler's write,
+    /// to its own instance or another, is a change on the next tick, and a
+    /// handler that kills a player or is cut short does not fire again. The
+    /// selector leaves out an unset field: the copy would create it as 0.
     pub(super) fn change_scan(&mut self) -> Vec<Command> {
         let symbols = self.checked.symbols.clone();
         let mut fields: Vec<&str> = Vec::new();
@@ -287,56 +305,97 @@ impl Lowerer<'_> {
                 })
                 .map(|(index, meta)| (index, meta.class))
                 .collect();
-            for (index, class) in &watchers {
+            // A class with a watched ancestor is scanned with the ancestor.
+            let mut roots: Vec<ClassId> = Vec::new();
+            for (_, class) in &watchers {
+                let covered = watchers.iter().any(|(_, other)| {
+                    other != class && symbols.classes.is_subclass(*class, *other)
+                });
+                if !covered && !roots.contains(class) {
+                    roots.push(*class);
+                }
+            }
+            for root in roots {
+                let readers: Vec<(usize, ClassId)> = watchers
+                    .iter()
+                    .filter(|(_, class)| symbols.classes.is_subclass(*class, root))
+                    .copied()
+                    .collect();
+                let target = if let [(index, class)] = readers[..]
+                    && class == root
+                {
+                    self.fn_ids[&FnRef::Handler(index)]
+                } else {
+                    let mut commands = self.settle_shadow(field);
+                    for (index, class) in &readers {
+                        commands.push(if *class == root {
+                            Command::new(Body::Call(self.fn_ids[&FnRef::Handler(*index)]))
+                        } else {
+                            self.handler_call(*index, *class)
+                        });
+                    }
+                    let row = Row {
+                        this: This::Entity(root),
+                        at: At::This,
+                        dim: In::Any,
+                    };
+                    let path = format!(
+                        "_ev/change_{}_{}",
+                        symbols.classes.name(root).to_lowercase(),
+                        field.to_lowercase()
+                    );
+                    let id = self.add_function(path, row);
+                    self.set_commands(id, commands);
+                    id
+                };
+                let mut parts = self.class_parts(root, true);
+                parts.push(format!("scores={{{field}=-2147483648..}}"));
                 lines.push(
-                    Command::new(Body::Call(self.fn_ids[&FnRef::Handler(*index)]))
-                        .with(Modifier::As(self.class_selector(*class)))
+                    Command::new(Body::Call(target))
+                        .with(Modifier::As(format!("@e[{}]", parts.join(","))))
                         .with(Modifier::Unless(Cond::Raw(format!(
                             "score @s {field} = @s {shadow}"
                         ))))
                         .with(Modifier::At("@s".to_owned())),
                 );
             }
-            // Once per entity: a class whose ancestor is watched too is copied
-            // with the ancestor.
-            let classes: Vec<ClassId> = watchers.iter().map(|(_, class)| *class).collect();
-            let mut copied: Vec<ClassId> = Vec::new();
-            for class in &classes {
-                let covered = classes
-                    .iter()
-                    .any(|other| other != class && symbols.classes.is_subclass(*class, *other));
-                if !covered && !copied.contains(class) {
-                    copied.push(*class);
-                    lines.push(
-                        Command::raw(format!(
-                            "scoreboard players operation @s {shadow} = @s {field}"
-                        ))
-                        .with(Modifier::As(self.class_selector(*class))),
-                    );
-                }
-            }
         }
         lines
     }
 
-    /// `@e[type=...,tag=...]`
-    fn class_selector(&self, class: ClassId) -> String {
-        format!("@e[{}]", self.class_parts(class, true).join(","))
+    /// `old(<field>)`: the register the shadow's value goes into when an
+    /// instance fires.
+    fn old_register(&self, field: &str) -> Score {
+        self.register(format!("#$old.{field}"))
     }
 
-    /// The shadow score an `on change` handler's `old(<field>)` reads.
-    pub(super) fn watched_shadow(&self, index: usize) -> Option<Score> {
+    /// The first lines of what an instance runs when its field has changed.
+    fn settle_shadow(&self, field: &str) -> Vec<Command> {
+        let shadow = self.scoped(&format!("prev.{field}"));
+        vec![
+            Command::raw(format!(
+                "scoreboard players operation {} = @s {shadow}",
+                self.old_register(field).render()
+            )),
+            Command::raw(format!(
+                "scoreboard players operation @s {shadow} = @s {field}"
+            )),
+        ]
+    }
+
+    /// The register an `on change` handler's `old(<field>)` reads.
+    pub(super) fn watched_old(&self, index: usize) -> Option<Score> {
         match &self.checked.symbols.handler_meta[index].target {
-            HandlerTarget::Change { field } => {
-                Some(Score::new("@s", self.scoped(&format!("prev.{field}"))))
-            }
+            HandlerTarget::Change { field } => Some(self.old_register(field)),
             _ => None,
         }
     }
 
-    /// The lines that bring a new instance's shadows up to date, at the end
-    /// of `summon` and `attach`, so that it does not fire on its first tick.
-    pub(super) fn shadow_copies(&self, class: ClassId) -> Vec<Command> {
+    /// The lines that bring a new instance's shadows up to date, after
+    /// `summon` and its block. An `attach` takes `only_unset`: the entity may
+    /// already be watched for the field through another class, and its shadow
+    /// then still holds a change to report.
+    pub(super) fn shadow_copies(&self, class: ClassId, only_unset: bool) -> Vec<Command> {
         let symbols = &self.checked.symbols;
         let mut fields: Vec<&str> = Vec::new();
         for meta in &symbols.handler_meta {
@@ -350,10 +409,17 @@ impl Lowerer<'_> {
         fields
             .into_iter()
             .map(|field| {
-                Command::raw(format!(
-                    "scoreboard players operation @s {} = @s {field}",
-                    self.scoped(&format!("prev.{field}"))
-                ))
+                let shadow = self.scoped(&format!("prev.{field}"));
+                let copy = Command::raw(format!(
+                    "scoreboard players operation @s {shadow} = @s {field}"
+                ));
+                if only_unset {
+                    copy.with(Modifier::Unless(Cond::Raw(format!(
+                        "score @s {shadow} = @s {shadow}"
+                    ))))
+                } else {
+                    copy
+                }
             })
             .collect()
     }
@@ -376,24 +442,39 @@ impl Lowerer<'_> {
         self.objectives.insert(epoch.clone());
         self.criteria.insert(leave.clone(), LEAVE_GAME.to_owned());
         let world = self.register("#$epoch").render();
+        let symbols_player = self.checked.symbols.player();
+        // The generation and `leave` are settled first, as every scanned
+        // score is reset before its handlers: a body that kills the player or
+        // is cut short by the chain limit must not run again on the next tick.
+        // So `leave` reads the old generation from a register. An unset
+        // generation is a first join, which left nothing: an unset score's
+        // comparison with itself is false.
         let mut back = Vec::new();
-        // `leave` first; an unset generation is a first join, which left
-        // nothing: an unset score's comparison with itself is false.
-        for (index, meta) in returning.iter().filter(|(_, m)| m.event == "leave") {
-            back.push(
-                self.handler_call(*index, meta.class)
-                    .with(Modifier::If(Cond::Raw(format!(
-                        "score @s {epoch} = @s {epoch}"
-                    )))),
-            );
-        }
-        for (index, meta) in returning.iter().filter(|(_, m)| m.event == "join") {
-            back.push(self.handler_call(*index, meta.class));
+        let returned = self.register("#$back");
+        if returning.iter().any(|(_, m)| m.event == "leave") {
+            back.push(Command::modifiers_only(vec![
+                Modifier::store_success(&returned),
+                Modifier::If(Cond::Raw(format!("score @s {epoch} = @s {epoch}"))),
+            ]));
         }
         back.push(Command::raw(format!(
             "scoreboard players operation @s {epoch} = {world}"
         )));
         back.push(Command::raw(format!("scoreboard players set @s {leave} 0")));
+        for (index, meta) in returning.iter().filter(|(_, m)| m.event == "leave") {
+            let mut call = Command::new(Body::Call(self.fn_ids[&FnRef::Handler(*index)]))
+                .with(Modifier::If(Cond::score_matches(&returned, "1")));
+            if meta.class != symbols_player {
+                call = call.with(Modifier::If(Cond::Entity(format!(
+                    "@s[tag={}]",
+                    self.scoped(self.checked.symbols.classes.name(meta.class))
+                ))));
+            }
+            back.push(call);
+        }
+        for (index, meta) in returning.iter().filter(|(_, m)| m.event == "join") {
+            back.push(self.handler_call(*index, meta.class));
+        }
         let back = self.player_function("_ev/back".to_owned(), back);
         let changed = Command::new(Body::Call(back))
             .with(Modifier::As("@e[type=player]".to_owned()))

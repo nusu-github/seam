@@ -80,8 +80,14 @@ scoreboard players get #grunt_changes ch.seam
 !expect has 6
 scoreboard players get #last_delta ch.seam
 !expect has -1
-# An instance from before the handler: no shadow, it fires once, whether or not its field is set
+# An instance from before the handler. Its field unset, nothing fires and nothing writes it; with the field set and no shadow, it fires once
 summon zombie 4 -60 0 {Tags:["ch.Grunt","ch.Old"],NoAI:1b,PersistenceRequired:1b,Silent:1b}
+!wait 1
+scoreboard players get #grunt_changes ch.seam
+!expect has 6
+scoreboard players get @e[tag=ch.Old,limit=1] hp
+!expect none is set
+scoreboard players set @e[tag=ch.Old,limit=1] hp 3
 !wait 1
 scoreboard players get #grunt_changes ch.seam
 !expect has 7
@@ -89,6 +95,38 @@ scoreboard players get #grunt_changes ch.seam
 scoreboard players get #grunt_changes ch.seam
 !expect has 7
 kill @e[tag=ch.Old]
+# A handler's write to its own field fires once more, on the next tick, and then stops
+scoreboard players set #clamps ch.seam 0
+scoreboard players set @e[tag=ch.Grunt,tag=!ch.Elite,limit=1] clamped 500
+!wait 1
+scoreboard players get #clamps ch.seam
+!expect has 2
+execute as @e[tag=ch.Grunt,tag=!ch.Elite,limit=1] run scoreboard players get @s clamped
+!expect has 100
+# A handler's write to another instance fires that instance's handler: each of the two fires once
+scoreboard players set #passes ch.seam 0
+scoreboard players set @e[tag=ch.Elite,limit=1] pass_on 1
+!wait 1
+scoreboard players get #passes ch.seam
+!expect has 2
+# Leaving a summon block early: its writes are no change
+scoreboard players set #grunt_changes ch.seam 0
+execute positioned 6 -60 0 run function ch:spawn_and_skip
+!wait 1
+scoreboard players get #grunt_changes ch.seam
+!expect has 0
+kill @e[distance=..1,x=6,y=-60,z=0,type=zombie]
+# Attaching a subclass to a watched instance: the pending change still fires, with its old value
+scoreboard players set #grunt_changes ch.seam 0
+scoreboard players set #elite_changes ch.seam 0
+execute as @e[tag=ch.Grunt,tag=!ch.Elite,limit=1] run function ch:promote
+!wait 1
+scoreboard players get #grunt_changes ch.seam
+!expect has 1
+scoreboard players get #elite_changes ch.seam
+!expect has 1
+scoreboard players get #last_delta ch.seam
+!expect has -3
 # A player class: a change while dead waits for the respawn
 !client Ann join
 !wait 1
@@ -111,6 +149,24 @@ scoreboard players get #coin_changes ch.seam
 !client Ann respawn
 !wait 1
 scoreboard players get #coin_changes ch.seam
+!expect has 2
+# A handler that kills its player does not fire again on the respawn
+!wait 4
+scoreboard players set Ann lives 1
+!wait 1
+scoreboard players get #lethal ch.seam
+!expect has 1
+scoreboard players set Ann lives 0
+!wait 1
+scoreboard players get #lethal ch.seam
+!expect has 2
+!client Ann state
+!expect dead
+!client Ann respawn
+!wait 2
+!client Ann state
+!expect alive
+scoreboard players get #lethal ch.seam
 !expect has 2
 !client Ann quit
 # The cost: 100 instances, nothing changing, then ten of them changing every tick
