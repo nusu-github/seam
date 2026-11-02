@@ -32,7 +32,7 @@ pub struct Program {
     /// How many commands at the start of `<ns>:tick` the compiler wrote: the
     /// call of `_ev/scan` and the `on change` lines.
     pub tick_generated: usize,
-    /// The smallest bound of every selector an `assume` names.
+    /// The largest bound of every selector an `assume` names.
     pub assumes: BTreeMap<String, u64>,
     /// `--chain-limit`: the value `load` gives `max_command_sequence_length`.
     pub chain_limit: Option<u64>,
@@ -55,22 +55,19 @@ impl Program {
         }
     }
 
-    /// `--chain-limit N`: `load` sets the game's limit first, before anything
-    /// that could exceed the old one, creating `load` if the program has none.
+    /// `--chain-limit N`: a function of its own, first in `#minecraft:load`. A
+    /// chain reads the limit when it starts, and each function of a tag is a
+    /// chain, so `load` then runs under the new limit too.
     pub fn set_chain_limit(&mut self, limit: u64) {
         self.chain_limit = Some(limit);
-        let rule = Command::raw(format!("gamerule max_command_sequence_length {limit}"));
-        match self.load.first() {
-            Some(id) => self.functions[id.0].commands.insert(0, rule),
-            None => {
-                let id = self.add_function(Function {
-                    path: "load".to_owned(),
-                    row: Row::EMPTY,
-                    commands: vec![rule],
-                });
-                self.load.push(id);
-            }
-        }
+        let id = self.add_function(Function {
+            path: "_rt/chain_limit".to_owned(),
+            row: Row::EMPTY,
+            commands: vec![Command::raw(format!(
+                "gamerule max_command_sequence_length {limit}"
+            ))],
+        });
+        self.load.insert(0, id);
     }
 
     pub fn add_function(&mut self, function: Function) -> FnId {

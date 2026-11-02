@@ -9,6 +9,8 @@ input_file: tools/programs/long_chain.seam
 # lc:load  {}
 scoreboard objectives add lc.seam dummy
 execute unless score #n lc.seam = #n lc.seam run scoreboard players set #n lc.seam 0
+scoreboard players set #n lc.seam 0
+function lc:long
 
 ==> data/lc/function/long.0.mcfunction <==
 # lc:long.0  {}
@@ -53,6 +55,8 @@ tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"long: n + 1 overflowed 
 # lc:load  {}
 scoreboard objectives add lc.seam dummy
 execute unless score #n lc.seam = #n lc.seam run scoreboard players set #n lc.seam 0
+scoreboard players set #n lc.seam 0
+function lc:long
 
 ==> data/lc/function/long.0.mcfunction <==
 # lc:long.0  {}

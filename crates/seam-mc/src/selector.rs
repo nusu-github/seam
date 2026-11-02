@@ -59,8 +59,9 @@ pub fn at_most_one(selector: &str) -> bool {
 /// Whether evaluating a selector walks every loaded entity of the world, as
 /// `@e` and `@n` do (measured: 27 ns per entity, `tools/scenarios/facts-opt-*`).
 /// Not with `type=player`, which walks the player list; not with `limit=1` on
-/// `@e`, which stops at the first match; not with a bound `distance` or a box,
-/// which ask the chunk index. Other variables are players or the executor.
+/// `@e` in no `sort` order, which stops at the first match; not with a bound
+/// `distance` or a box, which ask the chunk index. Other variables are players
+/// or the executor.
 ///
 /// ```
 /// use seam_mc::selector::scans_world;
@@ -70,6 +71,7 @@ pub fn at_most_one(selector: &str) -> bool {
 /// assert!(scans_world("@e[distance=5..]"));
 /// assert!(!scans_world("@e[type=player,scores={o=1..}]"));
 /// assert!(!scans_world("@e[tag=a.B,limit=1]"));
+/// assert!(scans_world("@e[tag=a.B,limit=1,sort=nearest]"));
 /// assert!(!scans_world("@e[distance=..6]"));
 /// assert!(!scans_world("@e[x=0,y=0,z=0,dx=5,dy=5,dz=5]"));
 /// assert!(!scans_world("@a"));
@@ -87,14 +89,19 @@ pub fn scans_world(selector: &str) -> bool {
         return true;
     };
     let inside = rest[open + 1..].trim_end_matches(']');
-    for arg in split_top_level(inside) {
+    let args = split_top_level(inside);
+    let sorted = args.iter().any(|arg| {
+        arg.split_once('=')
+            .is_some_and(|(key, value)| key.trim() == "sort" && value.trim() != "arbitrary")
+    });
+    for arg in args {
         let Some((key, value)) = arg.split_once('=') else {
             continue;
         };
         let (key, value) = (key.trim(), value.trim());
         match key {
             "type" if value == "player" || value == "minecraft:player" => return false,
-            "limit" if value == "1" && variable == Some('e') => return false,
+            "limit" if value == "1" && variable == Some('e') && !sorted => return false,
             "dx" | "dy" | "dz" => return false,
             "distance" => {
                 let upper = value.split_once("..").map_or(value, |(_, upper)| upper);

@@ -2318,20 +2318,26 @@ Decision.
   the text of raw commands, multiplied by the forks around them. Not a scan:
   `type=player` (the player list), `limit=1` on `@e`, a bound `distance` and a box
   (the chunk index). A bound `distance` is new against the design, which named only
-  `x,y,z,distance`: `EntitySelectorParser` makes an `AABB` from any upper bound.
+  `x,y,z,distance`: `EntitySelectorParser` makes an `AABB` from any upper bound. A
+  `limit=1` with a `sort` order is a scan: `getResultLimit` stops early only in
+  arbitrary order.
 - Rows show the selector as generated, not a shorthand `|Grunt|`, so that a term
   can be pasted into `assume count(...)`. With `assume` clauses, a `with assume` row
-  substitutes the smallest bound of each selector they name, for the whole program.
-  There is no `--assume` flag: the clauses are already in the source.
+  substitutes the largest bound of each selector they name, for the whole program,
+  because a clause holds only for its own function and the report is a worst case.
+  There is no `--assume` flag: the clauses are already in the source. A row that
+  recurses makes the totals say `+ unbounded`, since they are then lower bounds.
 - `per event` lists every handler, not only the action handlers as the first text
   said: what one firing costs is the question for all of them. Only an action
   handler is paid there alone.
 - No time column: time is not a contract (D21), and the scan count is what points
   at it.
-- `--chain-limit N` adds `gamerule max_command_sequence_length N` as the first line
-  of `load`, creating `load` if the program has none, after the lowering, so `cost`
-  clauses are untouched. `seam cost --tick` warns when the constant total with the
-  `assume` bounds is above the limit.
+- `--chain-limit N` adds a function `_rt/chain_limit` with the gamerule, first in
+  `#minecraft:load`, after the lowering, so `cost` clauses are untouched. Not a line
+  of `load`: a chain reads the limit when it starts, so the running `load` would stay
+  under the old one on the first load, and each function of a tag is its own chain.
+  The value is limited to 32 bits. `seam cost --tick` warns when the constant total
+  with the `assume` bounds is above the limit.
 
 Consequences. `seam_mir::tick::tick_report`, `Cost::substitute`, `world_scans`,
 `Program::set_chain_limit`; `tools/programs/long_chain.seam` with

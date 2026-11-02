@@ -8,6 +8,6 @@ per tick
   emitter/fire.wake  unbounded   (coroutine, when a wake is due)
   emitter/fire.poll  unbounded   (coroutine, while one waits on a condition)
   total              4 + 8*|@e[type=armor_stand,tag=bullets.Bullet]| + unbounded
-  scans per tick     1
-  with `assume`      804
+  scans per tick     1 + unbounded
+  with `assume`      804 + unbounded
   chain limit        65536 (the default)

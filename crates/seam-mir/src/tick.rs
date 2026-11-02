@@ -3,6 +3,8 @@
 //! A chain is what the game limits; the world's entity count does not appear
 //! in one, so the scans that grow with it are counted apart.
 
+use std::collections::BTreeMap;
+
 use crate::cost::{Cost, CostError, chain_cost, commands_cost, world_scans};
 use crate::mir::{Body, FnId, Program};
 
@@ -100,12 +102,18 @@ fn amortized(cost: &Cost, period: u64) -> String {
     }
 }
 
-/// A sum of an integer part and amortized parts, in order.
-fn total_text(whole: &Cost, parts: &[String]) -> String {
-    let mut text = whole.to_string();
-    for part in parts {
+/// A sum of an integer part and amortized parts, in order, with the `assume`
+/// bounds substituted when given.
+fn total_text(
+    whole: &Cost,
+    parts: &[(Cost, u64)],
+    bounds: Option<&BTreeMap<String, u64>>,
+) -> String {
+    let apply = |cost: &Cost| bounds.map_or_else(|| cost.clone(), |b| cost.substitute(b));
+    let mut text = apply(whole).to_string();
+    for (cost, period) in parts {
         text.push_str(" + ");
-        text.push_str(part);
+        text.push_str(&amortized(&apply(cost), *period));
     }
     text
 }
@@ -146,9 +154,9 @@ pub fn tick_report(program: &Program) -> String {
         .unwrap_or(0)
         .max("scans per tick".len());
     let mut whole = Cost::default();
-    let mut parts: Vec<String> = Vec::new();
+    let mut parts: Vec<(Cost, u64)> = Vec::new();
     let mut scans = Cost::default();
-    let mut scan_parts: Vec<String> = Vec::new();
+    let mut scan_parts: Vec<(Cost, u64)> = Vec::new();
     let mut unbounded = false;
     for row in &rows {
         let shown = match (&row.cost, row.period) {
@@ -162,37 +170,38 @@ pub fn tick_report(program: &Program) -> String {
         };
         out.push_str(&format!("  {:<width$}  {shown}{note}\n", row.label));
         match (&row.cost, row.period) {
-            (Ok(cost), Some(period)) if period > 1 => parts.push(amortized(cost, period)),
+            (Ok(cost), Some(period)) if period > 1 => parts.push((cost.clone(), period)),
             (Ok(cost), _) => whole.add(cost),
             (Err(_), _) => unbounded = true,
         }
         match (&row.scans, row.period) {
             (Ok(cost), Some(period)) if period > 1 => {
-                if cost.constant > 0 || !cost.terms.is_empty() {
-                    scan_parts.push(amortized(cost, period));
+                if cost.constant > 0 || !cost.terms.is_empty() || cost.unknown > 0 {
+                    scan_parts.push((cost.clone(), period));
                 }
             }
             (Ok(cost), _) => scans.add(cost),
             (Err(_), _) => unbounded = true,
         }
     }
-    let unbounded_note = if unbounded { " + unbounded" } else { "" };
+    // A row that recurses has no number; what is printed is then a lower bound.
+    let open = if unbounded { " + unbounded" } else { "" };
+    let bounds = &program.assumes;
     out.push_str(&format!(
-        "  {:<width$}  {}{unbounded_note}\n",
+        "  {:<width$}  {}{open}\n",
         "total",
-        total_text(&whole, &parts)
+        total_text(&whole, &parts, None)
     ));
     out.push_str(&format!(
-        "  {:<width$}  {}\n",
+        "  {:<width$}  {}{open}\n",
         "scans per tick",
-        total_text(&scans, &scan_parts)
+        total_text(&scans, &scan_parts, None)
     ));
-    if !program.assumes.is_empty() {
-        let bound = whole.substitute(&program.assumes);
+    if !bounds.is_empty() {
         out.push_str(&format!(
-            "  {:<width$}  {}\n",
+            "  {:<width$}  {}{open}\n",
             "with `assume`",
-            total_text(&bound, &parts)
+            total_text(&whole, &parts, Some(bounds))
         ));
     }
     let limit = program.chain_limit.unwrap_or(DEFAULT_CHAIN_LIMIT);

@@ -233,7 +233,10 @@ fn command_scans(
     command: &Command,
     stack: &mut Vec<FnId>,
 ) -> Result<Cost, CostError> {
-    let mut total = Cost::default();
+    let mut total = Cost {
+        unknown: u32::from(command.opaque),
+        ..Cost::default()
+    };
     let mut contexts = Cost::constant(1);
     for modifier in &command.modifiers {
         let here = match modifier {

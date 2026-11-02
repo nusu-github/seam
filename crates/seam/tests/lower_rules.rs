@@ -2144,7 +2144,9 @@ fn the_tick_report_adds_up_the_entry_points_and_counts_the_scans() {
 }
 
 #[test]
-fn the_chain_limit_is_the_first_line_of_load() {
+fn the_chain_limit_is_a_function_first_in_the_load_tag() {
+    // A chain reads the limit when it starts, so the rule set inside `load`
+    // would not reach `load` itself.
     let source = format!("{HEADER}score n: int\n");
     let file = SourceFile::new("t.seam", source);
     let module = parse(&file).unwrap_or_else(|d| panic!("{}", diag::render(&file, &d)));
@@ -2153,31 +2155,52 @@ fn the_chain_limit_is_the_first_line_of_load() {
         .unwrap_or_else(|d| panic!("{}", diag::render(&file, &d)));
     program.set_chain_limit(100_000);
     let pack = emit(&program);
-    let load = &pack.files["data/t/function/load.mcfunction"];
     assert_eq!(
-        load.lines().nth(1),
-        Some("gamerule max_command_sequence_length 100000"),
-        "{load}"
+        pack.files["data/t/function/_rt/chain_limit.mcfunction"]
+            .lines()
+            .nth(1),
+        Some("gamerule max_command_sequence_length 100000")
     );
+    let tag: serde_json::Value =
+        serde_json::from_str(&pack.files["data/minecraft/tags/function/load.json"]).unwrap();
+    assert_eq!(tag["values"][0], "t:_rt/chain_limit");
+    assert_eq!(tag["values"][1], "t:load");
     let report = seam::tick::tick_report(&program);
     assert!(report.contains("100000 (65536 by default)"), "{report}");
-    // A program with no `load` gets one.
-    let source = "namespace t\nfn f() { }\n".to_owned();
-    let file = SourceFile::new("t.seam", source);
-    let module = parse(&file).unwrap_or_else(|d| panic!("{}", diag::render(&file, &d)));
-    let checked = check(&module).unwrap_or_else(|d| panic!("{}", diag::render(&file, &d)));
-    let mut program = lower(&module, &checked, Profile::Release)
-        .unwrap_or_else(|d| panic!("{}", diag::render(&file, &d)));
-    program.set_chain_limit(7);
-    let pack = emit(&program);
-    assert!(
-        pack.files["data/t/function/load.mcfunction"]
-            .contains("gamerule max_command_sequence_length 7")
+}
+
+#[test]
+fn a_clause_the_report_cannot_read_is_no_error_without_a_cost_clause() {
+    // `seam cost --tick` reads every `assume`; only `cost <= N` needs one.
+    let errors = lowering_errors("fn f(n: int) assume count(@e[Boss, hp <= n]) <= 5 { say a }\n");
+    assert!(errors.is_empty(), "{errors:?}");
+}
+
+#[test]
+fn the_report_substitutes_the_largest_bound_everywhere_and_says_what_it_cannot_count() {
+    let report = tick_report_of(
+        "fn a() assume count(@e[Boss]) <= 3 { }\nfn b() assume count(@e[Boss]) <= 7 { }\ntick { for b in @e[Boss] { b.hit(1) } }\nevery 5t { for b in @e[Boss] { b.hit(1) } }\n",
     );
+    let line = report
+        .lines()
+        .find(|line| line.trim_start().starts_with("with `assume`"))
+        .unwrap_or_else(|| panic!("{report}"));
+    assert!(line.contains("/ 5"), "{report}");
     assert!(
-        pack.files
-            .contains_key("data/minecraft/tags/function/load.json")
+        !line.contains("t.Boss]|"),
+        "every term is bounded: {report}"
     );
+    // A row that recurses leaves the totals as lower bounds, and says so.
+    let report = tick_report_of(
+        "fn r(n: int) -> int { if n > 0 { return r(n - 1) } return 0 }\nscore s: int\nevery 5t { s = r(3) }\n",
+    );
+    for label in ["total", "scans per tick"] {
+        let line = report
+            .lines()
+            .find(|line| line.trim_start().starts_with(label))
+            .unwrap_or_else(|| panic!("{report}"));
+        assert!(line.ends_with("+ unbounded"), "{report}");
+    }
 }
 
 fn pack_of(body: &str) -> seam::emit::Datapack {

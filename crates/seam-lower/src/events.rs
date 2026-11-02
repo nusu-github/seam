@@ -242,7 +242,8 @@ impl Lowerer<'_> {
     }
 
     /// What `seam cost --tick` reads: the handlers as the source writes them,
-    /// and the smallest bound of each selector an `assume` names.
+    /// and the largest bound of each selector an `assume` names, because the
+    /// report is a worst case and each clause holds for its own function.
     pub(super) fn report_tables(&mut self) {
         let symbols = self.checked.symbols.clone();
         for (index, meta) in symbols.handler_meta.iter().enumerate() {
@@ -280,13 +281,17 @@ impl Lowerer<'_> {
                 This::None => None,
             };
             let name = symbols.function(reference).name.clone();
+            // A clause the lowering cannot read is an error only under a `cost`
+            // clause, which `check_costs` has already reported.
+            let reported = self.errors.len();
             for (selector, bound) in self.assumed_bounds(decl, &name, this) {
                 self.program
                     .assumes
                     .entry(selector)
-                    .and_modify(|known| *known = (*known).min(bound))
+                    .and_modify(|known| *known = (*known).max(bound))
                     .or_insert(bound);
             }
+            self.errors.truncate(reported);
         }
     }
 

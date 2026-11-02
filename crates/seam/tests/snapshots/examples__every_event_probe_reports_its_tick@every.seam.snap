@@ -14,5 +14,5 @@ per tick
   every/4 (3t)    unbounded
   every/5 (10t)   8 / 10
   total           22 + 4 / 5 + 4 / 5 + 4 / 5 + 3 / 20 + 8 / 10 + unbounded
-  scans per tick  0
+  scans per tick  0 + unbounded
   chain limit     65536 (the default)

@@ -45,9 +45,9 @@ enum Command {
         /// has its `values` merged, any other generated path is an error.
         #[arg(long, value_name = "PACK_DIR")]
         merge: Vec<PathBuf>,
-        /// Set `max_command_sequence_length` to N at the start of `load`. A
+        /// Set `max_command_sequence_length` to N before `load` runs. A
         /// higher limit is paid in time: 0.2 to 0.5 microseconds per command.
-        #[arg(long, value_name = "N")]
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(1..=2147483647))]
         chain_limit: Option<u64>,
     },
     /// Print the chain cost of every function of a program.
@@ -61,7 +61,7 @@ enum Command {
         #[arg(long)]
         tick: bool,
         /// The limit `--tick` compares against, as `build --chain-limit`.
-        #[arg(long, value_name = "N")]
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(1..=2147483647))]
         chain_limit: Option<u64>,
     },
     /// Write one of the built-in example programs as a data pack and print its costs.
