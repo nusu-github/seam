@@ -341,24 +341,39 @@ impl Lowerer<'_> {
         self.objectives.insert(epoch.clone());
         self.criteria.insert(leave.clone(), LEAVE_GAME.to_owned());
         let world = self.register("#$epoch").render();
+        let symbols_player = self.checked.symbols.player();
+        // The generation and `leave` are settled first, as every scanned
+        // score is reset before its handlers: a body that kills the player or
+        // is cut short by the chain limit must not run again on the next tick.
+        // So `leave` reads the old generation from a register. An unset
+        // generation is a first join, which left nothing: an unset score's
+        // comparison with itself is false.
         let mut back = Vec::new();
-        // `leave` first; an unset generation is a first join, which left
-        // nothing: an unset score's comparison with itself is false.
-        for (index, meta) in returning.iter().filter(|(_, m)| m.event == "leave") {
-            back.push(
-                self.handler_call(*index, meta.class)
-                    .with(Modifier::If(Cond::Raw(format!(
-                        "score @s {epoch} = @s {epoch}"
-                    )))),
-            );
-        }
-        for (index, meta) in returning.iter().filter(|(_, m)| m.event == "join") {
-            back.push(self.handler_call(*index, meta.class));
+        let returned = self.register("#$back");
+        if returning.iter().any(|(_, m)| m.event == "leave") {
+            back.push(Command::modifiers_only(vec![
+                Modifier::store_success(&returned),
+                Modifier::If(Cond::Raw(format!("score @s {epoch} = @s {epoch}"))),
+            ]));
         }
         back.push(Command::raw(format!(
             "scoreboard players operation @s {epoch} = {world}"
         )));
         back.push(Command::raw(format!("scoreboard players set @s {leave} 0")));
+        for (index, meta) in returning.iter().filter(|(_, m)| m.event == "leave") {
+            let mut call = Command::new(Body::Call(self.fn_ids[&FnRef::Handler(*index)]))
+                .with(Modifier::If(Cond::score_matches(&returned, "1")));
+            if meta.class != symbols_player {
+                call = call.with(Modifier::If(Cond::Entity(format!(
+                    "@s[tag={}]",
+                    self.scoped(self.checked.symbols.classes.name(meta.class))
+                ))));
+            }
+            back.push(call);
+        }
+        for (index, meta) in returning.iter().filter(|(_, m)| m.event == "join") {
+            back.push(self.handler_call(*index, meta.class));
+        }
         let back = self.player_function("_ev/back".to_owned(), back);
         let changed = Command::new(Body::Call(back))
             .with(Modifier::As("@e[type=player]".to_owned()))

@@ -630,9 +630,11 @@ printed as `+ ?` (e.g. `6 + ?`). Declaring the target with `extern fn ... cost <
   state updates on a truncated chain, the compiler emits generated guard checks
   (`when` guards and `--debug` entry checks) at the start of a function before
   any user statements, and emits generated state commits (`<class>/drop`,
-  coroutine program-counter and wake updates, event epoch/leave resets, and
-  `on change` shadow copies) at the end of the function. User statement order is
-  never rearranged.
+  coroutine program-counter and wake updates) at the end of the function. A
+  scanned event settles its score before its handlers run instead (the reset, the
+  generation and `leave`, the `on change` shadow), so that a body that kills the
+  player or is cut short does not run again on the next tick. User statement order
+  is never rearranged.
 
 ### 3.10 Entry points and pack boundaries
 
@@ -936,9 +938,9 @@ tick over `@a` in `<ns>:_ev/scan` at the start of `<ns>:tick`:
   `leave_game`, `<ns>:load` increments a world-load epoch `#$epoch` in
   `<ns>.seam` whenever `@a` is empty at load time. A player whose stored
   `<ns>.ev.epoch` differs from `#$epoch` or whose `leave_game` score is `≥ 1`
-  has re-entered the world; `_ev/back` runs any `leave` handlers (except on
-  first join when `<ns>.ev.epoch` was unset), then any `join` handlers, and
-  updates `<ns>.ev.epoch` and `<ns>.ev.leave`. A `leave` handler cannot run while
+  has re-entered the world; `_ev/back` updates `<ns>.ev.epoch` and `<ns>.ev.leave`,
+  then runs any `leave` handlers (except on first join when `<ns>.ev.epoch` was
+  unset), then any `join` handlers. A `leave` handler cannot run while
   the player is gone: it runs at the return position, and the time of leaving is
   unknown. In single player, closing and reopening the world runs `leave` then
   `join` on the first tick. To act the moment someone leaves, count `@a` in an
