@@ -1,4 +1,5 @@
 # Mob death: DeathTime from a tick function, scores after death; scores and tags across chunk unload; zombie to drowned conversion
+# Server: Carpet (`setup-carpet`). Pack: `python tools/gen_events_pack.py` then `--pack tools/packs/seam-test-events`
 forceload add -32 -32 32 32
 !wait 2
 gamerule advance_time false

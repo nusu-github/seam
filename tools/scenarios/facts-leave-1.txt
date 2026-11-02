@@ -1,4 +1,5 @@
 # Does `leave_game` survive a server stop with the player still online (the singleplayer quit path)? Part 1: create the objective, spawn a bot, stop with it online
+# Server: Carpet (`setup-carpet`). No pack: vanilla objectives created by the scenario
 scoreboard objectives add ev.leave minecraft.custom:minecraft.leave_game
 scoreboard objectives add ev.join dummy
 scoreboard players reset B30 ev.leave

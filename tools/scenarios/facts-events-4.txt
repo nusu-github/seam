@@ -1,4 +1,5 @@
 # Enchantment effect components with run_function: tick, location_changed, post_attack (attacker and victim), hit_block; slots gating; dialog loading
+# Server: Carpet (`setup-carpet`). Pack: `python tools/gen_events_pack.py` then `--pack tools/packs/seam-test-events`
 forceload add -32 -32 32 32
 !wait 2
 gamerule advance_time false

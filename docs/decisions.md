@@ -1856,3 +1856,53 @@ filed): the scan behind the dot is hidden, whereas the ID and an
 explicit selector keep it in view. A standard library inside the
 compiler ([#27](https://github.com/nusu-github/seam/issues/27)): once
 `import` lands, a library is a Seam module and needs no compiler change.
+
+## D36. A second test server, Fabric + Carpet, for the facts that need players (2026-11-02)
+
+Context. The facts behind the entry points of v0.3.0 are about players:
+what context an advancement reward runs in, how criteria objectives and
+`/trigger` behave, whether `leave_game` survives a server stop, what a
+player's NBT costs to read every tick. A vanilla dedicated server has no
+players without a client, so none of this could be measured on the server
+of Section 6 of the internals. On 2026-11-02 the measurements were taken on
+a 26.3 dedicated server running the Fabric loader and the Carpet mod, whose
+`/player <name> spawn` creates server-side fake players, built by hand in
+`server-carpet/` and ignored by git. The generators of the probe packs and
+the scenarios landed in 77da15d; the server itself had no recipe, and the
+internals did not mention it.
+
+Decisions.
+
+- `tools/mcserver.py setup-carpet <server-dir>` builds the second server:
+  the Fabric server launcher (loader 0.20.1, installer 1.1.2, as constants)
+  from `meta.fabricmc.net` as `server.jar`, checked against the versions the
+  jar declares in its `install.properties`; the newest Carpet release for
+  the target version from Modrinth into `mods/`, checked against the
+  SHA-512 the Modrinth API gives; the EULA; and `server.properties` from
+  the same template as the vanilla server, on port 25598 with twelve
+  players. `run` drives either directory. The launcher fetches the vanilla
+  server jar on its first start.
+- The shipped pack is unchanged: the second server observes vanilla
+  behaviour with the mod present only to create players. D1 stands.
+- Internals 6 documents the server, what a fake player cannot do
+  (interaction clicks, dialog clicks, `any_block_use`, some statistics;
+  `kill` disconnects rather than kills), the facts measured on it with
+  their scenarios, and three pitfalls of measuring: a macro syntax error
+  fails silently at expansion, `tick sprint` is cut short by the next
+  command, and `advancement grant everything` unlocks 1,746 recipes and
+  grows a player's NBT to 138 KB.
+- Every `facts-events-*`, `facts-leave-*` and `facts-opt-*` scenario names
+  its server and the generator of its pack in its header, so a report can
+  be reproduced from the scenario alone.
+
+Consequences. `tools/mcserver.py`, `docs/internals.md` 2 and 6, `README.md`,
+the headers of 24 scenarios. Verified by building the server in a scratch
+directory and running `facts-events-1.txt` on it.
+
+Alternatives. A scripted client speaking the protocol: it would also cover
+dialog clicks and interaction entities, but no maintained 26.3 client
+library was at hand, and Carpet covers every fact v0.3 needs. Committing
+the server directory: 60 MB of game jars under a license that forbids
+redistribution. A `--carpet` flag on `setup` instead of a subcommand: the
+two servers differ in jar, mods, port and player count, and a separate
+subcommand keeps the vanilla path untouched.

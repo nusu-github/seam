@@ -1,4 +1,5 @@
 # Epoch probe part 1: at boot (no players) load sees nobody; a `/reload` with a bot online sees it and keeps the epoch
+# Server: Carpet (`setup-carpet`). Pack: `python tools/gen_events_pack.py` then `--pack tools/packs/seam-test-epoch`
 scoreboard players get #loads ep
 scoreboard players get #present ep
 !expect #present has 0
