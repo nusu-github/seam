@@ -1,0 +1,472 @@
+---
+source: crates/seam/tests/examples.rs
+expression: packs(path)
+input_file: tools/programs/changes.seam
+---
+######## release
+
+==> data/ch/function/elite/attach.mcfunction <==
+# ch:elite/attach  { this: Elite }
+tag @s add ch.Grunt
+tag @s add ch.Elite
+execute unless score @s hp = @s hp run scoreboard players set @s hp 20
+execute unless score @s phase = @s phase run scoreboard players set @s phase 0
+scoreboard players operation @s ch.prev.hp = @s hp
+scoreboard players operation @s ch.prev.phase = @s phase
+
+==> data/ch/function/elite/change_hp_0.mcfunction <==
+# ch:elite/change_hp_0  { this: Elite, at: this }
+scoreboard players add #elite_changes ch.seam 1
+
+==> data/ch/function/elite/new.mcfunction <==
+# ch:elite/new  { this: Elite, at: this }
+tag @s add ch.Grunt
+tag @s add ch.Elite
+scoreboard players set @s hp 20
+scoreboard players set @s phase 0
+scoreboard players operation @s ch.prev.hp = @s hp
+scoreboard players operation @s ch.prev.phase = @s phase
+
+==> data/ch/function/grunt/attach.mcfunction <==
+# ch:grunt/attach  { this: Grunt }
+tag @s add ch.Grunt
+execute unless score @s hp = @s hp run scoreboard players set @s hp 20
+execute unless score @s phase = @s phase run scoreboard players set @s phase 0
+scoreboard players operation @s ch.prev.hp = @s hp
+scoreboard players operation @s ch.prev.phase = @s phase
+
+==> data/ch/function/grunt/change_hp_0.mcfunction <==
+# ch:grunt/change_hp_0  { this: Grunt, at: this }
+scoreboard players add #grunt_changes ch.seam 1
+execute store result score #last_delta ch.seam run compute default integer {type:"minecraft:sub",left:{type:"minecraft:score",target:"this",score:"hp"},right:{type:"minecraft:score",target:"this",score:"ch.prev.hp"}}
+execute if score @s hp matches ..5 if score @s ch.prev.hp matches 6.. run function ch:grunt/enrage
+
+==> data/ch/function/grunt/change_hp_1.mcfunction <==
+# ch:grunt/change_hp_1  { this: Grunt, at: this }
+execute if score @s hp < @s ch.prev.hp run scoreboard players add #drops ch.seam 1
+
+==> data/ch/function/grunt/change_phase_0.mcfunction <==
+# ch:grunt/change_phase_0  { this: Grunt, at: this }
+scoreboard players add #phase_changes ch.seam 1
+
+==> data/ch/function/grunt/enrage.mcfunction <==
+# ch:grunt/enrage  { this: Grunt }
+scoreboard players add #enraged ch.seam 1
+
+==> data/ch/function/grunt/new.mcfunction <==
+# ch:grunt/new  { this: Grunt, at: this }
+tag @s add ch.Grunt
+scoreboard players set @s hp 20
+scoreboard players set @s phase 0
+scoreboard players operation @s ch.prev.hp = @s hp
+scoreboard players operation @s ch.prev.phase = @s phase
+
+==> data/ch/function/hero/attach.mcfunction <==
+# ch:hero/attach  { this: Hero }
+tag @s add ch.Hero
+execute unless score @s coins = @s coins run scoreboard players set @s coins 0
+scoreboard players operation @s ch.prev.coins = @s coins
+
+==> data/ch/function/hero/change_coins_0.mcfunction <==
+# ch:hero/change_coins_0  { this: Hero, at: this }
+scoreboard players add #coin_changes ch.seam 1
+
+==> data/ch/function/hero/new.mcfunction <==
+# ch:hero/new  { this: Hero, at: this }
+tag @s add ch.Hero
+scoreboard players set @s coins 0
+scoreboard players operation @s ch.prev.coins = @s coins
+
+==> data/ch/function/hurt_grunts.mcfunction <==
+# ch:hurt_grunts  {}
+execute as @e[type=zombie,tag=ch.Grunt] run scoreboard players remove @s hp 1
+
+==> data/ch/function/load.mcfunction <==
+# ch:load  {}
+scoreboard objectives add ch.prev.coins dummy
+scoreboard objectives add ch.prev.hp dummy
+scoreboard objectives add ch.prev.phase dummy
+scoreboard objectives add ch.seam dummy
+scoreboard objectives add coins dummy
+scoreboard objectives add hp dummy
+scoreboard objectives add phase dummy
+execute unless score #grunt_changes ch.seam = #grunt_changes ch.seam run scoreboard players set #grunt_changes ch.seam 0
+execute unless score #elite_changes ch.seam = #elite_changes ch.seam run scoreboard players set #elite_changes ch.seam 0
+execute unless score #drops ch.seam = #drops ch.seam run scoreboard players set #drops ch.seam 0
+execute unless score #last_delta ch.seam = #last_delta ch.seam run scoreboard players set #last_delta ch.seam 0
+execute unless score #enraged ch.seam = #enraged ch.seam run scoreboard players set #enraged ch.seam 0
+execute unless score #phase_changes ch.seam = #phase_changes ch.seam run scoreboard players set #phase_changes ch.seam 0
+execute unless score #coin_changes ch.seam = #coin_changes ch.seam run scoreboard players set #coin_changes ch.seam 0
+execute unless score #churn ch.seam = #churn ch.seam run scoreboard players set #churn ch.seam 0
+
+==> data/ch/function/make_hero.mcfunction <==
+# ch:make_hero  { this: Player }
+execute if entity @s[type=player] unless entity @s[tag=ch.Hero] run function ch:hero/attach
+
+==> data/ch/function/spawn_elite.0.mcfunction <==
+# ch:spawn_elite.0  { this: Elite, at: this }
+function ch:elite/new
+scoreboard players set @s hp 40
+scoreboard players operation @s ch.prev.hp = @s hp
+scoreboard players operation @s ch.prev.phase = @s phase
+
+==> data/ch/function/spawn_elite.mcfunction <==
+# ch:spawn_elite  { at }
+execute summon zombie run function ch:spawn_elite.0
+
+==> data/ch/function/spawn_grunt.mcfunction <==
+# ch:spawn_grunt  { at }
+execute summon zombie run function ch:grunt/new
+
+==> data/ch/function/spawn_hundred.0.mcfunction <==
+# ch:spawn_hundred.0  { this: Grunt, at: this }
+function ch:grunt/new
+data merge entity @s {NoAI:1b,PersistenceRequired:1b,Silent:1b}
+scoreboard players operation @s ch.prev.hp = @s hp
+scoreboard players operation @s ch.prev.phase = @s phase
+
+==> data/ch/function/spawn_hundred.1.mcfunction <==
+# ch:spawn_hundred.1  {}
+execute summon zombie run function ch:spawn_hundred.0
+scoreboard players add #spawn_hundred.i ch.seam 1
+execute if score #spawn_hundred.i ch.seam matches ..99 run function ch:spawn_hundred.1
+
+==> data/ch/function/spawn_hundred.mcfunction <==
+# ch:spawn_hundred  { at }
+scoreboard players set #spawn_hundred.i ch.seam 0
+execute if score #spawn_hundred.i ch.seam matches ..99 run function ch:spawn_hundred.1
+
+==> data/ch/function/tick.mcfunction <==
+# ch:tick  {}
+execute as @e[type=zombie,tag=ch.Grunt] unless score @s hp = @s ch.prev.hp at @s run function ch:grunt/change_hp_0
+execute as @e[type=zombie,tag=ch.Grunt] unless score @s hp = @s ch.prev.hp at @s run function ch:grunt/change_hp_1
+execute as @e[type=zombie,tag=ch.Elite] unless score @s hp = @s ch.prev.hp at @s run function ch:elite/change_hp_0
+execute as @e[type=zombie,tag=ch.Grunt] run scoreboard players operation @s ch.prev.hp = @s hp
+execute as @e[type=zombie,tag=ch.Grunt] unless score @s phase = @s ch.prev.phase at @s run function ch:grunt/change_phase_0
+execute as @e[type=zombie,tag=ch.Grunt] run scoreboard players operation @s ch.prev.phase = @s phase
+execute as @e[type=player,tag=ch.Hero] unless score @s coins = @s ch.prev.coins at @s run function ch:hero/change_coins_0
+execute as @e[type=player,tag=ch.Hero] run scoreboard players operation @s ch.prev.coins = @s coins
+execute if score #churn ch.seam matches 1.. as @e[type=zombie,tag=ch.Grunt,limit=10] run scoreboard players add @s hp 1
+
+==> data/ch/function/twice.0.mcfunction <==
+# ch:twice.0  { this: Grunt, at }
+scoreboard players add @s hp 1
+scoreboard players add @s hp 1
+
+==> data/ch/function/twice.mcfunction <==
+# ch:twice  {}
+execute as @e[type=zombie,tag=ch.Grunt] run function ch:twice.0
+
+==> data/ch/function/undone.0.mcfunction <==
+# ch:undone.0  { this: Grunt, at }
+scoreboard players add @s hp 1
+scoreboard players remove @s hp 1
+
+==> data/ch/function/undone.mcfunction <==
+# ch:undone  {}
+execute as @e[type=zombie,tag=ch.Grunt] run function ch:undone.0
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "ch:load"
+  ]
+}
+
+==> data/minecraft/tags/function/tick.json <==
+{
+  "values": [
+    "ch:tick"
+  ]
+}
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "ch (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}
+
+######## debug
+
+==> data/ch/function/_dbg/elite.change_hp_0.arith.mcfunction <==
+# ch:_dbg/elite.change_hp_0.arith  { this: Elite }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"elite/change_hp_0: elite_changes + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/ch/function/_dbg/grunt.change_hp_0.arith.1.mcfunction <==
+# ch:_dbg/grunt.change_hp_0.arith.1  { this: Grunt }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"grunt/change_hp_0: hp - old(hp) overflowed or divided by zero; the result is 0"}]
+
+==> data/ch/function/_dbg/grunt.change_hp_0.arith.mcfunction <==
+# ch:_dbg/grunt.change_hp_0.arith  { this: Grunt }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"grunt/change_hp_0: grunt_changes + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/ch/function/_dbg/grunt.change_hp_1.arith.mcfunction <==
+# ch:_dbg/grunt.change_hp_1.arith  { this: Grunt }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"grunt/change_hp_1: drops + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/ch/function/_dbg/grunt.change_phase_0.arith.mcfunction <==
+# ch:_dbg/grunt.change_phase_0.arith  { this: Grunt }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"grunt/change_phase_0: phase_changes + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/ch/function/_dbg/grunt.enrage.arith.mcfunction <==
+# ch:_dbg/grunt.enrage.arith  { this: Grunt }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"grunt/enrage: enraged + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/ch/function/_dbg/grunt.unset.mcfunction <==
+# ch:_dbg/grunt.unset  { this: Grunt }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"Grunt: a score field of this entity is unset; `summon Grunt` sets them"},{"text":": hp = "},{"score":{"name":"@s","objective":"hp"}},{"text":", phase = "},{"score":{"name":"@s","objective":"phase"}}]
+return fail
+
+==> data/ch/function/_dbg/hero.change_coins_0.arith.mcfunction <==
+# ch:_dbg/hero.change_coins_0.arith  { this: Hero }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"hero/change_coins_0: coin_changes + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/ch/function/_dbg/hurt_grunts.arith.mcfunction <==
+# ch:_dbg/hurt_grunts.arith  { this: Grunt }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"hurt_grunts: g.hp - 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/ch/function/_dbg/tick.arith.mcfunction <==
+# ch:_dbg/tick.arith  { this: Grunt }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"tick: g.hp + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/ch/function/_dbg/twice.arith.1.mcfunction <==
+# ch:_dbg/twice.arith.1  { this: Grunt }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"twice: g.hp + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/ch/function/_dbg/twice.arith.mcfunction <==
+# ch:_dbg/twice.arith  { this: Grunt }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"twice: g.hp + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/ch/function/_dbg/undone.arith.1.mcfunction <==
+# ch:_dbg/undone.arith.1  { this: Grunt }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"undone: g.hp - 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/ch/function/_dbg/undone.arith.mcfunction <==
+# ch:_dbg/undone.arith  { this: Grunt }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"undone: g.hp + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/ch/function/elite/attach.mcfunction <==
+# ch:elite/attach  { this: Elite }
+tag @s add ch.Grunt
+tag @s add ch.Elite
+execute unless score @s hp = @s hp run scoreboard players set @s hp 20
+execute unless score @s phase = @s phase run scoreboard players set @s phase 0
+scoreboard players operation @s ch.prev.hp = @s hp
+scoreboard players operation @s ch.prev.phase = @s phase
+
+==> data/ch/function/elite/change_hp_0.mcfunction <==
+# ch:elite/change_hp_0  { this: Elite, at: this }
+execute store success score #elite.change_hp_0.$ok ch.seam store result score #elite_changes ch.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#elite_changes"},score:"ch.seam"},1]}
+execute if score #elite.change_hp_0.$ok ch.seam matches 0 run function ch:_dbg/elite.change_hp_0.arith
+
+==> data/ch/function/elite/new.mcfunction <==
+# ch:elite/new  { this: Elite, at: this }
+tag @s add ch.Grunt
+tag @s add ch.Elite
+scoreboard players set @s hp 20
+scoreboard players set @s phase 0
+scoreboard players operation @s ch.prev.hp = @s hp
+scoreboard players operation @s ch.prev.phase = @s phase
+
+==> data/ch/function/grunt/attach.mcfunction <==
+# ch:grunt/attach  { this: Grunt }
+tag @s add ch.Grunt
+execute unless score @s hp = @s hp run scoreboard players set @s hp 20
+execute unless score @s phase = @s phase run scoreboard players set @s phase 0
+scoreboard players operation @s ch.prev.hp = @s hp
+scoreboard players operation @s ch.prev.phase = @s phase
+
+==> data/ch/function/grunt/change_hp_0.mcfunction <==
+# ch:grunt/change_hp_0  { this: Grunt, at: this }
+execute store success score #grunt.change_hp_0.$ok ch.seam store result score #grunt_changes ch.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#grunt_changes"},score:"ch.seam"},1]}
+execute if score #grunt.change_hp_0.$ok ch.seam matches 0 run function ch:_dbg/grunt.change_hp_0.arith
+execute store success score #grunt.change_hp_0.$ok ch.seam store result score #last_delta ch.seam run compute default integer {type:"minecraft:sub",left:{type:"minecraft:score",target:"this",score:"hp"},right:{type:"minecraft:score",target:"this",score:"ch.prev.hp"}}
+execute if score #grunt.change_hp_0.$ok ch.seam matches 0 run function ch:_dbg/grunt.change_hp_0.arith.1
+execute if score @s hp matches ..5 if score @s ch.prev.hp matches 6.. run function ch:grunt/enrage
+
+==> data/ch/function/grunt/change_hp_1.0.mcfunction <==
+# ch:grunt/change_hp_1.0  { this: Grunt }
+execute store success score #grunt.change_hp_1.$ok ch.seam store result score #drops ch.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#drops"},score:"ch.seam"},1]}
+execute if score #grunt.change_hp_1.$ok ch.seam matches 0 run function ch:_dbg/grunt.change_hp_1.arith
+
+==> data/ch/function/grunt/change_hp_1.mcfunction <==
+# ch:grunt/change_hp_1  { this: Grunt, at: this }
+execute if score @s hp < @s ch.prev.hp run function ch:grunt/change_hp_1.0
+
+==> data/ch/function/grunt/change_phase_0.mcfunction <==
+# ch:grunt/change_phase_0  { this: Grunt, at: this }
+execute store success score #grunt.change_phase_0.$ok ch.seam store result score #phase_changes ch.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#phase_changes"},score:"ch.seam"},1]}
+execute if score #grunt.change_phase_0.$ok ch.seam matches 0 run function ch:_dbg/grunt.change_phase_0.arith
+
+==> data/ch/function/grunt/enrage.mcfunction <==
+# ch:grunt/enrage  { this: Grunt }
+execute unless score @s hp = @s hp run return run function ch:_dbg/grunt.unset
+execute unless score @s phase = @s phase run return run function ch:_dbg/grunt.unset
+execute store success score #grunt.enrage.$ok ch.seam store result score #enraged ch.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#enraged"},score:"ch.seam"},1]}
+execute if score #grunt.enrage.$ok ch.seam matches 0 run function ch:_dbg/grunt.enrage.arith
+
+==> data/ch/function/grunt/new.mcfunction <==
+# ch:grunt/new  { this: Grunt, at: this }
+tag @s add ch.Grunt
+scoreboard players set @s hp 20
+scoreboard players set @s phase 0
+scoreboard players operation @s ch.prev.hp = @s hp
+scoreboard players operation @s ch.prev.phase = @s phase
+
+==> data/ch/function/hero/attach.mcfunction <==
+# ch:hero/attach  { this: Hero }
+tag @s add ch.Hero
+execute unless score @s coins = @s coins run scoreboard players set @s coins 0
+scoreboard players operation @s ch.prev.coins = @s coins
+
+==> data/ch/function/hero/change_coins_0.mcfunction <==
+# ch:hero/change_coins_0  { this: Hero, at: this }
+execute store success score #hero.change_coins_0.$ok ch.seam store result score #coin_changes ch.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#coin_changes"},score:"ch.seam"},1]}
+execute if score #hero.change_coins_0.$ok ch.seam matches 0 run function ch:_dbg/hero.change_coins_0.arith
+
+==> data/ch/function/hero/new.mcfunction <==
+# ch:hero/new  { this: Hero, at: this }
+tag @s add ch.Hero
+scoreboard players set @s coins 0
+scoreboard players operation @s ch.prev.coins = @s coins
+
+==> data/ch/function/hurt_grunts.0.mcfunction <==
+# ch:hurt_grunts.0  { this: Grunt, at }
+execute store success score #hurt_grunts.$ok ch.seam store result score @s hp run compute default integer {type:"minecraft:sub",left:{type:"minecraft:score",target:"this",score:"hp"},right:1}
+execute if score #hurt_grunts.$ok ch.seam matches 0 run function ch:_dbg/hurt_grunts.arith
+
+==> data/ch/function/hurt_grunts.mcfunction <==
+# ch:hurt_grunts  {}
+execute as @e[type=zombie,tag=ch.Grunt] run function ch:hurt_grunts.0
+
+==> data/ch/function/load.mcfunction <==
+# ch:load  {}
+scoreboard objectives add ch.prev.coins dummy
+scoreboard objectives add ch.prev.hp dummy
+scoreboard objectives add ch.prev.phase dummy
+scoreboard objectives add ch.seam dummy
+scoreboard objectives add coins dummy
+scoreboard objectives add hp dummy
+scoreboard objectives add phase dummy
+execute unless score #grunt_changes ch.seam = #grunt_changes ch.seam run scoreboard players set #grunt_changes ch.seam 0
+execute unless score #elite_changes ch.seam = #elite_changes ch.seam run scoreboard players set #elite_changes ch.seam 0
+execute unless score #drops ch.seam = #drops ch.seam run scoreboard players set #drops ch.seam 0
+execute unless score #last_delta ch.seam = #last_delta ch.seam run scoreboard players set #last_delta ch.seam 0
+execute unless score #enraged ch.seam = #enraged ch.seam run scoreboard players set #enraged ch.seam 0
+execute unless score #phase_changes ch.seam = #phase_changes ch.seam run scoreboard players set #phase_changes ch.seam 0
+execute unless score #coin_changes ch.seam = #coin_changes ch.seam run scoreboard players set #coin_changes ch.seam 0
+execute unless score #churn ch.seam = #churn ch.seam run scoreboard players set #churn ch.seam 0
+
+==> data/ch/function/make_hero.mcfunction <==
+# ch:make_hero  { this: Player }
+execute if entity @s[type=player] unless entity @s[tag=ch.Hero] run function ch:hero/attach
+
+==> data/ch/function/spawn_elite.0.mcfunction <==
+# ch:spawn_elite.0  { this: Elite, at: this }
+function ch:elite/new
+scoreboard players set @s hp 40
+scoreboard players operation @s ch.prev.hp = @s hp
+scoreboard players operation @s ch.prev.phase = @s phase
+
+==> data/ch/function/spawn_elite.mcfunction <==
+# ch:spawn_elite  { at }
+execute summon zombie run function ch:spawn_elite.0
+
+==> data/ch/function/spawn_grunt.mcfunction <==
+# ch:spawn_grunt  { at }
+execute summon zombie run function ch:grunt/new
+
+==> data/ch/function/spawn_hundred.0.mcfunction <==
+# ch:spawn_hundred.0  { this: Grunt, at: this }
+function ch:grunt/new
+data merge entity @s {NoAI:1b,PersistenceRequired:1b,Silent:1b}
+scoreboard players operation @s ch.prev.hp = @s hp
+scoreboard players operation @s ch.prev.phase = @s phase
+
+==> data/ch/function/spawn_hundred.1.mcfunction <==
+# ch:spawn_hundred.1  {}
+execute summon zombie run function ch:spawn_hundred.0
+scoreboard players add #spawn_hundred.i ch.seam 1
+execute if score #spawn_hundred.i ch.seam matches ..99 run function ch:spawn_hundred.1
+
+==> data/ch/function/spawn_hundred.mcfunction <==
+# ch:spawn_hundred  { at }
+scoreboard players set #spawn_hundred.i ch.seam 0
+execute if score #spawn_hundred.i ch.seam matches ..99 run function ch:spawn_hundred.1
+
+==> data/ch/function/tick.0.mcfunction <==
+# ch:tick.0  { this: Grunt, at }
+execute store success score #tick.$ok ch.seam store result score @s hp run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:"this",score:"hp"},1]}
+execute if score #tick.$ok ch.seam matches 0 run function ch:_dbg/tick.arith
+
+==> data/ch/function/tick.mcfunction <==
+# ch:tick  {}
+execute as @e[type=zombie,tag=ch.Grunt] unless score @s hp = @s ch.prev.hp at @s run function ch:grunt/change_hp_0
+execute as @e[type=zombie,tag=ch.Grunt] unless score @s hp = @s ch.prev.hp at @s run function ch:grunt/change_hp_1
+execute as @e[type=zombie,tag=ch.Elite] unless score @s hp = @s ch.prev.hp at @s run function ch:elite/change_hp_0
+execute as @e[type=zombie,tag=ch.Grunt] run scoreboard players operation @s ch.prev.hp = @s hp
+execute as @e[type=zombie,tag=ch.Grunt] unless score @s phase = @s ch.prev.phase at @s run function ch:grunt/change_phase_0
+execute as @e[type=zombie,tag=ch.Grunt] run scoreboard players operation @s ch.prev.phase = @s phase
+execute as @e[type=player,tag=ch.Hero] unless score @s coins = @s ch.prev.coins at @s run function ch:hero/change_coins_0
+execute as @e[type=player,tag=ch.Hero] run scoreboard players operation @s ch.prev.coins = @s coins
+execute if score #churn ch.seam matches 1.. as @e[type=zombie,tag=ch.Grunt,limit=10] run function ch:tick.0
+
+==> data/ch/function/twice.0.mcfunction <==
+# ch:twice.0  { this: Grunt, at }
+execute store success score #twice.$ok ch.seam store result score @s hp run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:"this",score:"hp"},1]}
+execute if score #twice.$ok ch.seam matches 0 run function ch:_dbg/twice.arith
+execute store success score #twice.$ok ch.seam store result score @s hp run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:"this",score:"hp"},1]}
+execute if score #twice.$ok ch.seam matches 0 run function ch:_dbg/twice.arith.1
+
+==> data/ch/function/twice.mcfunction <==
+# ch:twice  {}
+execute as @e[type=zombie,tag=ch.Grunt] run function ch:twice.0
+
+==> data/ch/function/undone.0.mcfunction <==
+# ch:undone.0  { this: Grunt, at }
+execute store success score #undone.$ok ch.seam store result score @s hp run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:"this",score:"hp"},1]}
+execute if score #undone.$ok ch.seam matches 0 run function ch:_dbg/undone.arith
+execute store success score #undone.$ok ch.seam store result score @s hp run compute default integer {type:"minecraft:sub",left:{type:"minecraft:score",target:"this",score:"hp"},right:1}
+execute if score #undone.$ok ch.seam matches 0 run function ch:_dbg/undone.arith.1
+
+==> data/ch/function/undone.mcfunction <==
+# ch:undone  {}
+execute as @e[type=zombie,tag=ch.Grunt] run function ch:undone.0
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "ch:load"
+  ]
+}
+
+==> data/minecraft/tags/function/tick.json <==
+{
+  "values": [
+    "ch:tick"
+  ]
+}
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "ch (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}

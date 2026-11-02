@@ -467,6 +467,9 @@ struct Lowerer<'a> {
     /// Objectives with a criterion of the game, for the scanned events
     /// (spec 3.12): the name and the criterion.
     criteria: BTreeMap<String, String>,
+    /// While lowering an `on change` handler, the shadow score that
+    /// `old(<field>)` reads.
+    change_old: Option<Score>,
     /// The report function of each class invariant, shared by its methods.
     invariant_reports: HashMap<(ClassId, usize), FnId>,
     /// The report function of each class for an unset score field.
@@ -520,6 +523,7 @@ impl<'a> Lowerer<'a> {
             const_registers: BTreeSet::new(),
             objectives,
             criteria: BTreeMap::new(),
+            change_old: None,
             invariant_reports: HashMap::new(),
             unset_reports: HashMap::new(),
             enum_reports: HashMap::new(),
@@ -823,6 +827,7 @@ impl<'a> Lowerer<'a> {
             for command in self.handler_prelude(index, &path, &fx) {
                 fx.emit(command);
             }
+            self.change_old = self.watched_shadow(index);
         }
         let result = if info.is_async {
             self.coroutine(&mut fx, decl, &info, id)
@@ -835,6 +840,7 @@ impl<'a> Lowerer<'a> {
             })
         };
         let _ = result;
+        self.change_old = None;
     }
 
     /// `<class>/new`: the class tags, then every score field at its
@@ -962,6 +968,9 @@ impl<'a> Lowerer<'a> {
                     )));
                 }
             }
+            let copies = self.shadow_copies(class);
+            commands.extend(copies.iter().cloned());
+            attach_commands.extend(copies);
             self.set_commands(id, commands);
             if let Some(attach) = self.attachers.get(&class).copied() {
                 self.set_commands(attach, attach_commands);
@@ -994,9 +1003,12 @@ impl<'a> Lowerer<'a> {
         }
         let mut tick_commands = fx.finish();
         // The scanned events run before the user's blocks (spec 3.10).
+        let mut first = Vec::new();
         if let Some(scan) = self.event_scan() {
-            tick_commands.insert(0, Command::new(Body::Call(scan)));
+            first.push(Command::new(Body::Call(scan)));
         }
+        first.extend(self.change_scan());
+        tick_commands.splice(0..0, first);
         let mut fx = FnLower::new("load", None, &self.objective, &self.storage);
         for block in &load_blocks {
             let _ = self.block(&mut fx, block);
@@ -1630,7 +1642,8 @@ impl Lowerer<'_> {
             match &meta.target {
                 HandlerTarget::None
                 | HandlerTarget::Criterion(_)
-                | HandlerTarget::Trigger { .. } => {}
+                | HandlerTarget::Trigger { .. }
+                | HandlerTarget::Change { .. } => {}
                 HandlerTarget::Class(other) => {
                     if let Some(condition) = self.entity_condition(&symbols, *other) {
                         if meta.event == "hurt" {

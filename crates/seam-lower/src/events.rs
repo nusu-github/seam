@@ -20,6 +20,7 @@
 use super::{FnLower, Lowerer};
 use seam_base::ctx::{At, ClassId, In, Row, This};
 use seam_check::{FnRef, HandlerMeta, HandlerTarget};
+use seam_mc::Score;
 use seam_mir::mir::{Body, Command, Cond, FnId, Modifier};
 use std::collections::BTreeMap;
 
@@ -142,7 +143,9 @@ impl Lowerer<'_> {
             .handler_meta
             .iter()
             .enumerate()
-            .filter(|(_, meta)| meta.scanned())
+            .filter(|(_, meta)| {
+                meta.scanned() && !matches!(meta.target, HandlerTarget::Change { .. })
+            })
             .collect();
         if handlers.is_empty() {
             return None;
@@ -219,6 +222,105 @@ impl Lowerer<'_> {
         let scan = self.add_function("_ev/scan", Row::EMPTY);
         self.set_commands(scan, lines);
         Some(scan)
+    }
+
+    /// `on change` (spec 3.12, D41): per field, a line per handler and then
+    /// the copy into the shadow, so that a handler or a subclass's scan after
+    /// the copy cannot miss the change. The shadow holds last tick's value
+    /// and is what `old(<field>)` reads. The `unless` comes before `at`, so
+    /// that an unchanged entity pays one command.
+    pub(super) fn change_scan(&mut self) -> Vec<Command> {
+        let symbols = self.checked.symbols.clone();
+        let mut fields: Vec<&str> = Vec::new();
+        for meta in &symbols.handler_meta {
+            if let HandlerTarget::Change { field } = &meta.target
+                && !fields.contains(&field.as_str())
+            {
+                fields.push(field);
+            }
+        }
+        let mut lines = Vec::new();
+        for field in fields {
+            let shadow = self.scoped(&format!("prev.{field}"));
+            self.objectives.insert(shadow.clone());
+            let watchers: Vec<(usize, ClassId)> = symbols
+                .handler_meta
+                .iter()
+                .enumerate()
+                .filter(|(_, meta)| {
+                    matches!(&meta.target, HandlerTarget::Change { field: f } if f == field)
+                })
+                .map(|(index, meta)| (index, meta.class))
+                .collect();
+            for (index, class) in &watchers {
+                lines.push(
+                    Command::new(Body::Call(self.fn_ids[&FnRef::Handler(*index)]))
+                        .with(Modifier::As(self.class_selector(*class)))
+                        .with(Modifier::Unless(Cond::Raw(format!(
+                            "score @s {field} = @s {shadow}"
+                        ))))
+                        .with(Modifier::At("@s".to_owned())),
+                );
+            }
+            // Once per entity: a class whose ancestor is watched too is copied
+            // with the ancestor.
+            let classes: Vec<ClassId> = watchers.iter().map(|(_, class)| *class).collect();
+            let mut copied: Vec<ClassId> = Vec::new();
+            for class in &classes {
+                let covered = classes
+                    .iter()
+                    .any(|other| other != class && symbols.classes.is_subclass(*class, *other));
+                if !covered && !copied.contains(class) {
+                    copied.push(*class);
+                    lines.push(
+                        Command::raw(format!(
+                            "scoreboard players operation @s {shadow} = @s {field}"
+                        ))
+                        .with(Modifier::As(self.class_selector(*class))),
+                    );
+                }
+            }
+        }
+        lines
+    }
+
+    /// `@e[type=...,tag=...]`
+    fn class_selector(&self, class: ClassId) -> String {
+        format!("@e[{}]", self.class_parts(class, true).join(","))
+    }
+
+    /// The shadow score an `on change` handler's `old(<field>)` reads.
+    pub(super) fn watched_shadow(&self, index: usize) -> Option<Score> {
+        match &self.checked.symbols.handler_meta[index].target {
+            HandlerTarget::Change { field } => {
+                Some(Score::new("@s", self.scoped(&format!("prev.{field}"))))
+            }
+            _ => None,
+        }
+    }
+
+    /// The lines that bring a new instance's shadows up to date, at the end
+    /// of `summon` and `attach`, so that it does not fire on its first tick.
+    pub(super) fn shadow_copies(&self, class: ClassId) -> Vec<Command> {
+        let symbols = &self.checked.symbols;
+        let mut fields: Vec<&str> = Vec::new();
+        for meta in &symbols.handler_meta {
+            if let HandlerTarget::Change { field } = &meta.target
+                && symbols.classes.is_subclass(class, meta.class)
+                && !fields.contains(&field.as_str())
+            {
+                fields.push(field);
+            }
+        }
+        fields
+            .into_iter()
+            .map(|field| {
+                Command::raw(format!(
+                    "scoreboard players operation @s {} = @s {field}",
+                    self.scoped(&format!("prev.{field}"))
+                ))
+            })
+            .collect()
     }
 
     /// The scan lines of `join` and `leave`, and `_ev/back`. A player has

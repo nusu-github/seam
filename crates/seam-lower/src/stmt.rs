@@ -756,6 +756,10 @@ impl Lowerer<'_> {
                 fx.this = saved_this;
                 commands.extend(lowered?);
                 commands.extend(checks?);
+                if body.is_some() {
+                    // The block's writes are not a change.
+                    commands.extend(self.shadow_copies(id));
+                }
                 let row = Row {
                     this: This::Entity(id),
                     at: At::This,
@@ -810,6 +814,9 @@ impl Lowerer<'_> {
                 fx.this = saved_this;
                 commands.extend(lowered?);
                 commands.extend(checks?);
+                if body.is_some() {
+                    commands.extend(self.shadow_copies(id));
+                }
                 let row = Row {
                     this: This::Entity(id),
                     ..self.row_here(fx)

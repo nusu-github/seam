@@ -169,8 +169,37 @@ impl Checker {
                 self.binary(*op, left, right, *span)
             }
             Expr::Old(inner, span) => {
-                if cx.clause != Clause::Ensures {
-                    self.error_at(*span, "`old` is only allowed in `ensures`", "here");
+                if let Some(field) = self.watched_field(cx) {
+                    let names_it = match &**inner {
+                        Expr::Name(name) => name.name == field,
+                        Expr::Field { base, name } => {
+                            matches!(&**base, Expr::This(_)) && name.name == field
+                        }
+                        _ => false,
+                    };
+                    if !names_it {
+                        self.error_at(
+                            *span,
+                            format!(
+                                "in `on change {field}`, `old` reads `{field}`: only its previous value is kept"
+                            ),
+                            "here",
+                        );
+                    } else if cx.fork_depth > 0 || cx.binding_depth > 0 {
+                        self.error_at(
+                            *span,
+                            format!(
+                                "`old({field})` is the previous value of the handler's own entity, and another entity is the executor here"
+                            ),
+                            "here",
+                        );
+                    }
+                } else if cx.clause != Clause::Ensures {
+                    self.error_at(
+                        *span,
+                        "`old` is only allowed in `ensures` and in `on change`",
+                        "here",
+                    );
                 }
                 self.expr(cx, row, inner)
             }
@@ -183,6 +212,17 @@ impl Checker {
                 self.command(cx, row, command, *span);
                 Some(if *success { Ty::Bool } else { Ty::Int })
             }
+        }
+    }
+
+    /// The field of the `on change` handler being checked.
+    fn watched_field(&self, cx: &FnCtx) -> Option<String> {
+        let Some(FnRef::Handler(index)) = cx.reference else {
+            return None;
+        };
+        match &self.symbols.handler_meta[index].target {
+            HandlerTarget::Change { field } => Some(field.clone()),
+            _ => None,
         }
     }
 

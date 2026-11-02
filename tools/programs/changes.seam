@@ -1,0 +1,108 @@
+// Probe: `on change` (#91, spec 3.12). A handler on a class and on its
+// subclass over one field, two handlers on one field, a player class, an
+// `old` in a condition and in arithmetic, and a summon block's write that is
+// not a change. Scenario: tools/scenarios/changes.txt.
+namespace ch
+
+score grunt_changes: int
+score elite_changes: int
+score drops: int
+score last_delta: int
+score enraged: int
+score phase_changes: int
+score coin_changes: int
+
+entity Grunt : minecraft:zombie {
+    score hp: int = 20
+    score phase: int
+
+    fn enrage() {
+        enraged = enraged + 1
+    }
+
+    on change hp at this {
+        grunt_changes = grunt_changes + 1
+        last_delta = hp - old(hp)
+        if hp <= 5 && old(hp) > 5 {
+            enrage()
+        }
+    }
+
+    on change hp cost <= 12 {
+        if hp < old(this.hp) {
+            drops = drops + 1
+        }
+    }
+
+    on change phase {
+        phase_changes = phase_changes + 1
+    }
+}
+
+entity Elite : Grunt {
+    on change hp {
+        elite_changes = elite_changes + 1
+    }
+}
+
+entity Hero : Player {
+    score coins: int
+
+    on change coins {
+        coin_changes = coin_changes + 1
+    }
+}
+
+fn spawn_grunt() at {
+    summon Grunt
+}
+
+fn spawn_elite() at {
+    summon Elite {
+        hp = 40
+    }
+}
+
+fn hurt_grunts() {
+    for g in @e[Grunt] {
+        g.hp = g.hp - 1
+    }
+}
+
+// Two writes in one tick are one change; a write undone in the tick is none.
+fn twice() {
+    for g in @e[Grunt] {
+        g.hp = g.hp + 1
+        g.hp = g.hp + 1
+    }
+}
+
+fn undone() {
+    for g in @e[Grunt] {
+        g.hp = g.hp + 1
+        g.hp = g.hp - 1
+    }
+}
+
+fn spawn_hundred() at {
+    for i in 0..100 {
+        summon Grunt {
+            data merge entity @s {NoAI:1b,PersistenceRequired:1b,Silent:1b}
+        }
+    }
+}
+
+// For the measurement: ten instances change every tick, after the scan.
+score churn: int
+
+tick {
+    if churn > 0 {
+        for g in @e[Grunt, limit = 10] {
+            g.hp = g.hp + 1
+        }
+    }
+}
+
+fn make_hero() as Player {
+    attach Hero
+}

@@ -368,6 +368,9 @@ struct Parser<'a> {
     /// Source ranges of vanilla commands; lexer errors inside them are not
     /// errors.
     command_spans: Vec<Span>,
+    /// The `on change` handlers of the entity just parsed, which follow it
+    /// as items.
+    hoisted: Vec<Item>,
     /// Names of the entity classes declared in the file, which tell the
     /// `summon` constructor from the vanilla command.
     classes: Vec<String>,
@@ -397,6 +400,7 @@ impl<'a> Parser<'a> {
             line_starts,
             diagnostics: Vec::new(),
             command_spans: Vec::new(),
+            hoisted: Vec::new(),
             classes,
         }
     }
@@ -665,7 +669,10 @@ impl<'a> Parser<'a> {
                 continue;
             }
             match self.item() {
-                Ok(item) => items.push(item),
+                Ok(item) => {
+                    items.push(item);
+                    items.append(&mut self.hoisted);
+                }
                 Err(Failed) => self.recover_item(),
             }
         }
@@ -844,6 +851,29 @@ impl<'a> Parser<'a> {
                     && matches!(self.peek_at(2), Some(Token::Ident(_)))))
     }
 
+    /// `on change <field>`, not a class named `change`.
+    fn starts_change(&self) -> bool {
+        matches!(self.peek_at(1), Some(Token::Ident(word)) if word == "change")
+            && matches!(self.peek_at(2), Some(Token::Ident(_)))
+    }
+
+    /// `on change <field> [at this] { clause } block`, in `entity <class>`.
+    /// It becomes an item of its own, after the entity's: a handler like the
+    /// others, whose class is the one it is written in.
+    fn change_handler(&mut self, class: &Ident) -> Parsed<()> {
+        let start = self.span();
+        self.pos += 2; // `on change`
+        let field = self.expect_ident("the `score` field to watch")?;
+        let event = Ident {
+            name: "change".to_owned(),
+            span: field.span,
+        };
+        let filter = Some(HandlerFilter::Change(field));
+        let decl = self.handler_rest(start, class.clone(), event, filter)?;
+        self.hoisted.push(Item::Handler(decl));
+        Ok(())
+    }
+
     /// After `on`: the word `trigger` and a name, not a class named `trigger`.
     fn starts_trigger(&self) -> bool {
         matches!(self.peek(), Some(Token::Ident(word)) if word == "trigger")
@@ -938,6 +968,10 @@ impl<'a> Parser<'a> {
             )),
             // `on` is a word, not a keyword (a parameter may be named `on`):
             // a handler is `on <Class>.` at the start of an item.
+            Some(Token::Ident(word)) if word == "on" && self.starts_change() => Err(self
+                .error_here(
+                    "an item: `on change <field>` goes inside the `entity` that has the field",
+                )),
             Some(Token::Ident(word)) if word == "on" && self.starts_handler() => {
                 self.handler_decl().map(Item::Handler)
             }
@@ -1001,7 +1035,7 @@ impl<'a> Parser<'a> {
                 continue;
             }
             if self
-                .member(&mut fields, &mut invariants, &mut methods)
+                .member(&name, &mut fields, &mut invariants, &mut methods)
                 .is_err()
             {
                 self.recover_statement();
@@ -1031,6 +1065,7 @@ impl<'a> Parser<'a> {
 
     fn member(
         &mut self,
+        class: &Ident,
         fields: &mut Vec<FieldDecl>,
         invariants: &mut Vec<Expr>,
         methods: &mut Vec<FnDecl>,
@@ -1092,10 +1127,13 @@ impl<'a> Parser<'a> {
                 invariants.push(condition);
             }
             Some(Token::Fn | Token::Async) => methods.push(self.fn_decl()?),
+            Some(Token::Ident(word)) if word == "on" && self.starts_change() => {
+                self.change_handler(class)?;
+            }
             _ => {
-                return Err(
-                    self.error_here("a field (`score`, `tag`, `nbt`), an `invariant` or a method")
-                );
+                return Err(self.error_here(
+                    "a field (`score`, `tag`, `nbt`), an `invariant`, an `on change` or a method",
+                ));
             }
         }
         Ok(())
@@ -3007,6 +3045,33 @@ mod tests {
         );
         assert!(
             matches!(&args[4], SelectorArg::Vanilla { key, value: SelValue::Int(1) } if key.name == "limit")
+        );
+    }
+
+    #[test]
+    fn an_on_change_becomes_an_item_after_its_entity() {
+        let module = parse_text(
+            "namespace t\nentity G : minecraft:zombie {\n  score hp: int\n  on change hp at this cost <= 3 { }\n  fn f() { }\n  on change hp { }\n}\nfn on(change: int) { }\n",
+        )
+        .unwrap_or_else(|d| panic!("{d:?}"));
+        assert!(matches!(&module.items[0], Item::Entity(g) if g.methods.len() == 1));
+        let Item::Handler(first) = &module.items[1] else {
+            panic!("{:?}", module.items[1]);
+        };
+        assert_eq!(first.class.name, "G");
+        assert!(matches!(&first.filter, Some(HandlerFilter::Change(f)) if f.name == "hp"));
+        assert!(first.at_this && first.cost.is_some());
+        assert!(matches!(&module.items[2], Item::Handler(_)));
+        assert!(matches!(&module.items[3], Item::Fn(_)));
+        let messages: Vec<String> = match parse_text("namespace t\non change hp { }\n") {
+            Ok(_) => Vec::new(),
+            Err(d) => d.into_iter().map(|d| d.message).collect(),
+        };
+        assert!(
+            messages
+                .iter()
+                .any(|m| m.contains("goes inside the `entity`")),
+            "{messages:?}"
         );
     }
 

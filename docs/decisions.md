@@ -2199,3 +2199,46 @@ pack's tick function would see the old health. A sentinel rest value
 (`-2147483648`) so that `set 0` could fire: a new player's `enable` still makes `0`,
 so every player would need a third line per tick to be set to the sentinel, and
 `/trigger <name>` (add 1) would hand the handler a value near the sentinel.
+
+## D41. `on change <score field>`: a poll against a shadow score (2026-11-02)
+
+Context. [#91](https://github.com/nusu-github/seam/issues/91) is the third layer
+of the events. The game pushes nothing for a mob's state, so a change of a `score`
+field is found by comparing with last tick's value. D21 item 5 asks that the poll
+not be hidden.
+
+Decision.
+
+- `on change <field> [at this] [cost <= N] { }` is a member of an `entity`; the
+  field is a `score` field of the class or an ancestor. The row is
+  `{ this: Class, at: this, in: any }`, as for every handler.
+- Per field, in `<ns>:tick` after `_ev/scan`: one line per handler,
+  `execute as @e[<class>] unless score @s f = @s <ns>.prev.f at @s run function ...`,
+  then one line that copies `f` into the shadow. The copy is last because a line
+  after it could not see the change: another handler of the field, or the same
+  field watched in a subclass. A subclass with a watched ancestor is copied with
+  the ancestor; separate subclasses each have their copy.
+- The `unless` comes before `at`, so an unchanged instance pays one command and
+  not two. This differs from the issue's line, which was also measured and costs
+  the same time per entity.
+- `old(<field>)` reads the shadow, and in this body it reads nothing else: only
+  that field has a shadow, and only the handler's own entity has the value meant.
+  Edges are written with it (`if hp < old(hp)`), so there is no `R_TRIG` construct.
+- `summon` and `attach` copy at their end, after the block when there is one, so
+  that a new instance and a block's writes are not changes. `<class>/new` and
+  `<class>/attach` copy too, so that a `summon` with no block stays one call.
+- In the compiler the parser makes each `on change` an item after its entity, a
+  handler like the others (`FnRef::Handler`). `EntityDecl` does not change, so a
+  program without the construct keeps its output and its build id.
+
+Consequences. `HandlerFilter::Change`, `HandlerTarget::Change`,
+`Lowerer::change_scan`, `shadow_copies`; `tools/programs/changes.seam` with
+`tools/scenarios/changes.txt`; spec 3.12. Output of every existing program is
+unchanged.
+
+Alternatives. A dispatch function per class (`chg_fn` in the measurements, chain
+`1 + 3|T|` against `3 + |T| + 1`), the same time per entity at a higher chain. Copying
+inside each handler: a handler that returns early, or a chain cut short, would
+leave the shadow behind and fire again. An `nbt` field: it has no shadow score, and
+a per-tick read of its storage is what the price tags warn about (#96).
+

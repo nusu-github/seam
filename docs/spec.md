@@ -952,16 +952,23 @@ boundaries:
 
 - **Shadow comparison:** `<ns>:load` creates a shadow objective
   `<ns>.prev.<field>`. In `<ns>:tick` (after `_ev/scan`), the compiler runs
-  `execute as @e[...,tag=<ns>.<Class>] at @s unless score @s <field> = @s <ns>.prev.<field> run function ...`
+  `execute as @e[...,tag=<ns>.<Class>] unless score @s <field> = @s <ns>.prev.<field> at @s run function ...`
   for every handler watching `<field>`, and then copies `@s <field>` into
-  `@s <ns>.prev.<field>`.
+  `@s <ns>.prev.<field>`. Every instance of the class is scanned on every tick:
+  two writes in one tick are one change, and a write undone in the tick is none.
+  Handlers on one field run in declaration order, a class's and its subclass's
+  alike, and all see the same `old(<field>)`.
 - **`old(<field>)` and edge detection:** Inside an `on change <field>` body,
   `old(<field>)` (or `old(this.<field>)`) reads `@s <ns>.prev.<field>`, allowing
   rising-edge (`if x > old(x)`), falling-edge (`if hp < old(hp)`), and threshold
-  (`if hp <= 5 && old(hp) > 5`) checks without manual shadow variables.
+  (`if hp <= 5 && old(hp) > 5`) checks without manual shadow variables. It reads
+  no other field, because no other has a shadow, and only with the handler's own
+  entity as the executor (not inside `for` or `if let`). A write to `<field>` in
+  the body is not seen as `old`, and is a change on the next tick.
 - **Initialization:** `summon` and `attach` initialize `@s <ns>.prev.<field>` to
-  `@s <field>` so newly created or attached entities do not fire a spurious
-  change event on their first tick.
+  `@s <field>`, after their block if they have one, so newly created or attached
+  entities do not fire a spurious change event on their first tick. An instance
+  from before the handler existed, whose shadow is unset, fires once.
 
 #### 4. Periodic entry points (`every <time>`)
 

@@ -83,6 +83,9 @@ impl Lowerer<'_> {
                 Some(Provider::score(&Score::new(holder, name.name.clone())))
             }
             Expr::Old(inner, _) => {
+                if let Some(shadow) = &self.change_old {
+                    return Some(Provider::score(shadow));
+                }
                 let score = fx.olds.get(&super::contract::render_expr(inner))?.clone();
                 Some(Provider::score(&score))
             }

@@ -326,6 +326,9 @@ impl Lowerer<'_> {
                 _ => Ok(Value::Test(self.test(fx, expr)?)),
             },
             Expr::Old(inner, span) => {
+                if let Some(shadow) = &self.change_old {
+                    return Ok(Value::Score(shadow.clone()));
+                }
                 let key = super::contract::render_expr(inner);
                 if let Some((place, ty)) = fx.nbt_olds.get(&key) {
                     return Ok(Value::Nbt(place.clone(), ty.clone()));

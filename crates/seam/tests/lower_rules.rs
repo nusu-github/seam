@@ -1944,6 +1944,72 @@ fn join_and_leave_read_the_generation_and_leave_game() {
     );
 }
 
+#[test]
+fn a_watched_field_is_scanned_against_its_shadow_and_copied_last() {
+    // #91, D41: the copy comes after every handler of the field, or a later
+    // scan would miss the change; the scan runs before the user's `tick`.
+    let body = "score n: int\nentity G : minecraft:zombie { score hp: int = 20\n on change hp { n = hp - old(hp) }\n on change hp at this { n = 2 } }\nentity E : G { on change hp { n = 3 } }\ntick { n = 9 }\n";
+    let tick = function(body, "tick");
+    assert_eq!(
+        tick,
+        [
+            "execute as @e[type=zombie,tag=t.G] unless score @s hp = @s t.prev.hp at @s run function t:g/change_hp_0",
+            "execute as @e[type=zombie,tag=t.G] unless score @s hp = @s t.prev.hp at @s run function t:g/change_hp_1",
+            "execute as @e[type=zombie,tag=t.E] unless score @s hp = @s t.prev.hp at @s run function t:e/change_hp_0",
+            "execute as @e[type=zombie,tag=t.G] run scoreboard players operation @s t.prev.hp = @s hp",
+            "scoreboard players set #n t.seam 9",
+        ]
+    );
+    assert!(
+        function(body, "g/change_hp_0")[0].contains("\"t.prev.hp\""),
+        "old() reads the shadow"
+    );
+    let load = function(body, "load");
+    assert!(
+        load.iter()
+            .any(|l| l == "scoreboard objectives add t.prev.hp dummy"),
+        "{load:?}"
+    );
+    // A new instance's shadow is up to date; a subclass's too, with the field
+    // of its ancestor.
+    for path in ["g/new", "g/attach", "e/new", "e/attach"] {
+        let lines = function(body, path);
+        assert_eq!(
+            lines.last().map(String::as_str),
+            Some("scoreboard players operation @s t.prev.hp = @s hp"),
+            "{path}: {lines:?}"
+        );
+    }
+    // A summon block's writes are not a change either.
+    let body = format!("{body}fn s() at {{ summon G {{ hp = 40 }} }}\n");
+    let block = function(&body, "s.0");
+    assert_eq!(
+        block.last().map(String::as_str),
+        Some("scoreboard players operation @s t.prev.hp = @s hp"),
+        "{block:?}"
+    );
+    // A class that nothing watches is untouched.
+    let lines = function(&body, "boss/new");
+    assert!(!lines.iter().any(|l| l.contains("prev")), "{lines:?}");
+}
+
+#[test]
+fn a_subclass_is_copied_with_its_ancestor_and_a_handler_on_it_alone_with_itself() {
+    let body = "entity G : minecraft:zombie { score hp: int\n score mp: int }\nentity E : G { on change hp { } }\nentity F : G { on change hp { } }\n";
+    let tick = function(body, "tick");
+    assert_eq!(
+        tick,
+        [
+            "execute as @e[type=zombie,tag=t.E] unless score @s hp = @s t.prev.hp at @s run function t:e/change_hp_0",
+            "execute as @e[type=zombie,tag=t.F] unless score @s hp = @s t.prev.hp at @s run function t:f/change_hp_0",
+            "execute as @e[type=zombie,tag=t.E] run scoreboard players operation @s t.prev.hp = @s hp",
+            "execute as @e[type=zombie,tag=t.F] run scoreboard players operation @s t.prev.hp = @s hp",
+        ]
+    );
+    let lines = function(body, "g/new");
+    assert!(!lines.iter().any(|l| l.contains("prev")), "{lines:?}");
+}
+
 fn pack_of(body: &str) -> seam::emit::Datapack {
     let source = format!("{HEADER}{body}");
     let file = SourceFile::new("t.seam", source);
