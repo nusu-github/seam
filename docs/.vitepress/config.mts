@@ -101,28 +101,35 @@ const DOC_PAGES = [
     title: 'Seam in 15 Minutes',
     section: 'Guide',
     summary:
-      'Self-contained hands-on tutorial: execution context rows, entity classes and relations, static command-chain budgets, async/await coroutines, debug contracts, and pack merging.'
+      'Self-contained hands-on tutorial: execution context rows, entity classes and relations, static command-chain budgets, async/await coroutines, debug contracts, events and periodic tasks, pack merging, and multi-file imports.'
   },
   {
     file: 'migration.md',
     title: 'Migrating a Data Pack',
     section: 'Guide',
     summary:
-      'Incremental adoption guide: merging an existing data pack with --merge, calling across the boundary via stable function names, and lifting mcfunction code into Seam one function at a time.'
+      'Incremental adoption guide: merging an existing data pack with --merge, calling across the boundary via extern fn and physical score/tag bindings, and lifting mcfunction code into Seam one function at a time.'
+  },
+  {
+    file: 'roadmap.md',
+    title: 'Roadmap',
+    section: 'Guide',
+    summary:
+      'Release history (v0.1.0, v0.2.0), current v0.3.0 feature set, and planned milestones through v1.0.0.'
   },
   {
     file: 'syntax.md',
     title: 'Syntax, Built-ins & CLI Reference',
     section: 'Language Reference',
     summary:
-      'Quick-lookup reference for lexical rules, declarations, statements, vanilla command splices, operator precedence, built-in functions, entity relations, selectors, types, EBNF grammar, CLI flags, and the complete Boss example.'
+      'Quick-lookup reference for lexical rules, declarations, statements, vanilla command splices, operator precedence, built-in functions, entity relations, selectors, events, types, EBNF grammar, and CLI flags.'
   },
   {
     file: 'spec.md',
     title: 'Language Specification',
     section: 'Language Reference',
     summary:
-      'Normative semantics of Seam: context requirement rows, entity multiplicity tiers, value locations (score, nbt, const), functions and recursion, dyn macros, contracts, flat async coroutines, and symbolic chain cost rules.'
+      'Normative semantics of Seam: context requirement rows, entity multiplicity tiers, value locations (score, nbt, const), functions, when guards, dyn macros, contracts, flat async coroutines, symbolic chain and tick cost rules, modules, external functions, and events.'
   },
   {
     file: 'internals.md',
@@ -136,6 +143,7 @@ const DOC_PAGES = [
 const LLM_FULL_FILES = [
   'tutorial.md',
   'migration.md',
+  'roadmap.md',
   'syntax.md',
   'spec.md',
   'internals.md'
@@ -145,9 +153,9 @@ function buildLlmsTxt(): string {
   const lines: string[] = [
     '# Seam',
     '',
-    '> Seam is a language that compiles to Minecraft Java Edition 26.3 data packs. It captures in its type system the execution context (`this`, `at`, `in`) that `execute` establishes, where each value lives (`score`, `nbt`, `const`), how many entities a selector yields (`T`, `T?`, `Query<T>`), worst-case command-chain costs (`cost <= N`), and multi-tick control flow (`async fn` / `await`).',
+    '> Seam is a statically typed language that compiles to Minecraft Java Edition 26.3 data packs. It captures in its type system the execution context (`this`, `at`, `in`) that `execute` establishes, where each value lives (`score`, `nbt`, `const`), how many entities a selector yields (`T`, `T?`, `Query<T>`), worst-case per-function and per-tick command-chain costs (`cost <= N`, `seam cost --tick`), declarative event and periodic entry points (`on`, `every`), and multi-tick control flow (`async fn` / `await`).',
     '',
-    'For a single-file bundle containing the complete tutorial, migration guide, syntax and built-ins reference, language specification, and compiler internals, read [llms-full.txt](llms-full.txt).',
+    'For a single-file bundle containing the complete tutorial, migration guide, roadmap, syntax and built-ins reference, language specification, and compiler internals, read [llms-full.txt](llms-full.txt).',
     ''
   ]
 
@@ -176,7 +184,7 @@ function buildLlmsFullTxt(): string {
     '',
     '> Target: Minecraft Java Edition 26.3 (data pack format 121.0).',
     '> Repository: https://github.com/nusu-github/seam',
-    '> This file concatenates docs/tutorial.md, docs/migration.md, docs/syntax.md, docs/spec.md, and docs/internals.md.',
+    '> This file concatenates docs/tutorial.md, docs/migration.md, docs/roadmap.md, docs/syntax.md, docs/spec.md, and docs/internals.md.',
     ''
   ]
 
@@ -240,7 +248,8 @@ export default defineConfig({
         items: [
           { text: 'Overview', link: '/' },
           { text: '15-Minute Tutorial', link: '/tutorial' },
-          { text: 'Migrating a Data Pack', link: '/migration' }
+          { text: 'Migrating a Data Pack', link: '/migration' },
+          { text: 'Roadmap', link: '/roadmap' }
         ]
       },
       {
@@ -270,7 +279,8 @@ export default defineConfig({
         items: [
           { text: 'Overview', link: '/' },
           { text: '15-Minute Tutorial', link: '/tutorial' },
-          { text: 'Migrating a Data Pack', link: '/migration' }
+          { text: 'Migrating a Data Pack', link: '/migration' },
+          { text: 'Roadmap', link: '/roadmap' }
         ]
       },
       {

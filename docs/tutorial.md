@@ -1,13 +1,13 @@
 # Seam in 15 Minutes
 
-This tutorial walks through the core ideas of Seam for anyone familiar with
+This tutorial walks through the core features of Seam for anyone familiar with
 Minecraft data packs and `.mcfunction`. Every step is self-contained: you can
 copy each snippet into a `.seam` file on your machine, run the compiler, and
 inspect the generated `.mcfunction` files or load them into a Java Edition 26.3
 world with `/reload`.
 
 > [!TIP]
-> **Looking for the reference?** See [Syntax, Built-ins & CLI Reference](syntax.md) for lookup tables of statements, selectors, and built-in functions, or [Language Specification](spec.md) for the complete semantic rules.
+> **Looking for the reference?** See [Syntax, Built-ins & CLI Reference](syntax.md) for lookup tables of statements, selectors, events, and built-in functions, or [Language Specification](spec.md) for the complete semantic rules.
 
 ## 0. Install the CLI
 
@@ -166,8 +166,8 @@ Here is how each piece maps to the game:
   and the class tag `slime_king.King`. Writing `@e[King]` in a selector
   automatically expands to `@e[type=slime,tag=slime_king.King]`.
 - **`score health: int = MAX_HEALTH`** declares a scoreboard objective named
-  `health` (the exact field name, so vanilla commands and external packs can
-  read it directly).
+  `health` (the exact field name, or a custom objective name if declared with
+  `in "custom_obj"`).
 - **`tag split`** declares an entity tag named `split` used as a boolean field.
 - **`summon King { ... }`** summons a `minecraft:slime` at the current position,
   adds `slime_king.King`, initializes `health` to `20`, and runs the constructor
@@ -278,15 +278,14 @@ async fn launch() as Entity at this {
 }
 ```
 
-Build and run `/function rocket:launch` (or
-`/execute as @e[type=pig,distance=..5] at @s run function rocket:launch` to launch
-nearby pigs). The compiler splits `launch` at each `await`, stores loop
-counters in per-entity scores, and wakes sleeping entities using `/schedule`
-and game-time timestamps so coroutines survive chunk unloads and cancel cleanly
-if the program changes on `/reload`.
-
-> [!NOTE]
-> **Why `at this` in the signature?** Every `await` on an entity coroutine wakes with `execute as @e[...] at @s`, so each resume has the entity's own position. Declaring `at this` gives the first segment the same row: the `~` coordinates measure from where the rocket is now, not where its caller stood, and the caller needs only the entity (`start b.launch()`, or the `/execute as ... run function` above), because the start runs `at @s` too. Without it, `launch` would enter with `at: none`, and every positional command before the first `await`, including the first iteration of `for i in 0..3`, would need an `at this { ... }` block.
+Build and run `/execute as @e[type=pig,distance=..5] at @s run function rocket:launch`
+to launch nearby pigs into the sky. Declaring `as Entity at this` on `launch()`
+ensures that both the initial segment before the first `await` and every resumed
+segment after an `await` run at the entity's current position (`@s`). The
+compiler splits `launch` at each `await`, stores loop counters in per-entity
+scores, and wakes sleeping entities using `/schedule` and game-time timestamps
+so coroutines survive chunk unloads and cancel cleanly if the program changes on
+`/reload`.
 
 ## 5. Contracts and `--debug` builds
 
@@ -345,7 +344,58 @@ Debug builds also automatically watch every integer arithmetic operation for
 32-bit overflow or division by zero, and every `float` calculation for
 `Infinity` or `NaN`.
 
-## 6. Merging with an existing data pack
+## 6. Events, triggers, and periodic tasks (`on` and `every`)
+
+Instead of polling every player and entity inside `tick { }`, you can react to
+player actions, `/trigger` commands, score changes, and fixed time intervals
+directly:
+
+```seam
+namespace arena
+
+score kills: int = 0
+
+entity Grunt : minecraft:zombie {
+    score hp: int = 20
+    tag   enraged
+
+    on change hp at this {
+        if hp <= 5 && old(hp) > 5 {
+            enraged = true
+            effect give @s minecraft:speed 30 1
+        }
+    }
+}
+
+on Player.kill of Grunt at this {
+    kills += 1
+    playsound minecraft:entity.experience_orb.pickup master @s ~ ~ ~ 1 1
+}
+
+on trigger start_wave at this {
+    summon Grunt
+    tellraw @s "Wave started! Total kills: ${kills}"
+}
+
+every 1s {
+    effect give @e[Grunt, enraged] minecraft:glowing 2 0 true
+}
+```
+
+- **`on Player.kill of Grunt`** compiles to a hidden advancement and reward
+  function that revokes itself on entry—paying zero commands on ticks when no
+  `Grunt` is killed.
+- **`on trigger start_wave`** enables `/trigger arena.t.start_wave` for all
+  players and runs when a player triggers it (for example from a chat link or
+  dialog button).
+- **`on change hp`** compares each `Grunt`'s `hp` score against its previous
+  tick's value and provides `old(hp)` for threshold checks.
+- **`every 1s`** reschedules itself every 20 ticks via `/schedule`.
+
+Run `seam cost --tick arena.seam` to inspect the combined per-tick and
+per-event command budget.
+
+## 7. Merging with an existing data pack
 
 You do not need to rewrite an existing data pack to use Seam. Keep your
 hand-written pack in its own folder (`old-pack/data/...`) and pass `--merge`
@@ -356,23 +406,23 @@ seam build my_feature.seam -o <world>/datapacks/my_pack --merge old-pack/
 ```
 
 `seam build` copies your existing files (functions, loot tables, predicates,
-structures) alongside the generated `.mcfunction` files, merges shared
-`tick.json` and `load.json` function tags, and errors if two files collide. See
+dialogs, structures) alongside the generated files, merges shared `tick.json`
+and `load.json` function tags, and errors if two files collide. See
 [Migrating a Data Pack](migration.md) for a step-by-step guide to calling across
-the boundary and lifting `.mcfunction` files into Seam one function at a time.
+the boundary with `extern fn` and `in "..."` and lifting `.mcfunction` files
+into Seam one function at a time.
 
-## 7. Splitting a program into files
+## 8. Splitting a program into files (`import`)
 
-A program grows past one file: the waves of an arena, its events, a library
-of helpers shared between packs. `import "<path>"` reads another file,
-relative to the one that imports it (`.seam` is optional), and every name
-declared in any file is visible from every other, as if the program were one
-file. Only the root file (the one you pass to `seam build`) has to declare the
-namespace; a file read through `import` may leave it out and inherits the
-root's, so a library file works in any pack unchanged.
+As a data pack grows, split declarations across multiple `.seam` files with
+`import "<path>"` (resolved relative to the importing file; `.seam` is
+optional). Every declaration in any file is visible across the pack. Only the
+root file passed to `seam build` must declare `namespace`; imported files can
+omit `namespace` and inherit the root file's namespace, making library modules
+reusable across projects without edits:
 
 ```seam
-// arena.seam (the root)
+// main.seam (root file)
 namespace arena
 
 import "waves"
@@ -384,28 +434,21 @@ entity Grunt : minecraft:zombie {
 ```
 
 ```seam
-// lib/zone.seam: no namespace, so it can be imported from any pack
-const ARENA_RADIUS = 24.0
+// lib/zone.seam (no namespace declaration; reusable in any pack)
+const ZONE_X = 0
+const ZONE_Y = 64
+const ZONE_Z = 0
+const ARENA_RADIUS = 24
 
-score in_arena: int
+score players_in_arena: int
 
-fn count_in_arena() at {
-    in_arena = count(@a[distance <= ARENA_RADIUS])
+fn count_in_arena() {
+    players_in_arena = count(@a[x = ZONE_X, y = ZONE_Y, z = ZONE_Z, distance <= ARENA_RADIUS])
 }
 ```
 
-Build with the root: `seam build arena.seam -o out`. Imports are transitive
-and each file is read once, so two files may import each other. `tick` and
-`load` blocks may appear in any file; their bodies run in file order, an
-imported file's before the importer's, and a program should not depend on
-that order. A diagnostic names the file it points into.
+Build the multi-file pack by passing the root file to `seam build`:
 
-## Next steps
-
-- Explore all ten complete programs in the
-  [`examples/`](https://github.com/nusu-github/seam/tree/main/examples)
-  directory of the repository.
-- Keep [Syntax, Built-ins & CLI Reference](syntax.md) open for quick tables of
-  statements, built-in functions, selector keys, and CLI options.
-- Read [Language Specification](spec.md) for the complete rules on context
-  rows, `score` vs `nbt` locations, coroutines, and cost accounting.
+```sh
+seam build main.seam -o <world>/datapacks/arena
+```

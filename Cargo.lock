@@ -432,6 +432,7 @@ dependencies = [
  "seam-mc",
  "seam-mir",
  "seam-syntax",
+ "serde_json",
 ]
 
 [[package]]

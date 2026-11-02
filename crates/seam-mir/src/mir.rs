@@ -8,6 +8,7 @@
 
 use seam_base::ctx::{Classes, Row};
 use seam_mc::Score;
+use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct FnId(pub usize);
@@ -21,6 +22,9 @@ pub struct Program {
     pub tick: Vec<FnId>,
     /// Functions listed in `#minecraft:load`.
     pub load: Vec<FnId>,
+    /// Other files of the pack the compiler owns, by path below the pack
+    /// root: the advancements of event handlers (`data/<ns>/advancement/on/`).
+    pub resources: BTreeMap<String, String>,
 }
 
 impl Program {
@@ -31,6 +35,7 @@ impl Program {
             functions: Vec::new(),
             tick: Vec::new(),
             load: Vec::new(),
+            resources: BTreeMap::new(),
         }
     }
 

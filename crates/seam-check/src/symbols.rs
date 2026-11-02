@@ -8,6 +8,7 @@ use seam_base::diag::Diagnostic;
 use seam_base::source::Span;
 use seam_base::types::{Location, Multiplicity, Ty};
 use seam_syntax::ast::*;
+use std::collections::HashMap;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FieldInfo {
@@ -62,7 +63,83 @@ pub struct VarInfo {
 pub enum FnRef {
     Free(usize),
     Method(ClassId, usize),
+    /// An event handler, `on Player.<event>` (spec, events): a function
+    /// the game calls through an advancement reward.
+    Handler(usize),
 }
+
+/// What an event's filter names, resolved.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HandlerTarget {
+    None,
+    /// `of Zombie` / `by Zombie`
+    Class(ClassId),
+    /// An item, block or dimension id (`minecraft:stone`), or a `#tag`.
+    Resource {
+        id: String,
+        tag: bool,
+    },
+    /// The escape hatch: any trigger, with its conditions JSON verbatim.
+    Advancement {
+        trigger: String,
+        conditions: Option<(String, Span)>,
+    },
+}
+
+/// A handler, besides its `FnInfo`: what it listens to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HandlerMeta {
+    /// The index in `Module::items` of the `on` item.
+    pub item: usize,
+    pub class: ClassId,
+    /// The event name as written (`kill`, `advancement`, ...).
+    pub event: String,
+    /// The advancement trigger id.
+    pub trigger: String,
+    pub target: HandlerTarget,
+    pub span: Span,
+}
+
+/// What a preset event's filter is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EventTakes {
+    /// `of <Class>`: the entity the player acted on.
+    Of,
+    /// `by <Class>`: the entity that acted on the player.
+    By,
+    /// An item id or `#tag`.
+    Item,
+    /// A block id or `#tag`.
+    Block,
+    /// A dimension id.
+    Dimension,
+    Nothing,
+}
+
+/// The preset events of `on Player.<event>` and their advancement
+/// triggers: the triggers that fire on an action, fire again after a
+/// `revoke`, and whose filter maps onto the trigger's conditions.
+pub const EVENTS: &[(&str, &str, EventTakes)] = &[
+    ("kill", "minecraft:player_killed_entity", EventTakes::Of),
+    ("killed", "minecraft:entity_killed_player", EventTakes::By),
+    ("hurt", "minecraft:entity_hurt_player", EventTakes::By),
+    ("consume", "minecraft:consume_item", EventTakes::Item),
+    ("place", "minecraft:placed_block", EventTakes::Block),
+    ("use_on", "minecraft:item_used_on_block", EventTakes::Block),
+    (
+        "inventory",
+        "minecraft:inventory_changed",
+        EventTakes::Nothing,
+    ),
+    (
+        "dimension",
+        "minecraft:changed_dimension",
+        EventTakes::Dimension,
+    ),
+    ("sleep", "minecraft:slept_in_bed", EventTakes::Nothing),
+    ("tame", "minecraft:tame_animal", EventTakes::Nothing),
+    ("trade", "minecraft:villager_trade", EventTakes::Nothing),
+];
 
 /// A declared `enum`: its variants in declaration order with their values
 /// (design 3.4, D27).
@@ -105,6 +182,13 @@ pub struct Symbols {
     /// One entry per class, parallel to `classes`.
     pub info: Vec<ClassInfo>,
     pub functions: Vec<FnInfo>,
+    /// Event handlers, as functions (`FnRef::Handler`), with the
+    /// declaration the checker and the lowering read them through: a
+    /// handler is a function with no parameters, a fixed row and at most a
+    /// `cost` clause, so it is checked, lowered and costed as one.
+    pub handlers: Vec<FnInfo>,
+    pub handler_decls: Vec<FnDecl>,
+    pub handler_meta: Vec<HandlerMeta>,
     pub globals: Vec<VarInfo>,
     pub consts: Vec<VarInfo>,
     /// One entry per enum, parallel to the enums of `classes`.
@@ -216,6 +300,7 @@ impl Symbols {
         match reference {
             FnRef::Free(index) => &self.functions[index],
             FnRef::Method(class, index) => &self.info[class.0].methods[index],
+            FnRef::Handler(index) => &self.handlers[index],
         }
     }
 
@@ -936,5 +1021,176 @@ pub fn collect(module: &Module) -> (Symbols, Vec<Diagnostic>) {
             _ => {}
         }
     }
+    handlers(module, &mut symbols, &mut errors);
     (symbols, errors)
+}
+
+/// The `on` items: the class must be a player class, the event a preset or
+/// `advancement`, the filter what the event takes. Each becomes a function
+/// `on/<event>_<n>` with row `{ this: Class, at: this }` and no parameters.
+fn handlers(module: &Module, symbols: &mut Symbols, errors: &mut Vec<Diagnostic>) {
+    let mut counts: HashMap<String, usize> = HashMap::new();
+    for (index, item) in module.items.iter().enumerate() {
+        let Item::Handler(decl) = item else { continue };
+        let Some(class) = symbols.class_named(&decl.class.name) else {
+            errors.push(error(
+                decl.class.span,
+                format!("`{}` is not a class", decl.class.name),
+                "unknown class",
+            ));
+            continue;
+        };
+        if !symbols.classes.is_subclass(class, symbols.player()) {
+            errors.push(
+                error(
+                    decl.class.span,
+                    format!(
+                        "only a player class has events; `{}` is a mob",
+                        decl.class.name
+                    ),
+                    "not a player class",
+                )
+                .with_note("the game pushes a player's actions through advancement triggers; a mob's state is polled")
+                .with_help("poll the mob in `tick`, or write the event on the player who acts on it: `on Player.kill of Zombie`"),
+            );
+            continue;
+        }
+        let event = decl.event.name.as_str();
+        let (trigger, takes) = if event == "advancement" {
+            (String::new(), None)
+        } else if let Some((_, trigger, takes)) = EVENTS.iter().find(|(name, ..)| *name == event) {
+            ((*trigger).to_owned(), Some(*takes))
+        } else {
+            let names: Vec<String> = EVENTS
+                .iter()
+                .map(|(name, ..)| format!("`{name}`"))
+                .collect();
+            errors.push(
+                error(
+                    decl.event.span,
+                    format!("unknown event `{}.{event}`", decl.class.name),
+                    "unknown event",
+                )
+                .with_note(format!("the events are {}", names.join(", ")))
+                .with_help("any other advancement trigger is `on Player.advancement <trigger> `<conditions json>``"),
+            );
+            continue;
+        };
+        let target = match (takes, &decl.filter) {
+            (
+                None,
+                Some(HandlerFilter::Advancement {
+                    trigger,
+                    conditions,
+                }),
+            ) => HandlerTarget::Advancement {
+                trigger: trigger.render(),
+                conditions: conditions.clone(),
+            },
+            (None, _) => unreachable!("the parser gives `advancement` its filter"),
+            (Some(EventTakes::Of), Some(HandlerFilter::Of(other)))
+            | (Some(EventTakes::By), Some(HandlerFilter::By(other))) => {
+                match symbols.class_named(&other.name) {
+                    Some(id) => HandlerTarget::Class(id),
+                    None => {
+                        errors.push(error(
+                            other.span,
+                            format!("`{}` is not a class", other.name),
+                            "unknown class",
+                        ));
+                        continue;
+                    }
+                }
+            }
+            (
+                Some(EventTakes::Item | EventTakes::Block),
+                Some(HandlerFilter::Resource(resource)),
+            ) => HandlerTarget::Resource {
+                id: resource.render(),
+                tag: false,
+            },
+            (Some(EventTakes::Item | EventTakes::Block), Some(HandlerFilter::Tag(resource))) => {
+                HandlerTarget::Resource {
+                    id: resource.render(),
+                    tag: true,
+                }
+            }
+            (Some(EventTakes::Dimension), Some(HandlerFilter::Resource(resource))) => {
+                HandlerTarget::Resource {
+                    id: resource.render(),
+                    tag: false,
+                }
+            }
+            (Some(EventTakes::Nothing), None) => HandlerTarget::None,
+            (Some(takes), filter) => {
+                let wanted = match takes {
+                    EventTakes::Of => format!(
+                        "`of <Class>`, the class of what the player killed: `on {}.{event} of Zombie`",
+                        decl.class.name
+                    ),
+                    EventTakes::By => format!(
+                        "`by <Class>`, the class of what acted on the player: `on {}.{event} by Zombie`",
+                        decl.class.name
+                    ),
+                    EventTakes::Item => "an item id or `#tag`: `minecraft:golden_apple`".to_owned(),
+                    EventTakes::Block => "a block id or `#tag`: `#minecraft:logs`".to_owned(),
+                    EventTakes::Dimension => "a dimension id: `minecraft:the_nether`".to_owned(),
+                    EventTakes::Nothing => "no filter".to_owned(),
+                };
+                let span = match filter {
+                    Some(HandlerFilter::Of(ident) | HandlerFilter::By(ident)) => ident.span,
+                    Some(HandlerFilter::Resource(resource) | HandlerFilter::Tag(resource)) => {
+                        resource.span
+                    }
+                    Some(HandlerFilter::Advancement { trigger, .. }) => trigger.span,
+                    None => decl.event.span,
+                };
+                errors.push(error(span, format!("`{event}` takes {wanted}"), "filter"));
+                continue;
+            }
+        };
+        let n = counts.entry(event.to_owned()).or_insert(0);
+        let name = format!("on/{event}_{n}");
+        *n += 1;
+        let synthetic = FnDecl {
+            name: Ident {
+                name: name.clone(),
+                span: decl.event.span,
+            },
+            is_async: false,
+            params: Vec::new(),
+            ret: None,
+            row: RowSyntax {
+                this: Some(decl.class.clone()),
+                at: Some(AtSyntax::This),
+                dim: None,
+            },
+            requires: Vec::new(),
+            ensures: Vec::new(),
+            assumes: Vec::new(),
+            cost: decl.cost,
+            body: decl.body.clone(),
+            span: decl.span,
+        };
+        let mut info = fn_info(symbols, &synthetic, index, None, errors);
+        info.row = Row {
+            this: This::Entity(class),
+            at: At::This,
+            dim: In::Any,
+        };
+        let trigger = match &target {
+            HandlerTarget::Advancement { trigger, .. } => trigger.clone(),
+            _ => trigger,
+        };
+        symbols.handlers.push(info);
+        symbols.handler_decls.push(synthetic);
+        symbols.handler_meta.push(HandlerMeta {
+            item: index,
+            class,
+            event: event.to_owned(),
+            trigger,
+            target,
+            span: decl.span,
+        });
+    }
 }

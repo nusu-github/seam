@@ -22,7 +22,10 @@ use seam_base::types::{Location, Ty};
 use seam_syntax::ast::*;
 
 pub use symbols::{BUILTIN_FUNCTIONS, RELATIONS};
-pub use symbols::{ClassInfo, FieldInfo, FnInfo, FnRef, Symbols, VarInfo};
+pub use symbols::{
+    ClassInfo, EVENTS, EventTakes, FieldInfo, FnInfo, FnRef, HandlerMeta, HandlerTarget, Symbols,
+    VarInfo,
+};
 
 /// What a call expression resolved to. The lowering reads it instead of
 /// resolving the callee a second time.
@@ -520,7 +523,7 @@ impl Checker {
     }
 
     fn module(&mut self, module: &Module) {
-        for item in &module.items {
+        for (index, item) in module.items.iter().enumerate() {
             match item {
                 Item::Entity(decl) => self.entity(decl),
                 Item::Fn(decl) => {
@@ -534,6 +537,19 @@ impl Checker {
                 Item::Load(block) => self.entry("load", block),
                 // Resolved by the loader before checking (spec 3.10).
                 Item::Import(_) => {}
+                // A handler is checked as the function the symbol table made
+                // of it: no parameters, a fixed row, at most a `cost` clause.
+                Item::Handler(_) => {
+                    if let Some(handler) = self
+                        .symbols
+                        .handler_meta
+                        .iter()
+                        .position(|meta| meta.item == index)
+                    {
+                        let decl = self.symbols.handler_decls[handler].clone();
+                        self.function(&decl, FnRef::Handler(handler));
+                    }
+                }
             }
         }
     }

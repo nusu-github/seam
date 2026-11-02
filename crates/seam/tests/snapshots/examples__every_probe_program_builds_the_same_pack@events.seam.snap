@@ -1,0 +1,896 @@
+---
+source: crates/seam/tests/examples.rs
+expression: packs(path)
+input_file: tools/programs/events.seam
+---
+######## release
+
+==> data/ev/advancement/on/advancement_0.json <==
+{
+  "criteria": {
+    "k": {
+      "conditions": {
+        "item": {
+          "items": "minecraft:golden_apple",
+          "predicates": {
+            "minecraft:custom_data": {
+              "grapnel": 1
+            }
+          }
+        }
+      },
+      "trigger": "minecraft:using_item"
+    }
+  },
+  "rewards": {
+    "function": "ev:on/advancement_0"
+  }
+}
+
+==> data/ev/advancement/on/advancement_1.json <==
+{
+  "criteria": {
+    "k": {
+      "trigger": "minecraft:shot_crossbow"
+    }
+  },
+  "rewards": {
+    "function": "ev:on/advancement_1"
+  }
+}
+
+==> data/ev/advancement/on/consume_0.json <==
+{
+  "criteria": {
+    "k": {
+      "conditions": {
+        "item": {
+          "items": "minecraft:golden_apple"
+        }
+      },
+      "trigger": "minecraft:consume_item"
+    }
+  },
+  "rewards": {
+    "function": "ev:on/consume_0"
+  }
+}
+
+==> data/ev/advancement/on/dimension_0.json <==
+{
+  "criteria": {
+    "k": {
+      "conditions": {
+        "to": "minecraft:the_nether"
+      },
+      "trigger": "minecraft:changed_dimension"
+    }
+  },
+  "rewards": {
+    "function": "ev:on/dimension_0"
+  }
+}
+
+==> data/ev/advancement/on/hurt_0.json <==
+{
+  "criteria": {
+    "k": {
+      "conditions": {
+        "damage": {
+          "source_entity": {
+            "entity_tags": {
+              "all_of": [
+                "ev.Grunt"
+              ]
+            },
+            "entity_type": "minecraft:zombie"
+          }
+        }
+      },
+      "trigger": "minecraft:entity_hurt_player"
+    }
+  },
+  "rewards": {
+    "function": "ev:on/hurt_0"
+  }
+}
+
+==> data/ev/advancement/on/inventory_0.json <==
+{
+  "criteria": {
+    "k": {
+      "trigger": "minecraft:inventory_changed"
+    }
+  },
+  "rewards": {
+    "function": "ev:on/inventory_0"
+  }
+}
+
+==> data/ev/advancement/on/kill_0.json <==
+{
+  "criteria": {
+    "k": {
+      "conditions": {
+        "entity": {
+          "entity": "this",
+          "predicate": {
+            "entity_tags": {
+              "all_of": [
+                "ev.Grunt"
+              ]
+            },
+            "entity_type": "minecraft:zombie"
+          },
+          "type": "minecraft:entity_properties"
+        }
+      },
+      "trigger": "minecraft:player_killed_entity"
+    }
+  },
+  "rewards": {
+    "function": "ev:on/kill_0"
+  }
+}
+
+==> data/ev/advancement/on/kill_1.json <==
+{
+  "criteria": {
+    "k": {
+      "conditions": {
+        "entity": {
+          "entity": "this",
+          "predicate": {
+            "entity_tags": {
+              "all_of": [
+                "ev.Grunt"
+              ]
+            },
+            "entity_type": "minecraft:zombie"
+          },
+          "type": "minecraft:entity_properties"
+        },
+        "player": {
+          "entity": "this",
+          "predicate": {
+            "entity_tags": {
+              "all_of": [
+                "ev.Hero"
+              ]
+            },
+            "entity_type": "minecraft:player"
+          },
+          "type": "minecraft:entity_properties"
+        }
+      },
+      "trigger": "minecraft:player_killed_entity"
+    }
+  },
+  "rewards": {
+    "function": "ev:on/kill_1"
+  }
+}
+
+==> data/ev/advancement/on/killed_0.json <==
+{
+  "criteria": {
+    "k": {
+      "conditions": {
+        "entity": {
+          "entity": "this",
+          "predicate": {
+            "entity_tags": {
+              "all_of": [
+                "ev.Grunt"
+              ]
+            },
+            "entity_type": "minecraft:zombie"
+          },
+          "type": "minecraft:entity_properties"
+        }
+      },
+      "trigger": "minecraft:entity_killed_player"
+    }
+  },
+  "rewards": {
+    "function": "ev:on/killed_0"
+  }
+}
+
+==> data/ev/advancement/on/place_0.json <==
+{
+  "criteria": {
+    "k": {
+      "conditions": {
+        "location": {
+          "predicate": {
+            "block": {
+              "blocks": "#minecraft:logs"
+            }
+          },
+          "type": "minecraft:location_check"
+        }
+      },
+      "trigger": "minecraft:placed_block"
+    }
+  },
+  "rewards": {
+    "function": "ev:on/place_0"
+  }
+}
+
+==> data/ev/advancement/on/sleep_0.json <==
+{
+  "criteria": {
+    "k": {
+      "trigger": "minecraft:slept_in_bed"
+    }
+  },
+  "rewards": {
+    "function": "ev:on/sleep_0"
+  }
+}
+
+==> data/ev/advancement/on/tame_0.json <==
+{
+  "criteria": {
+    "k": {
+      "trigger": "minecraft:tame_animal"
+    }
+  },
+  "rewards": {
+    "function": "ev:on/tame_0"
+  }
+}
+
+==> data/ev/advancement/on/trade_0.json <==
+{
+  "criteria": {
+    "k": {
+      "trigger": "minecraft:villager_trade"
+    }
+  },
+  "rewards": {
+    "function": "ev:on/trade_0"
+  }
+}
+
+==> data/ev/advancement/on/use_on_0.json <==
+{
+  "criteria": {
+    "k": {
+      "conditions": {
+        "location": {
+          "predicate": {
+            "block": {
+              "blocks": "minecraft:crafting_table"
+            }
+          },
+          "type": "minecraft:location_check"
+        }
+      },
+      "trigger": "minecraft:item_used_on_block"
+    }
+  },
+  "rewards": {
+    "function": "ev:on/use_on_0"
+  }
+}
+
+==> data/ev/function/grunt/attach.mcfunction <==
+# ev:grunt/attach  { this: Grunt }
+tag @s add ev.Grunt
+execute unless score @s hp = @s hp run scoreboard players set @s hp 20
+
+==> data/ev/function/grunt/new.mcfunction <==
+# ev:grunt/new  { this: Grunt, at: this }
+tag @s add ev.Grunt
+scoreboard players set @s hp 20
+
+==> data/ev/function/hero/attach.mcfunction <==
+# ev:hero/attach  { this: Hero }
+tag @s add ev.Hero
+execute unless score @s hero_kills = @s hero_kills run scoreboard players set @s hero_kills 0
+execute unless score @s coins = @s coins run scoreboard players set @s coins 0
+
+==> data/ev/function/hero/new.mcfunction <==
+# ev:hero/new  { this: Hero, at: this }
+tag @s add ev.Hero
+scoreboard players set @s hero_kills 0
+scoreboard players set @s coins 0
+
+==> data/ev/function/load.mcfunction <==
+# ev:load  {}
+scoreboard objectives add coins dummy
+scoreboard objectives add ev.seam dummy
+scoreboard objectives add hero_kills dummy
+scoreboard objectives add hp dummy
+execute unless score #kills ev.seam = #kills ev.seam run scoreboard players set #kills ev.seam 0
+execute unless score #deaths ev.seam = #deaths ev.seam run scoreboard players set #deaths ev.seam 0
+execute unless score #hurts ev.seam = #hurts ev.seam run scoreboard players set #hurts ev.seam 0
+execute unless score #eaten ev.seam = #eaten ev.seam run scoreboard players set #eaten ev.seam 0
+execute unless score #placed ev.seam = #placed ev.seam run scoreboard players set #placed ev.seam 0
+execute unless score #used ev.seam = #used ev.seam run scoreboard players set #used ev.seam 0
+execute unless score #moved ev.seam = #moved ev.seam run scoreboard players set #moved ev.seam 0
+execute unless score #slept ev.seam = #slept ev.seam run scoreboard players set #slept ev.seam 0
+execute unless score #tamed ev.seam = #tamed ev.seam run scoreboard players set #tamed ev.seam 0
+execute unless score #traded ev.seam = #traded ev.seam run scoreboard players set #traded ev.seam 0
+execute unless score #items ev.seam = #items ev.seam run scoreboard players set #items ev.seam 0
+execute unless score #grapnels ev.seam = #grapnels ev.seam run scoreboard players set #grapnels ev.seam 0
+
+==> data/ev/function/on/advancement_0.mcfunction <==
+# ev:on/advancement_0  { this: Player, at: this }
+advancement revoke @s only ev:on/advancement_0
+scoreboard players add #grapnels ev.seam 1
+particle minecraft:crit ~ ~1 ~ 0 0 0 0.5 20
+
+==> data/ev/function/on/advancement_1.mcfunction <==
+# ev:on/advancement_1  { this: Player, at: this }
+advancement revoke @s only ev:on/advancement_1
+scoreboard players add #items ev.seam 100
+
+==> data/ev/function/on/consume_0.mcfunction <==
+# ev:on/consume_0  { this: Player, at: this }
+advancement revoke @s only ev:on/consume_0
+scoreboard players add #eaten ev.seam 1
+effect give @s minecraft:speed 10 1 true
+
+==> data/ev/function/on/dimension_0.mcfunction <==
+# ev:on/dimension_0  { this: Player, at: this }
+advancement revoke @s only ev:on/dimension_0
+scoreboard players add #moved ev.seam 1
+tellraw @s "Welcome to the Nether"
+
+==> data/ev/function/on/hurt_0.mcfunction <==
+# ev:on/hurt_0  { this: Player, at: this }
+advancement revoke @s only ev:on/hurt_0
+scoreboard players add #hurts ev.seam 1
+
+==> data/ev/function/on/inventory_0.mcfunction <==
+# ev:on/inventory_0  { this: Player, at: this }
+advancement revoke @s only ev:on/inventory_0
+scoreboard players add #items ev.seam 1
+
+==> data/ev/function/on/kill_0.mcfunction <==
+# ev:on/kill_0  { this: Player, at: this }
+advancement revoke @s only ev:on/kill_0
+scoreboard players add #kills ev.seam 1
+particle minecraft:happy_villager ~ ~1 ~ 0.5 0.5 0.5 0 10
+
+==> data/ev/function/on/kill_1.mcfunction <==
+# ev:on/kill_1  { this: Hero, at: this }
+advancement revoke @s only ev:on/kill_1
+scoreboard players add @s hero_kills 1
+
+==> data/ev/function/on/killed_0.mcfunction <==
+# ev:on/killed_0  { this: Player, at: this }
+advancement revoke @s only ev:on/killed_0
+scoreboard players add #deaths ev.seam 1
+
+==> data/ev/function/on/place_0.mcfunction <==
+# ev:on/place_0  { this: Player, at: this }
+advancement revoke @s only ev:on/place_0
+scoreboard players add #placed ev.seam 1
+
+==> data/ev/function/on/sleep_0.mcfunction <==
+# ev:on/sleep_0  { this: Player, at: this }
+advancement revoke @s only ev:on/sleep_0
+scoreboard players add #slept ev.seam 1
+
+==> data/ev/function/on/tame_0.mcfunction <==
+# ev:on/tame_0  { this: Player, at: this }
+advancement revoke @s only ev:on/tame_0
+scoreboard players add #tamed ev.seam 1
+
+==> data/ev/function/on/trade_0.mcfunction <==
+# ev:on/trade_0  { this: Player, at: this }
+advancement revoke @s only ev:on/trade_0
+scoreboard players add #traded ev.seam 1
+
+==> data/ev/function/on/use_on_0.mcfunction <==
+# ev:on/use_on_0  { this: Player, at: this }
+advancement revoke @s only ev:on/use_on_0
+scoreboard players add #used ev.seam 1
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "ev:load"
+  ]
+}
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "ev (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}
+
+######## debug
+
+==> data/ev/advancement/on/advancement_0.json <==
+{
+  "criteria": {
+    "k": {
+      "conditions": {
+        "item": {
+          "items": "minecraft:golden_apple",
+          "predicates": {
+            "minecraft:custom_data": {
+              "grapnel": 1
+            }
+          }
+        }
+      },
+      "trigger": "minecraft:using_item"
+    }
+  },
+  "rewards": {
+    "function": "ev:on/advancement_0"
+  }
+}
+
+==> data/ev/advancement/on/advancement_1.json <==
+{
+  "criteria": {
+    "k": {
+      "trigger": "minecraft:shot_crossbow"
+    }
+  },
+  "rewards": {
+    "function": "ev:on/advancement_1"
+  }
+}
+
+==> data/ev/advancement/on/consume_0.json <==
+{
+  "criteria": {
+    "k": {
+      "conditions": {
+        "item": {
+          "items": "minecraft:golden_apple"
+        }
+      },
+      "trigger": "minecraft:consume_item"
+    }
+  },
+  "rewards": {
+    "function": "ev:on/consume_0"
+  }
+}
+
+==> data/ev/advancement/on/dimension_0.json <==
+{
+  "criteria": {
+    "k": {
+      "conditions": {
+        "to": "minecraft:the_nether"
+      },
+      "trigger": "minecraft:changed_dimension"
+    }
+  },
+  "rewards": {
+    "function": "ev:on/dimension_0"
+  }
+}
+
+==> data/ev/advancement/on/hurt_0.json <==
+{
+  "criteria": {
+    "k": {
+      "conditions": {
+        "damage": {
+          "source_entity": {
+            "entity_tags": {
+              "all_of": [
+                "ev.Grunt"
+              ]
+            },
+            "entity_type": "minecraft:zombie"
+          }
+        }
+      },
+      "trigger": "minecraft:entity_hurt_player"
+    }
+  },
+  "rewards": {
+    "function": "ev:on/hurt_0"
+  }
+}
+
+==> data/ev/advancement/on/inventory_0.json <==
+{
+  "criteria": {
+    "k": {
+      "trigger": "minecraft:inventory_changed"
+    }
+  },
+  "rewards": {
+    "function": "ev:on/inventory_0"
+  }
+}
+
+==> data/ev/advancement/on/kill_0.json <==
+{
+  "criteria": {
+    "k": {
+      "conditions": {
+        "entity": {
+          "entity": "this",
+          "predicate": {
+            "entity_tags": {
+              "all_of": [
+                "ev.Grunt"
+              ]
+            },
+            "entity_type": "minecraft:zombie"
+          },
+          "type": "minecraft:entity_properties"
+        }
+      },
+      "trigger": "minecraft:player_killed_entity"
+    }
+  },
+  "rewards": {
+    "function": "ev:on/kill_0"
+  }
+}
+
+==> data/ev/advancement/on/kill_1.json <==
+{
+  "criteria": {
+    "k": {
+      "conditions": {
+        "entity": {
+          "entity": "this",
+          "predicate": {
+            "entity_tags": {
+              "all_of": [
+                "ev.Grunt"
+              ]
+            },
+            "entity_type": "minecraft:zombie"
+          },
+          "type": "minecraft:entity_properties"
+        },
+        "player": {
+          "entity": "this",
+          "predicate": {
+            "entity_tags": {
+              "all_of": [
+                "ev.Hero"
+              ]
+            },
+            "entity_type": "minecraft:player"
+          },
+          "type": "minecraft:entity_properties"
+        }
+      },
+      "trigger": "minecraft:player_killed_entity"
+    }
+  },
+  "rewards": {
+    "function": "ev:on/kill_1"
+  }
+}
+
+==> data/ev/advancement/on/killed_0.json <==
+{
+  "criteria": {
+    "k": {
+      "conditions": {
+        "entity": {
+          "entity": "this",
+          "predicate": {
+            "entity_tags": {
+              "all_of": [
+                "ev.Grunt"
+              ]
+            },
+            "entity_type": "minecraft:zombie"
+          },
+          "type": "minecraft:entity_properties"
+        }
+      },
+      "trigger": "minecraft:entity_killed_player"
+    }
+  },
+  "rewards": {
+    "function": "ev:on/killed_0"
+  }
+}
+
+==> data/ev/advancement/on/place_0.json <==
+{
+  "criteria": {
+    "k": {
+      "conditions": {
+        "location": {
+          "predicate": {
+            "block": {
+              "blocks": "#minecraft:logs"
+            }
+          },
+          "type": "minecraft:location_check"
+        }
+      },
+      "trigger": "minecraft:placed_block"
+    }
+  },
+  "rewards": {
+    "function": "ev:on/place_0"
+  }
+}
+
+==> data/ev/advancement/on/sleep_0.json <==
+{
+  "criteria": {
+    "k": {
+      "trigger": "minecraft:slept_in_bed"
+    }
+  },
+  "rewards": {
+    "function": "ev:on/sleep_0"
+  }
+}
+
+==> data/ev/advancement/on/tame_0.json <==
+{
+  "criteria": {
+    "k": {
+      "trigger": "minecraft:tame_animal"
+    }
+  },
+  "rewards": {
+    "function": "ev:on/tame_0"
+  }
+}
+
+==> data/ev/advancement/on/trade_0.json <==
+{
+  "criteria": {
+    "k": {
+      "trigger": "minecraft:villager_trade"
+    }
+  },
+  "rewards": {
+    "function": "ev:on/trade_0"
+  }
+}
+
+==> data/ev/advancement/on/use_on_0.json <==
+{
+  "criteria": {
+    "k": {
+      "conditions": {
+        "location": {
+          "predicate": {
+            "block": {
+              "blocks": "minecraft:crafting_table"
+            }
+          },
+          "type": "minecraft:location_check"
+        }
+      },
+      "trigger": "minecraft:item_used_on_block"
+    }
+  },
+  "rewards": {
+    "function": "ev:on/use_on_0"
+  }
+}
+
+==> data/ev/function/_dbg/on.advancement_0.arith.mcfunction <==
+# ev:_dbg/on.advancement_0.arith  { this: Player }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"on/advancement_0: grapnels + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/ev/function/_dbg/on.advancement_1.arith.mcfunction <==
+# ev:_dbg/on.advancement_1.arith  { this: Player }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"on/advancement_1: items + 100 overflowed or divided by zero; the result is 0"}]
+
+==> data/ev/function/_dbg/on.consume_0.arith.mcfunction <==
+# ev:_dbg/on.consume_0.arith  { this: Player }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"on/consume_0: eaten + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/ev/function/_dbg/on.dimension_0.arith.mcfunction <==
+# ev:_dbg/on.dimension_0.arith  { this: Player }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"on/dimension_0: moved + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/ev/function/_dbg/on.hurt_0.arith.mcfunction <==
+# ev:_dbg/on.hurt_0.arith  { this: Player }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"on/hurt_0: hurts + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/ev/function/_dbg/on.inventory_0.arith.mcfunction <==
+# ev:_dbg/on.inventory_0.arith  { this: Player }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"on/inventory_0: items + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/ev/function/_dbg/on.kill_0.arith.mcfunction <==
+# ev:_dbg/on.kill_0.arith  { this: Player }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"on/kill_0: kills + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/ev/function/_dbg/on.kill_1.arith.mcfunction <==
+# ev:_dbg/on.kill_1.arith  { this: Hero }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"on/kill_1: hero_kills + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/ev/function/_dbg/on.killed_0.arith.mcfunction <==
+# ev:_dbg/on.killed_0.arith  { this: Player }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"on/killed_0: deaths + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/ev/function/_dbg/on.place_0.arith.mcfunction <==
+# ev:_dbg/on.place_0.arith  { this: Player }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"on/place_0: placed + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/ev/function/_dbg/on.sleep_0.arith.mcfunction <==
+# ev:_dbg/on.sleep_0.arith  { this: Player }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"on/sleep_0: slept + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/ev/function/_dbg/on.tame_0.arith.mcfunction <==
+# ev:_dbg/on.tame_0.arith  { this: Player }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"on/tame_0: tamed + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/ev/function/_dbg/on.trade_0.arith.mcfunction <==
+# ev:_dbg/on.trade_0.arith  { this: Player }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"on/trade_0: traded + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/ev/function/_dbg/on.use_on_0.arith.mcfunction <==
+# ev:_dbg/on.use_on_0.arith  { this: Player }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"on/use_on_0: used + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/ev/function/grunt/attach.mcfunction <==
+# ev:grunt/attach  { this: Grunt }
+tag @s add ev.Grunt
+execute unless score @s hp = @s hp run scoreboard players set @s hp 20
+
+==> data/ev/function/grunt/new.mcfunction <==
+# ev:grunt/new  { this: Grunt, at: this }
+tag @s add ev.Grunt
+scoreboard players set @s hp 20
+
+==> data/ev/function/hero/attach.mcfunction <==
+# ev:hero/attach  { this: Hero }
+tag @s add ev.Hero
+execute unless score @s hero_kills = @s hero_kills run scoreboard players set @s hero_kills 0
+execute unless score @s coins = @s coins run scoreboard players set @s coins 0
+
+==> data/ev/function/hero/new.mcfunction <==
+# ev:hero/new  { this: Hero, at: this }
+tag @s add ev.Hero
+scoreboard players set @s hero_kills 0
+scoreboard players set @s coins 0
+
+==> data/ev/function/load.mcfunction <==
+# ev:load  {}
+scoreboard objectives add coins dummy
+scoreboard objectives add ev.seam dummy
+scoreboard objectives add hero_kills dummy
+scoreboard objectives add hp dummy
+execute unless score #kills ev.seam = #kills ev.seam run scoreboard players set #kills ev.seam 0
+execute unless score #deaths ev.seam = #deaths ev.seam run scoreboard players set #deaths ev.seam 0
+execute unless score #hurts ev.seam = #hurts ev.seam run scoreboard players set #hurts ev.seam 0
+execute unless score #eaten ev.seam = #eaten ev.seam run scoreboard players set #eaten ev.seam 0
+execute unless score #placed ev.seam = #placed ev.seam run scoreboard players set #placed ev.seam 0
+execute unless score #used ev.seam = #used ev.seam run scoreboard players set #used ev.seam 0
+execute unless score #moved ev.seam = #moved ev.seam run scoreboard players set #moved ev.seam 0
+execute unless score #slept ev.seam = #slept ev.seam run scoreboard players set #slept ev.seam 0
+execute unless score #tamed ev.seam = #tamed ev.seam run scoreboard players set #tamed ev.seam 0
+execute unless score #traded ev.seam = #traded ev.seam run scoreboard players set #traded ev.seam 0
+execute unless score #items ev.seam = #items ev.seam run scoreboard players set #items ev.seam 0
+execute unless score #grapnels ev.seam = #grapnels ev.seam run scoreboard players set #grapnels ev.seam 0
+
+==> data/ev/function/on/advancement_0.mcfunction <==
+# ev:on/advancement_0  { this: Player, at: this }
+advancement revoke @s only ev:on/advancement_0
+execute store success score #on.advancement_0.$ok ev.seam store result score #grapnels ev.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#grapnels"},score:"ev.seam"},1]}
+execute if score #on.advancement_0.$ok ev.seam matches 0 run function ev:_dbg/on.advancement_0.arith
+particle minecraft:crit ~ ~1 ~ 0 0 0 0.5 20
+
+==> data/ev/function/on/advancement_1.mcfunction <==
+# ev:on/advancement_1  { this: Player, at: this }
+advancement revoke @s only ev:on/advancement_1
+execute store success score #on.advancement_1.$ok ev.seam store result score #items ev.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#items"},score:"ev.seam"},100]}
+execute if score #on.advancement_1.$ok ev.seam matches 0 run function ev:_dbg/on.advancement_1.arith
+
+==> data/ev/function/on/consume_0.mcfunction <==
+# ev:on/consume_0  { this: Player, at: this }
+advancement revoke @s only ev:on/consume_0
+execute store success score #on.consume_0.$ok ev.seam store result score #eaten ev.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#eaten"},score:"ev.seam"},1]}
+execute if score #on.consume_0.$ok ev.seam matches 0 run function ev:_dbg/on.consume_0.arith
+effect give @s minecraft:speed 10 1 true
+
+==> data/ev/function/on/dimension_0.mcfunction <==
+# ev:on/dimension_0  { this: Player, at: this }
+advancement revoke @s only ev:on/dimension_0
+execute store success score #on.dimension_0.$ok ev.seam store result score #moved ev.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#moved"},score:"ev.seam"},1]}
+execute if score #on.dimension_0.$ok ev.seam matches 0 run function ev:_dbg/on.dimension_0.arith
+tellraw @s "Welcome to the Nether"
+
+==> data/ev/function/on/hurt_0.mcfunction <==
+# ev:on/hurt_0  { this: Player, at: this }
+advancement revoke @s only ev:on/hurt_0
+execute store success score #on.hurt_0.$ok ev.seam store result score #hurts ev.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#hurts"},score:"ev.seam"},1]}
+execute if score #on.hurt_0.$ok ev.seam matches 0 run function ev:_dbg/on.hurt_0.arith
+
+==> data/ev/function/on/inventory_0.mcfunction <==
+# ev:on/inventory_0  { this: Player, at: this }
+advancement revoke @s only ev:on/inventory_0
+execute store success score #on.inventory_0.$ok ev.seam store result score #items ev.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#items"},score:"ev.seam"},1]}
+execute if score #on.inventory_0.$ok ev.seam matches 0 run function ev:_dbg/on.inventory_0.arith
+
+==> data/ev/function/on/kill_0.mcfunction <==
+# ev:on/kill_0  { this: Player, at: this }
+advancement revoke @s only ev:on/kill_0
+execute store success score #on.kill_0.$ok ev.seam store result score #kills ev.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#kills"},score:"ev.seam"},1]}
+execute if score #on.kill_0.$ok ev.seam matches 0 run function ev:_dbg/on.kill_0.arith
+particle minecraft:happy_villager ~ ~1 ~ 0.5 0.5 0.5 0 10
+
+==> data/ev/function/on/kill_1.mcfunction <==
+# ev:on/kill_1  { this: Hero, at: this }
+advancement revoke @s only ev:on/kill_1
+execute store success score #on.kill_1.$ok ev.seam store result score @s hero_kills run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:"this",score:"hero_kills"},1]}
+execute if score #on.kill_1.$ok ev.seam matches 0 run function ev:_dbg/on.kill_1.arith
+
+==> data/ev/function/on/killed_0.mcfunction <==
+# ev:on/killed_0  { this: Player, at: this }
+advancement revoke @s only ev:on/killed_0
+execute store success score #on.killed_0.$ok ev.seam store result score #deaths ev.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#deaths"},score:"ev.seam"},1]}
+execute if score #on.killed_0.$ok ev.seam matches 0 run function ev:_dbg/on.killed_0.arith
+
+==> data/ev/function/on/place_0.mcfunction <==
+# ev:on/place_0  { this: Player, at: this }
+advancement revoke @s only ev:on/place_0
+execute store success score #on.place_0.$ok ev.seam store result score #placed ev.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#placed"},score:"ev.seam"},1]}
+execute if score #on.place_0.$ok ev.seam matches 0 run function ev:_dbg/on.place_0.arith
+
+==> data/ev/function/on/sleep_0.mcfunction <==
+# ev:on/sleep_0  { this: Player, at: this }
+advancement revoke @s only ev:on/sleep_0
+execute store success score #on.sleep_0.$ok ev.seam store result score #slept ev.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#slept"},score:"ev.seam"},1]}
+execute if score #on.sleep_0.$ok ev.seam matches 0 run function ev:_dbg/on.sleep_0.arith
+
+==> data/ev/function/on/tame_0.mcfunction <==
+# ev:on/tame_0  { this: Player, at: this }
+advancement revoke @s only ev:on/tame_0
+execute store success score #on.tame_0.$ok ev.seam store result score #tamed ev.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#tamed"},score:"ev.seam"},1]}
+execute if score #on.tame_0.$ok ev.seam matches 0 run function ev:_dbg/on.tame_0.arith
+
+==> data/ev/function/on/trade_0.mcfunction <==
+# ev:on/trade_0  { this: Player, at: this }
+advancement revoke @s only ev:on/trade_0
+execute store success score #on.trade_0.$ok ev.seam store result score #traded ev.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#traded"},score:"ev.seam"},1]}
+execute if score #on.trade_0.$ok ev.seam matches 0 run function ev:_dbg/on.trade_0.arith
+
+==> data/ev/function/on/use_on_0.mcfunction <==
+# ev:on/use_on_0  { this: Player, at: this }
+advancement revoke @s only ev:on/use_on_0
+execute store success score #on.use_on_0.$ok ev.seam store result score #used ev.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#used"},score:"ev.seam"},1]}
+execute if score #on.use_on_0.$ok ev.seam matches 0 run function ev:_dbg/on.use_on_0.arith
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "ev:load"
+  ]
+}
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "ev (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}

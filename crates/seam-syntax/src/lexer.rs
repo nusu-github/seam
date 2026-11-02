@@ -259,6 +259,8 @@ pub enum Token {
     Slash,
     #[token("%")]
     Percent,
+    #[token("#")]
+    Hash,
     #[token("&&")]
     AndAnd,
     #[token("||")]

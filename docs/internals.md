@@ -2,9 +2,9 @@
 
 This document describes how the Seam compiler lowers a checked program to a
 Minecraft Java Edition 26.3 data pack: the five-stage compilation pipeline, the
-measured 26.3 game mechanics it relies on, the runtime naming and calling
-convention, the state-machine and contract transformations, and the benchmark
-weights used for lowering selection.
+26.3 game mechanics it targets, the runtime naming and calling convention, the
+state-machine and contract transformations, and the benchmark weights used for
+lowering selection.
 
 - For language semantics, see [Language Specification](spec.md).
 - For surface syntax, built-ins, and the CLI, see [Syntax, Built-ins & CLI Reference](syntax.md).
@@ -14,31 +14,32 @@ weights used for lowering selection.
 The compiler is structured as a five-stage pipeline across the Cargo workspace:
 
 1. **Load and parse (`seam::load`, `seam-syntax`):** Reads the root file and,
-   through `import "<path>"`, the files it names (each once, cycles allowed),
-   and parses each into an AST ([Syntax Reference](syntax.md)). The files share
-   one address space: a `SourceMap` places file `k` at a base offset
-   `base_{k+1} = base_k + len_k + 1`, and `parse_at(file, base)` offsets every
-   span, so a `Span` stays two integers, the checker's side tables stay keyed
-   by span, and a diagnostic is rendered in the file its span lies in. The
-   items of every file are joined into one module under the root's namespace,
-   an imported file's items before the importer's. A statement whose first
-   token is a vanilla command name is recognized in the lexer/parser and kept
-   as command text with its `${...}` splices parsed as expressions.
+   through `import "<path>"`, the files it includes (each once, cycles allowed),
+   parsing each into an AST ([Syntax Reference](syntax.md)). All files share one
+   byte-offset address space in `SourceMap` (`base_{k+1} = base_k + len_k + 1`),
+   so a `Span` remains a pair of `u32` offsets, side tables in the checker stay
+   keyed by `Span`, and diagnostics render in the file containing each span.
+   Items from imported files are placed before the importing file's items under
+   the root's namespace. A statement whose first token is a vanilla command name
+   is recognized in the parser and kept as command text with its `${...}`
+   splices parsed as expressions.
 2. **Check (`seam-check`):** Verifies names, context requirement rows, types,
-   locations, multiplicities, contracts, vanilla command arguments (against the
-   embedded 26.3 command tree in `seam-mc`), and async rules. Every compile-time
-   error and warning is reported here. The checker outputs the resolved symbol
-   tables, expression types, call targets, and folded constant values so that
-   lowering performs no name or type resolution a second time.
-3. **Lower (`seam-lower` → `seam-mir`):** Translates the checked
-   module into the MIR command graph, whose nodes are commands carrying a
-   structured `execute` modifier prefix and whose edges represent sequencing and
-   calls. Function boundaries are determined here: multi-command fork bodies,
-   async continuations (`coroutine`), constructors (`<class>/new`,
-   `<class>/attach`, `<class>/drop`), debug contract wrappers (`contract`), and
-   recursion frame saves/restores.
-4. **Lowering selection (`seam-lower::provider`):** Uses the measured cost
-   weights ([Section 5](#_5-lowering-cost-weights)) to choose between scoreboard
+   locations, multiplicities, contracts, `when` guards, vanilla command
+   arguments (against the embedded 26.3 command tree in `seam-mc`), per-tick NBT
+   restrictions, and coroutine liveness rules. The checker outputs resolved
+   symbol tables, expression types, call targets, and folded constant values so
+   that lowering performs no second name or type resolution pass.
+3. **Lower (`seam-lower` → `seam-mir`):** Unrolls `const for` and `const if`,
+   hoists fork guards into selectors, and translates the checked module into the
+   MIR command graph, whose nodes are commands carrying a structured `execute`
+   modifier prefix and whose edges represent sequencing and calls. Function
+   boundaries and generated resources are produced here: multi-command fork
+   bodies, coroutine continuations (`coroutine`), constructors (`<class>/new`,
+   `<class>/attach`, `<class>/drop`), event advancements and scanners (`on/*`,
+   `_ev/*`), periodic tasks (`every/*`, `_rt/sweep`), debug contract wrappers
+   (`contract`), and recursion frame saves/restores.
+4. **Lowering selection (`seam-lower::provider`):** Uses measured cost weights
+   ([Section 5](#_5-lowering-cost-weights)) to choose between scoreboard
    operations and inline 26.3 number providers / value-check predicates:
    - An integer expression whose scoreboard lowering requires two or more
      commands becomes a single inline `/compute` command.
@@ -47,20 +48,20 @@ The compiler is structured as a five-stage pipeline across the Cargo workspace:
    - A single scoreboard operation (`+=`, `-=`, `=`, etc.) stays one scoreboard
      command in release builds.
    - Providers and predicates are emitted inline as SNBT rather than as
-     registry JSON files (inline evaluation is faster and avoids cluttering the
-     pack with one file per expression).
-5. **Emit (`seam-mir::emit`, `seam-cli`):** Renders `data/<ns>/function/**/*.mcfunction`,
+     registry JSON files (inline evaluation is faster and avoids emitting one
+     file per expression).
+5. **Emit (`seam-mir::emit`, `seam-cli`):** Renders
+   `data/<ns>/function/**/*.mcfunction`, `data/<ns>/advancement/on/*.json`,
    `data/minecraft/tags/function/{tick,load}.json`, and `pack.mcmeta` (pinned
    to format `121.0`). When `--merge <pack-dir>` is passed to `seam build`, the
-   CLI clears `<out>/data/<ns>/function/`, writes the compiled pack, and merges
-   hand-written files and tag `values` arrays ([spec 3.10](spec.md#_3-10-entry-points-and-pack-boundaries)).
+   CLI clears `<out>/data/<ns>/function/` and `<out>/data/<ns>/advancement/on/`,
+   writes the compiled pack, and merges hand-written files and tag `values`
+   arrays ([spec 3.10](spec.md#_3-10-entry-points-and-pack-boundaries)).
 
 ## 2. Java Edition 26.3 game model
 
-Verified against the Minecraft Wiki, the 26.3 server data generator
-(`tools/gamedata.py`), and two headless 26.3 dedicated servers driven by
-`tools/mcserver.py`: a vanilla one, and a Fabric + Carpet one whose fake
-players stand in for a client ([Section 6](#_6-server-verification)).
+The compiler's lowering rules and static checks are grounded in the following
+Java Edition 26.3 server mechanics:
 
 - **`/compute` command:**
   `/compute <default | block <pos> | entity <target>> (float <provider> [<scale>] | integer <provider>)`.
@@ -70,10 +71,7 @@ players stand in for a client ([Section 6](#_6-server-verification)).
 - **`/data modify ... compute` and 32-bit float width:**
   `/data modify <target> <path> (set|append|insert|merge|prepend) compute (default | block <pos> | entity <target>) (float | integer) <provider>`
   writes `TAG_Int` or `TAG_Float`. Float providers compute in 32-bit IEEE 754
-  floats node by node and write `TAG_Float` (verified in
-  `tools/scenarios/facts-width.txt`: `16777216 + 1`, and a `16777217.0d` or
-  `16777217` tag read by a `storage` leaf, yield `1.6777216E7f`; `0.1 + 0.2`
-  yields `0.3f`; `3e38 * 10 / 10` yields `0.0f`).
+  single-precision floats node by node and write `TAG_Float`:
   - A non-finite intermediate result (overflow, division by zero, `sqrt` of a
     negative) propagates through the provider tree as IEEE `Infinity` or `NaN`
     (`min(3e38 * 10, 1.0)` evaluates to `1.0`), and `data modify ... compute float`
@@ -83,30 +81,28 @@ players stand in for a client ([Section 6](#_6-server-verification)).
     `from_float` fails the same way; `float_value_check` compares a non-finite
     result as `0.0`.
   - `/compute ... float <p> 0` (with scale `0`) fails on every non-finite
-    result and succeeds on every finite one, however large (`-3.4E38` is
-    rounded to `0`), distinguishing finite from non-finite in a single command
-    (`tools/scenarios/facts-nonfinite.txt`).
+    result and succeeds on every finite one, however large (`-3.4E38` rounds to
+    `0`), distinguishing finite from non-finite in a single command.
   - A bare number where a provider compound is expected inside `data modify ... compute`
     is parsed as a registry ID rather than a constant. Both context and mode
     are mandatory, and `data modify ... compute` has no scale argument.
 - **Value-check predicates:**
   Predicates compare numbers with `int_value_check` and `float_value_check`:
   fields `value` and `test`, each an inline value or provider; `test` is a
-  closed range (`min`, `max`) or a single value. (The older `value_check` was
-  removed in 26.3 Pre-Release 1.) `execute if predicate` accepts a registry ID
-  or an inline SNBT definition. Providers work inside `test` both as a single
-  value and as `min`/`max` bounds. A predicate names its kind with `"type"`, a
-  bare array is not an `all_of`, and a single malformed predicate or provider
-  JSON file prevents the entire pack from loading (MC-310325).
+  closed range (`min`, `max`) or a single value. `execute if predicate` accepts
+  a registry ID or an inline SNBT definition. Providers work inside `test` both
+  as a single value and as `min`/`max` bounds. A predicate names its kind with
+  `"type"`, a bare array is not an `all_of`, and a single malformed predicate,
+  provider, or advancement JSON file prevents the data pack from loading.
 - **Command and fork limits:**
   `max_command_sequence_length` (commands per chain) and `max_command_forks`
   (forks per command), both defaulting to `65536`. Game rules use `snake_case`
   names in 26.3 (with `minecraft:` aliases): `advance_time`, `advance_weather`,
   `spawn_mobs`, `spawn_monsters`, `send_command_feedback`,
-  `max_command_sequence_length`, `max_command_forks`.
+  `max_command_sequence_length`, `max_command_forks`. Updating
+  `gamerule max_command_sequence_length <N>` inside a function takes effect for
+  subsequent command chains.
 - **Chain cost accounting (`max_command_sequence_length`):**
-  Verified in `tools/scenarios/chain-limit.txt`, `chain-limit-2.txt`, and
-  `facts-parse.txt`:
   - Per command line, the game counts `1` for every `execute` modifier (once,
     regardless of how many contexts the line forks into, and even when an `if`
     condition fails) plus `1` for the command after `run` per context it runs
@@ -119,6 +115,8 @@ players stand in for a client ([Section 6](#_6-server-verification)).
   - `execute if/unless function <fn>` is a call per context (`1` plus the
     callee's lines) and counts `0` for the modifier itself.
   - A fork exceeding `max_command_forks` fails completely (zero contexts run).
+  - When a command chain reaches `max_command_sequence_length`, remaining
+    commands in the chain are dropped without rolling back prior state changes.
   - `execute store result` over a forking command stores the last context's
     result (`1..5` stores `5`), and `store success` stores `1` if any context
     succeeded.
@@ -134,8 +132,7 @@ players stand in for a client ([Section 6](#_6-server-verification)).
   embedded code-defined registries are `attribute`, `block`, `entity_type`,
   `item`, `mob_effect`, `particle_type`, and `point_of_interest_type`;
   data-driven registries (enchantments, damage types, biomes, etc.) are not in
-  the generator report. A weekly workflow (`gamedata-drift.yml`) checks
-  Mojang's version manifest for newer releases.
+  the generator report.
 - **Number provider registries:**
   `context_int_provider` and `context_float_provider`.
   - Operations in both: `add`, `mul`, `sub`, `div`, `mod`, `pow`, `min`, `max`,
@@ -157,39 +154,73 @@ players stand in for a client ([Section 6](#_6-server-verification)).
     expressions read scores via `from_int`. An unset `score` leaf yields its
     `fallback` (`0` by default).
 - **Scoreboard and storage properties:**
-  - Scoreboard `/=` and `%=` use `Math.floorDiv` and `floorMod` (since 18w32a);
-    `*=` wraps in 32-bit two's complement.
+  - Scoreboard `/=` and `%=` use `Math.floorDiv` and `floorMod`; `*=` wraps in
+    32-bit two's complement.
   - `data get ... <scale>` multiplies and then floors (`Math.floor`).
   - Score holder names and NBT path keys accept `$`; objective names and entity
     tags do not (`[0-9A-Za-z_.+-]`); dots (`.`) are accepted in both.
-  - Length limits on objective names, score holder names, and team names were
-    removed in 21w37a (limit is 32,767 characters).
+  - Objective names, score holder names, and team names support up to 32,767
+    characters.
   - A command storage whose root tags are all removed is omitted from
-    `world/data/<ns>/command_storage.dat` on save (`tools/scenarios/mages.txt`),
-    so entity records emptied by `<class>/drop` cost zero bytes on disk.
-- **Macros, `return`, `schedule`, and selectors:**
+    `world/data/<ns>/command_storage.dat` on save, so entity records emptied by
+    `<class>/drop` or `_rt/sweep` cost zero bytes on disk.
+- **Advancement triggers, rewards, and scoreboard criteria:**
+  - An advancement reward function runs synchronously when the trigger fires,
+    with `@s`, position, rotation, and dimension set to the player
+    (`{ this: Player, at: this, in: <player's dimension> }`), starting an
+    independent command chain (`1 + lines`). Executing
+    `advancement revoke @s only <id>` inside the reward allows the trigger to
+    fire again within the same tick.
+  - In 26.3, entity conditions in advancement criteria (`player`, `entity`,
+    `damage.source_entity`) accept a loot condition compound keyed by `"type"`:
+    `{"type": "minecraft:entity_properties", "entity": "this", "predicate": {"entity_type": "...", "entity_tags": {"all_of": ["..."]}}}`.
+    `entity_tags` checks entity `/tag` strings directly without serializing
+    entity NBT. Block conditions on `placed_block` and `item_used_on_block` use
+    `{"type": "minecraft:location_check", "predicate": {"block": {"blocks": "..."}}}`.
+  - Scoreboard criteria (`deathCount`, `minecraft.custom:*`, `trigger`) update
+    synchronously on the action. While `minecraft.custom:minecraft.leave_game`
+    increments when a client disconnects from a running server, stopping the
+    server (or closing a singleplayer world) while players are connected does
+    not increment `leave_game`. At initial world startup, `#minecraft:load` runs
+    before any player joins (`@a` is empty), whereas `/reload` on a populated
+    world sees online players in `@a`.
+- **Selector scan scaling and entity NBT serialization:**
+  - `@e` selector scans without `limit=1` or a spatial chunk filter (`x, y, z`
+    with `distance` or `dx, dy, dz`) iterate over every loaded entity in the
+    world (~27 ns per loaded entity). `@a` scans only the player list.
+  - Testing or reading a player's entity NBT (`@a[nbt={...}]`,
+    `data get entity @s`, or an advancement `nbt` condition) serializes the
+    full player NBT including all unlocked recipes (~9 µs base + ~0.3 µs per
+    unlocked recipe, exceeding 500 µs per check when all 1,746 vanilla recipes
+    are unlocked). Testing equipment or inventory items via `execute if items`
+    or an `items`/`equipment` predicate avoids NBT serialization (< 1 µs).
+- **Macros, `return`, `schedule`, and spatial selectors:**
   - Macro functions cache the 8 most recent argument sets per function
     (`MacroFunction.MAX_CACHE_ENTRIES`). Re-parsing occurs only on a cache
     miss.
-  - Since 1.20.3, a function that executes no `return` produces no result:
+  - A function that executes no `return` produces no result:
     `execute store result ... run function` and `execute store success ... run function`
     around it leave the target score untouched. A function exited via
     `return run function <report>`, where `<report>` ends in `return fail`,
     reports `returned 0` and stores `success = 0`.
-  - `schedule function` runs from the server command source: no `@s`, world
-    spawn position, Overworld dimension.
-  - Dedicated servers with no players online keep zero chunks loaded (not even
-    spawn chunks) unless `forceload add` is active.
-  - Selector ranges (`distance=..10`) are closed intervals.
+  - `schedule function` runs from the server command source (no `@s`, world
+    spawn position, Overworld dimension) after `#minecraft:tick` completes.
+  - Dedicated servers with no players online keep zero chunks loaded unless
+    `forceload add` is active. When a non-player entity dies, it immediately
+    becomes invisible to selectors and its scoreboard entries are removed ~20
+    ticks later when the death animation finishes; when an entity's chunk is
+    unloaded, it becomes invisible to selectors while its scoreboard entries
+    persist.
+  - Selector ranges (`distance=..10`) are closed intervals; `x`, `y`, `z`, `dx`,
+    `dy`, `dz` take single floating-point numbers rather than ranges.
   - Selectors with `distance`, `dx`/`dy`/`dz`, or `x`/`y`/`z` match only
     entities in the current execution dimension. `@n`, `sort`, `limit`, and
     rotation keys do not filter by dimension, comparing raw coordinates across
-    dimensions (`tools/scenarios/facts-dimension.txt`). `execute at` sets the
-    dimension to the target entity's; `execute as` leaves the dimension
-    unchanged.
+    dimensions. `execute at` sets the dimension to the target entity's;
+    `execute as` leaves the dimension unchanged.
   - Execution position is a value captured by `execute at`, not a live
-    reference to `@s`: `tp @s ~ ~5 ~` moves the entity while leaving `~` anchored
-    at the old position until a new `execute at @s` (`tools/scenarios/moved.txt`).
+    reference to `@s`: `tp @s ~ ~5 ~` moves the entity while leaving `~`
+    anchored at the old position until a new `execute at @s`.
 
 ## 3. Lowering and runtime ABI
 
@@ -204,12 +235,15 @@ user-declared names:
 | Primary objective | `<ns>.seam` | Globals, parameters, locals, temporaries, constants, and control flags |
 | Entity ID objective | `<ns>.id` | Per-entity unique integer ID (allocated from `#$id` in `<ns>.seam`) |
 | Coroutine objectives | `<ns>.co.<fn>.pc`, `.wake`, `.<local>` | Per-entity coroutine program counter, wake timestamp, and persistent locals |
-| Field objectives | `<field>` (bare name) | User `score` fields on entity classes (shared across classes and with vanilla) |
+| Event objectives | `<ns>.ev.death`, `.leave`, `.epoch`, `.<stat>` | Scoreboard criteria and world-epoch tracking for player event handlers |
+| Trigger objectives | `<ns>.t.<name>` | `trigger` objectives for `on trigger <name>` handlers |
+| Shadow objectives | `<ns>.prev.<field>` | Previous-tick score snapshots for `on change <field>` handlers |
+| Field objectives | `<field>` (or `<obj>` from `in "<obj>"`) | User `score` fields on entity classes |
 | Class tags | `<ns>.<Class>` | Marks membership in `entity <Class>` |
 | Coroutine tags | `<ns>.co.<fn>` | Marks entities currently running coroutine `<fn>` |
 | Capture target tags | `<ns>.sel<n>` | Temporary tag used for one command when splicing a captured entity `${me}` |
-| Field tags | `<field>` (bare name) | User `tag` fields on entity classes |
-| Value storage | `<ns>:seam` | Globals at `g.<name>`, locals/params at `f.<fn>.<name>`, float temps at `f.<fn>.$f<n>`, return values at `f.<fn>.$ret`, `old()` snapshots at `f.<fn>.$old.<name>`, build hash at `$build` |
+| Field tags | `<field>` (or `<tag>` from `in "<tag>"`) | User `tag` fields on entity classes |
+| Value storage | `<ns>:seam` | Globals at `g.<name>`, locals/params at `f.<fn>.<name>`, float temps at `f.<fn>.$f<n>`, return values at `f.<fn>.$ret`, `old()` snapshots at `f.<fn>.$old.<name>`, allocated record IDs at `ids`, periodic count at `$every`, build hash at `$build` |
 | Macro arg storage | `<ns>:seam/args` | Per-macro argument compound at `<fn>.m<n>` |
 | Recursion stack | `<ns>:seam/stack` | List `frames` (`frames[-1]` is the top frame) |
 | Entity records | `<ns>:seam/e/<id>` | Per-entity NBT storage record, one storage ID per entity ID |
@@ -217,11 +251,15 @@ user-declared names:
 Inside the `<ns>.seam` objective, compiler-owned score holders contain a `$`
 segment (which cannot appear in a Seam identifier):
 
-- `#$now` — current game time read by coroutine wake/poll dispatchers.
+- `#$now` — current game time read by coroutine wake/poll dispatchers and
+  `_rt/sweep`.
+- `#$epoch` — monotonic world-load epoch incremented in `load` when `@a` is
+  empty, used to detect `join`/`leave` across server stops and singleplayer
+  world restarts.
 - `#$c<val>` — constant integer operands initialized in `load` for scoreboard
   `*=` and `/=`.
 - `#$id` — monotonic counter for assigning `<ns>.id` to entities (`<ns>:_rt/id`).
-- `#<name>` — user `score` global.
+- `#<name>` — user `score` global (unless bound via `in "<holder> <obj>"`).
 - `#<fn>.<name>` — function parameter or `score` local variable.
 - `#<fn>.$t<n>` — integer/boolean temporary register.
 - `#<fn>.$f<n>` — (in storage `<ns>:seam`) float temporary.
@@ -231,15 +269,19 @@ segment (which cannot appear in a Seam identifier):
 - `#<fn>.$ok` — success flag for watched arithmetic in debug builds.
 - `#<fn>.$old.<name>` — entry snapshot for `old(expr)` in `ensures`.
 - `#<fn>.$cap<n>` — captured entity's `<ns>.id` value.
+- `#<fn>.$active` — active instance counter for entity coroutines declaring
+  `poll every <time>`.
 - `#<fn>.$pc`, `#<fn>.$wake`, `#<fn>.$running`, `#<fn>.$bound.<name>` — state
   registers for global coroutines (`this: none`).
 
-`<ns>:load` creates all objectives, initializes `#$c<val>` constants, clears
-`<ns>:seam/stack frames` if the program has recursive cycles, initializes
-globals (`execute unless score #g <ns>.seam = #g <ns>.seam run scoreboard players set #g <ns>.seam 0`
-for uninitialized globals so values survive `/reload`, or unconditional set for
-initialized globals), runs `<ns>:_rt/rebuild` when `<ns>:seam $build` changes,
-and then runs user `load` blocks.
+`<ns>:load` sets `gamerule max_command_sequence_length <N>` (when built with
+`--chain-limit <N>`), creates all objectives, initializes `#$c<val>` constants,
+advances `#$epoch` (`scoreboard players add #$epoch <ns>.seam 0` followed by
+`execute unless entity @a run scoreboard players add #$epoch <ns>.seam 1`),
+clears `<ns>:seam/stack frames` if the program has recursive cycles, initializes
+globals, runs `<ns>:_rt/rebuild` when `<ns>:seam $build` changes, runs user
+`load` blocks, and schedules any `every <time>` and `sweep every` periodic
+entry points with staggered phases (`1 + (k mod period)` ticks).
 
 ### 3.2 Entities, constructors, captures and records
 
@@ -254,24 +296,33 @@ and then runs user `load` blocks.
 - **Constructors (`summon T`) and `attach T`:**
   - `summon Boss { ... }` lowers to `execute summon zombie run function <body-or-boss/new>`.
     `<ns>:boss/new` adds `<ns>.Boss` and all ancestor class tags, sets every
-    `score` field to its default, and—if the class has `nbt` fields—calls
-    `<ns>:_rt/id` and `<ns>:boss/new.m0` to write initial `nbt` field values
-    into `<ns>:seam/e/$(id0)`.
+    `score` field to its default (and copies it to `<ns>.prev.<field>` if watched
+    by `on change`), and—if the class has `nbt` fields—calls `<ns>:_rt/id` and
+    `<ns>:boss/new.m0` to write initial `nbt` field values into
+    `<ns>:seam/e/$(id0)` and append `{id: n}` to `<ns>:seam ids` (when
+    `sweep every` is active).
   - `attach Boss { ... }` lowers to
     `execute if entity @s[type=zombie] unless entity @s[tag=<ns>.Boss] run ...`,
-    calling `<ns>:boss/attach`, which adds the class tags and initializes only
-    unset fields (`execute unless score @s f = @s f run scoreboard players set @s f <default>`,
-    and `execute unless data storage <ns>:seam/e/$(id0) <field> run ...` in
-    `<ns>:boss/attach.m0`).
+    calling `<ns>:boss/attach`, which adds the class tags, initializes only
+    unset fields (`execute unless score @s f = @s f run scoreboard players set @s f <default>`),
+    synchronizes `<ns>.prev.<field>`, and initializes unset `nbt` fields in
+    `<ns>:boss/attach.m0`.
   - `detach Boss` removes `<ns>.Boss` and the tags of any declared subclasses
     while leaving scores and `<ns>:seam/e/<id>` untouched.
-- **Record cleanup (`<class>/drop`):**
-  A whole-statement `kill` of the executor on a non-player class with `nbt`
-  fields first calls `<ns>:<class>/drop`: if `@s` has an `<ns>.id` score, it
-  copies the ID into `<ns>:seam/args <class>/drop.m0.id0` and invokes
-  `<ns>:<class>/drop.m0`, which executes
-  `$data remove storage <ns>:seam/e/$(id0) <field>` for every `nbt` field in
-  the class hierarchy.
+- **Record cleanup (`<class>/drop` and `_rt/sweep`):**
+  - A whole-statement `kill` of the executor on a non-player class with `nbt`
+    fields first calls `<ns>:<class>/drop`: if `@s` has an `<ns>.id` score, it
+    copies the ID into `<ns>:seam/args <class>/drop.m0.id0` and invokes
+    `<ns>:<class>/drop.m0`, which executes
+    `$data remove storage <ns>:seam/e/$(id0) <field>` for every `nbt` field in
+    the class hierarchy.
+  - When `sweep every <period> [grace <grace>]` is declared, `<ns>:_rt/sweep`
+    rotates up to `K = 32` entries from `<ns>:seam ids` per period. For each
+    entry `{id: n}`, it tests `execute unless entity @e[scores={<ns>.id=n},limit=1]`
+    via a macro: if the entity is present, any `miss` timestamp is cleared; if
+    absent, `miss` is set to `#$now` on first miss, and once `#$now - miss >= grace`,
+    all declared `nbt` fields in `<ns>:seam/e/$(id)` are removed and the entry
+    is dropped from `ids`.
 - **Captures:**
   When `let me = this` is used inside an inner entity binding:
   1. Before entering the fork, the outer executor is assigned an ID if needed
@@ -319,7 +370,7 @@ and then runs user `load` blocks.
   for scores, `data modify ... set from storage` for `nbt`, `set value` for
   constants).
 
-### 3.4 Calling convention, recursion and control-flow flags
+### 3.4 Calling convention, `when` guards, recursion and control-flow flags
 
 - **Parameter and return passing:**
   - `int`, `bool`, and `enum` parameters pass in `#<callee>.<param> <ns>.seam`;
@@ -332,6 +383,18 @@ and then runs user `load` blocks.
     self-recursive call reading the caller's own parameters, all arguments are
     evaluated into caller temporaries first and then copied into the callee's
     parameter registers.
+- **`when` guards and fork guard hoisting:**
+  - When a `for b in q { b.f(...) }` fork consists of a single call to a
+    `when`-guarded function with side-effect-free arguments, the `when`
+    conditions (`scores={...}`, `tag=...`, `tag=!...`) are merged directly into
+    the fork selector `q`. The same hoisting applies to `for b in q { if <cond> { ... } }`
+    when `<cond>` tests only `b`'s `score` and `tag` fields. In `cost_check`,
+    the narrowed selector retains a reference to its un-narrowed base query `q`
+    so `assume count(q) <= k` bounds apply without change.
+  - On non-fork call sites (`this.f()`), the call is guarded with
+    `execute if score @s ... if entity @s[tag=...] run function <ns>:<callee>`.
+    The function body also starts with `execute unless ... run return 0` so
+    direct external invocations respect the guard.
 - **Recursion stack:**
   The compiler computes the strongly connected components (SCCs) of the call
   graph. Around any call edge that stays within an SCC, the *caller* pushes a
@@ -358,7 +421,36 @@ and then runs user `load` blocks.
     `while` or range `for` loop checks `#<fn>.$broke`, clears it, and returns
     from the loop function.
 
-### 3.5 Debug builds and contract wrappers
+### 3.5 Events and periodic entry points
+
+- **Player action handlers (`on <PlayerClass>.<event>`):**
+  Lower to `data/<ns>/advancement/on/<event>_<n>.json` (no `display` or
+  `parent`, criteria trigger and conditions from the preset or backtick JSON)
+  with reward `<ns>:on/<event>_<n>`, whose first line is
+  `advancement revoke @s only <ns>:on/<event>_<n>` followed by the lowered
+  handler body.
+- **Criteria and `/trigger` scanner (`<ns>:_ev/scan`):**
+  Invoked at the start of `<ns>:tick`. Emits one `execute as @a[...] at @s run function <ns>:on/...`
+  line per `death`, `stat`, or `trigger` handler (plus
+  `scoreboard players enable @a <ns>.t.<name>` for each `trigger`, and
+  `_ev/back` over `#$epoch` and `<ns>.ev.leave` for `join`/`leave`).
+  Parameterless triggers match `scores={<ns>.t.<name>=1..}` and reset to `0`;
+  parameterized triggers (`on trigger menu(choice: int)`) match
+  `scores={<ns>.t.menu=-2147483648..}`, copy the score into `choice`, and run
+  `scoreboard players reset @s <ns>.t.menu`.
+- **Field change scanners (`on change <field>`):**
+  Invoked in `<ns>:tick` immediately after `_ev/scan`. For each watched `score`
+  field, all handler dispatch lines
+  (`execute as @e[...,tag=<ns>.<Class>] at @s unless score @s <field> = @s <ns>.prev.<field> run function <ns>:<class>/change_<field>_<n>`)
+  run before the shadow copy line
+  (`execute as @e[...,tag=<ns>.<RootClass>] run scoreboard players operation @s <ns>.prev.<field> = @s <field>`),
+  so multiple handlers and subclass handlers on the same field all observe the
+  change and read `@s <ns>.prev.<field>` for `old(<field>)`.
+- **Periodic entry points (`every <time>`):**
+  Lower to `<ns>:every/<n>`, beginning with
+  `schedule function <ns>:every/<n> <time> replace` followed by the body.
+
+### 3.6 Debug builds and contract wrappers
 
 In debug builds (`seam build --debug`):
 
@@ -392,7 +484,7 @@ In debug builds (`seam build --debug`):
     followed by `execute store success score #<fn>.$ok <ns>.seam run compute default float <p> 0`
     (scale `0`), calling `<ns>:_dbg/<fn>.arith` when `#<fn>.$ok` is `0`.
 
-### 3.6 Coroutine state machines
+### 3.7 Coroutine state machines
 
 An `async fn` compiles to a game-time-driven state machine:
 
@@ -402,7 +494,9 @@ An `async fn` compiles to a game-time-driven state machine:
   For `await until <cond>`, it sets `wake` to `gametime + 1` and schedules
   `<fn>.poll` with `1t replace` (so a single poll per tick serves all polling
   instances). Both `.wake` and `.poll` read `time query gametime` into `#$now`
-  and resume every active instance whose `wake <= #$now`.
+  and resume every active instance whose `wake <= #$now`. When `poll every <period>`
+  is declared on the coroutine, `<fn>.wake` ends with
+  `execute if score #<fn>.$active <ns>.seam matches 1.. run schedule function <ns>:<fn>.wake <period> replace`.
 - **Continuations:** An `await` inside `if`, `while`, or integer `for` cuts the
   enclosing block: statements following the `await` become a continuation
   function `<fn>.k<n>` that chains into the enclosing block's continuation up
@@ -537,7 +631,8 @@ return fail
 ## 5. Lowering cost weights
 
 Measured on a 26.3 dedicated server using the `bench/` data pack
-(`bench/results.md`). All weights are normalized to 1 scoreboard operation:
+(`bench/results.md`). All weights are normalized to 1 scoreboard operation
+(~0.27 µs):
 
 | Operation | Relative time weight | Lowering consequence |
 |---|---|---|
@@ -546,115 +641,8 @@ Measured on a 26.3 dedicated server using the `bench/` data pack
 | Provider by registry ID | `2.4` | Always emit providers inline as SNBT, never as registry files |
 | Inline `int_value_check` predicate | `2.3` | Use for comparisons with arithmetic on either side (vs `4.5` via scoreboard temporaries) |
 | Storage write (`data modify storage`) | `0.9` | Store `nbt` globals, locals, and entity records in command storage |
-| Entity NBT write (`data modify entity`) | `16.3` | Never store entity fields in entity NBT |
+| Mob entity NBT read / write (`data get/modify entity`) | `11.0–16.3` | Never store entity fields in entity NBT; warn on per-tick mob NBT reads |
+| Player entity NBT check (`@a[nbt={...}]`, `if data entity`) | `33.0` + `1.1` per unlocked recipe (~1,850 with all recipes) | Reject player entity NBT checks in per-tick contexts; use `score`/`tag` or `if items` |
 | Macro call (cache hit, `≤ 8` args) | `6.2` | Cheap when argument sets repeat |
-| Macro call (cache miss, re-parse) | `17.9` | Expected cost at miss rate `p` is `6.2(1 − p) + 17.9p`; beats a 16-way dispatch tree (`8.2`) below `p ≈ 17%` |
-| `execute as @e[...]` fork | `0.7` per matched entity + `0.05` per scanned entity | Hoist invariant work out of forks whenever possible |
-
-## 6. Server verification
-
-The compiler's 26.3 model and lowering output are verified against two headless
-26.3 dedicated servers driven by `tools/mcserver.py` (a vanilla server, and the
-Fabric + Carpet server of [6.1](#_6-1-the-second-test-server-fabric-carpet)
-for facts that need players) by the probe programs in `tools/programs/*.seam`,
-the probe packs in `tools/packs/*` (hand-written, or generated by
-`tools/gen_*.py`), and the automated scenarios in `tools/scenarios/*.txt`:
-
-| Scenario / Program | Verified behavior |
-|---|---|
-| `boss-release.txt`, `boss-debug.txt`, `boss-player.txt`, `boss-reload.txt` | Full worked example (`examples/boss.seam`): argument hoisting, inline `compute` and predicates, contract wrappers (`requires`, entry/exit `invariant`, `old()`, `assume`, unset-field check), coroutine `schedule` wake/poll and `kill` |
-| `chain-limit.txt`, `chain-limit-2.txt` | Exact `max_command_sequence_length` and `max_command_forks` accounting rules ([Section 2](#_2-java-edition-263-game-model)) |
-| `facts-parse.txt` | Coordinate fraction rejection on block positions vs `~1.5`/`^1.5`, single-entity and player-only selector errors, chain cost of `return` and `if function` |
-| `facts-compute.txt`, `facts-predicate.txt`, `facts-float.txt` | Inline integer/float providers, unset score fallback, overflow/div-by-zero cancellation, inline value-check predicates |
-| `facts-width.txt`, `facts-nonfinite.txt`, `overflow.txt` | 32-bit float evaluation width, IEEE `Infinity`/`NaN` propagation, scale-0 `/compute default float <p> 0` non-finite detection, debug watched arithmetic |
-| `facts-dimension.txt` | Selector dimension filtering (`distance`, `dx`/`dy`/`dz`, `x`/`y`/`z` stay in execution dimension; `@n` and `sort=nearest` cross dimensions; `execute at` vs `execute as`) |
-| `moved.txt` | `tp @s` leaves execution position unchanged until a new `execute at @s` |
-| `frames-reload.txt`, `selfcall.txt`, `fact.txt` | NBT recursion stack behavior when cut short by chain limit, `/reload` stack cleanup, self-recursive parameter staging |
-| `hoist.txt` | Constant argument hoisting criteria on forks |
-| `loops.txt` | `continue`, `break`, `attach`, relation class filters, `return` inside `if let` |
-| `captures.txt` | Captured outer executors (`let me = this`), field reads/writes, method calls, and `${me}` command targets |
-| `floats.txt`, `text.txt` | `nbt` globals/locals, float providers, string operations, text component splices (`score`, `storage`, `selector`) |
-| `mages.txt` | Entity `nbt` records (`<ns>:seam/e/<id>`), `<class>/drop` on `kill @s`, and omission of emptied storages from `command_storage.dat` |
-| `dyns.txt` | `dyn ${expr}` macro generation and argument caching |
-| `abi.txt` | `float` and `string` parameters/returns, recursion with `float` parameters, `old()` of `float` |
-| `enums.txt` | `enum` declarations, `match` lowering, and debug enum-hull entry checks |
-| `global.txt`, `awaits.txt` | Global coroutines (`this: none`), `/reload` build-id cancellation (`_rt/rebuild`), and inlined `await f()` coroutines |
-| `bookshelf.txt` | `#minecraft:load` ordering and interop with Bookshelf v4.2.1 (`#bs.raycast:run` and `bs.schedule`) |
-| `zone.txt` | Spatial selector keys as single numbers with folded constants (`x=116`, `dx=7`); a box or ball that gives `x`, `y`, `z` is counted from `tick` without a position; the per-entity fork over a box |
-| `facts-events-1..8.txt` (Carpet, `seam-test-events`) | The paths by which the game calls code: an advancement reward runs as `{ this: Player, at: this, in: the player's dimension }` in a chain of its own (`1 + lines`), any number of times per tick once revoked; `entity_hurt_player` and `entity_killed_player` reach the other party through `on attacker`, `player_hurt_entity` and `player_killed_entity` do not; a `tick` trigger with a `player` predicate costs nothing measurable to evaluate; `location` fires every 20 ticks; `using_item` and `enter_block` fire every tick while they hold; criteria objectives update synchronously and are read by a scan; `/trigger` needs `enable` each time; enchantment `run_function` effects (`tick`, `location_changed`, `post_attack`, `hit_block`) work; a dialog action reaches code only through `/trigger`; a dead mob is not selectable and loses its scores about 20 ticks later, an unloaded one keeps them, a converted one is a new entity with new UUID and no scores |
-| `facts-leave-1..5.txt` (Carpet; `-4`, `-5` with `seam-test-epoch`) | `leave_game` is not awarded when the server stops with the player online (the single-player quit path); `load` at a server start sees no players while a `/reload` with players online sees them, which the generation counter of the join and leave handlers relies on |
-| `facts-opt-1..11.txt` (Carpet, `seam-test-opt` and `seam-test-opt2`) | Chain and time of lowering variants ([Section 5](#_5-lowering-cost-weights)): one chain unit 0.2 to 0.5 µs; a macro cache miss about 6 µs; a selector scan proportional to the entity count of the world (27 ns per entity, 150 µs at 5,305), with `limit=1` and `x,y,z,distance` the only forms that are not; a player's NBT test 9 µs plus 0.3 µs per unlocked recipe; `if items` about 1 µs; a self-rescheduling `schedule` cheaper than a counter in `tick`; record load/save at `7 + 2S` chain against `2 + 3S` for one macro per statement |
-
-Every example in `examples/01_gaze.seam` through `examples/10_boids.seam` also
-has a corresponding server scenario in `tools/scenarios/ex-*.txt`.
-
-### 6.1 The second test server: Fabric + Carpet
-
-Facts about players (advancement rewards, criteria objectives, `leave_game`,
-`/trigger`, the cost of reading a player's NBT) cannot be measured on a vanilla
-dedicated server, which has no players without a client. The second server,
-`server-carpet/` (ignored by git), is the 26.3 dedicated server under the
-Fabric loader with the [Carpet](https://modrinth.com/mod/carpet) mod, whose
-`/player <name> spawn ...` creates fake players on the server side.
-`python tools/mcserver.py setup-carpet server-carpet` builds it: the Fabric
-server launcher from `meta.fabricmc.net` (loader and installer versions are
-constants in the script) as `server.jar`, Carpet for 26.3 from Modrinth into
-`mods/` with its SHA-512 checked, the EULA, and `server.properties` on port
-25598 with room for twelve players. The launcher fetches the vanilla server jar
-on its first start, so the first `run` takes longer. `run` drives either
-directory the same way, and `run --fresh-world` deletes `world/` first, which
-the facts about a player's first join and a world's first load need (a bot's
-advancement progress and scores persist in the world between runs). The
-`facts-events-*`, `facts-leave-*` and `facts-opt-*` scenarios name their
-server, the generator of their pack and that flag in their header.
-
-The pack that `seam build` writes is unchanged by this: the server only
-observes vanilla behaviour, and the target of D1 (vanilla Java Edition 26.3)
-stands.
-
-What a fake player cannot do, and therefore what remains unverified until a
-real client is scripted:
-
-- It logs in two to four seconds after `spawn` (`!wait 5`, then `list`), with
-  an empty inventory and an empty recipe book. `give` does not fill the
-  selected slot; `item replace entity <bot> hotbar.0` plus `player <bot>
-  hotbar 1` does, and placing and eating then work.
-- `kill <bot>` disconnects it rather than killing it (`deathCount` does not
-  move); `damage <bot> 100 minecraft:mob_attack by <mob>` is a real death.
-- The `walk_one_cm` and `mined` statistics do not increase.
-- `player_interacted_with_entity`, `any_block_use` and dialog button clicks do
-  not fire. These need a real client.
-
-Three pitfalls of measuring on this server:
-
-1. **A syntax error in a macro line fails silently.** The function stops at
-   expansion with nothing on the console; a variant whose chain count comes
-   out lower than the sum of its parts has a broken macro (the first record
-   save measurement of 2026-11-02 did).
-2. **`tick sprint` is interrupted by the next command.** A sprint that has
-   not finished when the scenario sends its next line is cut short, and the
-   `ms per tick` it prints is the average of a different workload. Give each
-   sprint a `!wait` longer than it takes, and read the second of two runs
-   (the first warms the JIT).
-3. **`advancement grant <player> everything` unlocks 1,746 recipes.** The
-   player's NBT grows to 138 KB and every NBT test on that player costs over
-   500 µs instead of 9 µs. `recipe take <player> *` empties the recipe book
-   again.
-
-## References
-
-- Number provider: <https://minecraft.wiki/w/Number_provider>
-- Commands/compute: <https://minecraft.wiki/w/Commands/compute>
-- Commands/data: <https://minecraft.wiki/w/Commands/data>
-- Predicate: <https://minecraft.wiki/w/Predicate>
-- 26.3 command tree: <https://raw.githubusercontent.com/misode/mcmeta/26.3-summary/commands/data.json>
-- Minecraft 26.3 Pre-Release 1 notes: <https://www.minecraft.net/article/minecraft-26-3-pre-release-1>
-- `MacroFunction` mappings: <https://mappings.dev/25w10a/net/minecraft/commands/functions/MacroFunction.html>
-- 21w37a, "Removed length limits for scoreboards, score holders and team names": <https://minecraft.wiki/w/Java_Edition_21w37a>
-- Related work: wasmcraft2 (<https://github.com/SuperTails/wasmcraft2>),
-  Debris (<https://github.com/Inky-developer/debris>),
-  JMC (<https://pypi.org/project/jmcfunction>),
-  Bolt (<https://github.com/mcbeet/bolt>),
-  Kore (`Ayfri/Kore`), CommandCrafter (`Papierkorb2292/CommandCrafter`),
-  CBScript (`SethBling/cbscript`), ObjD (`Stevertus/objD`),
-  mc-build (`mc-build/mcb`), Spyglass (`vanilla-mcdoc`).
+| Macro call (cache miss, re-parse) | `17.9` | Expected cost at miss rate `p` is `6.2(1 − p) + 17.9p`; warn on per-tick entity `nbt` field access |
+| `execute as @e[...]` fork | `0.7` per matched entity + `0.1` per loaded world entity (unless chunk-filtered by `x,y,z,distance` or `limit=1`) | Hoist `when` and `if` guards into selectors and report `scans per tick` in `seam cost --tick` |
