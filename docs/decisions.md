@@ -2177,6 +2177,10 @@ Decision.
   is now an error, as is `on trigger Menu`. Two functions on one path, as with a
   class `On` and the handler `on/death_0`, are an error too, where one file used to
   replace the other.
+- **A score is settled before its handlers.** The reset comes first, and in
+  `_ev/back` the generation and `leave` too, with the old generation kept in a
+  register for `leave`. A handler that kills the player, or a chain cut short, must
+  not run the handlers again on the next tick.
 - **`join` and `leave`** are as designed: a generation in `#$epoch`, advanced by a
   `load` that sees nobody, and `leave_game`. `leave_game` counts a closed
   connection, a kick and a keep-alive timeout, and not a server stop with a player

@@ -1915,11 +1915,12 @@ fn join_and_leave_read_the_generation_and_leave_game() {
     assert_eq!(
         function(body, "_ev/back"),
         [
-            "execute if entity @s[tag=t.Hero] if score @s t.ev.epoch = @s t.ev.epoch run function t:on/leave_0",
-            "execute if score @s t.ev.epoch = @s t.ev.epoch run function t:on/leave_1",
-            "function t:on/join_0",
+            "execute store success score #$back t.seam if score @s t.ev.epoch = @s t.ev.epoch",
             "scoreboard players operation @s t.ev.epoch = #$epoch t.seam",
             "scoreboard players set @s t.ev.leave 0",
+            "execute if score #$back t.seam matches 1 if entity @s[tag=t.Hero] run function t:on/leave_0",
+            "execute if score #$back t.seam matches 1 run function t:on/leave_1",
+            "function t:on/join_0",
         ]
     );
     let load = function(body, "load");
