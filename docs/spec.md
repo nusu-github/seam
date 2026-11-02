@@ -589,6 +589,21 @@ clause.
 
 ### 3.10 Entry points and pack boundaries
 
+- **Files and `import`.** A program is a root file and the files it names
+  with `import "<path>"`. The path is relative to the importing file, with
+  `.seam` optional; `import` lines stand at the top of a file, after
+  `namespace`. Imports are transitive, each file is read once, and a cycle is
+  allowed (names resolve after every file is read). One pack has one
+  namespace: the root file must declare it, and a file read through `import`
+  may omit the declaration and inherit it, or declare the same one (a
+  different one is an error), so a library file is reusable from any pack
+  unchanged. Every declaration (entity, function, global, constant, enum,
+  entry point) is visible from every file, and a name declared in two files
+  is an error, as within one file; there is no file-private declaration. An
+  imported file's items come before the items of the file that imports it, as
+  if the `import` line were replaced by the file's text, and `tick` and `load`
+  bodies are concatenated in that order; a program should not depend on it.
+  Diagnostics name the file they point into.
 - **`load` and `tick`.** All `load { ... }` blocks compile into `<ns>:load`
   (registered in `#minecraft:load`, after compiler runtime initialization), and
   all `tick { ... }` blocks compile into `<ns>:tick` (registered in
@@ -611,6 +626,8 @@ clause.
     `$`-prefixed score holders belong to the compiler and may change between
     builds ([Compiler Internals & Game Model](internals.md#_3-1-naming-and-runtime-layout)).
 - **Output directory and `--merge`.**
+  `seam build <root.seam> -o <out>` takes the root file; the files it imports
+  are read relative to it.
   The compiler generates only the resources that wire the program into the
   game's execution model ([1.2](#_1-2-scope-what-belongs-in-the-language)):
   `data/<ns>/function/`, the `tick` and `load` function tags under

@@ -9,10 +9,10 @@ use seam::cost::chain_cost;
 use seam::diag;
 use seam::emit::emit;
 use seam::examples;
+use seam::load;
 use seam::lower::{self, Profile};
 use seam::mir::{FnId, Program};
-use seam::source::SourceFile;
-use seam::syntax::parser;
+use seam::source::SourceMap;
 
 #[derive(Parser)]
 #[command(name = "seam", version, about = "Compiler for the Seam language")]
@@ -23,9 +23,12 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Parse, check and lower a source file as a release build; print diagnostics.
+    /// Parse, check and lower a program as a release build; print diagnostics.
+    /// The file is the root of the program; the files it `import`s are read
+    /// relative to it.
     Check { file: PathBuf },
-    /// Compile a source file to a data pack directory. The directory
+    /// Compile a program (its root file and the files it imports) to a data
+    /// pack directory. The directory
     /// belongs to the compiler: `data/<ns>/function/` is cleared before
     /// the build writes it, so that a renamed function leaves no stale
     /// file; hand-written files go in a `--merge` directory.
@@ -43,7 +46,7 @@ enum Command {
         #[arg(long, value_name = "PACK_DIR")]
         merge: Vec<PathBuf>,
     },
-    /// Print the chain cost of every function in a source file.
+    /// Print the chain cost of every function of a program.
     Cost {
         file: PathBuf,
         /// Cost the debug build, contract checks included.
@@ -84,30 +87,24 @@ fn main() -> ExitCode {
     }
 }
 
-/// Parse and check; print diagnostics and warnings.
-fn check_file(path: &Path) -> Option<(SourceFile, seam::syntax::ast::Module, check::Checked)> {
-    let text = match std::fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(error) => {
-            eprintln!("error: cannot read {}: {error}", path.display());
+/// Load (the root file and its imports), parse and check; print
+/// diagnostics and warnings.
+fn check_file(path: &Path) -> Option<(SourceMap, seam::syntax::ast::Module, check::Checked)> {
+    let loaded = match load::load(path, &mut |file| std::fs::read_to_string(file)) {
+        Ok(loaded) => loaded,
+        Err((map, diagnostics)) => {
+            eprint!("{}", diag::render_map(&map, &diagnostics));
             return None;
         }
     };
-    let file = SourceFile::new(path.display().to_string(), text);
-    let module = match parser::parse(&file) {
-        Ok(module) => module,
-        Err(diagnostics) => {
-            eprint!("{}", diag::render(&file, &diagnostics));
-            return None;
-        }
-    };
+    let load::Loaded { map, module } = loaded;
     match check::check(&module) {
         Ok(checked) => {
-            eprint!("{}", diag::render(&file, &checked.warnings));
-            Some((file, module, checked))
+            eprint!("{}", diag::render_map(&map, &checked.warnings));
+            Some((map, module, checked))
         }
         Err(diagnostics) => {
-            eprint!("{}", diag::render(&file, &diagnostics));
+            eprint!("{}", diag::render_map(&map, &diagnostics));
             None
         }
     }
@@ -125,20 +122,26 @@ fn profile(debug: bool) -> Profile {
 /// also verifies the `cost` clauses, so that a failed one is not preceded by
 /// it (#48).
 fn compile(path: &Path, profile: Profile) -> Option<Program> {
-    let (file, module, checked) = check_file(path)?;
+    let (map, module, checked) = check_file(path)?;
     match lower::lower(&module, &checked, profile) {
         Ok(program) => {
+            let files = map.files().len();
             println!(
-                "ok: {} items in namespace `{}`, {} classes, {} functions",
+                "ok: {} items in namespace `{}` from {} file{}, {} classes, {} functions",
                 module.items.len(),
-                module.namespace.name,
+                module
+                    .namespace
+                    .as_ref()
+                    .map_or("", |namespace| namespace.name.as_str()),
+                files,
+                if files == 1 { "" } else { "s" },
                 checked.symbols.info.len(),
                 checked.symbols.functions.len()
             );
             Some(program)
         }
         Err(diagnostics) => {
-            eprint!("{}", diag::render(&file, &diagnostics));
+            eprint!("{}", diag::render_map(&map, &diagnostics));
             None
         }
     }

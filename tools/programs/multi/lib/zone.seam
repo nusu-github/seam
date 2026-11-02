@@ -1,0 +1,14 @@
+// A library file: no `namespace`, so any pack may `import "lib/zone"` and
+// the names land in the importer's namespace.
+
+const ARENA_RADIUS = 24.0
+
+score in_arena: int
+
+fn count_in_arena() at {
+    in_arena = count(@a[distance <= ARENA_RADIUS])
+}
+
+tick {
+    for p in @a at p { count_in_arena() }
+}

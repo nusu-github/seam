@@ -20,8 +20,27 @@ use seam_mc::command::is_vanilla_command;
 /// Parse one file. Every error found is reported; the module is returned
 /// only when there was none.
 pub fn parse(file: &SourceFile) -> Result<Module, Vec<Diagnostic>> {
-    let lexed = lexer::lex(&file.text);
-    let mut parser = Parser::new(&file.text, lexed.tokens);
+    parse_at(file, 0)
+}
+
+/// `parse` for a file whose spans start at `base` in a `SourceMap` (spec
+/// 3.10): every span of the result, and of every diagnostic, is offset by
+/// `base`, so that one program's files share one address space.
+pub fn parse_at(file: &SourceFile, base: u32) -> Result<Module, Vec<Diagnostic>> {
+    let mut lexed = lexer::lex(&file.text);
+    let shift = |span: Span| {
+        Span::new(
+            span.start as usize + base as usize,
+            span.end as usize + base as usize,
+        )
+    };
+    for (_, span) in &mut lexed.tokens {
+        *span = shift(*span);
+    }
+    for span in &mut lexed.errors {
+        *span = shift(*span);
+    }
+    let mut parser = Parser::new(&file.text, lexed.tokens, base as usize);
     let module = parser.module();
     let commands = parser.command_spans;
     let mut diagnostics: Vec<(u32, Diagnostic)> = lexed
@@ -36,8 +55,9 @@ pub fn parse(file: &SourceFile) -> Result<Module, Vec<Diagnostic>> {
             let mut diagnostic =
                 Diagnostic::error("unexpected character").with_label(span, "no token starts here");
             // A `#` comment line of an mcfunction, pasted in (syntax 1, #30).
-            if file.text[span.start as usize..].starts_with('#')
-                && file.text[..span.start as usize]
+            let local = span.start as usize - base as usize;
+            if file.text[local..].starts_with('#')
+                && file.text[..local]
                     .rsplit('\n')
                     .next()
                     .is_some_and(|line| line.trim().is_empty())
@@ -211,6 +231,7 @@ fn unchecked_lines(text: &str) -> Vec<String> {
 fn spelling(token: &Token) -> &'static str {
     match token {
         Token::Namespace => "namespace",
+        Token::Import => "import",
         Token::Entity => "entity",
         Token::Fn => "fn",
         Token::Async => "async",
@@ -323,6 +344,9 @@ fn describe(token: &Token) -> String {
 
 struct Parser<'a> {
     text: &'a str,
+    /// Where `text` starts in the program's address space (`parse_at`);
+    /// spans are global, indices into `text` are local.
+    base: usize,
     tokens: Vec<(Token, Span)>,
     pos: usize,
     /// Depth of `(` and `[` nesting; line breaks are ignored inside.
@@ -338,11 +362,11 @@ struct Parser<'a> {
 }
 
 impl<'a> Parser<'a> {
-    fn new(text: &'a str, tokens: Vec<(Token, Span)>) -> Self {
-        let mut line_starts = vec![0];
+    fn new(text: &'a str, tokens: Vec<(Token, Span)>, base: usize) -> Self {
+        let mut line_starts = vec![base];
         for (index, byte) in text.bytes().enumerate() {
             if byte == b'\n' {
-                line_starts.push(index + 1);
+                line_starts.push(base + index + 1);
             }
         }
         let classes = tokens
@@ -354,6 +378,7 @@ impl<'a> Parser<'a> {
             .collect();
         Self {
             text,
+            base,
             tokens,
             pos: 0,
             depth: 0,
@@ -389,7 +414,7 @@ impl<'a> Parser<'a> {
     fn span(&self) -> Span {
         match self.tokens.get(self.pos) {
             Some((_, span)) => *span,
-            None => Span::new(self.text.len(), self.text.len()),
+            None => Span::new(self.base + self.text.len(), self.base + self.text.len()),
         }
     }
 
@@ -580,7 +605,8 @@ impl<'a> Parser<'a> {
             let item_start = matches!(
                 self.peek(),
                 Some(
-                    Token::Entity
+                    Token::Import
+                        | Token::Entity
                         | Token::Fn
                         | Token::Async
                         | Token::Score
@@ -601,17 +627,27 @@ impl<'a> Parser<'a> {
     // Items.
 
     fn module(&mut self) -> Module {
-        let namespace = match self.namespace_decl() {
-            Ok(namespace) => namespace,
-            Err(Failed) => {
-                self.recover_item();
-                Ident {
-                    name: String::new(),
-                    span: Span::new(0, 0),
+        // `namespace` is required of the root file and optional in an
+        // imported one (spec 3.10); the loader enforces which is which.
+        let namespace = if matches!(self.peek(), Some(Token::Namespace)) {
+            match self.namespace_decl() {
+                Ok(namespace) => Some(namespace),
+                Err(Failed) => {
+                    self.recover_item();
+                    None
                 }
             }
+        } else {
+            None
         };
         let mut items = Vec::new();
+        // `import "<path>"` lines come first, after `namespace`.
+        while matches!(self.peek(), Some(Token::Import)) {
+            match self.import_decl() {
+                Ok(decl) => items.push(Item::Import(decl)),
+                Err(Failed) => self.recover_item(),
+            }
+        }
         while !self.at_end() {
             if self.eat(&Token::Semi).is_some() {
                 continue;
@@ -631,8 +667,42 @@ impl<'a> Parser<'a> {
         Ok(name)
     }
 
+    fn import_decl(&mut self) -> Parsed<ImportDecl> {
+        let start = self.span();
+        self.expect(&Token::Import, "`import`")?;
+        let path_span = self.span();
+        let path = match self.peek() {
+            Some(Token::Str(path)) => {
+                let path = path.clone();
+                self.pos += 1;
+                path
+            }
+            _ => {
+                return Err(self.error(
+                    path_span,
+                    "an `import` names a file in quotes, relative to this file: `import \"lib/zone\"`",
+                    "expected a path",
+                ));
+            }
+        };
+        if path.trim().is_empty() {
+            return Err(self.error(path_span, "an `import` path cannot be empty", "here"));
+        }
+        self.end_statement()?;
+        Ok(ImportDecl {
+            path,
+            path_span,
+            span: start.merge(self.prev_span()),
+        })
+    }
+
     fn item(&mut self) -> Parsed<Item> {
         match self.peek() {
+            Some(Token::Import) => Err(self.error(
+                self.span(),
+                "`import` goes at the top of the file, after `namespace` and before any item",
+                "here",
+            )),
             Some(Token::Entity) => self.entity_decl().map(Item::Entity),
             Some(Token::Fn | Token::Async) => self.fn_decl().map(Item::Fn),
             Some(Token::Score) => self.global(Location::Score).map(Item::Global),
@@ -1262,8 +1332,9 @@ impl<'a> Parser<'a> {
 
     fn command_statement(&mut self) -> Parsed<Stmt> {
         let start = self.span().start as usize;
-        let end = command_end(self.text, start);
-        let text = self.text[start..end].trim_end().to_owned();
+        let local = start - self.base;
+        let end = self.base + command_end(self.text, local);
+        let text = self.text[local..end - self.base].trim_end().to_owned();
         let span = Span::new(start, start + text.len());
         while !self.at_end() && (self.tokens[self.pos].1.start as usize) < end {
             self.pos += 1;
@@ -1325,7 +1396,7 @@ impl<'a> Parser<'a> {
                 ));
                 return Err(Failed);
             }
-            let mut sub = Parser::new(self.text, tokens);
+            let mut sub = Parser::new(self.text, tokens, self.base);
             let expr = sub.expr();
             let complete = sub.at_end();
             let rest = sub.span();
@@ -1444,8 +1515,9 @@ impl<'a> Parser<'a> {
             return Err(self.error_here("a vanilla command after `of`"));
         }
         let from = self.span().start as usize;
-        let end = command_end(self.text, from);
-        let command = self.text[from..end].trim_end().to_owned();
+        let local = from - self.base;
+        let end = self.base + command_end(self.text, local);
+        let command = self.text[local..end - self.base].trim_end().to_owned();
         while !self.at_end() && (self.tokens[self.pos].1.start as usize) < end {
             self.pos += 1;
         }
@@ -2022,7 +2094,7 @@ impl<'a> Parser<'a> {
                 }
             }
             Some(Token::LBrace) => {
-                let start = span.start as usize;
+                let start = span.start as usize - self.base;
                 let Some(end) = balanced_end(self.text, start) else {
                     return Err(self.error(
                         span,
@@ -2030,7 +2102,7 @@ impl<'a> Parser<'a> {
                         "opened here",
                     ));
                 };
-                while !self.at_end() && (self.tokens[self.pos].1.start as usize) < end {
+                while !self.at_end() && (self.tokens[self.pos].1.start as usize) < self.base + end {
                     self.pos += 1;
                 }
                 Ok(SelValue::Nbt(self.text[start..end].to_owned()))
@@ -2564,16 +2636,36 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_namespace_is_reported_first() {
-        let messages = match parse_text("fn f() { }") {
-            Err(diagnostics) => diagnostics
-                .into_iter()
-                .map(|d| d.message)
-                .collect::<Vec<_>>(),
-            Ok(_) => panic!(),
+    fn a_missing_namespace_parses_as_none() {
+        // The loader decides whether a file may leave it out (spec 3.10);
+        // the checker refuses a program without one.
+        let module = parse_text("fn f() { }").unwrap_or_else(|d| panic!("{d:?}"));
+        assert!(module.namespace.is_none());
+        assert_eq!(module.items.len(), 1);
+    }
+
+    #[test]
+    fn imports_come_first_and_name_a_file() {
+        let module =
+            parse_text("namespace t\nimport \"waves\"\nimport \"lib/zone.seam\"\nscore a: int\n")
+                .unwrap_or_else(|d| panic!("{d:?}"));
+        let paths: Vec<&str> = module
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Import(decl) => Some(decl.path.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(paths, ["waves", "lib/zone.seam"]);
+        let messages: Vec<String> = match parse_text("namespace t\nscore a: int\nimport \"x\"\n") {
+            Ok(_) => Vec::new(),
+            Err(diagnostics) => diagnostics.into_iter().map(|d| d.message).collect(),
         };
         assert!(
-            messages[0].starts_with("expected `namespace`"),
+            messages
+                .iter()
+                .any(|m| m.contains("`import` goes at the top of the file")),
             "{messages:?}"
         );
     }

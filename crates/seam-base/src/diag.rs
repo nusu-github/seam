@@ -3,7 +3,7 @@
 //! `codespan-reporting`. A language server would map them to its own
 //! diagnostic type instead and never render.
 
-use crate::source::{SourceFile, Span};
+use crate::source::{SourceFile, SourceMap, Span};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Severity {
@@ -85,11 +85,24 @@ impl Diagnostic {
 /// The first label is the primary one, underlined with `^`; the others
 /// are drawn with `-`.
 pub fn render(file: &SourceFile, diagnostics: &[Diagnostic]) -> String {
+    let mut map = SourceMap::default();
+    map.add(file.clone());
+    render_map(&map, diagnostics)
+}
+
+/// `render` over several files: each label is drawn in the file its span
+/// lies in, named as the loader named it.
+pub fn render_map(map: &SourceMap, diagnostics: &[Diagnostic]) -> String {
     use codespan_reporting::diagnostic as cs;
-    use codespan_reporting::files::SimpleFile;
+    use codespan_reporting::files::SimpleFiles;
     use codespan_reporting::term::{self, Chars, Config};
 
-    let files = SimpleFile::new(file.name.as_str(), file.text.as_str());
+    let mut files = SimpleFiles::new();
+    let ids: Vec<usize> = map
+        .files()
+        .iter()
+        .map(|file| files.add(file.name.as_str(), file.text.as_str()))
+        .collect();
     let config = Config {
         chars: Chars::ascii(),
         ..Config::default()
@@ -100,17 +113,18 @@ pub fn render(file: &SourceFile, diagnostics: &[Diagnostic]) -> String {
             Severity::Error => cs::Severity::Error,
             Severity::Warning => cs::Severity::Warning,
         };
-        let labels = diagnostic
+        let labels: Vec<_> = diagnostic
             .labels
             .iter()
             .enumerate()
-            .map(|(index, label)| {
+            .filter_map(|(index, label)| {
                 let style = if index == 0 {
                     cs::LabelStyle::Primary
                 } else {
                     cs::LabelStyle::Secondary
                 };
-                cs::Label::new(style, (), label.span.range()).with_message(&label.message)
+                let (file, range) = map.locate(label.span)?;
+                Some(cs::Label::new(style, ids[file], range).with_message(&label.message))
             })
             .collect();
         let mut notes: Vec<String> = diagnostic

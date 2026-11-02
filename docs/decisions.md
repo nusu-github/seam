@@ -1856,3 +1856,65 @@ filed): the scan behind the dot is hidden, whereas the ID and an
 explicit selector keep it in view. A standard library inside the
 compiler ([#27](https://github.com/nusu-github/seam/issues/27)): once
 `import` lands, a library is a Seam module and needs no compiler change.
+\n\n## D38. Several files: `import "<path>"`, one namespace per pack, `namespace` optional in imported files (2026-11-02)
+
+Context. A program was one file ([#9](https://github.com/nusu-github/seam/issues/9),
+reserved since the first syntax document). The wave arena of v0.3.0 is three
+files, and the frameworks of D35 are library files (`zone.seam`,
+`bs_math.seam`) that a pack imports unchanged. The design questions of #9
+were the unit of a namespace, what an import brings in and how names are
+scoped, and how the checker and the CLI take several files
+([#95](https://github.com/nusu-github/seam/issues/95)).
+
+Decisions.
+
+- One pack, one namespace; files are modules. The root file (the one given
+  to `seam build`) must declare `namespace`; a file read through `import`
+  may omit it and inherits the root's, or declare the same one (another is
+  an error). Public names (3.10) are unchanged. There is no second
+  namespace in a pack: another pack is reached through `extern`.
+- `import "<path>"` stands at the top of a file after `namespace`, names a
+  file relative to the importing one with `.seam` optional, is transitive,
+  reads each file once and allows cycles (names resolve after every file
+  is read). An `import` after an item is an error, as is a file importing
+  itself or naming a file that cannot be read; each is reported at the
+  import.
+- One name space for the pack: every declaration is visible from every
+  file, a duplicate across files is the same error as within one, and
+  there is no `pub` or file-private declaration (a shipped map does not
+  need it, and public names are bare, so hiding would not hide from other
+  packs; a `static` qualifier can be added if a framework needs working
+  names that do not collide).
+- `tick`, `load` and the later entries may appear in any file; bodies are
+  concatenated in file order, an imported file's before the importer's
+  (the `import` reads as if replaced by the file's text), and the
+  documents advise not to depend on it.
+- One address space for all files. `SourceMap` (`seam-base`) places file
+  `k` at `base_k`, with `base_{k+1} = base_k + len_k + 1`; `parse_at(file,
+  base)` offsets every span and keeps its text indices local; `Span` stays
+  two `u32`s and `Copy`, so the `HashMap<Span, _>` side tables of the
+  checker and the lowering are untouched. `diag::render_map` draws each
+  label in the file its span lies in. The loader (`seam::load`) reads
+  through a closure, so the library does no I/O and tests feed files from
+  memory; it joins the items of every file into one `Module` under the
+  root's namespace, which the checker and the lowering take as before.
+  `Module.namespace` is optional at the AST level; the checker rejects a
+  module without one.
+
+Consequences. `seam-base` (`source.rs`, `diag.rs`), `seam-syntax`
+(`import` keyword, `Item::Import`, `parse_at`), `seam-check` and
+`seam-lower` (optional namespace), `seam::load`, the CLI (`check`,
+`build` and `cost` take the root), `tools/programs/multi/` with its golden
+test and `crates/seam/tests/load_rules.rs`; spec 3.10, syntax 2, 10 and
+11, tutorial 7, internals 1. Output of every existing program is
+unchanged.
+
+Alternatives. One namespace per file, mangled across files: a second
+namespace needs a rule for objectives and tags scoped by `<ns>.`, and no
+program has asked for one. A module name form (`import waves`) or a
+directory import: the relative path is what the author knows, and a
+directory read makes the file set implicit. Spans with a file id: every
+span-keyed table and every span construction changes for the same result.
+Shifting spans after parsing: a visitor over every AST node, easy to miss a
+field; offsetting at the thirteen construction sites is smaller and the
+parser's text indices stay local.

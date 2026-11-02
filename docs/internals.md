@@ -13,10 +13,17 @@ weights used for lowering selection.
 
 The compiler is structured as a five-stage pipeline across the Cargo workspace:
 
-1. **Parse (`seam-syntax`):** Lexes and parses a `.seam` source file into an
-   AST ([Syntax Reference](syntax.md)). A statement whose first token is a vanilla
-   command name is recognized in the lexer/parser and kept as command text with
-   its `${...}` splices parsed as expressions.
+1. **Load and parse (`seam::load`, `seam-syntax`):** Reads the root file and,
+   through `import "<path>"`, the files it names (each once, cycles allowed),
+   and parses each into an AST ([Syntax Reference](syntax.md)). The files share
+   one address space: a `SourceMap` places file `k` at a base offset
+   `base_{k+1} = base_k + len_k + 1`, and `parse_at(file, base)` offsets every
+   span, so a `Span` stays two integers, the checker's side tables stay keyed
+   by span, and a diagnostic is rendered in the file its span lies in. The
+   items of every file are joined into one module under the root's namespace,
+   an imported file's items before the importer's. A statement whose first
+   token is a vanilla command name is recognized in the lexer/parser and kept
+   as command text with its `${...}` splices parsed as expressions.
 2. **Check (`seam-check`):** Verifies names, context requirement rows, types,
    locations, multiplicities, contracts, vanilla command arguments (against the
    embedded 26.3 command tree in `seam-mc`), and async rules. Every compile-time

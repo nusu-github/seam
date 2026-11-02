@@ -36,8 +36,8 @@ A line break does **not** terminate an incomplete statement:
 - **Keywords:**
   `anchored`, `as`, `assume`, `async`, `at`, `attach`, `await`, `break`,
   `cancel`, `const`, `continue`, `cost`, `detach`, `dyn`, `else`, `ensures`,
-  `entity`, `enum`, `false`, `fn`, `for`, `if`, `in`, `invariant`, `let`,
-  `load`, `match`, `namespace`, `nbt`, `old`, `positioned`, `requires`,
+  `entity`, `enum`, `false`, `fn`, `for`, `if`, `import`, `in`, `invariant`,
+  `let`, `load`, `match`, `namespace`, `nbt`, `old`, `positioned`, `requires`,
   `return`, `score`, `start`, `summon`, `tag`, `this`, `tick`, `true`, `until`,
   `while`.
 - **Contextual and built-in identifiers** (not reserved keywords):
@@ -53,11 +53,17 @@ A line break does **not** terminate an incomplete statement:
 
 ## 2. Program structure
 
-Every `.seam` file begins with a `namespace` declaration, followed by top-level
-items in any order (names are resolved across the entire file):
+A program is a root file and the files it imports. The root file begins with
+a `namespace` declaration; `import` lines follow it, then the top-level items
+in any order (names are resolved across every file of the program). A file
+read through `import` may leave the `namespace` out and inherits the root's
+([spec 3.10](spec.md#_3-10-entry-points-and-pack-boundaries)):
 
 ```seam
 namespace boss_fight
+
+import "waves"          // waves.seam next to this file
+import "lib/zone"       // lib/zone.seam, which declares no namespace
 ```
 
 | Top-level item | Syntax | Description |
@@ -67,7 +73,8 @@ namespace boss_fight
 | **Global variable** | `score x: int = 0` / `nbt s: string = "hi"` | Declares a module-wide scoreboard or storage variable ([Section 5](#_5-globals-and-constants)). |
 | **Constant** | `const NAME [: type] = expr` | Declares a compile-time constant ([Section 5](#_5-globals-and-constants)). |
 | **Enumeration** | `enum Name { Variant1, Variant2 = 5 }` | Declares an integer-backed enumeration ([Section 5](#_5-globals-and-constants)). |
-| **Entry point** | `tick { ... }` / `load { ... }` | Runs every tick (`#minecraft:tick`) or on data pack load (`#minecraft:load`). |
+| **Entry point** | `tick { ... }` / `load { ... }` | Runs every tick (`#minecraft:tick`) or on data pack load (`#minecraft:load`). Every file may have them; the bodies run in file order, an imported file's first. |
+| **Import** | `import "<path>"` | Reads another file of the program, relative to this one (`.seam` optional); only at the top of the file, after `namespace`. |
 
 ---
 
@@ -431,7 +438,7 @@ position immediately before `}`. Uppercase names (`INT`, `FLOAT`, `STRING`,
 lexical tokens ([Section 1](#_1-lexical-structure)).
 
 ```ebnf
-program     = "namespace" ident NL { item } ;
+program     = [ "namespace" ident NL ] { "import" STRING NL } { item } ;
 item        = entity | function | global | constant | enum | entry ;
 
 enum        = "enum" ident "{" variant { "," variant } [ "," ] "}" ;
@@ -526,7 +533,7 @@ coord       = REL | LOCAL | [ "-" ] ( INT | FLOAT ) ;
 
 | Command | Flags | Behavior |
 |---|---|---|
-| `seam check <file.seam>` | None | Parses, type-checks, and lowers `<file.seam>` in memory, verifying all `cost <= N` budgets and printing any errors or warnings. Exits `0` on success, non-zero on error. |
+| `seam check <file.seam>` | None | Parses, type-checks, and lowers the program rooted at `<file.seam>` (its imports are read relative to it) in memory, verifying all `cost <= N` budgets and printing any errors or warnings. Exits `0` on success, non-zero on error. |
 | `seam build <file.seam> -o <out-dir>` | `-o <dir>` (required)<br>`--debug`<br>`--merge <pack-dir>` (repeatable) | Compiles `<file.seam>` into a Java Edition 26.3 data pack at `<out-dir>` and prints the chain cost of every function.<br>• `--debug`: Emits runtime contract checks (`requires`, `ensures`, `invariant`, `assume`) and watched arithmetic overflow / non-finite float diagnostics.<br>• `--merge <dir>`: Copies a hand-written data pack directory into `<out-dir>`, merging shared function tag JSON files ([Migrating a Data Pack](migration.md)). |
 | `seam cost <file.seam>` | `--debug` | Prints the symbolic worst-case `chain` cost of every function (and coroutine wake dispatcher) without writing files to disk. |
 

@@ -491,12 +491,15 @@ struct Lowerer<'a> {
 
 impl<'a> Lowerer<'a> {
     fn new(module: &'a Module, checked: &'a Checked, profile: Profile) -> Self {
-        let program = Program::new(
-            module.namespace.name.clone(),
-            checked.symbols.classes.clone(),
-        );
-        let objective = format!("{}.seam", module.namespace.name);
-        let storage = format!("{}:seam", module.namespace.name);
+        // The checker refused a module without a namespace.
+        let namespace = module
+            .namespace
+            .as_ref()
+            .map(|namespace| namespace.name.clone())
+            .unwrap_or_default();
+        let program = Program::new(namespace.clone(), checked.symbols.classes.clone());
+        let objective = format!("{namespace}.seam");
+        let storage = format!("{namespace}:seam");
         let mut objectives = BTreeSet::new();
         objectives.insert(objective.clone());
         Self {
@@ -506,7 +509,7 @@ impl<'a> Lowerer<'a> {
             program,
             objective,
             storage,
-            args_storage: format!("{}:seam/args", module.namespace.name),
+            args_storage: format!("{namespace}:seam/args"),
             fn_ids: HashMap::new(),
             constructors: HashMap::new(),
             attachers: HashMap::new(),
@@ -1374,8 +1377,19 @@ impl<'a> Lowerer<'a> {
     /// A hash of the program, for `_rt/rebuild` (3.8): FNV-1a over the
     /// syntax tree, so that any change to the program changes it.
     fn build_id(&self) -> String {
+        // Hashed in the shape the module had before `namespace` became
+        // optional (D38), so that a program's build id did not change with
+        // the compiler; a program without a namespace never gets here.
+        let namespace = self.module.namespace.as_ref();
+        let text = match namespace {
+            Some(namespace) => format!(
+                "Module {{ namespace: {namespace:?}, items: {:?} }}",
+                self.module.items
+            ),
+            None => format!("{:?}", self.module),
+        };
         let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-        for byte in format!("{:?}", self.module).bytes() {
+        for byte in text.bytes() {
             hash ^= u64::from(byte);
             hash = hash.wrapping_mul(0x0100_0000_01b3);
         }

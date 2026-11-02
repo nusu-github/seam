@@ -1,0 +1,26 @@
+// Probe: a program in three files (#95, spec 3.10). The root declares the
+// namespace and imports the other two; `waves.seam` declares the same
+// namespace and imports this file back (a cycle, read once); `lib/zone.seam`
+// declares none and inherits it, so it can be imported from any pack.
+// Items are read in file order, an imported file's before the importer's:
+// the `tick` of `lib/zone` runs first, then `waves`, then this one.
+namespace multi
+
+import "waves"
+import "lib/zone"
+
+score round: int
+
+entity Grunt : minecraft:zombie {
+    score hp: int = 20
+
+    fn hurt(dmg: int) {
+        hp = hp - dmg
+        if hp <= 0 { kill @s }
+    }
+}
+
+tick {
+    for g in @e[Grunt, hp <= 5] { g.hurt(1) }
+    if round >= WAVES { round = 0 }
+}

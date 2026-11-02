@@ -1,15 +1,18 @@
 //! Every program in `examples/` and `tools/programs/` compiles in both
 //! profiles, and its data pack is pinned: a change in what the compiler
 //! writes for any of them shows up as a snapshot diff, reviewed with
-//! `cargo insta review`.
+//! `cargo insta review`. The program in `tools/programs/multi/` is loaded
+//! through its imports (spec 3.10).
 
 use std::path::Path;
 
 use seam::check::check;
 use seam::diag;
 use seam::emit::emit;
+use seam::load::load;
 use seam::lower::{Profile, lower};
-use seam::source::SourceFile;
+use seam::source::{SourceFile, SourceMap};
+use seam::syntax::ast::Module;
 use seam::syntax::parser::parse;
 
 /// The release and the debug pack of a source file, one after the other.
@@ -22,17 +25,35 @@ fn packs(path: &Path) -> String {
         .into_owned();
     let file = SourceFile::new(name, text);
     let module = parse(&file).unwrap_or_else(|d| panic!("{}", diag::render(&file, &d)));
-    let checked = check(&module).unwrap_or_else(|d| panic!("{}", diag::render(&file, &d)));
+    let mut map = SourceMap::default();
+    map.add(file);
+    packs_of(&map, &module)
+}
+
+fn packs_of(map: &SourceMap, module: &Module) -> String {
+    let checked = check(module).unwrap_or_else(|d| panic!("{}", diag::render_map(map, &d)));
     let mut out = String::new();
     for (label, profile) in [("release", Profile::Release), ("debug", Profile::Debug)] {
-        let program = lower(&module, &checked, profile)
-            .unwrap_or_else(|d| panic!("{}", diag::render(&file, &d)));
+        let program = lower(module, &checked, profile)
+            .unwrap_or_else(|d| panic!("{}", diag::render_map(map, &d)));
         let pack = emit(&program);
         assert!(!pack.files.is_empty());
         out.push_str(&format!("######## {label}\n\n"));
         out.push_str(&pack.dump());
     }
     out
+}
+
+#[test]
+fn the_multi_file_program_builds_the_same_pack() {
+    let root = Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tools/programs/multi/main.seam"
+    ));
+    let loaded = load(root, &mut |path| std::fs::read_to_string(path))
+        .unwrap_or_else(|(map, d)| panic!("{}", diag::render_map(&map, &d)));
+    assert_eq!(loaded.map.files().len(), 3);
+    insta::assert_snapshot!(packs_of(&loaded.map, &loaded.module));
 }
 
 #[test]
