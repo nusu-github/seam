@@ -15,4 +15,5 @@ seam-mir.workspace = true
 seam-lower.workspace = true
 
 [dev-dependencies]
+serde_json.workspace = true
 insta.workspace = true

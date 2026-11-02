@@ -1,0 +1,88 @@
+// Probe: the layer-1 events (#89, spec events). Every preset once, a filter
+// of each kind, a player class with its own handler, and the escape hatch.
+// Each handler lowers to a hidden advancement under `advancement/on/` and a
+// reward function `on/<event>_<n>` whose first line revokes it.
+// Scenario: tools/scenarios/events.txt (Carpet server).
+namespace ev
+
+entity Grunt : minecraft:zombie {
+    score hp: int = 20
+}
+
+entity Hero : Player {
+    score hero_kills: int
+    score coins: int
+}
+
+score kills: int
+score deaths: int
+score hurts: int
+score eaten: int
+score placed: int
+score used: int
+score moved: int
+score slept: int
+score tamed: int
+score traded: int
+score items: int
+score grapnels: int
+
+on Player.kill of Grunt at this {
+    kills = kills + 1
+    particle minecraft:happy_villager ~ ~1 ~ 0.5 0.5 0.5 0 10
+}
+
+on Hero.kill of Grunt {
+    hero_kills = hero_kills + 1
+}
+
+on Player.killed by Grunt {
+    deaths = deaths + 1
+}
+
+on Player.hurt by Grunt cost <= 4 {
+    hurts = hurts + 1
+}
+
+on Player.consume minecraft:golden_apple {
+    eaten = eaten + 1
+    effect give @s minecraft:speed 10 1 true
+}
+
+on Player.place #minecraft:logs {
+    placed = placed + 1
+}
+
+on Player.use_on minecraft:crafting_table {
+    used = used + 1
+}
+
+on Player.inventory {
+    items = items + 1
+}
+
+on Player.dimension minecraft:the_nether at this {
+    moved = moved + 1
+    tellraw @s "Welcome to the Nether"
+}
+
+on Player.sleep {
+    slept = slept + 1
+}
+
+on Player.tame {
+    tamed = tamed + 1
+}
+
+on Player.trade {
+    traded = traded + 1
+}
+
+on Player.advancement minecraft:using_item `{"item": {"items": "minecraft:golden_apple", "predicates": {"minecraft:custom_data": {"grapnel": 1}}}}` at this {
+    grapnels = grapnels + 1
+    particle minecraft:crit ~ ~1 ~ 0 0 0 0.5 20
+}
+
+on Player.advancement minecraft:shot_crossbow {
+    items = items + 100
+}

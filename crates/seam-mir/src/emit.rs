@@ -65,6 +65,9 @@ pub fn emit(program: &Program) -> Datapack {
             function_tag(program, &program.load),
         );
     }
+    for (path, content) in &program.resources {
+        files.insert(path.clone(), content.clone());
+    }
     Datapack { files }
 }
 

@@ -31,7 +31,7 @@ use seam_base::ctx::{At, ClassId, EnumId, In, Row, This};
 use seam_base::diag::Diagnostic;
 use seam_base::source::Span;
 use seam_base::types::{Location, Ty};
-use seam_check::{CallTarget, Checked, Const, FnInfo, FnRef, TextForm};
+use seam_check::{CallTarget, Checked, Const, FnInfo, FnRef, HandlerTarget, Symbols, TextForm};
 use seam_mc::{Cmp, Provider, Score, snbt};
 use seam_mir::mir::{Body, Command, FnId, Function, Modifier, Program};
 use seam_syntax::ast::*;
@@ -531,7 +531,12 @@ impl<'a> Lowerer<'a> {
     /// The declaration of a function, from the module.
     fn decl_of(&self, reference: FnRef) -> &'a FnDecl {
         let module: &'a Module = self.module;
-        let info = self.checked.symbols.function(reference);
+        let checked: &'a Checked = self.checked;
+        if let FnRef::Handler(index) = reference {
+            // The function the symbol table made of the `on` item.
+            return &checked.symbols.handler_decls[index];
+        }
+        let info = checked.symbols.function(reference);
         match (&module.items[info.item], reference) {
             (Item::Fn(decl), FnRef::Free(_)) => decl,
             (Item::Entity(decl), FnRef::Method(_, index)) => &decl.methods[index],
@@ -561,6 +566,9 @@ impl<'a> Lowerer<'a> {
         }
         for (index, info) in symbols.functions.iter().enumerate() {
             out.push((info.item, FnRef::Free(index)));
+        }
+        for (index, meta) in symbols.handler_meta.iter().enumerate() {
+            out.push((meta.item, FnRef::Handler(index)));
         }
         // Stable: methods keep their order within their class.
         out.sort_by_key(|(item, _)| *item);
@@ -707,6 +715,14 @@ impl<'a> Lowerer<'a> {
             });
             self.fn_ids.insert(FnRef::Free(index), id);
         }
+        for (index, info) in symbols.handlers.iter().enumerate() {
+            let id = self.program.add_function(Function {
+                path: info.name.clone(),
+                row: info.row.clone(),
+                commands: Vec::new(),
+            });
+            self.fn_ids.insert(FnRef::Handler(index), id);
+        }
         for (index, info) in symbols.info.iter().enumerate() {
             let class = ClassId(index);
             if info.builtin || symbols.vanilla_type(class).is_none() {
@@ -744,6 +760,7 @@ impl<'a> Lowerer<'a> {
             self.function(decl, reference);
         }
         self.constructor_bodies();
+        self.handler_resources();
         self.entry_points();
         if self.profile == Profile::Release {
             self.check_costs();
@@ -778,6 +795,14 @@ impl<'a> Lowerer<'a> {
         }
         fx.reference = Some(reference);
         fx.has_block_returns = recursion::returns_inside_blocks(&decl.body.stmts, false);
+        if let FnRef::Handler(_) = reference {
+            // The reward revokes its advancement first, so that the event
+            // fires again whatever the body does (events; D39).
+            fx.emit(Command::raw(format!(
+                "advancement revoke @s only {}:{path}",
+                self.program.namespace
+            )));
+        }
         let result = if info.is_async {
             self.coroutine(&mut fx, decl, &info, id)
         } else if self.profile == Profile::Debug && self.has_contracts(decl, &info) {
@@ -1545,5 +1570,146 @@ fn wrap(
             command.modifiers = modifiers;
             fx.emit(command);
         }
+    }
+}
+
+impl Lowerer<'_> {
+    /// `data/<ns>/advancement/on/<event>_<n>.json` for every handler
+    /// (events; D39): hidden (no `display`, no `parent`), one criterion
+    /// with the event's trigger and the filter as its conditions, the
+    /// reward function `<ns>:on/<event>_<n>`. The shapes were read off the
+    /// 26.3 server (`tools/scenarios/facts-events-9.txt`): a condition is
+    /// one loot condition object keyed by `type`; an entity is filtered by
+    /// `entity_properties` over `entity_type` and `entity_tags`; a block
+    /// by `location_check` over `block.blocks`.
+    fn handler_resources(&mut self) {
+        let symbols = self.checked.symbols.clone();
+        let namespace = self.program.namespace.clone();
+        for (index, meta) in symbols.handler_meta.iter().enumerate() {
+            let path = symbols.handlers[index].name.clone();
+            let mut conditions = serde_json::Map::new();
+            if meta.class != symbols.player()
+                && let Some(player) = self.entity_condition(&symbols, meta.class)
+            {
+                conditions.insert("player".to_owned(), player);
+            }
+            match &meta.target {
+                HandlerTarget::None => {}
+                HandlerTarget::Class(other) => {
+                    if let Some(condition) = self.entity_condition(&symbols, *other) {
+                        if meta.event == "hurt" {
+                            // `entity_hurt_player` names the attacker inside
+                            // its damage predicate.
+                            let predicate = condition["predicate"].clone();
+                            conditions.insert(
+                                "damage".to_owned(),
+                                serde_json::json!({ "source_entity": predicate }),
+                            );
+                        } else {
+                            conditions.insert("entity".to_owned(), condition);
+                        }
+                    }
+                }
+                HandlerTarget::Resource { id, tag } => {
+                    let name = if *tag { format!("#{id}") } else { id.clone() };
+                    match meta.event.as_str() {
+                        "consume" => {
+                            conditions
+                                .insert("item".to_owned(), serde_json::json!({ "items": name }));
+                        }
+                        "place" | "use_on" => {
+                            conditions.insert(
+                                "location".to_owned(),
+                                serde_json::json!({
+                                    "type": "minecraft:location_check",
+                                    "predicate": { "block": { "blocks": name } }
+                                }),
+                            );
+                        }
+                        "dimension" => {
+                            conditions.insert("to".to_owned(), serde_json::Value::String(name));
+                        }
+                        _ => {}
+                    }
+                }
+                HandlerTarget::Advancement {
+                    conditions: raw, ..
+                } => {
+                    if let Some((text, span)) = raw {
+                        match serde_json::from_str::<serde_json::Value>(text) {
+                            Ok(serde_json::Value::Object(map)) => conditions.extend(map),
+                            Ok(_) => {
+                                self.errors.push(
+                                    Diagnostic::error("the conditions of an advancement trigger are a JSON object")
+                                        .with_label(*span, "not an object"),
+                                );
+                            }
+                            Err(error) => {
+                                self.errors.push(
+                                    Diagnostic::error(format!(
+                                        "the conditions are not valid JSON: {error}"
+                                    ))
+                                    .with_label(*span, "here"),
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+            let mut criterion = serde_json::Map::new();
+            criterion.insert(
+                "trigger".to_owned(),
+                serde_json::Value::String(meta.trigger.clone()),
+            );
+            if !conditions.is_empty() {
+                criterion.insert(
+                    "conditions".to_owned(),
+                    serde_json::Value::Object(conditions),
+                );
+            }
+            let advancement = serde_json::json!({
+                "criteria": { "k": serde_json::Value::Object(criterion) },
+                "rewards": { "function": format!("{namespace}:{path}") }
+            });
+            let file = format!("data/{namespace}/advancement/{path}.json");
+            let text = format!(
+                "{}\n",
+                serde_json::to_string_pretty(&advancement).expect("json values serialize")
+            );
+            self.program.resources.insert(file, text);
+        }
+    }
+
+    /// `entity_properties` over a class: its vanilla type, when it has one,
+    /// and its class tag, unless it is built in. `None` when the class
+    /// constrains nothing (`Entity`).
+    fn entity_condition(&self, symbols: &Symbols, class: ClassId) -> Option<serde_json::Value> {
+        let mut predicate = serde_json::Map::new();
+        if let Some(vanilla) = symbols.vanilla_type(class) {
+            predicate.insert(
+                "entity_type".to_owned(),
+                serde_json::Value::String(vanilla.to_owned()),
+            );
+        }
+        if !symbols.class(class).builtin {
+            let tag = self.scoped(symbols.classes.name(class));
+            predicate.insert(
+                "entity_tags".to_owned(),
+                serde_json::json!({ "all_of": [tag] }),
+            );
+        } else if class == symbols.player() {
+            predicate.insert(
+                "entity_type".to_owned(),
+                serde_json::Value::String("minecraft:player".to_owned()),
+            );
+        }
+        if predicate.is_empty() {
+            return None;
+        }
+        Some(serde_json::json!({
+            "type": "minecraft:entity_properties",
+            "entity": "this",
+            "predicate": serde_json::Value::Object(predicate)
+        }))
     }
 }

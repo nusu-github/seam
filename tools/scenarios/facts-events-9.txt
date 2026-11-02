@@ -1,0 +1,120 @@
+# Advancement condition shapes for the layer-1 events (#89, design 3.5): which spellings of the class filter, the victim filter, the block and dimension conditions parse on 26.3, and which fire; the firing order of two advancements on one action.
+# Server: Carpet (`setup-carpet`). Pack: `python tools/gen_events2_pack.py` then `--pack tools/packs/seam-test-events2`; run with `--fresh-world`. Parse failures show in the console errors section of the report.
+forceload add -32 -32 32 32
+!wait 2
+gamerule advance_time false
+gamerule spawn_mobs false
+time set midnight
+kill @e[type=!player]
+scoreboard players reset * e2
+data remove storage e2:probe order
+player Bot spawn at 0 -60 0 facing 0 0 in minecraft:overworld in survival
+!wait 5
+list
+!expect Bot
+advancement revoke Bot everything
+scoreboard players reset * e2
+# Kill 1: the bot carries the class tag, the zombie the target tag. Every player-side spelling that parsed and matched should count 1.
+tag Bot add e2.Hero
+scoreboard players set Bot e2 1
+summon zombie 0 -60 2 {Tags:["e2.Target"],Health:0.5f,NoAI:1b,Silent:1b}
+!wait 1
+player Bot look at 0 -59.2 2
+!wait 2
+player Bot attack once
+!wait 2
+scoreboard players get #k_any e2
+!expect #k_any has 1
+scoreboard players get #k_plain e2
+scoreboard players get #k_nbt e2
+scoreboard players get #k_tags_field e2
+scoreboard players get #k_score e2
+scoreboard players get #k_all e2
+scoreboard players get #v_type e2
+scoreboard players get #v_type_tag e2
+scoreboard players get #v_tag_nbt e2
+scoreboard players get #v_tags_field e2
+data get storage e2:probe order
+# Kill 2: no class tag on the bot, no target tag on the zombie: the filtered ones must stay at their count.
+tag Bot remove e2.Hero
+scoreboard players set Bot e2 2
+data remove storage e2:probe order
+summon zombie 0 -60 2 {Health:0.5f,NoAI:1b,Silent:1b}
+!wait 1
+player Bot look at 0 -59.2 2
+!wait 2
+player Bot attack once
+!wait 2
+scoreboard players get #k_any e2
+!expect #k_any has 2
+scoreboard players get #k_nbt e2
+!expect #k_nbt has 1
+scoreboard players get #k_tags_field e2
+scoreboard players get #k_tags_list e2
+scoreboard players get #v_type e2
+scoreboard players get #v_tag_nbt e2
+!expect #v_tag_nbt has 1
+scoreboard players get #v_tags_field e2
+data get storage e2:probe order
+# placed_block: stone in the selected slot, placed on the block in front
+item replace entity Bot hotbar.0 with minecraft:stone 16
+player Bot hotbar 1
+player Bot look at 0.5 -60.9 2.5
+!wait 1
+player Bot use once
+!wait 2
+scoreboard players get #placed_any e2
+!expect #placed_any has 1
+scoreboard players get #placed_stone e2
+!expect #placed_stone has 1
+scoreboard players get #placed_dirt e2
+scoreboard players get #placed_tag e2
+# item_used_on_block: an empty hand on a crafting table
+item replace entity Bot hotbar.0 with minecraft:air
+setblock 0 -60 3 minecraft:crafting_table
+player Bot look at 0.5 -59.5 3.5
+!wait 1
+player Bot use once
+!wait 2
+scoreboard players get #use_on_any e2
+scoreboard players get #use_on_table e2
+scoreboard players get #use_on_stone e2
+setblock 0 -60 3 minecraft:air
+setblock 0 -60 2 minecraft:air
+# consume_item with an item filter
+item replace entity Bot hotbar.0 with minecraft:golden_apple 1
+player Bot hotbar 1
+player Bot use continuous
+!wait 3
+player Bot stop
+scoreboard players get #eat_apple e2
+!expect #eat_apple has 1
+scoreboard players get #eat_bread e2
+scoreboard players get #eat_tag e2
+# using_item and consume_item with a custom_data golden apple (look away from blocks, then eat one)
+item replace entity Bot hotbar.0 with minecraft:golden_apple[minecraft:custom_data={grapnel:1b}] 1
+player Bot hotbar 1
+player Bot look at 0.5 -58 10
+player Bot use continuous
+!wait 3
+player Bot stop
+scoreboard players get #eat_apple e2
+scoreboard players get #eat_custom e2
+scoreboard players get #use_any e2
+scoreboard players get #use_apple e2
+scoreboard players get #use_custom e2
+# changed_dimension: to the nether and back
+execute in minecraft:the_nether run tp Bot 0 64 0
+!wait 3
+scoreboard players get #dim_any e2
+!expect #dim_any has 1
+scoreboard players get #dim_nether e2
+!expect #dim_nether has 1
+scoreboard players get #dim_end e2
+execute in minecraft:overworld run tp Bot 0 -60 0
+!wait 3
+scoreboard players get #dim_any e2
+!expect #dim_any has 2
+scoreboard players get #dim_nether e2
+!expect #dim_nether has 1
+player Bot kill

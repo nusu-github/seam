@@ -160,15 +160,12 @@ fn write_pack(program: &Program, out: &Path, merges: &[PathBuf]) -> ExitCode {
             return ExitCode::FAILURE;
         }
     }
-    let stale = clear_functions(out, &program.namespace, &pack, &copies);
+    let stale = clear_owned(out, &program.namespace, &pack, &copies);
     if !stale.is_empty() {
         eprintln!(
             "warning: removed {} file(s) of an earlier build from {}: {}",
             stale.len(),
-            out.join("data")
-                .join(&program.namespace)
-                .join("function")
-                .display(),
+            out.join("data").join(&program.namespace).display(),
             stale.join(", ")
         );
     }
@@ -297,25 +294,45 @@ fn merge_tags(generated: &str, other: &str) -> Option<String> {
     serde_json::to_string_pretty(&tag).ok()
 }
 
-/// Remove `<out>/data/<ns>/function/` and return the files that were there
-/// and that this build does not write again: the stale output of an
-/// earlier build (a renamed function's old name would stay callable).
-fn clear_functions(
+/// The directories below `data/<ns>/` the compiler owns (spec 3.10, D31,
+/// D39): its functions, and the advancements of its event handlers.
+const OWNED_DIRS: &[&str] = &["function", "advancement/on"];
+
+/// Remove the owned directories and return the files that were there and
+/// that this build does not write again: the stale output of an earlier
+/// build (a renamed function's old name would stay callable, a removed
+/// handler's advancement would keep firing).
+fn clear_owned(
     out: &Path,
     namespace: &str,
     pack: &seam::emit::Datapack,
     copies: &[(PathBuf, String)],
 ) -> Vec<String> {
-    let dir = out.join("data").join(namespace).join("function");
-    if !dir.is_dir() {
-        return Vec::new();
-    }
-    let mut files = Vec::new();
-    if walk(&dir, &mut files).is_err() {
-        return Vec::new();
-    }
     let mut stale = Vec::new();
-    for file in &files {
+    for owned in OWNED_DIRS {
+        let dir = out.join("data").join(namespace).join(owned);
+        if !dir.is_dir() {
+            continue;
+        }
+        let mut files = Vec::new();
+        if walk(&dir, &mut files).is_err() {
+            continue;
+        }
+        stale.extend(stale_in(out, &files, pack, copies));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    stale.sort();
+    stale
+}
+
+fn stale_in(
+    out: &Path,
+    files: &[PathBuf],
+    pack: &seam::emit::Datapack,
+    copies: &[(PathBuf, String)],
+) -> Vec<String> {
+    let mut stale = Vec::new();
+    for file in files {
         let relative = file
             .strip_prefix(out)
             .expect("under the output")
@@ -328,8 +345,6 @@ fn clear_functions(
             stale.push(relative);
         }
     }
-    stale.sort();
-    let _ = std::fs::remove_dir_all(&dir);
     stale
 }
 

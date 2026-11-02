@@ -2038,3 +2038,90 @@ span-keyed table and every span construction changes for the same result.
 Shifting spans after parsing: a visitor over every AST node, easy to miss a
 field; offsetting at the thirteen construction sites is smaller and the
 parser's text indices stay local.
+
+## D39. Event handlers: `on Player.<event>` through advancement rewards, with an escape hatch to any trigger (2026-11-02)
+
+Context. A program's only entry points were `tick`, `load` and the wake-ups
+of coroutines, so a map's reaction to a player's action was a poll in
+`tick` ([#7](https://github.com/nusu-github/seam/issues/7), the first gap
+the v1.0 roadmap named). The game pushes a player's actions through
+advancement triggers, whose reward function runs as the player; measured on
+2026-11-02, a reward runs with `{ this: Player, at: this, in: the
+player's dimension }`, as its own chain of `1 + lines`, any number of times
+per tick once revoked. The condition shapes of 26.3 were read off the
+server the same day (`facts-events-9.txt`): a condition is one loot
+condition object keyed by `type`; the entity predicate's `type` now names a
+sub-predicate, so the entity type filter is `entity_type`; `entity_tags`
+exists and fires for a scoreboard tag alone; `block_state_property` is
+gone and a block filter is `location_check`; one unparsable advancement
+aborts the server start. The firing order of two advancements on one action
+is neither declaration nor alphabetical order. A number in a `custom_data`
+item predicate is read into the smallest NBT type (`1` becomes a byte) and
+compared by type, so the probe's item carries `1b`.
+[#89](https://github.com/nusu-github/seam/issues/89) holds the design.
+
+Decisions.
+
+- `on <Class>.<event> [filter] [at this] [cost <= N] { }` is a top-level
+  item; `Class` is `Player` or a class derived from it, and a mob class is
+  refused (the game pushes nothing for a mob; its state is polled). The row
+  is fixed, `{ this: Class, at: this, in: any }`; `cost` is the only
+  clause; `await` is an error; `return` leaves the handler. `on`, `of`,
+  `by` and `advancement` are words, not keywords: a parameter named `on`
+  (`08_hanoi.seam`) still parses, and a handler is the word `on` followed
+  by a class name and `.` at the start of an item.
+- Eleven presets, chosen because they fire on an action, fire again after
+  a `revoke`, and their filter maps onto the trigger's conditions: `kill of
+  T`, `killed by T`, `hurt by T`, `consume <item>`, `place <block>`,
+  `use_on <block>`, `inventory`, `dimension <dim>`, `sleep`, `tame`,
+  `trade`. Not presets: `player_hurt_entity` (the victim is unreachable
+  from the reward), `using_item` and `enter_block` (fire every tick while
+  they hold), `location` (a 20-tick poll).
+- The escape hatch `on Player.advancement <trigger> [`<conditions>`]`
+  takes any trigger id and its conditions as JSON in backticks, emitted
+  verbatim after a JSON syntax check, so that a framework reaches every
+  trigger of the version without a compiler change (D35's foundation test).
+  A per-tick trigger through it is a poll and is documented as one.
+- Each handler is its own hidden advancement
+  (`data/<ns>/advancement/on/<event>_<n>.json`, no `display` or `parent`)
+  with the reward `<ns>:on/<event>_<n>`, whose first line revokes it, so the
+  next action fires again whatever the body does (including an abandoned
+  entry check in a debug build). Bodies are not merged into one advancement:
+  the game does not promise an order, so Seam does not either. The class
+  filters are `entity_properties` over `entity_type` and
+  `entity_tags.all_of = ["<ns>.<Class>"]`: the class tag the selectors use,
+  with no NBT read. `hurt by T` puts the attacker's predicate in
+  `damage.source_entity`.
+- In the compiler a handler is a function: the symbol table makes a
+  `FnDecl` of it (no parameters, the fixed row, at most `cost`) and refers to
+  it as `FnRef::Handler`, so the checker, the call graph, the recursion
+  frames, the debug entry checks and the cost budget treat it as one. The
+  lowering adds the `revoke` line and the advancement JSON; `Program`
+  gains `resources` (files the compiler owns besides functions), the
+  emitter writes them, and `seam build` owns and clears
+  `data/<ns>/advancement/on/` as it does `function/` (D31).
+- `seam cost` prints a handler's chain as `1 + body`, the cost of one
+  occurrence; the per-tick table that separates occurrence-paid entries from
+  per-tick ones is the `--tick` work of
+  [#94](https://github.com/nusu-github/seam/issues/94).
+
+Consequences. `seam-syntax` (`Item::Handler`, `HandlerDecl`, the `#`
+token with its comment hint moved into the parser), `seam-check`
+(`FnRef::Handler`, `EVENTS`, `HandlerMeta`), `seam-lower`
+(`handler_resources`, the `revoke`), `seam-mir` (`Program.resources`),
+the CLI (`OWNED_DIRS`); `tools/programs/events.seam` with
+`tools/scenarios/events.txt`, `tools/gen_events2_pack.py` with
+`facts-events-9.txt`; spec 3.2, 3.9, 3.10, 3.12; syntax 1, 2, 10;
+internals 3.1, 6. Output of every existing program is unchanged.
+
+Alternatives. `on player.use_item(victim: Zombie)` with the conditions as
+parameters (#7's sketch): the reward cannot reach the other party for
+`player_killed_entity`, so a filter is a condition, not a value. One
+advancement per event with the handlers' bodies in order: the game's
+firing order is not declaration order, so the order would be a lie.
+Filtering the class in the reward (`execute if entity @s[tag=...]`)
+instead of the condition: the reward would run and revoke for every
+player, paying `2` per non-matching occurrence; the condition is evaluated
+by the game and costs nothing measurable. A class filter through `nbt`
+(`{Tags:[...]}`): serializes the player on every evaluation (9 µs and up);
+`entity_tags` is free.

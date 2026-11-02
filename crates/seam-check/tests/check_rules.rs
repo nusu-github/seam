@@ -1124,3 +1124,48 @@ fn nbt_locals_and_storage_parameters_cannot_cross_an_await() {
         "`s` is a `string` parameter",
     );
 }
+
+#[test]
+fn handlers_belong_to_player_classes_and_take_the_right_filter() {
+    // Events (D39): the game pushes a player's actions; a mob has none.
+    accepts(
+        "score k: int
+on Player.kill of Boss at this { k = k + 1; particle minecraft:flame ~ ~1 ~ 0 0 0 0 1 }\n",
+    );
+    accepts(
+        "entity Hero : Player { score coins: int }\non Hero.kill of Boss { coins = coins + 1 }\n",
+    );
+    accepts(
+        "on Player.consume minecraft:golden_apple cost <= 6 { effect give @s minecraft:speed 10 1 }\n",
+    );
+    accepts(
+        "on Player.place #minecraft:logs { }\non Player.inventory { }\non Player.dimension minecraft:the_nether { }\n",
+    );
+    accepts("on Player.advancement minecraft:using_item `{\"item\": {}}` { }\n");
+    rejects(
+        "on Boss.kill of Boss { }\n",
+        "only a player class has events; `Boss` is a mob",
+    );
+    rejects("on Player.jump { }\n", "unknown event `Player.jump`");
+    rejects(
+        "on Player.kill minecraft:zombie { }\n",
+        "`kill` takes `of <Class>`",
+    );
+    rejects(
+        "on Player.inventory of Boss { }\n",
+        "`inventory` takes no filter",
+    );
+    rejects(
+        "on Player.consume of Boss { }\n",
+        "`consume` takes an item id or `#tag`",
+    );
+    rejects("on Player.kill of Nobody { }\n", "`Nobody` is not a class");
+    // A handler is not a coroutine.
+    rejects(
+        "on Player.kill of Boss { await 1t }\n",
+        "`await` is only allowed in an `async fn`",
+    );
+    // The row is `{ this: Class, at: this }`: a method that needs the
+    // executor's position is callable, and `~` needs no block.
+    accepts("on Player.kill of Boss { particle minecraft:flame ~ ~1 ~ 0 0 0 0 1 }\n");
+}

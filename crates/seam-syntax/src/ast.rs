@@ -57,6 +57,42 @@ pub enum Item {
     Tick(Block),
     Load(Block),
     Import(ImportDecl),
+    /// `on Player.kill of Zombie at this cost <= 12 { ... }`
+    Handler(HandlerDecl),
+}
+
+/// An event handler (spec, events; D39): the game calls it. `class` is
+/// `Player` or a class derived from it, `event` one of the preset names or
+/// `advancement` for the escape hatch, `filter` what the event name takes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HandlerDecl {
+    pub class: Ident,
+    pub event: Ident,
+    pub filter: Option<HandlerFilter>,
+    /// `at this` written out; the row is the same either way.
+    pub at_this: bool,
+    /// `cost <= n`
+    pub cost: Option<(i64, Span)>,
+    pub body: Block,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum HandlerFilter {
+    /// `of Zombie`: the other entity's class.
+    Of(Ident),
+    /// `by Zombie`: the other entity's class.
+    By(Ident),
+    /// `minecraft:golden_apple`, `minecraft:the_nether`: an item, block or dimension.
+    Resource(Resource),
+    /// `#minecraft:logs`: a tag of items or blocks.
+    Tag(Resource),
+    /// `advancement minecraft:using_item `{...}``: any trigger, with its
+    /// conditions JSON verbatim.
+    Advancement {
+        trigger: Resource,
+        conditions: Option<(String, Span)>,
+    },
 }
 
 /// `enum Phase { Idle, Charge = 5, Laser }` (syntax 9, design 3.4).

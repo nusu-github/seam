@@ -245,7 +245,9 @@ Every named function declares a context requirement row with three slots:
 - **Defaults.** Context rows are explicit on every named function. Inside an
   `entity T { ... }` block, `this: T` is implicit. Free functions default to
   `{ this: none, at: none, in: any }`. `tick` and `load` are fixed at that
-  default. Block rows are inferred.
+  default; an event handler `on Class.<event>` is fixed at
+  `{ this: Class, at: this, in: any }` ([3.12](#_3-12-events)). Block rows
+  are inferred.
 - **Local diagnostics.** Context row errors point directly at the call site
   (naming the callee's declared row) or at the construct inside a function body
   that raised an unprovided requirement:
@@ -584,7 +586,10 @@ The compiler tracks two cost metrics:
   - for a `function` call (or `execute if/unless function` of this program),
     `1` plus the callee's chain cost, per context;
   - `0` for `return <value>`, and the inner command's cost alone for top-level
-    `return result of <command>` (`return run`).
+    `return result of <command>` (`return run`);
+  - for an event handler ([3.12](#_3-12-events)), `1` for the `advancement
+    revoke` that opens its reward function, plus its body: the chain of one
+    occurrence of the event, which `cost <= N` on the handler bounds.
 - **`time`:** A weighted relative cost derived from server benchmarks
   ([Compiler Internals & Game Model](internals.md#_5-lowering-cost-weights))
   that the compiler uses to choose between scoreboard operations and inline
@@ -637,6 +642,14 @@ clause.
   - Entity `score` and `tag` fields → the bare field name (`hp`, `enraged`),
     so vanilla commands and external packs share them directly without
     translation.
+  - Event handler → `<ns>:on/<event>_<n>` and the advancement
+    `<ns>:on/<event>_<n>`, numbered per event in declaration order
+    ([3.12](#_3-12-events)); the number moves when a handler of the same
+    event is added before it, so other packs should not call them.
+  - Event handler → `<ns>:on/<event>_<n>` and the advancement
+    `<ns>:on/<event>_<n>`, numbered per event in declaration order
+    ([3.12](#_3-12-events)); the number moves when a handler of the same
+    event is added before it, so other packs should not call them.
   - All other generated functions (`.body`, `.k<n>`, `.m<n>`, `.arm<n>`,
     `_rt/`, `_dbg/`), objectives (`<ns>.seam`, `<ns>.id`, `<ns>.co.*`), and
     `$`-prefixed score holders belong to the compiler and may change between
@@ -646,12 +659,16 @@ clause.
   are read relative to it.
   The compiler generates only the resources that wire the program into the
   game's execution model ([1.2](#_1-2-scope-what-belongs-in-the-language)):
-  `data/<ns>/function/`, the `tick` and `load` function tags under
-  `data/minecraft/tags/function/`, and `pack.mcmeta`. No language construct
-  generates a data-driven resource (a loot table, an item modifier, a dialog,
-  an enchantment, a recipe, a structure).
-  `seam build <file> -o <out>` owns `<out>/data/<ns>/function/` and clears it
-  before writing, warning if any files from a previous build were removed.
+  `data/<ns>/function/`, the advancements of its event handlers under
+  `data/<ns>/advancement/on/` ([3.12](#_3-12-events)), the `tick` and
+  `load` function tags under `data/minecraft/tags/function/`, and
+  `pack.mcmeta`. No language construct generates a data-driven resource (a
+  loot table, an item modifier, a dialog, an enchantment, a recipe, a
+  structure).
+  `seam build <file> -o <out>` owns `<out>/data/<ns>/function/` and
+  `<out>/data/<ns>/advancement/on/` and clears them before writing, warning
+  if any files from a previous build were removed (a removed handler's
+  advancement would otherwise keep firing).
   Hand-written data pack files (predicates, loot tables, structures, dialogs,
   or hand-written functions) are kept in a separate directory and merged at
   build time with `--merge <pack-dir>` (repeatable): tag JSON files (`data/*/tags/**/*.json`)
@@ -753,3 +770,93 @@ an assignment operator or `(`, `.`, `[`) is a vanilla command
   is not prevented from mutating class tags (`tag @s remove ...`), resetting
   compiler-managed scores, or invoking a method under an unchecked raw
   `execute as <selector>`.
+
+### 3.12 Events
+
+The game calls a program through its entry points: `tick` and `load`
+([3.10](#_3-10-entry-points-and-pack-boundaries)), the scheduled wake-ups of
+coroutines ([3.8](#_3-8-multi-tick-control-flow-flat-async)), and the
+**event handlers** of this section, which the game runs when a player acts.
+Every entry point has a fixed context row and a chain cost of its own; what
+differs is who pays and when. A handler of this section costs nothing until
+its event happens: the game evaluates the trigger, and the handler runs as the
+reward of a hidden advancement. (Events that the game does not push, such as
+a criteria objective changing or a mob's field changing, are not in this
+version.)
+
+```seam
+on Player.kill of Grunt at this {
+    kills = kills + 1
+    particle minecraft:happy_villager ~ ~1 ~ 0.5 0.5 0.5 0 10
+}
+
+on Hero.consume minecraft:golden_apple {
+    coins = coins + 1
+}
+
+on Player.advancement minecraft:using_item
+    `{"item": {"items": "minecraft:carrot_on_a_stick", "predicates": {"minecraft:custom_data": {"grapnel": 1}}}}`
+{
+    fire_grapnel()
+}
+```
+
+- **Form.** `on <Class>.<event> [filter] [at this] [cost <= N] { ... }` is a
+  top-level item. `Class` is `Player` or a class derived from it: the game
+  pushes a player's actions, and nothing for a mob. The handler runs as the
+  player who acted, with row `{ this: Class, at: this, in: any }` (the reward
+  of an advancement runs as, at and in the player); `at this` may be written
+  to say so and changes nothing. `cost <= N` is the only clause: a handler
+  has no caller to hold a `requires` or `ensures` to. The body is ordinary
+  statements; `return` leaves the handler; `await` is an error (a handler is
+  not a coroutine: `start f()` escapes to one).
+- **The events.** The presets are the advancement triggers that fire on an
+  action, fire again after a `revoke`, and whose filter maps onto the
+  trigger's conditions:
+
+  | Event | Trigger | Filter | The other party |
+  |---|---|---|---|
+  | `kill of T` | `player_killed_entity` | the victim's class | not reachable from the handler (`this.target` is empty for a player) |
+  | `killed by T` | `entity_killed_player` | the killer's class | `if let a = this.attacker` |
+  | `hurt by T` | `entity_hurt_player` | the attacker's class | `if let a = this.attacker` |
+  | `consume <item>` | `consume_item` | an item id or `#tag` | — |
+  | `place <block>` | `placed_block` | a block id or `#tag` | — |
+  | `use_on <block>` | `item_used_on_block` | a block id or `#tag` | — |
+  | `inventory` | `inventory_changed` | none | — |
+  | `dimension <dim>` | `changed_dimension` | the dimension entered | — |
+  | `sleep` | `slept_in_bed` | none | — |
+  | `tame` | `tame_animal` | none | — |
+  | `trade` | `villager_trade` | none | — |
+
+  `of T` and `by T` take a class: the condition names its vanilla type and
+  its class tag, so an untagged zombie is not a `Grunt`. The filter of a
+  class derived from `Player` is written the same way on the player side,
+  so `on Hero.kill of Grunt` fires only for a player that is a `Hero`.
+- **The escape hatch.** ``on Player.advancement <trigger> [`<conditions>`]``
+  takes any advancement trigger of the game version and its `conditions` as
+  JSON in backticks, emitted verbatim (inline assembly, as an unchecked
+  command is). A trigger the game evaluates every tick (`minecraft:tick`,
+  `minecraft:location`) is a poll, not an event, and costs its reward every
+  tick it holds; the presets exclude them for that reason. A number in a
+  `custom_data` item predicate is read into the smallest NBT type that holds
+  it and compared by type, so `{"grapnel": 1}` matches an item given
+  `custom_data={grapnel:1b}` and not `{grapnel:1}`; a string value avoids
+  the question.
+- **Several handlers.** Each handler is its own advancement, even for one
+  event with the same filter: the game fires the advancements of one action
+  in an order it does not promise (measured: neither declaration nor
+  alphabetical order), so Seam does not merge bodies and makes no promise
+  either.
+- **Lowering and cost.** A handler compiles to a hidden advancement
+  `data/<ns>/advancement/on/<event>_<n>.json` (no `display`, no `parent`,
+  one criterion with the trigger and the filter as its conditions) whose
+  reward is the function `<ns>:on/<event>_<n>`; the function's first line
+  revokes the advancement, so that the next action fires it again whatever
+  the body does, and the body follows. Its chain is `1 + body` per
+  occurrence ([3.9](#_3-9-cost-model)), and `cost <= N` bounds it. The
+  conditions follow the game's data: a condition is one loot condition
+  object keyed by `type`; an entity is filtered by `entity_properties` over
+  `entity_type` and `entity_tags`; a block by `location_check` over
+  `block.blocks`; an item by `item.items`; a dimension by `to`. In a
+  `--debug` build the handler, like a method, checks on entry that the
+  player's class fields are set.

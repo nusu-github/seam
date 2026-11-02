@@ -41,6 +41,7 @@ A line break does **not** terminate an incomplete statement:
   `return`, `score`, `start`, `summon`, `tag`, `this`, `tick`, `true`, `until`,
   `while`.
 - **Contextual and built-in identifiers** (not reserved keywords):
+  `on`, `of`, `by`, `advancement` (event handlers),
   `alive`, `count`, `exists`, `min`, `max`, `abs`, `swap`, `float`, `int`,
   `len`, `wrapping_add`, `wrapping_sub`, `wrapping_mul`, `sqrt`, `sin`, `cos`,
   `pow`, `floor`, `ceil`, `round`, `truncate`, `avg`, `result`, `success`, `of`,
@@ -75,6 +76,7 @@ import "lib/zone"       // lib/zone.seam, which declares no namespace
 | **Enumeration** | `enum Name { Variant1, Variant2 = 5 }` | Declares an integer-backed enumeration ([Section 5](#_5-globals-and-constants)). |
 | **Entry point** | `tick { ... }` / `load { ... }` | Runs every tick (`#minecraft:tick`) or on data pack load (`#minecraft:load`). Every file may have them; the bodies run in file order, an imported file's first. |
 | **Import** | `import "<path>"` | Reads another file of the program, relative to this one (`.seam` optional); only at the top of the file, after `namespace`. |
+| **Event handler** | `on Player.kill of Grunt [at this] [cost <= N] { ... }` | Runs as the player when the game pushes the event, through a hidden advancement ([spec 3.12](spec.md#_3-12-events)). Events: `kill of T`, `killed by T`, `hurt by T`, `consume <item>`, `place <block>`, `use_on <block>`, `inventory`, `dimension <dim>`, `sleep`, `tame`, `trade`, and ``advancement <trigger> [`<json>`]`` for any trigger. |
 
 ---
 
@@ -443,7 +445,10 @@ lexical tokens ([Section 1](#_1-lexical-structure)).
 
 ```ebnf
 program     = [ "namespace" ident NL ] { "import" STRING NL } { item } ;
-item        = entity | function | global | constant | enum | entry ;
+item        = entity | function | global | constant | enum | entry | handler ;
+handler     = "on" ident "." ident [ filter ] [ "at" "this" ] [ "cost" "<=" INT ] block ;
+filter      = ( "of" | "by" ) ident | resource | "#" resource
+            | "advancement" resource [ RAW ] ;
 
 enum        = "enum" ident "{" variant { "," variant } [ "," ] "}" ;
 variant     = ident [ "=" [ "-" ] INT ] ;

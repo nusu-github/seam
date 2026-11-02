@@ -243,6 +243,7 @@ fn spelling(token: &Token) -> &'static str {
     match token {
         Token::Namespace => "namespace",
         Token::Import => "import",
+        Token::Hash => "#",
         Token::Entity => "entity",
         Token::Fn => "fn",
         Token::Async => "async",
@@ -678,6 +679,153 @@ impl<'a> Parser<'a> {
         Ok(name)
     }
 
+    /// `on <Class>.<event> [filter] [at this] { clause } block` (spec, events).
+    fn handler_decl(&mut self) -> Parsed<HandlerDecl> {
+        let start = self.span();
+        self.pos += 1; // `on`
+        let class =
+            self.expect_ident("the class of the handler, `Player` or a class derived from it")?;
+        if !(self.at(&Token::Dot) && self.adjacent(self.pos)) {
+            return Err(self.error_here("`.` and the event name, as in `on Player.kill`"));
+        }
+        self.pos += 1;
+        let event = self.expect_ident("the event name after `.`")?;
+        let filter = match self.peek() {
+            Some(Token::Ident(word)) if word == "of" || word == "by" => {
+                let by = word == "by";
+                self.pos += 1;
+                let other = self.expect_ident("the class of the other entity")?;
+                Some(if by {
+                    HandlerFilter::By(other)
+                } else {
+                    HandlerFilter::Of(other)
+                })
+            }
+            Some(Token::Ident(word)) if word == "advancement" && event.name == "advancement" => {
+                // `on Player.advancement minecraft:using_item `{...}``: the
+                // first word was consumed as the event name; the trigger
+                // follows directly.
+                let _ = word;
+                None
+            }
+            _ => None,
+        };
+        let filter = if event.name == "advancement" {
+            let trigger = self.resource("the advancement trigger, as in `minecraft:using_item`")?;
+            let conditions = match self.peek() {
+                Some(Token::Raw(text)) => {
+                    let text = text.clone();
+                    let span = self.span();
+                    self.pos += 1;
+                    Some((text, span))
+                }
+                _ => None,
+            };
+            Some(HandlerFilter::Advancement {
+                trigger,
+                conditions,
+            })
+        } else if filter.is_some() {
+            filter
+        } else {
+            match self.peek() {
+                Some(Token::Hash) => {
+                    let hash = self.span();
+                    self.pos += 1;
+                    if !self.adjacent(self.pos) {
+                        return Err(
+                            self.error_here("a tag right after `#`, as in `#minecraft:logs`")
+                        );
+                    }
+                    let mut resource = self.resource("a tag after `#`")?;
+                    resource.span = hash.merge(resource.span);
+                    Some(HandlerFilter::Tag(resource))
+                }
+                Some(Token::Ident(_)) if !self.at_block_or_clause() => Some(
+                    HandlerFilter::Resource(self.resource("an item, block or dimension")?),
+                ),
+                _ => None,
+            }
+        };
+        let mut at_this = false;
+        if self.eat(&Token::At).is_some() {
+            if self.eat(&Token::This).is_none() {
+                return Err(self.error(
+                    self.prev_span(),
+                    "a handler's row is fixed: write `at this`, or nothing",
+                    "bare `at`",
+                ));
+            }
+            at_this = true;
+        }
+        let mut cost = None;
+        loop {
+            match self.peek() {
+                Some(Token::Cost) => {
+                    self.pos += 1;
+                    self.expect(&Token::Le, "`<=` after `cost`")?;
+                    cost = Some(self.expect_int("the command budget")?);
+                }
+                Some(Token::Requires | Token::Ensures | Token::Assume) => {
+                    return Err(self.error(
+                        self.span(),
+                        "a handler takes only `cost <= N`; it has no caller to hold a contract to",
+                        "clause",
+                    ));
+                }
+                _ => break,
+            }
+        }
+        let body = self.block()?;
+        let span = start.merge(body.span);
+        Ok(HandlerDecl {
+            class,
+            event,
+            filter,
+            at_this,
+            cost,
+            body,
+            span,
+        })
+    }
+
+    /// `on <Class>.`: the word `on`, a name and an adjacent `.`.
+    fn starts_handler(&self) -> bool {
+        matches!(self.peek_at(1), Some(Token::Ident(_)))
+            && matches!(self.peek_at(2), Some(Token::Dot))
+    }
+
+    /// Whether the next token opens the handler's body or its clauses, so
+    /// that a bare word before it is a filter and not the body.
+    fn at_block_or_clause(&self) -> bool {
+        matches!(
+            self.peek(),
+            Some(
+                Token::LBrace
+                    | Token::At
+                    | Token::Cost
+                    | Token::Requires
+                    | Token::Ensures
+                    | Token::Assume
+            )
+        )
+    }
+
+    /// A `#` where an item or statement starts: a comment line of an
+    /// mcfunction pasted in (syntax 1, #30). `#` is a token only for the
+    /// `#tag` of a handler filter; anywhere else it is the character the
+    /// lexer used to refuse.
+    fn hash_comment(&mut self) -> Failed {
+        let span = self.span();
+        let diagnostic = Diagnostic::error("unexpected character")
+            .with_label(span, "no token starts here")
+            .with_note("`#` starts a score holder name, not a comment")
+            .with_help("a comment is `//` to the end of the line");
+        self.diagnostics.push((span.start, diagnostic));
+        self.pos += 1;
+        Failed
+    }
+
     fn import_decl(&mut self) -> Parsed<ImportDecl> {
         let start = self.span();
         self.expect(&Token::Import, "`import`")?;
@@ -714,6 +862,12 @@ impl<'a> Parser<'a> {
                 "`import` goes at the top of the file, after `namespace` and before any item",
                 "here",
             )),
+            // `on` is a word, not a keyword (a parameter may be named `on`):
+            // a handler is `on <Class>.` at the start of an item.
+            Some(Token::Ident(word)) if word == "on" && self.starts_handler() => {
+                self.handler_decl().map(Item::Handler)
+            }
+            Some(Token::Hash) => Err(self.hash_comment()),
             Some(Token::Entity) => self.entity_decl().map(Item::Entity),
             Some(Token::Fn | Token::Async) => self.fn_decl().map(Item::Fn),
             Some(Token::Score) => self.global(Location::Score).map(Item::Global),
@@ -1269,6 +1423,7 @@ impl<'a> Parser<'a> {
                 }
             }
             Token::Anchored => self.anchored_statement(),
+            Token::Hash => Err(self.hash_comment()),
             Token::Tag | Token::Tick => self.command_statement(),
             Token::Ident(name) if is_vanilla_command(&name) && !self.operator_follows() => {
                 self.command_statement()
@@ -2778,6 +2933,64 @@ mod tests {
         );
         assert!(
             matches!(&args[4], SelectorArg::Vanilla { key, value: SelValue::Int(1) } if key.name == "limit")
+        );
+    }
+
+    #[test]
+    fn handlers_take_their_filters_and_at_most_a_cost() {
+        let module = parse_text(
+            "namespace t\non Player.kill of Zombie at this cost <= 12 { }\non Player.killed by Zombie { }\non Player.consume minecraft:golden_apple { }\non Player.place #minecraft:logs { }\non Player.inventory { }\non Hero.dimension minecraft:the_nether { }\non Player.advancement minecraft:using_item `{\"item\": {}}` at this { }\non Player.advancement minecraft:shot_crossbow { }\n",
+        )
+        .unwrap_or_else(|d| panic!("{d:?}"));
+        let handlers: Vec<&HandlerDecl> = module
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Handler(decl) => Some(decl),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(handlers.len(), 8);
+        assert!(matches!(&handlers[0].filter, Some(HandlerFilter::Of(c)) if c.name == "Zombie"));
+        assert!(handlers[0].at_this && handlers[0].cost.map(|(n, _)| n) == Some(12));
+        assert!(matches!(&handlers[1].filter, Some(HandlerFilter::By(c)) if c.name == "Zombie"));
+        assert!(
+            matches!(&handlers[2].filter, Some(HandlerFilter::Resource(r)) if r.render() == "minecraft:golden_apple")
+        );
+        assert!(
+            matches!(&handlers[3].filter, Some(HandlerFilter::Tag(r)) if r.render() == "minecraft:logs")
+        );
+        assert!(handlers[4].filter.is_none());
+        assert_eq!(handlers[5].class.name, "Hero");
+        assert!(matches!(
+            &handlers[6].filter,
+            Some(HandlerFilter::Advancement { trigger, conditions: Some((json, _)) })
+                if trigger.render() == "minecraft:using_item" && json.contains("item")
+        ));
+        assert!(matches!(
+            &handlers[7].filter,
+            Some(HandlerFilter::Advancement {
+                conditions: None,
+                ..
+            })
+        ));
+        let messages: Vec<String> =
+            match parse_text("namespace t\non Player.kill of Zombie at { }\n") {
+                Ok(_) => Vec::new(),
+                Err(d) => d.into_iter().map(|d| d.message).collect(),
+            };
+        assert!(
+            messages.iter().any(|m| m.contains("row is fixed")),
+            "{messages:?}"
+        );
+        let messages: Vec<String> =
+            match parse_text("namespace t\non Player.kill of Zombie requires hp > 0 { }\n") {
+                Ok(_) => Vec::new(),
+                Err(d) => d.into_iter().map(|d| d.message).collect(),
+            };
+        assert!(
+            messages.iter().any(|m| m.contains("only `cost <= N`")),
+            "{messages:?}"
         );
     }
 }

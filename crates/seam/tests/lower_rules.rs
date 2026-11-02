@@ -1700,3 +1700,82 @@ fn a_coroutine_declared_at_this_is_started_at_the_executor() {
         "{start:?}"
     );
 }
+
+#[test]
+fn a_handler_is_a_reward_function_that_revokes_its_advancement_first() {
+    // Events (D39): `on Player.kill of Boss` lowers to an advancement under
+    // `advancement/on/` and a reward function whose first line is the
+    // `revoke`; the class filters are `entity_properties` over the class
+    // tag (and the vanilla type), read off the 26.3 server.
+    let body = "score kills: int\nentity Hero : Player { score coins: int }\non Player.kill of Boss at this { kills = kills + 1 }\non Hero.consume minecraft:golden_apple { coins = coins + 1 }\non Player.place #minecraft:logs { kills = 0 }\non Player.advancement minecraft:shot_crossbow `{\"rate\": 2}` { kills = 7 }\n";
+    let kill = function(body, "on/kill_0");
+    assert_eq!(
+        kill[0], "advancement revoke @s only t:on/kill_0",
+        "{kill:?}"
+    );
+    assert!(kill.len() > 1, "{kill:?}");
+    let pack = pack_of(body);
+    let advancement = pack
+        .files
+        .get("data/t/advancement/on/kill_0.json")
+        .expect("the advancement is written");
+    let json: serde_json::Value = serde_json::from_str(advancement).unwrap();
+    assert_eq!(
+        json["criteria"]["k"]["trigger"],
+        "minecraft:player_killed_entity"
+    );
+    assert_eq!(
+        json["criteria"]["k"]["conditions"]["entity"]["type"],
+        "minecraft:entity_properties"
+    );
+    assert_eq!(
+        json["criteria"]["k"]["conditions"]["entity"]["predicate"]["entity_type"],
+        "minecraft:zombie"
+    );
+    assert_eq!(
+        json["criteria"]["k"]["conditions"]["entity"]["predicate"]["entity_tags"]["all_of"][0],
+        "t.Boss"
+    );
+    assert!(
+        json["criteria"]["k"]["conditions"].get("player").is_none(),
+        "{json}"
+    );
+    assert_eq!(json["rewards"]["function"], "t:on/kill_0");
+    assert!(json.get("display").is_none() && json.get("parent").is_none());
+    let consume: serde_json::Value =
+        serde_json::from_str(&pack.files["data/t/advancement/on/consume_0.json"]).unwrap();
+    assert_eq!(
+        consume["criteria"]["k"]["conditions"]["player"]["predicate"]["entity_tags"]["all_of"][0],
+        "t.Hero"
+    );
+    assert_eq!(
+        consume["criteria"]["k"]["conditions"]["item"]["items"],
+        "minecraft:golden_apple"
+    );
+    let place: serde_json::Value =
+        serde_json::from_str(&pack.files["data/t/advancement/on/place_0.json"]).unwrap();
+    assert_eq!(
+        place["criteria"]["k"]["conditions"]["location"]["type"],
+        "minecraft:location_check"
+    );
+    assert_eq!(
+        place["criteria"]["k"]["conditions"]["location"]["predicate"]["block"]["blocks"],
+        "#minecraft:logs"
+    );
+    let hatch: serde_json::Value =
+        serde_json::from_str(&pack.files["data/t/advancement/on/advancement_0.json"]).unwrap();
+    assert_eq!(hatch["criteria"]["k"]["trigger"], "minecraft:shot_crossbow");
+    assert_eq!(hatch["criteria"]["k"]["conditions"]["rate"], 2);
+    // The cost of a handler counts the revoke.
+    assert_eq!(cost_of(body, "on/kill_0"), "3");
+}
+
+fn pack_of(body: &str) -> seam::emit::Datapack {
+    let source = format!("{HEADER}{body}");
+    let file = SourceFile::new("t.seam", source);
+    let module = parse(&file).unwrap_or_else(|d| panic!("{}", diag::render(&file, &d)));
+    let checked = check(&module).unwrap_or_else(|d| panic!("{}", diag::render(&file, &d)));
+    let program = lower(&module, &checked, Profile::Release)
+        .unwrap_or_else(|d| panic!("{}", diag::render(&file, &d)));
+    emit(&program)
+}

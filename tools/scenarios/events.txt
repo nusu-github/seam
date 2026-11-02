@@ -1,0 +1,110 @@
+# Layer-1 events (#89): the presets of tools/programs/events.seam fired by a fake player's actions, not by `advancement grant`; each reward revokes its advancement, so a second action fires again.
+# Server: Carpet (`setup-carpet`). Pack: `cargo run -p seam-cli -- build tools/programs/events.seam -o target/seam-events`, then `--pack target/seam-events`; run with `--fresh-world` where available (a bot's advancement progress persists).
+forceload add -32 -32 32 32
+!wait 2
+gamerule advance_time false
+gamerule spawn_mobs false
+time set midnight
+kill @e[type=!player]
+scoreboard players reset * ev.seam
+player Bot spawn at 0 -60 0 facing 0 0 in minecraft:overworld in survival
+!wait 5
+list
+!expect Bot
+advancement revoke Bot everything
+scoreboard players reset * ev.seam
+scoreboard players reset Bot
+clear Bot
+# kill of Grunt: a tagged zombie at half a heart, punched once
+summon zombie 0 -60 2 {Tags:["ev.Grunt"],Health:0.5f,NoAI:1b,Silent:1b}
+!wait 1
+player Bot look at 0 -59.2 2
+!wait 2
+player Bot attack once
+!wait 2
+scoreboard players get #kills ev.seam
+!expect #kills has 1
+# the same kill again: the revoke let it fire a second time
+summon zombie 0 -60 2 {Tags:["ev.Grunt"],Health:0.5f,NoAI:1b,Silent:1b}
+!wait 1
+player Bot look at 0 -59.2 2
+!wait 2
+player Bot attack once
+!wait 2
+scoreboard players get #kills ev.seam
+!expect #kills has 2
+# an untagged zombie is not a Grunt: no event
+summon zombie 0 -60 2 {Health:0.5f,NoAI:1b,Silent:1b}
+!wait 1
+player Bot look at 0 -59.2 2
+!wait 2
+player Bot attack once
+!wait 2
+scoreboard players get #kills ev.seam
+!expect #kills has 2
+# consume a golden apple
+item replace entity Bot hotbar.0 with minecraft:golden_apple 1
+player Bot hotbar 1
+player Bot use continuous
+!wait 3
+player Bot stop
+scoreboard players get #eaten ev.seam
+!expect #eaten has 1
+# place an oak log (#minecraft:logs) on the block in front
+item replace entity Bot hotbar.0 with minecraft:oak_log 4
+player Bot hotbar 1
+player Bot look at 0.5 -60.9 2.5
+!wait 1
+player Bot use once
+!wait 2
+scoreboard players get #placed ev.seam
+!expect #placed has 1
+setblock 0 -60 2 minecraft:air
+# inventory_changed fired for every item change above
+scoreboard players get #items ev.seam
+# changed_dimension to the Nether; above the bedrock ceiling, so the bot lands on bedrock and not in lava (it burned to death once)
+execute in minecraft:the_nether run tp Bot 0 130 0
+!wait 3
+scoreboard players get #moved ev.seam
+!expect #moved has 1
+execute in minecraft:overworld run tp Bot 0 -60 0
+!wait 3
+scoreboard players get #moved ev.seam
+!expect #moved has 1
+# the escape hatch: using_item fires every tick while a golden apple with the custom_data is eaten (a fake player cannot raise a shield or draw a bow)
+item replace entity Bot hotbar.0 with minecraft:golden_apple[minecraft:custom_data={grapnel:1b}] 1
+player Bot hotbar 1
+player Bot look at 0.5 -58 10
+player Bot use continuous
+!wait 3
+player Bot stop
+!wait 1
+scoreboard players get #grapnels ev.seam
+!expect #grapnels has
+scoreboard players get #eaten ev.seam
+!expect #eaten has 2
+# a Hero kill fires the Player handler and the Hero handler (the Hero's own field)
+tag Bot add ev.Hero
+summon zombie 0 -60 2 {Tags:["ev.Grunt"],Health:0.5f,NoAI:1b,Silent:1b}
+!wait 1
+player Bot look at 0 -59.2 2
+!wait 2
+player Bot attack once
+!wait 2
+scoreboard players get #kills ev.seam
+!expect #kills has 3
+scoreboard players get Bot hero_kills
+!expect Bot has 1
+# hurt by Grunt: the damage command attributes the hit to a tagged zombie; killed by Grunt: a lethal one
+summon zombie 0 -60 4 {Tags:["ev.Grunt","hitter"],NoAI:1b,Silent:1b}
+!wait 1
+damage Bot 1 minecraft:mob_attack by @e[tag=hitter,limit=1]
+!wait 1
+scoreboard players get #hurts ev.seam
+!expect #hurts has 1
+damage Bot 100 minecraft:mob_attack by @e[tag=hitter,limit=1]
+!wait 3
+scoreboard players get #deaths ev.seam
+!expect #deaths has 1
+kill @e[type=zombie]
+player Bot kill
