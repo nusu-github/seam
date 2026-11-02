@@ -13,16 +13,19 @@ scoreboard players set #sleeper.$running ev2.seam 0
 # ev2:every/0  {}
 schedule function ev2:every/0 5t replace
 scoreboard players add #a ev2.seam 1
+scoreboard players add #fired ev2.seam 1
 
 ==> data/ev2/function/every/1.mcfunction <==
 # ev2:every/1  {}
 schedule function ev2:every/1 5t replace
 scoreboard players add #b ev2.seam 1
+scoreboard players add #fired ev2.seam 1
 
 ==> data/ev2/function/every/2.mcfunction <==
 # ev2:every/2  {}
 schedule function ev2:every/2 5t replace
 scoreboard players add #c ev2.seam 1
+scoreboard players add #fired ev2.seam 1
 
 ==> data/ev2/function/every/3.mcfunction <==
 # ev2:every/3  {}
@@ -50,8 +53,8 @@ function ev2:sleeper
 ==> data/ev2/function/load.mcfunction <==
 # ev2:load  {}
 scoreboard objectives add ev2.seam dummy
-execute unless data storage ev2:seam {"$build":"18c6beca03d5f111"} run function ev2:_rt/rebuild
-data modify storage ev2:seam $build set value "18c6beca03d5f111"
+execute unless data storage ev2:seam {"$build":"ec7bbf6f9697e300"} run function ev2:_rt/rebuild
+data modify storage ev2:seam $build set value "ec7bbf6f9697e300"
 execute unless score #a ev2.seam = #a ev2.seam run scoreboard players set #a ev2.seam 0
 execute unless score #b ev2.seam = #b ev2.seam run scoreboard players set #b ev2.seam 0
 execute unless score #c ev2.seam = #c ev2.seam run scoreboard players set #c ev2.seam 0
@@ -59,6 +62,8 @@ execute unless score #seconds ev2.seam = #seconds ev2.seam run scoreboard player
 execute unless score #long_runs ev2.seam = #long_runs ev2.seam run scoreboard players set #long_runs ev2.seam 0
 execute unless score #long_end ev2.seam = #long_end ev2.seam run scoreboard players set #long_end ev2.seam 0
 execute unless score #sleepers ev2.seam = #sleepers ev2.seam run scoreboard players set #sleepers ev2.seam 0
+execute unless score #fired ev2.seam = #fired ev2.seam run scoreboard players set #fired ev2.seam 0
+execute unless score #most ev2.seam = #most ev2.seam run scoreboard players set #most ev2.seam 0
 schedule function ev2:every/0 1t replace
 schedule function ev2:every/1 2t replace
 schedule function ev2:every/2 3t replace
@@ -93,10 +98,22 @@ scoreboard players set #sleeper.$running ev2.seam 0
 execute store result score #$now ev2.seam run time query gametime
 execute if score #sleeper.$running ev2.seam matches 1 if score #sleeper.$wake ev2.seam <= #$now ev2.seam run function ev2:sleeper.resume
 
+==> data/ev2/function/tick.mcfunction <==
+# ev2:tick  {}
+execute if score #fired ev2.seam > #most ev2.seam run scoreboard players operation #most ev2.seam = #fired ev2.seam
+scoreboard players set #fired ev2.seam 0
+
 ==> data/minecraft/tags/function/load.json <==
 {
   "values": [
     "ev2:load"
+  ]
+}
+
+==> data/minecraft/tags/function/tick.json <==
+{
+  "values": [
+    "ev2:tick"
   ]
 }
 
@@ -117,13 +134,25 @@ execute if score #sleeper.$running ev2.seam matches 1 if score #sleeper.$wake ev
 
 ######## debug
 
+==> data/ev2/function/_dbg/every.0.arith.1.mcfunction <==
+# ev2:_dbg/every.0.arith.1  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"every/0: fired + 1 overflowed or divided by zero; the result is 0"}]
+
 ==> data/ev2/function/_dbg/every.0.arith.mcfunction <==
 # ev2:_dbg/every.0.arith  {}
 tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"every/0: a + 1 overflowed or divided by zero; the result is 0"}]
 
+==> data/ev2/function/_dbg/every.1.arith.1.mcfunction <==
+# ev2:_dbg/every.1.arith.1  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"every/1: fired + 1 overflowed or divided by zero; the result is 0"}]
+
 ==> data/ev2/function/_dbg/every.1.arith.mcfunction <==
 # ev2:_dbg/every.1.arith  {}
 tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"every/1: b + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/ev2/function/_dbg/every.2.arith.1.mcfunction <==
+# ev2:_dbg/every.2.arith.1  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"every/2: fired + 1 overflowed or divided by zero; the result is 0"}]
 
 ==> data/ev2/function/_dbg/every.2.arith.mcfunction <==
 # ev2:_dbg/every.2.arith  {}
@@ -150,18 +179,24 @@ scoreboard players set #sleeper.$running ev2.seam 0
 schedule function ev2:every/0 5t replace
 execute store success score #every.0.$ok ev2.seam store result score #a ev2.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#a"},score:"ev2.seam"},1]}
 execute if score #every.0.$ok ev2.seam matches 0 run function ev2:_dbg/every.0.arith
+execute store success score #every.0.$ok ev2.seam store result score #fired ev2.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#fired"},score:"ev2.seam"},1]}
+execute if score #every.0.$ok ev2.seam matches 0 run function ev2:_dbg/every.0.arith.1
 
 ==> data/ev2/function/every/1.mcfunction <==
 # ev2:every/1  {}
 schedule function ev2:every/1 5t replace
 execute store success score #every.1.$ok ev2.seam store result score #b ev2.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#b"},score:"ev2.seam"},1]}
 execute if score #every.1.$ok ev2.seam matches 0 run function ev2:_dbg/every.1.arith
+execute store success score #every.1.$ok ev2.seam store result score #fired ev2.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#fired"},score:"ev2.seam"},1]}
+execute if score #every.1.$ok ev2.seam matches 0 run function ev2:_dbg/every.1.arith.1
 
 ==> data/ev2/function/every/2.mcfunction <==
 # ev2:every/2  {}
 schedule function ev2:every/2 5t replace
 execute store success score #every.2.$ok ev2.seam store result score #c ev2.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#c"},score:"ev2.seam"},1]}
 execute if score #every.2.$ok ev2.seam matches 0 run function ev2:_dbg/every.2.arith
+execute store success score #every.2.$ok ev2.seam store result score #fired ev2.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#fired"},score:"ev2.seam"},1]}
+execute if score #every.2.$ok ev2.seam matches 0 run function ev2:_dbg/every.2.arith.1
 
 ==> data/ev2/function/every/3.mcfunction <==
 # ev2:every/3  {}
@@ -191,8 +226,8 @@ function ev2:sleeper
 ==> data/ev2/function/load.mcfunction <==
 # ev2:load  {}
 scoreboard objectives add ev2.seam dummy
-execute unless data storage ev2:seam {"$build":"18c6beca03d5f111"} run function ev2:_rt/rebuild
-data modify storage ev2:seam $build set value "18c6beca03d5f111"
+execute unless data storage ev2:seam {"$build":"ec7bbf6f9697e300"} run function ev2:_rt/rebuild
+data modify storage ev2:seam $build set value "ec7bbf6f9697e300"
 execute unless score #a ev2.seam = #a ev2.seam run scoreboard players set #a ev2.seam 0
 execute unless score #b ev2.seam = #b ev2.seam run scoreboard players set #b ev2.seam 0
 execute unless score #c ev2.seam = #c ev2.seam run scoreboard players set #c ev2.seam 0
@@ -200,6 +235,8 @@ execute unless score #seconds ev2.seam = #seconds ev2.seam run scoreboard player
 execute unless score #long_runs ev2.seam = #long_runs ev2.seam run scoreboard players set #long_runs ev2.seam 0
 execute unless score #long_end ev2.seam = #long_end ev2.seam run scoreboard players set #long_end ev2.seam 0
 execute unless score #sleepers ev2.seam = #sleepers ev2.seam run scoreboard players set #sleepers ev2.seam 0
+execute unless score #fired ev2.seam = #fired ev2.seam run scoreboard players set #fired ev2.seam 0
+execute unless score #most ev2.seam = #most ev2.seam run scoreboard players set #most ev2.seam 0
 schedule function ev2:every/0 1t replace
 schedule function ev2:every/1 2t replace
 schedule function ev2:every/2 3t replace
@@ -235,10 +272,22 @@ scoreboard players set #sleeper.$running ev2.seam 0
 execute store result score #$now ev2.seam run time query gametime
 execute if score #sleeper.$running ev2.seam matches 1 if score #sleeper.$wake ev2.seam <= #$now ev2.seam run function ev2:sleeper.resume
 
+==> data/ev2/function/tick.mcfunction <==
+# ev2:tick  {}
+execute if score #fired ev2.seam > #most ev2.seam run scoreboard players operation #most ev2.seam = #fired ev2.seam
+scoreboard players set #fired ev2.seam 0
+
 ==> data/minecraft/tags/function/load.json <==
 {
   "values": [
     "ev2:load"
+  ]
+}
+
+==> data/minecraft/tags/function/tick.json <==
+{
+  "values": [
+    "ev2:tick"
   ]
 }
 

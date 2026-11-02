@@ -10,17 +10,30 @@ score seconds: int
 score long_runs: int
 score long_end: int
 score sleepers: int
+// The most of the three blocks of `every 5t` that fired on one tick.
+score fired: int
+score most: int
+
+tick {
+    if fired > most {
+        most = fired
+    }
+    fired = 0
+}
 
 every 5t {
     a = a + 1
+    fired = fired + 1
 }
 
 every 5t {
     b = b + 1
+    fired = fired + 1
 }
 
 every 5t {
     c = c + 1
+    fired = fired + 1
 }
 
 every 1s {
