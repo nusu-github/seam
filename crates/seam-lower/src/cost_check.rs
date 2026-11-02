@@ -179,7 +179,7 @@ impl Lowerer<'_> {
 
     /// `count(<query>) <= k` and its spellings in the function's `assume`
     /// clauses, keyed by the rendered selector.
-    fn assumed_bounds(
+    pub(super) fn assumed_bounds(
         &mut self,
         decl: &FnDecl,
         path: &str,

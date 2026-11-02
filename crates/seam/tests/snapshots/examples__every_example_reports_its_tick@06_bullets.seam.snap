@@ -1,0 +1,13 @@
+---
+source: crates/seam/tests/examples.rs
+expression: tick_of(path)
+input_file: examples/06_bullets.seam
+---
+per tick
+  tick               4 + 8*|@e[type=armor_stand,tag=bullets.Bullet]|
+  emitter/fire.wake  unbounded   (coroutine, when a wake is due)
+  emitter/fire.poll  unbounded   (coroutine, while one waits on a condition)
+  total              4 + 8*|@e[type=armor_stand,tag=bullets.Bullet]| + unbounded
+  scans per tick     1
+  with `assume`      804
+  chain limit        65536 (the default)

@@ -2047,6 +2047,97 @@ fn every_reschedules_itself_first_and_load_starts_each_at_its_phase() {
     assert_eq!(cost_of(body, "every/0"), "3");
 }
 
+/// `seam cost --tick` of `HEADER` plus `body`.
+fn tick_report_of(body: &str) -> String {
+    let source = format!("{HEADER}{body}");
+    let file = SourceFile::new("t.seam", source);
+    let module = parse(&file).unwrap_or_else(|d| panic!("{}", diag::render(&file, &d)));
+    let checked = check(&module).unwrap_or_else(|d| panic!("{}", diag::render(&file, &d)));
+    let program = lower(&module, &checked, Profile::Release)
+        .unwrap_or_else(|d| panic!("{}", diag::render(&file, &d)));
+    seam::tick::tick_report(&program)
+}
+
+#[test]
+fn the_tick_report_adds_up_the_entry_points_and_counts_the_scans() {
+    // #94, D43: `tick` split into what the compiler wrote and the user's
+    // blocks; `every` amortized; `@e` over a class is a scan, over players or
+    // with `limit=1` not; events apart.
+    let body = "score n: int\non Player.death { n = 1 }\nentity G : minecraft:zombie { score hp: int\n on change hp { n = 2 } }\non Player.kill of Boss { n = 3 }\ntick { for b in @e[Boss] { b.hit(1) } }\nevery 1s { kill @e[tag=t.Boss,limit=1] }\nevery 5t { for b in @e[Boss] { b.hit(2) } }\n";
+    let report = tick_report_of(body);
+    let row = |label: &str| {
+        report
+            .lines()
+            .find(|line| line.trim_start().starts_with(label))
+            .map(|line| line.trim_start()[label.len()..].trim().to_owned())
+            .unwrap_or_else(|| panic!("no {label} in {report}"))
+    };
+    assert_eq!(
+        row("_ev/scan"),
+        "4 + 3*|@e[type=player,scores={t.ev.death=1..}]|",
+        "{report}"
+    );
+    assert!(
+        row("on change").contains("|@e[type=zombie,tag=t.G]|"),
+        "{report}"
+    );
+    assert!(row("every/0 (20t)").ends_with("/ 20"), "{report}");
+    assert!(row("every/1 (5t)").contains(") / 5"), "{report}");
+    // Two lines of `on change`, the user's fork, a fork per period of `every/1`.
+    assert_eq!(row("scans per tick"), "3 + 1 / 5", "{report}");
+    assert_eq!(row("chain limit"), "65536 (the default)", "{report}");
+    assert_eq!(row("on Player.kill of Boss"), "3", "{report}");
+    assert_eq!(row("on Player.death"), "3", "{report}");
+    assert_eq!(row("on change hp (G)"), "2", "{report}");
+    assert!(
+        report.find("per tick").unwrap() < report.find("per event").unwrap(),
+        "{report}"
+    );
+    // No handler, no scan: only the tick's own row and the total.
+    let report = tick_report_of("score n: int\ntick { n = 1 }\n");
+    assert!(
+        !report.contains("_ev/scan") && !report.contains("per event"),
+        "{report}"
+    );
+}
+
+#[test]
+fn the_chain_limit_is_the_first_line_of_load() {
+    let source = format!("{HEADER}score n: int\n");
+    let file = SourceFile::new("t.seam", source);
+    let module = parse(&file).unwrap_or_else(|d| panic!("{}", diag::render(&file, &d)));
+    let checked = check(&module).unwrap_or_else(|d| panic!("{}", diag::render(&file, &d)));
+    let mut program = lower(&module, &checked, Profile::Release)
+        .unwrap_or_else(|d| panic!("{}", diag::render(&file, &d)));
+    program.set_chain_limit(100_000);
+    let pack = emit(&program);
+    let load = &pack.files["data/t/function/load.mcfunction"];
+    assert_eq!(
+        load.lines().nth(1),
+        Some("gamerule max_command_sequence_length 100000"),
+        "{load}"
+    );
+    let report = seam::tick::tick_report(&program);
+    assert!(report.contains("100000 (65536 by default)"), "{report}");
+    // A program with no `load` gets one.
+    let source = "namespace t\nfn f() { }\n".to_owned();
+    let file = SourceFile::new("t.seam", source);
+    let module = parse(&file).unwrap_or_else(|d| panic!("{}", diag::render(&file, &d)));
+    let checked = check(&module).unwrap_or_else(|d| panic!("{}", diag::render(&file, &d)));
+    let mut program = lower(&module, &checked, Profile::Release)
+        .unwrap_or_else(|d| panic!("{}", diag::render(&file, &d)));
+    program.set_chain_limit(7);
+    let pack = emit(&program);
+    assert!(
+        pack.files["data/t/function/load.mcfunction"]
+            .contains("gamerule max_command_sequence_length 7")
+    );
+    assert!(
+        pack.files
+            .contains_key("data/minecraft/tags/function/load.json")
+    );
+}
+
 fn pack_of(body: &str) -> seam::emit::Datapack {
     let source = format!("{HEADER}{body}");
     let file = SourceFile::new("t.seam", source);

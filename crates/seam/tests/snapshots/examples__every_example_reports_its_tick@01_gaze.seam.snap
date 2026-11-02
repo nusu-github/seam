@@ -1,0 +1,10 @@
+---
+source: crates/seam/tests/examples.rs
+expression: tick_of(path)
+input_file: examples/01_gaze.seam
+---
+per tick
+  tick            4 + |@a|
+  total           4 + |@a|
+  scans per tick  0
+  chain limit     65536 (the default)

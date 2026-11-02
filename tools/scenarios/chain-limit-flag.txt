@@ -1,0 +1,14 @@
+# `seam build --chain-limit` (#94) on the vanilla server: `load` sets the limit, a function above 65536 finishes under it and is cut short without it.
+# Server: vanilla (`setup`). Pack: `cargo run -p seam-cli -- build tools/programs/long_chain.seam -o target/seam-lc --chain-limit 200000`, then `--pack target/seam-lc`; run with `--fresh-world`.
+!wait 1
+gamerule max_command_sequence_length
+!expect 200000
+function lc:long
+scoreboard players get #n lc.seam
+!expect has 30000
+# Back at the game's default, the same function stops part of the way
+gamerule max_command_sequence_length 65536
+scoreboard players set #n lc.seam 0
+function lc:long
+scoreboard players get #n lc.seam
+gamerule max_command_sequence_length 200000

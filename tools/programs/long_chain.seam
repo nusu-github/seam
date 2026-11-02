@@ -1,0 +1,12 @@
+// Probe: a function above the default chain limit (#94). With
+// `--chain-limit 200000` it finishes; at 65536 it is cut short.
+// Scenario: tools/scenarios/chain-limit-flag.txt.
+namespace lc
+
+score n: int
+
+fn long() {
+    for i in 0..30000 {
+        n = n + 1
+    }
+}

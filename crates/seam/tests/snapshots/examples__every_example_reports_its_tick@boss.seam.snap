@@ -1,0 +1,13 @@
+---
+source: crates/seam/tests/examples.rs
+expression: tick_of(path)
+input_file: examples/boss.seam
+---
+per tick
+  tick              15 + 3*|@a| + 17*|@a|*|@e[type=zombie,tag=boss_fight.Boss,distance=..10]|
+  boss/phase2.wake  5 + 48*|@e[type=zombie,tag=boss_fight.Boss,tag=boss_fight.co.boss.phase2]|   (coroutine, when a wake is due)
+  boss/phase2.poll  5 + 48*|@e[type=zombie,tag=boss_fight.Boss,tag=boss_fight.co.boss.phase2]|   (coroutine, while one waits on a condition)
+  total             25 + 3*|@a| + 17*|@a|*|@e[type=zombie,tag=boss_fight.Boss,distance=..10]| + 96*|@e[type=zombie,tag=boss_fight.Boss,tag=boss_fight.co.boss.phase2]|
+  scans per tick    2
+  with `assume`     25 + 139*|@a| + 96*|@e[type=zombie,tag=boss_fight.Boss,tag=boss_fight.co.boss.phase2]|
+  chain limit       65536 (the default)

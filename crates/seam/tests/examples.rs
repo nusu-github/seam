@@ -56,6 +56,35 @@ fn the_multi_file_program_builds_the_same_pack() {
     insta::assert_snapshot!(packs_of(&loaded.map, &loaded.module));
 }
 
+/// `seam cost --tick` of a program's release build.
+fn tick_of(path: &Path) -> String {
+    let text = std::fs::read_to_string(path).expect("the program is readable");
+    let file = SourceFile::new("t.seam", text);
+    let module = parse(&file).unwrap_or_else(|d| panic!("{}", diag::render(&file, &d)));
+    let checked = check(&module).unwrap_or_else(|d| panic!("{}", diag::render(&file, &d)));
+    let program = lower(&module, &checked, Profile::Release)
+        .unwrap_or_else(|d| panic!("{}", diag::render(&file, &d)));
+    seam::tick::tick_report(&program)
+}
+
+#[test]
+fn every_example_reports_its_tick() {
+    insta::glob!("../../../examples", "*.seam", |path| {
+        insta::assert_snapshot!(tick_of(path));
+    });
+}
+
+#[test]
+fn every_event_probe_reports_its_tick() {
+    insta::glob!(
+        "../../../tools/programs",
+        "{events,events2,changes,every}.seam",
+        |path| {
+            insta::assert_snapshot!(tick_of(path));
+        }
+    );
+}
+
 #[test]
 fn every_example_builds_the_same_pack() {
     insta::glob!("../../../examples", "*.seam", |path| {

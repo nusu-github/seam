@@ -1,0 +1,11 @@
+---
+source: crates/seam/tests/examples.rs
+expression: tick_of(path)
+input_file: examples/10_boids.seam
+---
+per tick
+  tick            5 + 10*|@e[type=block_display,tag=boids.Bird,distance=..1.5]|*|@e[type=block_display,tag=boids.Bird]| + 8*|@e[type=block_display,tag=boids.Bird,distance=..6]|*|@e[type=block_display,tag=boids.Bird]| + 65*|@e[type=block_display,tag=boids.Bird]|
+  total           5 + 10*|@e[type=block_display,tag=boids.Bird,distance=..1.5]|*|@e[type=block_display,tag=boids.Bird]| + 8*|@e[type=block_display,tag=boids.Bird,distance=..6]|*|@e[type=block_display,tag=boids.Bird]| + 65*|@e[type=block_display,tag=boids.Bird]|
+  scans per tick  2
+  with `assume`   5 + 929*|@e[type=block_display,tag=boids.Bird]|
+  chain limit     65536 (the default)

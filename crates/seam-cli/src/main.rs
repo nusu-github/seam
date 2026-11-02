@@ -45,6 +45,10 @@ enum Command {
         /// has its `values` merged, any other generated path is an error.
         #[arg(long, value_name = "PACK_DIR")]
         merge: Vec<PathBuf>,
+        /// Set `max_command_sequence_length` to N at the start of `load`. A
+        /// higher limit is paid in time: 0.2 to 0.5 microseconds per command.
+        #[arg(long, value_name = "N")]
+        chain_limit: Option<u64>,
     },
     /// Print the chain cost of every function of a program.
     Cost {
@@ -52,6 +56,13 @@ enum Command {
         /// Cost the debug build, contract checks included.
         #[arg(long)]
         debug: bool,
+        /// Add up one tick by entry point, count the scans of the world's
+        /// entities, and list what each event costs.
+        #[arg(long)]
+        tick: bool,
+        /// The limit `--tick` compares against, as `build --chain-limit`.
+        #[arg(long, value_name = "N")]
+        chain_limit: Option<u64>,
     },
     /// Write one of the built-in example programs as a data pack and print its costs.
     Example {
@@ -72,13 +83,31 @@ fn main() -> ExitCode {
             out,
             debug,
             merge,
+            chain_limit,
         } => match compile(&file, profile(debug)) {
-            Some(program) => write_pack(&program, &out, &merge),
+            Some(mut program) => {
+                if let Some(limit) = chain_limit {
+                    program.set_chain_limit(limit);
+                }
+                write_pack(&program, &out, &merge)
+            }
             None => ExitCode::FAILURE,
         },
-        Command::Cost { file, debug } => match compile(&file, profile(debug)) {
-            Some(program) => {
-                print_costs(&program);
+        Command::Cost {
+            file,
+            debug,
+            tick,
+            chain_limit,
+        } => match compile(&file, profile(debug)) {
+            Some(mut program) => {
+                if let Some(limit) = chain_limit {
+                    program.set_chain_limit(limit);
+                }
+                if tick {
+                    print!("{}", seam::tick::tick_report(&program));
+                } else {
+                    print_costs(&program);
+                }
                 ExitCode::SUCCESS
             }
             None => ExitCode::FAILURE,

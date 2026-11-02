@@ -13,3 +13,4 @@ pub mod cost;
 pub mod emit;
 pub mod examples;
 pub mod mir;
+pub mod tick;

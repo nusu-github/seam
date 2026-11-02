@@ -104,6 +104,33 @@ impl Cost {
     }
 }
 
+impl Cost {
+    /// The cost with the selectors of `bounds` replaced by their bounds.
+    pub fn substitute(&self, bounds: &BTreeMap<String, u64>) -> Cost {
+        let mut out = Cost {
+            constant: self.constant,
+            unknown: self.unknown,
+            ..Cost::default()
+        };
+        for (key, value) in &self.terms {
+            let mut coefficient = *value;
+            let mut rest = Vec::new();
+            for selector in key {
+                match bounds.get(selector) {
+                    Some(bound) => coefficient = coefficient.saturating_mul(*bound),
+                    None => rest.push(selector.clone()),
+                }
+            }
+            if rest.is_empty() {
+                out.constant = out.constant.saturating_add(coefficient);
+            } else {
+                *out.terms.entry(rest).or_insert(0) += coefficient;
+            }
+        }
+        out
+    }
+}
+
 impl fmt::Display for Cost {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut parts = Vec::new();
@@ -149,6 +176,94 @@ impl fmt::Display for CostError {
 pub fn chain_cost(program: &Program, id: FnId) -> Result<Cost, CostError> {
     let mut total = Cost::constant(1);
     total.add(&function_cost(program, id, &mut Vec::new())?);
+    Ok(total)
+}
+
+/// The chain of some of a function's commands, without the call.
+pub fn commands_cost(program: &Program, commands: &[Command]) -> Result<Cost, CostError> {
+    let mut total = Cost::default();
+    let mut stack = Vec::new();
+    for command in commands {
+        total.add(&command_cost(program, command, &mut stack)?);
+    }
+    Ok(total)
+}
+
+/// How many times one call of a function walks the world's entities, worst
+/// case, symbolic like the chain: the scans a chain does not show, because
+/// their time grows with what is loaded and their chain does not.
+pub fn world_scans(program: &Program, id: FnId) -> Result<Cost, CostError> {
+    function_scans(program, id, &mut Vec::new())
+}
+
+/// `world_scans` for some of a function's commands.
+pub fn commands_scans(program: &Program, commands: &[Command]) -> Result<Cost, CostError> {
+    let mut total = Cost::default();
+    let mut stack = Vec::new();
+    for command in commands {
+        total.add(&command_scans(program, command, &mut stack)?);
+    }
+    Ok(total)
+}
+
+fn function_scans(program: &Program, id: FnId, stack: &mut Vec<FnId>) -> Result<Cost, CostError> {
+    if stack.contains(&id) {
+        return Err(CostError::Recursive(id));
+    }
+    stack.push(id);
+    let mut total = Cost::default();
+    for command in &program.function(id).commands {
+        total.add(&command_scans(program, command, stack)?);
+    }
+    stack.pop();
+    Ok(total)
+}
+
+fn text_scans(text: &str) -> u64 {
+    seam_mc::selector::selectors_in(text)
+        .into_iter()
+        .filter(|selector| seam_mc::selector::scans_world(selector))
+        .count() as u64
+}
+
+/// A modifier's selectors, each once per context the modifiers before it
+/// produce; the body's once per context they all produce.
+fn command_scans(
+    program: &Program,
+    command: &Command,
+    stack: &mut Vec<FnId>,
+) -> Result<Cost, CostError> {
+    let mut total = Cost::default();
+    let mut contexts = Cost::constant(1);
+    for modifier in &command.modifiers {
+        let here = match modifier {
+            Modifier::As(selector) | Modifier::At(selector) => text_scans(selector),
+            Modifier::If(cond) | Modifier::Unless(cond) => match cond {
+                Cond::Entity(selector) => text_scans(selector),
+                Cond::Raw(text) => text_scans(text),
+                Cond::Call(id) => {
+                    total.add(&contexts.mul(&function_scans(program, *id, stack)?));
+                    0
+                }
+                _ => 0,
+            },
+            Modifier::Vanilla { text, .. } => text_scans(text),
+            _ => 0,
+        };
+        total.add(&contexts.mul(&Cost::constant(here)));
+        if let Some(selector) = modifier.fork() {
+            contexts = contexts.times(selector);
+        }
+    }
+    let body = match &command.body {
+        Body::Call(id) | Body::CallWith(id, _) | Body::CallArgs(id, _) => {
+            function_scans(program, *id, stack)?
+        }
+        Body::ReturnRun(inner) | Body::Execute(inner) => command_scans(program, inner, stack)?,
+        Body::Raw(text) => Cost::constant(text_scans(text)),
+        Body::None | Body::Return(_) | Body::ReturnFail | Body::ScoreSet { .. } => Cost::default(),
+    };
+    total.add(&contexts.mul(&body));
     Ok(total)
 }
 

@@ -1,0 +1,20 @@
+---
+source: crates/seam/tests/examples.rs
+expression: tick_of(path)
+input_file: tools/programs/events2.seam
+---
+per tick
+  _ev/scan                                        18 + 8*|@e[type=player,scores={eb.ev.death=1..}]| + 15*|@e[type=player,scores={eb.ev.leave=1..}]| + 3*|@e[type=player,scores={eb.ev.minecraft.custom+minecraft.jump=1..}]| + 5*|@e[type=player,scores={eb.t.menu=..-1}]| + 5*|@e[type=player,scores={eb.t.menu=1..}]| + 3*|@e[type=player,scores={eb.t.ready=1..}]| + 15*|@e[type=player]|
+  tick                                            1
+  total                                           19 + 8*|@e[type=player,scores={eb.ev.death=1..}]| + 15*|@e[type=player,scores={eb.ev.leave=1..}]| + 3*|@e[type=player,scores={eb.ev.minecraft.custom+minecraft.jump=1..}]| + 5*|@e[type=player,scores={eb.t.menu=..-1}]| + 5*|@e[type=player,scores={eb.t.menu=1..}]| + 3*|@e[type=player,scores={eb.t.ready=1..}]| + 15*|@e[type=player]|
+  scans per tick                                  0
+  chain limit                                     65536 (the default)
+per event
+  on Player.death                                 3
+  on Hero.death                                   2
+  on Player.join                                  4
+  on Hero.join                                    2
+  on Player.leave                                 4
+  on Player.stat minecraft.custom:minecraft.jump  3
+  on trigger ready                                3
+  on trigger menu                                 5

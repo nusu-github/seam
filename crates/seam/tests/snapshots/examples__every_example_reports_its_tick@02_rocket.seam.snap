@@ -1,0 +1,11 @@
+---
+source: crates/seam/tests/examples.rs
+expression: tick_of(path)
+input_file: examples/02_rocket.seam
+---
+per tick
+  launch.wake     5 + 45*|@e[tag=rocket.co.launch]|   (coroutine, when a wake is due)
+  launch.poll     5 + 45*|@e[tag=rocket.co.launch]|   (coroutine, while one waits on a condition)
+  total           10 + 90*|@e[tag=rocket.co.launch]|
+  scans per tick  2
+  chain limit     65536 (the default)

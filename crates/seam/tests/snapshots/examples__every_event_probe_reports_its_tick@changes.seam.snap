@@ -1,0 +1,17 @@
+---
+source: crates/seam/tests/examples.rs
+expression: tick_of(path)
+input_file: tools/programs/changes.seam
+---
+per tick
+  on change                18 + 3*|@e[type=player,tag=ch.Hero]| + 2*|@e[type=zombie,tag=ch.Elite]| + 15*|@e[type=zombie,tag=ch.Grunt]|
+  tick                     3 + |@e[type=zombie,tag=ch.Grunt,limit=10]|
+  total                    21 + 3*|@e[type=player,tag=ch.Hero]| + 2*|@e[type=zombie,tag=ch.Elite]| + |@e[type=zombie,tag=ch.Grunt,limit=10]| + 15*|@e[type=zombie,tag=ch.Grunt]|
+  scans per tick           7
+  chain limit              65536 (the default)
+per event
+  on change hp (Grunt)     8
+  on change hp (Grunt)     3
+  on change phase (Grunt)  2
+  on change hp (Elite)     2
+  on change coins (Hero)   2
