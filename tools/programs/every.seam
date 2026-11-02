@@ -1,0 +1,44 @@
+// Probe: `every` (#92, spec 3.12). Several blocks of one period at their own
+// phases, another period, a body that a low chain limit cuts short, and a
+// coroutine started from a block. Scenario: tools/scenarios/every.txt.
+namespace ev2
+
+score a: int
+score b: int
+score c: int
+score seconds: int
+score long_runs: int
+score long_end: int
+score sleepers: int
+
+every 5t {
+    a = a + 1
+}
+
+every 5t {
+    b = b + 1
+}
+
+every 5t {
+    c = c + 1
+}
+
+every 1s {
+    seconds = seconds + 1
+}
+
+every 3t {
+    long_runs = long_runs + 1
+    for i in 0..100 {
+        long_end = i
+    }
+}
+
+async fn sleeper() {
+    await 1t
+    sleepers = sleepers + 1
+}
+
+every 10t {
+    start sleeper()
+}

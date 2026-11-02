@@ -59,6 +59,8 @@ pub enum Item {
     Import(ImportDecl),
     /// `on Player.kill of Zombie at this cost <= 12 { ... }`
     Handler(HandlerDecl),
+    /// `every 1s { ... }`: the period in ticks, its span, and the body.
+    Every(u64, Span, Block),
 }
 
 /// An event handler (spec, events; D39): the game calls it. `class` is

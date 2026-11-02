@@ -2242,3 +2242,37 @@ inside each handler: a handler that returns early, or a chain cut short, would
 leave the shadow behind and fire again. An `nbt` field: it has no shadow score, and
 a per-tick read of its storage is what the price tags warn about (#96).
 
+## D42. `every <time> { }`: a periodic entry point over `schedule` (2026-11-03)
+
+Context. [#92](https://github.com/nusu-github/seam/issues/92). A watch that does not
+need every tick is the usual case in a distributed world, and a `schedule` costs
+little: 100 self-rescheduling functions took 0.03 ms per tick (measured 2026-11-02),
+a counter in the tick function 0.05 ms.
+
+Decision.
+
+- `every <time> { }` is a top-level entry with `tick`'s row and `tick`'s limits.
+  Each block is `<ns>:every/<k>`, in file order, and several of one period stay
+  separate functions. `every` is a word, not a keyword, as `on` is, so a name
+  `every` still parses; the entry is the word followed by a time.
+- The function's first line is `schedule function <ns>:every/<k> <time> replace`,
+  so that a body cut short by the chain limit does not stop the period, and the
+  rest is the body. `cost` prints one firing, `1 + body`.
+- `load` ends with `schedule function <ns>:every/<k> <1 + k mod period>t replace`:
+  always at least `1t`, never a direct call, because a world still loading has no
+  players or chunks and a `/reload` must not fire outside the period. The phases
+  spread blocks of one period over its ticks; coprime periods still coincide, which
+  is arithmetic. `replace` keeps a `/reload` from doubling them.
+- No `schedule clear` for a block that was removed, against the design:
+  `FunctionCallback` looks the function up and does nothing if it is gone, so the
+  pending entry fires once to no effect and does not come back. The storage entry
+  for the old count that the design proposed would be a cost for nothing.
+
+Consequences. `Item::Every`, `Lowerer::every_functions`;
+`tools/programs/every.seam` with `tools/scenarios/every.txt`; spec 3.12; syntax 1.
+Output of every existing program is unchanged.
+
+Alternatives. A counter in the tick function: pays every tick and shows in the
+tick's chain. `every 1s as Grunt`: decided against on 2026-11-02, a `for` in the
+body says the same and shows its scan.
+

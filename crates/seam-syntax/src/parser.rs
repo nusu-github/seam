@@ -851,6 +851,18 @@ impl<'a> Parser<'a> {
                     && matches!(self.peek_at(2), Some(Token::Ident(_)))))
     }
 
+    /// `every <time> { ... }`, a periodic entry point (spec 3.12).
+    fn every(&mut self) -> Parsed<Item> {
+        self.pos += 1; // `every`
+        let span = self.span();
+        let Some(Token::Time(ticks)) = self.peek() else {
+            unreachable!("the caller saw a time");
+        };
+        let ticks = *ticks;
+        self.pos += 1;
+        Ok(Item::Every(ticks, span, self.block()?))
+    }
+
     /// `on change <field>`, not a class named `change`.
     fn starts_change(&self) -> bool {
         matches!(self.peek_at(1), Some(Token::Ident(word)) if word == "change")
@@ -972,6 +984,12 @@ impl<'a> Parser<'a> {
                 .error_here(
                     "an item: `on change <field>` goes inside the `entity` that has the field",
                 )),
+            // `every` is a word too: `every <time>` at the start of an item.
+            Some(Token::Ident(word))
+                if word == "every" && matches!(self.peek_at(1), Some(Token::Time(_))) =>
+            {
+                self.every()
+            }
             Some(Token::Ident(word)) if word == "on" && self.starts_handler() => {
                 self.handler_decl().map(Item::Handler)
             }
@@ -3046,6 +3064,17 @@ mod tests {
         assert!(
             matches!(&args[4], SelectorArg::Vanilla { key, value: SelValue::Int(1) } if key.name == "limit")
         );
+    }
+
+    #[test]
+    fn every_is_an_entry_with_a_time_and_a_word_otherwise() {
+        let module = parse_text(
+            "namespace t\nevery 1s { }\nevery 7t { }\nfn f(every: int) { score n = every }\n",
+        )
+        .unwrap_or_else(|d| panic!("{d:?}"));
+        assert!(matches!(&module.items[0], Item::Every(20, ..)));
+        assert!(matches!(&module.items[1], Item::Every(7, ..)));
+        assert!(matches!(&module.items[2], Item::Fn(_)));
     }
 
     #[test]

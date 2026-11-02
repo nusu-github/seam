@@ -36,12 +36,12 @@ A line break does **not** terminate an incomplete statement:
 - **Keywords:**
   `anchored`, `as`, `assume`, `async`, `at`, `attach`, `await`, `break`,
   `cancel`, `const`, `continue`, `cost`, `detach`, `dyn`, `else`, `ensures`,
-  `entity`, `enum`, `every`, `extern`, `false`, `fn`, `for`, `if`, `import`,
+  `entity`, `enum`, `extern`, `false`, `fn`, `for`, `if`, `import`,
   `in`, `invariant`, `let`, `load`, `match`, `namespace`, `nbt`, `old`,
   `positioned`, `requires`, `return`, `score`, `start`, `summon`, `tag`, `this`,
   `tick`, `true`, `until`, `when`, `while`.
 - **Contextual and built-in identifiers** (not reserved keywords):
-  `on`, `of`, `by`, `advancement`, `trigger`, `change`, `sweep`, `poll`, `grace`,
+  `on`, `of`, `by`, `advancement`, `trigger`, `change`, `every`, `sweep`, `poll`, `grace`,
   `alive`, `count`, `exists`, `min`, `max`, `abs`, `swap`, `float`, `int`,
   `len`, `wrapping_add`, `wrapping_sub`, `wrapping_mul`, `sqrt`, `sin`, `cos`,
   `pow`, `floor`, `ceil`, `round`, `truncate`, `avg`, `result`, `success`,

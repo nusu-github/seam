@@ -981,6 +981,11 @@ A top-level `every <time> { ... }` block runs periodically with context row
   continues even if the body is cut short by `max_command_sequence_length`.
 - **Phase staggering:** To avoid firing all periodic tasks on the same tick,
   `<ns>:load` starts the `k`-th periodic entry point (`k = 0, 1, ...`) with an
-  initial delay of `1 + (k mod period_ticks)` ticks using `replace` (and clears
-  any leftover schedules if the number of `every` blocks decreased across a
-  `/reload`).
+  initial delay of `1 + (k mod period_ticks)` ticks using `replace`, so a
+  `/reload` restarts the phases instead of doubling the blocks. Blocks of coprime
+  periods (`5t` and `7t`) still coincide once per product of the periods. A block
+  removed from the program needs nothing: its pending `schedule` finds no function
+  and does nothing.
+- **Row and order:** The row is `tick`'s, and `await` is an error; `start f()`
+  starts a coroutine. Scheduled functions run after `#minecraft:tick` in the same
+  server tick (spec 3.10). The `cost` of a block is one firing, `1 + body`.

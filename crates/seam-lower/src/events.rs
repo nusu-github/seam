@@ -22,6 +22,7 @@ use seam_base::ctx::{At, ClassId, In, Row, This};
 use seam_check::{FnRef, HandlerMeta, HandlerTarget};
 use seam_mc::Score;
 use seam_mir::mir::{Body, Command, Cond, FnId, Modifier};
+use seam_syntax::ast::Item;
 use std::collections::BTreeMap;
 
 const DEATH: &str = "deathCount";
@@ -222,6 +223,40 @@ impl Lowerer<'_> {
         let scan = self.add_function("_ev/scan", Row::EMPTY);
         self.set_commands(scan, lines);
         Some(scan)
+    }
+
+    /// `<ns>:every/<k>` for each `every` block (spec 3.12, D42), and the lines
+    /// of `load` that start them. The function reschedules itself first, so
+    /// that the period survives a body cut short by the chain limit. `load`
+    /// starts each at its own phase, so that blocks of one period do not all
+    /// fire on one tick; `replace` keeps a `/reload` from doubling them. A
+    /// block removed from the program needs nothing: its pending `schedule`
+    /// finds no function, does nothing and does not come back.
+    pub(super) fn every_functions(&mut self) -> Vec<Command> {
+        let module = self.module;
+        let mut starts = Vec::new();
+        let mut k = 0;
+        for item in &module.items {
+            let Item::Every(period, _, block) = item else {
+                continue;
+            };
+            let path = format!("every/{k}");
+            let resource = format!("{}:{path}", self.program.namespace);
+            let mut fx = FnLower::new(&path, None, &self.objective, &self.storage);
+            fx.emit(Command::raw(format!(
+                "schedule function {resource} {period}t replace"
+            )));
+            let _ = self.block(&mut fx, block);
+            let commands = fx.finish();
+            let id = self.add_function(path, Row::EMPTY);
+            self.set_commands(id, commands);
+            let phase = 1 + k % period;
+            starts.push(Command::raw(format!(
+                "schedule function {resource} {phase}t replace"
+            )));
+            k += 1;
+        }
+        starts
     }
 
     /// `on change` (spec 3.12, D41): per field, a line per handler and then

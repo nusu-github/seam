@@ -2010,6 +2010,43 @@ fn a_subclass_is_copied_with_its_ancestor_and_a_handler_on_it_alone_with_itself(
     assert!(!lines.iter().any(|l| l.contains("prev")), "{lines:?}");
 }
 
+#[test]
+fn every_reschedules_itself_first_and_load_starts_each_at_its_phase() {
+    // #92, D42.
+    let body = "score n: int\nload { n = 1 }\nevery 1s { n = 2 }\nevery 5t { n = 3 }\nevery 5t { n = 4 }\nevery 1t { n = 5 }\n";
+    assert_eq!(
+        function(body, "every/0"),
+        [
+            "schedule function t:every/0 20t replace",
+            "scoreboard players set #n t.seam 2",
+        ]
+    );
+    assert_eq!(
+        function(body, "every/2")[0],
+        "schedule function t:every/2 5t replace"
+    );
+    let load = function(body, "load");
+    let starts: Vec<&String> = load.iter().filter(|l| l.starts_with("schedule")).collect();
+    assert_eq!(
+        starts,
+        [
+            "schedule function t:every/0 1t replace",
+            "schedule function t:every/1 2t replace",
+            "schedule function t:every/2 3t replace",
+            "schedule function t:every/3 1t replace",
+        ]
+    );
+    // After the user's `load`, whose state the blocks may read.
+    let user = load
+        .iter()
+        .position(|l| l == "scoreboard players set #n t.seam 1")
+        .expect("the user's load");
+    let first = load.iter().position(|l| l.starts_with("schedule")).unwrap();
+    assert!(user < first, "{load:?}");
+    // One command, the reschedule, and the body.
+    assert_eq!(cost_of(body, "every/0"), "3");
+}
+
 fn pack_of(body: &str) -> seam::emit::Datapack {
     let source = format!("{HEADER}{body}");
     let file = SourceFile::new("t.seam", source);

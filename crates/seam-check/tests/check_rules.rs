@@ -1192,6 +1192,12 @@ on Player.kill of Boss at this { k = k + 1; particle minecraft:flame ~ ~1 ~ 0 0 
         "`on/trigger_Menu` cannot name a function",
     );
     rejects("fn fooBar() { }\n", "`fooBar` cannot name a function");
+    // `every` (#92): the row of `tick`.
+    accepts("score n: int\nevery 1s { n = n + 1 }\nevery 3t { for b in @e[Boss] { b.hit(1) } }\n");
+    rejects("every 0t { }\n", "the period of `every` is at least `1t`");
+    rejects("every 1s { await 1t }\n", "await");
+    rejects("every 1s { b() }\nfn b() at { }\n", "requires");
+    rejects("every 1s { tp @s ~ ~ ~ }\n", "");
     // `on change` (#91).
     accepts(
         "entity G : minecraft:zombie { score hp: int\n fn r() { }\n on change hp at this cost <= 9 { if hp < old(hp) { r() } }\n on change hp { score d = old(this.hp) }\n}\nentity E : G { on change hp { } }\n",

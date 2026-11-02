@@ -1009,6 +1009,7 @@ impl<'a> Lowerer<'a> {
         }
         first.extend(self.change_scan());
         tick_commands.splice(0..0, first);
+        let everies = self.every_functions();
         let mut fx = FnLower::new("load", None, &self.objective, &self.storage);
         for block in &load_blocks {
             let _ = self.block(&mut fx, block);
@@ -1120,6 +1121,7 @@ impl<'a> Lowerer<'a> {
         }
         load_commands.append(&mut fx.out);
         load_commands.append(&mut load_user);
+        load_commands.extend(everies);
 
         if !tick_commands.is_empty() {
             let id = self.add_function("tick", Row::EMPTY);
