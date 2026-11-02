@@ -1756,3 +1756,103 @@ than a standalone language, and its `highlight.js` engine cannot consume
 optimizations (such as D19's region IR or macro fusion) would continue to
 churn the language specification, and unimplemented discussions in prose
 drift from the issue tracker.
+
+## D35. Seam is a systems language for the Minecraft VM; game objects are frameworks above it (2026-11-02)
+
+Status: decided on 2026-11-02 by the author. The six primitives it asks
+for are design items of v0.3 and v0.4 (tracked as issues where one
+exists) and are decided in detail when each lands, as the items of D19
+to D21 are.
+
+Context. The roadmap toward version 1.0 (an adventure or minigame map
+shipped with all of its logic in Seam) had placed, after the events of
+[#7](https://github.com/nusu-github/seam/issues/7), a row of game-object
+declarations: `item` over data components
+([#25](https://github.com/nusu-github/seam/issues/25)), `dialog`,
+`region` with `on enter` and `on leave`, and an NPC class with
+`on interact`. The measurements of 2026-11-02 made the price of each
+such declaration concrete: a player's NBT read costs 9 µs plus 0.3 µs
+per unlocked recipe (over 500 µs with every recipe unlocked), in a tick
+function and in a `tick` advancement alike; a selector scan is
+proportional to the entity count of the whole world (27 ns per entity,
+150 µs per scan at 5,305 entities), with `limit=1` and `x,y,z,distance`
+the only forms that are not; a chain unit costs 0.2 to 0.5 µs. A review
+of the roadmap against those numbers asked which declarations the
+compiler must carry and which a library written in Seam could carry as
+well.
+
+Decisions.
+
+- Seam is a systems language for the virtual machine that Java Edition
+  exposes through data packs: instructions as thin as C, checks as hard
+  as Rust or SPARK. The language carries the primitives of that machine
+  (context rows, value locations, entity classes and multiplicities,
+  entry points, contracts, the cost model) and nothing above them.
+  Spec 1 states the thesis. Spec 1.2 states the three tests a construct
+  must pass to enter the language (thinness: the lowering is what an
+  expert writes by hand and every command is attributable and counted;
+  proof: it rejects at compile time a bug that hand-written mcfunction
+  shows only at run time; foundation: it lets a mechanism be written as
+  a Seam module without changing the compiler) and lists what stays out.
+- Game-object declarations are withdrawn from the language: `item`
+  ([#25](https://github.com/nusu-github/seam/issues/25)) is no longer a
+  planned feature, and `dialog`, `region`, `on enter`, `on leave` and
+  `on interact` are not filed. Each is a framework, a Seam module plus
+  `--merge` JSON. A region is six constants and a shadow tag over a
+  selector with `x`, `y`, `z`, `dx`, `dy`, `dz`. A dialog is JSON whose
+  buttons run `/trigger`, received by a trigger handler. An item with
+  charges is an advancement trigger with an item predicate, received by
+  an event handler, with its state in a score.
+- The compiler generates only resources that wire the program into the
+  execution model: `function/` and the `tick`/`load` tags today; an
+  advancement or predicate directory when an event handler needs one to
+  receive the game's call; an entity type tag when a class spans vanilla
+  types ([#33](https://github.com/nusu-github/seam/issues/33)).
+  Data-driven resources (loot tables, item modifiers, dialogs,
+  enchantments, recipes, structures) are never generated from language
+  constructs; they come in through `--merge` (D31).
+- Six primitives are what frameworks need and the language lacks. They
+  go to v0.3 (1 to 4 and 6) and v0.4 (5):
+  1. The spatial selector keys `x`, `y`, `z`, `dx`, `dy`, `dz` take a
+     single value, which may be a compile-time constant expression, and
+     a selector that gives all three of `x`, `y`, `z` does not require
+     `at` (it measures from its own origin, in the execution dimension).
+     Today the checker reads these keys as ranges, which the game
+     rejects, demands `at` for `dx`/`dy`/`dz` even with `x`, `y`, `z`
+     present, and the lowering emits a `const` on the right side as its
+     name.
+  2. A file read through `import`
+     ([#9](https://github.com/nusu-github/seam/issues/9)) may omit its
+     `namespace` and inherits the root file's, so a library file is
+     reusable across packs unchanged.
+  3. A physical name on `score` and `tag` fields and on globals,
+     `score hp: int in "boss_hp"`, `score x: int in "$sin.x bs.in"`
+     ([#85](https://github.com/nusu-github/seam/issues/85)), which with
+     `extern fn` ([#35](https://github.com/nusu-github/seam/issues/35))
+     types the register interface of an external pack.
+  4. An escape hatch on event handlers that takes any advancement
+     trigger and its conditions JSON, so a framework reaches every
+     trigger of 26.3, and of later versions, without a compiler change
+     ([#7](https://github.com/nusu-github/seam/issues/7)).
+  5. The entity's ID score read as an `int` (`e.id`) and a selector key
+     `id == <expr>` that scans for it, in place of a reference type
+     ([#8](https://github.com/nusu-github/seam/issues/8)): the scan and
+     the possible absence stay visible in the source and in `seam cost`.
+  6. `const for` loop constants folded inside selector arguments and
+     command splices ([#18](https://github.com/nusu-github/seam/issues/18)).
+
+Consequences. `docs/spec.md` 1, 1.1, 1.2 and 3.10. The private roadmap
+and the v0.3.0 design are realigned to this decision.
+[#25](https://github.com/nusu-github/seam/issues/25) is to be closed as
+withdrawn; items 1, 2 and 4 get issues when v0.3 is filed.
+
+Alternatives. Game-engine-style declarations
+(`item Name { score charges: int; on use { } }`), as the earlier roadmap
+had them: one syntax for a 0.3 µs score and a 500 µs NBT write fails the
+thinness test, and the compiler would have to track the item component
+schema of every game version. A reference type `ref T` with
+`b.owner.hp` ([#8](https://github.com/nusu-github/seam/issues/8) as
+filed): the scan behind the dot is hidden, whereas the ID and an
+explicit selector keep it in view. A standard library inside the
+compiler ([#27](https://github.com/nusu-github/seam/issues/27)): once
+`import` lands, a library is a Seam module and needs no compiler change.

@@ -11,11 +11,12 @@ counts commands.
 
 ## 1. Purpose
 
-Seam is a language that compiles to Minecraft Java Edition data packs:
-`.mcfunction` files plus the JSON tags and metadata around them. Its purpose is
-not to bring a general-purpose programming language into Minecraft, but to
-capture in the type system the parts of mcfunction's execution model that data
-pack authors otherwise track by hand:
+Seam is a systems language for the virtual machine that Minecraft Java Edition
+exposes through data packs: `.mcfunction` files plus the JSON tags and metadata
+around them. Its purpose is not to bring a general-purpose programming language
+into Minecraft, nor to hide mcfunction behind a game-engine API, but to capture
+in the type system the parts of mcfunction's execution model that data pack
+authors otherwise track by hand:
 
 - **Execution contexts:** the implicit `@s` executor, execution position, and
   dimension that `execute` establishes and that functions silently depend on;
@@ -24,26 +25,95 @@ pack authors otherwise track by hand:
 - **Selector multiplicity:** how many entities a selector or relation yields
   (one, zero-or-one, or zero-or-many);
 - **Tick budgets & multi-tick control flow:** what a function costs in commands
-  per chain, and how multi-tick sequences suspend and resume across ticks.
+  per chain, and how multi-tick sequences suspend and resume across ticks;
+- **Entry points:** the paths by which the game calls the program (`tick`,
+  `load`, and the scheduled wake-ups of coroutines), each with a fixed context
+  row and a cost of its own ([3.10](#_3-10-entry-points-and-pack-boundaries)).
 
 The core thesis of Seam is that **the world side is objects** (entities and the
 execution context), **the computation side is expressions**, and **the seam
 between them is explicit in the source**.
 
+The position Seam aims for is the one C holds over a machine and SPARK or Rust
+hold over unchecked code: **instructions as thin as C, checks as hard as
+Rust / SPARK.** Every command the compiler emits is one an experienced author
+would have written by hand for the same construct, and the mistakes that
+silently break hand-written mcfunction at run time—a `~` without a position, a
+method run on an entity that no longer exists, a chain past
+`max_command_sequence_length`—are rejected before the game runs.
+
 ### 1.1 Where Seam fits in the ecosystem
 
-Seam is designed for entity-heavy data packs where execution contexts,
-per-entity state, coroutines, and tick command budgets are worth checking
-statically before the game runs. Depending on your project, another tool in the
-Minecraft ecosystem may be a better fit—or a natural companion via `--merge`:
+Seam is designed for entity-heavy data packs and for maps driven by many small
+entry points, where execution contexts, per-entity state, coroutines, and tick
+command budgets are worth checking statically before the game runs. Depending
+on your project, another tool in the Minecraft ecosystem may be a better fit—or
+a natural companion via `--merge`:
 
 | Tool / Approach | Best used when | Relationship to Seam |
 |---|---|---|
 | **Spyglass** | Your pack is small and editor syntax/argument checks on plain `.mcfunction` are sufficient. | No build step required. Seam embeds comparable 26.3 Brigadier command-tree checks alongside static context-row and cost verification. |
-| **Bookshelf** | You want a ready-made library of gameplay helpers (raycasting, math, schedules, block manipulation). | Seam does not bundle a gameplay helper library, but a Seam program can call directly into Bookshelf via `seam build --merge`. |
+| **Bookshelf** | You want a ready-made library of gameplay helpers (raycasting, math, schedules, block manipulation). | Seam does not bundle a gameplay helper library; libraries are the layer above the language ([1.2](#_1-2-scope-what-belongs-in-the-language)). A Seam program can call directly into Bookshelf via `seam build --merge`. |
 | **Bolt / mc-build** | Your primary goal is compile-time metaprogramming and unrolling templates into many generated files. | Seam focuses on static typing, context safety, and runtime state machines rather than arbitrary compile-time code generation. |
 | **Sniffer / CommandCrafter** | You want an interactive step debugger attached to a running server. | Seam's `--debug` mode compiles contracts (`requires`, `ensures`, `invariant`) and arithmetic overflow watches into runtime chat diagnostics; step debuggers can inspect the generated `.mcfunction` output directly. |
 | **Server Mods (Fabric / NeoForge)** | Your server allows mods and needs full access to the Java engine. | Data packs—and therefore Seam—only reach what Minecraft commands and registries expose. |
+
+### 1.2 Scope: what belongs in the language
+
+Seam is one layer of three. The game provides the machine: entities,
+scoreboards, storage, selectors, `execute`, `schedule`, and the entry points
+through which it calls functions. The language provides typed primitives over
+that machine: execution context rows, value locations, entity classes and
+multiplicities, entry points, contracts, and the static cost model. Everything
+above—items with charges, dialogs and menus, regions with enter and leave
+events, NPCs, quests—is a **framework**: ordinary Seam modules together with the
+data-driven JSON resources they need, brought into the pack with `--merge`.
+
+A construct is admitted into the language only if it passes all three of the
+following tests. A construct that fails any one of them is written above the
+language instead.
+
+1. **Thinness (the C test).** The construct lowers to the shortest
+   `.mcfunction` an experienced author would write for it, and every command
+   the compiler emits is attributable to a construct in the source and counted
+   by `seam cost`. No construct hides an entity NBT read, a storage macro, or
+   an unbounded `@e` scan behind an innocent-looking expression; where such a
+   cost is unavoidable, the source opts into it explicitly—an `nbt` field
+   declaration ([3.4](#_3-4-values-and-locations)), `dyn`
+   ([3.6](#_3-6-dynamic-features-dyn)), or a capture
+   ([3.3](#_3-3-entities-classes-and-multiplicity)).
+2. **Proof (the Rust / SPARK test).** The construct lets the checker reject at
+   compile time a class of bug that hand-written mcfunction only reveals at run
+   time: a position or executor the function was never given, an entity that
+   may be absent, a command chain past the game's limit, a value written to a
+   location whose cost the author did not choose.
+3. **Foundation (the framework test).** The construct is a primitive that lets
+   a higher-level mechanism be written as a Seam module—without changing the
+   compiler—rather than being that mechanism itself.
+
+Accordingly, the following are **not** language features and will not become
+ones:
+
+- Game-object declarations (`item`, `dialog`, `region`, NPC, menu, quest, and
+  the like). One syntax would hide costs of very different sizes (a 0.3 µs
+  score next to a 500 µs player NBT write) and tie the compiler to data-driven
+  JSON schemas that change with every game version. They are frameworks.
+- A bundled library of gameplay helpers (raycasting, menus, particle shapes,
+  math). Libraries are Seam modules or external packs such as Bookshelf.
+- Typed builders for data-driven resources: loot tables, item modifiers,
+  dialogs, enchantments, recipes, structures. They stay JSON and arrive through
+  `--merge`.
+- Arbitrary build-time metaprogramming, game versions before 26.3
+  (decision D1), a live debugger, a beginner-first surface, and ports of general-purpose
+  languages.
+
+The compiler generates only the resources that wire a program into the game's
+execution model. Today those are `data/<ns>/function/` and the `tick` and
+`load` function tags ([3.10](#_3-10-entry-points-and-pack-boundaries)). A
+further resource kind is generated only when a language construct needs it to
+receive the game's call, and the compiler then owns that directory in the same
+way as `function/`. Everything else in the pack is authored by hand or by
+another tool and merged in.
 
 ---
 
@@ -68,7 +138,7 @@ comparison model.
 | `schedule` runs a function on a future tick from the server command source with no entity context. | Multi-tick code (`async fn`) compiles to a state machine that re-establishes its own entity context on wake-up ([3.8](#_3-8-multi-tick-control-flow-flat-async)). |
 
 The exact 26.3 mechanics and server measurements that the compiler relies on
-are documented in [Compiler Internals & Game Model](internals.md#2-java-edition-263-game-model).
+are documented in [Compiler Internals & Game Model](internals.md#_2-java-edition-26-3-game-model).
 
 ---
 
@@ -500,7 +570,7 @@ The compiler tracks two cost metrics:
   - `0` for `return <value>`, and the inner command's cost alone for top-level
     `return result of <command>` (`return run`).
 - **`time`:** A weighted relative cost derived from server benchmarks
-  ([Compiler Internals & Game Model](internals.md#5-lowering-cost-weights))
+  ([Compiler Internals & Game Model](internals.md#_5-lowering-cost-weights))
   that the compiler uses to choose between scoreboard operations and inline
   providers/predicates.
 
@@ -539,13 +609,19 @@ clause.
   - All other generated functions (`.body`, `.k<n>`, `.m<n>`, `.arm<n>`,
     `_rt/`, `_dbg/`), objectives (`<ns>.seam`, `<ns>.id`, `<ns>.co.*`), and
     `$`-prefixed score holders belong to the compiler and may change between
-    builds ([Compiler Internals & Game Model](internals.md#31-naming-and-runtime-layout)).
+    builds ([Compiler Internals & Game Model](internals.md#_3-1-naming-and-runtime-layout)).
 - **Output directory and `--merge`.**
+  The compiler generates only the resources that wire the program into the
+  game's execution model ([1.2](#_1-2-scope-what-belongs-in-the-language)):
+  `data/<ns>/function/`, the `tick` and `load` function tags under
+  `data/minecraft/tags/function/`, and `pack.mcmeta`. No language construct
+  generates a data-driven resource (a loot table, an item modifier, a dialog,
+  an enchantment, a recipe, a structure).
   `seam build <file> -o <out>` owns `<out>/data/<ns>/function/` and clears it
   before writing, warning if any files from a previous build were removed.
-  Hand-written data pack files (predicates, loot tables, structures, or
-  hand-written functions) are kept in a separate directory and merged at build
-  time with `--merge <pack-dir>` (repeatable): tag JSON files (`data/*/tags/**/*.json`)
+  Hand-written data pack files (predicates, loot tables, structures, dialogs,
+  or hand-written functions) are kept in a separate directory and merged at
+  build time with `--merge <pack-dir>` (repeatable): tag JSON files (`data/*/tags/**/*.json`)
   have their `values` arrays merged, `pack.mcmeta` in merged directories is
   ignored with a warning, and any other path collision is an error checked
   before modifying `<out>`.
