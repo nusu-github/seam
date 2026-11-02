@@ -1,0 +1,81 @@
+# Unit chain costs of record-statement pieces; raising the chain limit from a function; timing of 4-arm dispatch and macro cache behaviour
+forceload add -32 -32 32 32
+!wait 2
+gamerule advance_time false
+gamerule spawn_mobs false
+kill @e[type=!player]
+scoreboard players reset * opt
+scoreboard players set #mode opt 0
+scoreboard players set #v opt 3
+gamerule max_command_sequence_length 1000
+# pieces (cost = 997 - #c)
+scoreboard players set #c opt 0
+function opt:m/u_store
+scoreboard players get #c opt
+scoreboard players set #c opt 0
+function opt:m/u_mac_data
+scoreboard players get #c opt
+data get storage opt:cur
+scoreboard players set #c opt 0
+function opt:m/u_mac_exec
+scoreboard players get #c opt
+scoreboard players get #b opt
+scoreboard players set #c opt 0
+function opt:m/u_plain_data
+scoreboard players get #c opt
+scoreboard players set #c opt 0
+function opt:m/u_plain_exec
+scoreboard players get #c opt
+scoreboard players set #c opt 0
+function opt:m/u_fn_data
+scoreboard players get #c opt
+# the chain limit raised by the pack itself: a 70k-command chain under the default, then after `opt:raise_limit`
+gamerule max_command_sequence_length 65536
+scoreboard players set #c opt 0
+function opt:v/big70k
+scoreboard players get #c opt
+function opt:raise_limit
+gamerule max_command_sequence_length
+scoreboard players set #c opt 0
+function opt:v/big70k
+scoreboard players get #c opt
+!expect has 70000
+gamerule max_command_sequence_length 65536
+# timing: 4-arm dispatch (macro cache holds all 4) vs 16 and 64 (cache misses), modes 6..9 and 13, 17
+tick sprint 3000
+!wait 5
+tick sprint 3000
+!wait 5
+scoreboard players set #mode opt 6
+tick sprint 3000
+!wait 4
+tick sprint 3000
+!wait 4
+scoreboard players set #mode opt 7
+tick sprint 3000
+!wait 4
+tick sprint 3000
+!wait 4
+scoreboard players set #mode opt 8
+tick sprint 3000
+!wait 4
+tick sprint 3000
+!wait 4
+scoreboard players set #mode opt 9
+tick sprint 3000
+!wait 4
+tick sprint 3000
+!wait 4
+scoreboard players set #mode opt 13
+tick sprint 3000
+!wait 4
+tick sprint 3000
+!wait 4
+scoreboard players set #mode opt 17
+tick sprint 3000
+!wait 4
+tick sprint 3000
+!wait 4
+scoreboard players set #mode opt 0
+tick sprint 3000
+!wait 4

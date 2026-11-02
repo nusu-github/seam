@@ -1,0 +1,74 @@
+# Enchantment effect components with run_function: tick, location_changed, post_attack (attacker and victim), hit_block; slots gating; dialog loading
+forceload add -32 -32 32 32
+!wait 2
+gamerule advance_time false
+gamerule spawn_mobs false
+time set midnight
+kill @e[type=!player]
+scoreboard players reset * ev
+scoreboard players set #mode ev 0
+!wait 1
+player Bot spawn at 0 -60 0 facing 0 0 in minecraft:overworld in survival
+!wait 3
+advancement revoke Bot everything
+scoreboard players reset * ev
+# The enchanted stick in the selected hotbar slot
+give Bot minecraft:stick[minecraft:enchantments={"ev:probe":1},minecraft:tooltip_display={hidden_components:["minecraft:enchantments"]}]
+!wait 2
+scoreboard players get #e.tick ev
+scoreboard players get #e.tick.player ev
+scoreboard players get #e.move ev
+data get entity @e[type=marker,tag=ev.at_tick,limit=1] Pos
+data get entity Bot Pos
+!wait 1
+scoreboard players get #e.tick ev
+# location_changed: move one block
+player Bot move forward
+!wait 1
+player Bot stop
+scoreboard players get #e.move ev
+scoreboard players get #e.move.player ev
+data get entity Bot Pos
+data get entity @e[type=marker,tag=ev.at_move,limit=1] Pos
+# post_attack: hit a zombie with the stick
+tp Bot 0 -60 0
+summon zombie 0 -60 2 {Tags:["ev.Z"],NoAI:1b,Silent:1b}
+player Bot look at 0 -59.2 2
+!wait 1
+player Bot attack once
+!wait 1
+scoreboard players get #e.hit_victim ev
+scoreboard players get #e.hit_victim.zombie ev
+scoreboard players get #e.hit_victim.player ev
+scoreboard players get #e.hit_attacker ev
+scoreboard players get #e.hit_attacker.player ev
+data get entity @e[type=marker,tag=ev.at_hit_victim,limit=1] Pos
+data get entity @e[type=marker,tag=ev.at_hit_attacker,limit=1] Pos
+kill @e[type=zombie]
+# hit_block: break the grass block in front (hand speed, about 1s)
+player Bot look at 0 -61 2
+!wait 1
+player Bot attack continuous
+!wait 2
+player Bot stop
+execute if block 0 -61 2 minecraft:air
+scoreboard players get #e.block ev
+scoreboard players get #e.block.player ev
+data get entity @e[type=marker,tag=ev.at_block,limit=1] Pos
+scoreboard players get Bot ev.mined
+# slots: move the stick to the offhand; tick should stop
+scoreboard players get #e.tick ev
+player Bot swapHands
+!wait 1
+scoreboard players get #e.tick ev
+!wait 1
+scoreboard players get #e.tick ev
+data get entity Bot equipment.offhand
+player Bot swapHands
+!wait 1
+scoreboard players get #e.tick ev
+# dialog: the pack loaded, show and clear on a fake player
+dialog show Bot ev:shop
+dialog clear Bot
+scoreboard players get #sell ev
+player Bot kill

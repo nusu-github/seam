@@ -1,0 +1,98 @@
+# Does the player nbt check scale with players? fresh bot alone, old bot B1 alone, 4 fresh bots; modes 58 (if data) and 61 (if predicate nbt), 500 ticks
+forceload add -32 -32 32 32
+!wait 2
+gamerule advance_time false
+gamerule spawn_mobs false
+time set midnight
+kill @e[type=!player]
+scoreboard players reset * o2
+scoreboard players set #mode o2 0
+!wait 1
+player B20 spawn at 0 -60 0 facing 0 0 in minecraft:overworld in survival
+!wait 6
+list
+!expect 1 of a max
+data get entity B20
+# 1 fresh bot
+tick sprint 500
+!wait 4
+tick sprint 500
+!wait 4
+scoreboard players set #mode o2 58
+tick sprint 500
+!wait 10
+tick sprint 500
+!wait 10
+scoreboard players set #mode o2 61
+tick sprint 500
+!wait 10
+tick sprint 500
+!wait 10
+scoreboard players set #mode o2 59
+tick sprint 500
+!wait 10
+tick sprint 500
+!wait 10
+scoreboard players set #mode o2 0
+player B20 kill
+!wait 2
+player B1 spawn at 0 -60 0 facing 0 0 in minecraft:overworld in survival
+!wait 6
+list
+!expect 1 of a max
+data get entity B1
+# 1 old bot (B1)
+tick sprint 500
+!wait 4
+tick sprint 500
+!wait 4
+scoreboard players set #mode o2 58
+tick sprint 500
+!wait 10
+tick sprint 500
+!wait 10
+scoreboard players set #mode o2 61
+tick sprint 500
+!wait 10
+tick sprint 500
+!wait 10
+scoreboard players set #mode o2 59
+tick sprint 500
+!wait 10
+tick sprint 500
+!wait 10
+scoreboard players set #mode o2 0
+player B1 kill
+!wait 2
+player B20 spawn at 0 -60 2 facing 0 0 in minecraft:overworld in survival
+player B21 spawn at 1 -60 2 facing 0 0 in minecraft:overworld in survival
+player B22 spawn at 2 -60 2 facing 0 0 in minecraft:overworld in survival
+player B23 spawn at 3 -60 2 facing 0 0 in minecraft:overworld in survival
+!wait 8
+list
+!expect 4 of a max
+# 4 fresh bots
+tick sprint 500
+!wait 4
+tick sprint 500
+!wait 4
+scoreboard players set #mode o2 58
+tick sprint 500
+!wait 10
+tick sprint 500
+!wait 10
+scoreboard players set #mode o2 61
+tick sprint 500
+!wait 10
+tick sprint 500
+!wait 10
+scoreboard players set #mode o2 59
+tick sprint 500
+!wait 10
+tick sprint 500
+!wait 10
+scoreboard players set #mode o2 0
+player B20 kill
+player B21 kill
+player B22 kill
+player B23 kill

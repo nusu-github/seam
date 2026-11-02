@@ -1,0 +1,93 @@
+# Player nbt check cost vs recipe book size: old B1 (138 KB recipeBook), after `recipe take B1 *`, fresh B20 before/after `advancement grant everything`; mode 58 = `as @a if data entity @s {…}` x100, 500 ticks
+forceload add -32 -32 32 32
+!wait 2
+gamerule advance_time false
+gamerule spawn_mobs false
+kill @e[type=!player]
+scoreboard players reset * o2
+scoreboard players set #mode o2 0
+!wait 1
+player B1 spawn at 0 -60 0 facing 0 0 in minecraft:overworld in survival
+!wait 6
+list
+!expect 1 of a max
+# B1 as loaded
+scoreboard players set #mode o2 0
+tick sprint 500
+!wait 4
+tick sprint 500
+!wait 4
+scoreboard players set #mode o2 58
+tick sprint 500
+!wait 30
+tick sprint 500
+!wait 30
+scoreboard players set #mode o2 0
+!wait 2
+recipe take B1 *
+!wait 2
+data get entity B1 recipeBook
+# B1 after recipe take *
+scoreboard players set #mode o2 0
+tick sprint 500
+!wait 4
+tick sprint 500
+!wait 4
+scoreboard players set #mode o2 58
+tick sprint 500
+!wait 30
+tick sprint 500
+!wait 30
+scoreboard players set #mode o2 0
+!wait 2
+player B1 kill
+!wait 2
+player B20 spawn at 0 -60 0 facing 0 0 in minecraft:overworld in survival
+!wait 6
+list
+!expect 1 of a max
+# fresh B20
+scoreboard players set #mode o2 0
+tick sprint 500
+!wait 4
+tick sprint 500
+!wait 4
+scoreboard players set #mode o2 58
+tick sprint 500
+!wait 10
+tick sprint 500
+!wait 10
+scoreboard players set #mode o2 0
+!wait 2
+advancement grant B20 everything
+!wait 3
+data get entity B20 recipeBook.recipes[0]
+# B20 after grant everything
+scoreboard players set #mode o2 0
+tick sprint 500
+!wait 4
+tick sprint 500
+!wait 4
+scoreboard players set #mode o2 58
+tick sprint 500
+!wait 30
+tick sprint 500
+!wait 30
+scoreboard players set #mode o2 0
+!wait 2
+recipe take B20 *
+!wait 2
+# B20 after recipe take *
+scoreboard players set #mode o2 0
+tick sprint 500
+!wait 4
+tick sprint 500
+!wait 4
+scoreboard players set #mode o2 58
+tick sprint 500
+!wait 10
+tick sprint 500
+!wait 10
+scoreboard players set #mode o2 0
+!wait 2
+player B20 kill

@@ -1,0 +1,12 @@
+# Part 2: after the restart, read the offline bot's scores (a leave_game of 1 means the stop awarded and saved it)
+scoreboard players get B30 ev.leave
+!expect B30 has 1
+scoreboard players get B30 ev.join
+!expect B30 has 7
+# and a normal disconnect for comparison: spawn, kill (= disconnect), read
+player B31 spawn at 0 -60 0 facing 0 0 in minecraft:overworld in survival
+!wait 6
+player B31 kill
+!wait 2
+scoreboard players get B31 ev.leave
+!expect B31 has 1

@@ -1,0 +1,166 @@
+# Pushed triggers: kill, hurt (both ways), placed_block, consume, using, effects, dimension, location, region; the other entity through relations
+forceload add -32 -32 32 32
+!wait 2
+gamerule advance_time false
+gamerule spawn_mobs false
+time set midnight
+kill @e[type=!player]
+scoreboard players reset * ev
+scoreboard players set #mode ev 0
+!wait 1
+player Bot spawn at 0 -60 0 facing 0 0 in minecraft:overworld in survival
+!wait 5
+list
+!expect Bot
+advancement revoke Bot everything
+!wait 1
+scoreboard players reset * ev
+# player_killed_entity: reward row (@s, position, dimension), timing, `on target`, and chain accounting (limit 25). A zombie has 2 armor, so a 1-damage punch leaves 0.08 of 1 hp; start at 0.5.
+summon zombie 0 -60 2 {Tags:["ev.Target"],Health:0.5f,NoAI:1b,Silent:1b}
+gamerule max_command_sequence_length 25
+player Bot look at 0 -59.2 2
+!wait 1
+player Bot attack once
+!wait 2
+gamerule max_command_sequence_length 65536
+scoreboard players get Bot ev.kills
+!expect has 1
+scoreboard players get #kill.s_is_player ev
+scoreboard players get #kill.in_ow ev
+scoreboard players get #kill.victim_alive ev
+scoreboard players get #kill.victim_dt0 ev
+scoreboard players get #kill.on_target ev
+scoreboard players get #kill.when ev
+scoreboard players get #chain ev
+data get entity @e[type=marker,tag=ev.at_kill,limit=1] Pos
+data get entity Bot Pos
+scoreboard players get Bot ev.kz
+scoreboard players get Bot ev.dmg
+scoreboard players get Bot ev.pk
+execute if entity @e[tag=ev.Target]
+execute if entity @e[tag=ev.was_target]
+!wait 1
+execute if entity @e[tag=ev.Target]
+# player_hurt_entity: a fake player's punch, then the damage command `by Bot`
+scoreboard players set #hurt ev 0
+scoreboard players set #hurt_by ev 0
+summon zombie 0 -60 2 {Tags:["ev.Z"],NoAI:1b,Silent:1b}
+player Bot look at 0 -59.2 2
+!wait 1
+player Bot attack once
+!wait 1
+scoreboard players get #hurt ev
+scoreboard players get Bot ev.dmg
+damage @e[tag=ev.Z,limit=1] 3 minecraft:player_attack by Bot
+!wait 1
+scoreboard players get #hurt ev
+scoreboard players get #hurt.on_target ev
+scoreboard players get #hurt.target_hp ev
+execute if entity @e[tag=ev.i_hit]
+# entity_hurt_player: the damage command `by` the zombie, then `on attacker` from the reward
+damage Bot 1 minecraft:mob_attack by @e[tag=ev.Z,limit=1]
+!wait 1
+scoreboard players get #hurt_by ev
+scoreboard players get #hurt_by.s_is_player ev
+scoreboard players get #hurt_by.on_attacker ev
+scoreboard players get #hurt_by.hp ev
+execute if entity @e[tag=ev.hit_me]
+scoreboard players get Bot ev.taken
+scoreboard players get Bot ev.hp
+# a kill through the damage command: player_killed_entity without a punch
+scoreboard players set #kill.on_target ev 0
+damage @e[tag=ev.Z,limit=1] 100 minecraft:player_attack by Bot
+!wait 1
+scoreboard players get Bot ev.kills
+scoreboard players get #kill.victim_alive ev
+scoreboard players get #kill.on_target ev
+kill @e[type=zombie]
+effect give Bot minecraft:instant_health 1 10
+!wait 1
+# placed_block, item_used_on_block, any_block_use with stone in hand
+scoreboard players set #placed.revoke ev 1
+scoreboard players set #used_on_block.revoke ev 1
+scoreboard players set #any_use.revoke ev 1
+tp Bot 0 -60 0
+give Bot minecraft:stone 16
+player Bot look at 0 -61 2
+!wait 1
+player Bot use once
+!wait 1
+execute if block 0 -60 2 minecraft:stone
+scoreboard players get #placed ev
+scoreboard players get #used_on_block ev
+scoreboard players get #any_use ev
+scoreboard players get Bot ev.placed
+data get entity @e[type=marker,tag=ev.at_placed,limit=1] Pos
+# consume_item and using_item: eating an apple takes 32 ticks of use
+scoreboard players set #consume.revoke ev 1
+scoreboard players set #using.revoke ev 1
+clear Bot
+give Bot minecraft:apple 4
+player Bot look at 0 -58 10
+player Bot use continuous
+!wait 2.5
+player Bot stop
+scoreboard players get #consume ev
+scoreboard players get #using ev
+clear Bot
+# effects_changed
+scoreboard players set #effects.revoke ev 1
+effect give Bot minecraft:speed 5 1
+!wait 1
+scoreboard players get #effects ev
+effect clear Bot
+!wait 1
+scoreboard players get #effects ev
+# location: does it fire every tick like tick?
+scoreboard players set #loc.revoke ev 1
+scoreboard players set #loc ev 0
+advancement revoke Bot only ev:loc
+!wait 2
+scoreboard players get #loc ev
+scoreboard players set #loc.revoke ev 0
+# tick + location predicate: fires every tick while inside z 10..20, nothing outside
+scoreboard players set #region.revoke ev 1
+scoreboard players set #region ev 0
+advancement revoke Bot only ev:region
+!wait 1
+scoreboard players get #region ev
+tp Bot 0 -60 15
+!wait 2
+scoreboard players get #region ev
+tp Bot 0 -60 0
+!wait 1
+scoreboard players get #region ev
+!wait 1
+scoreboard players get #region ev
+scoreboard players set #region.revoke ev 0
+# changed_dimension: reward dimension
+scoreboard players set #dim.revoke ev 1
+execute in minecraft:the_nether run tp Bot 0 100 0
+!wait 3
+scoreboard players get #dim ev
+scoreboard players get #dim.in_ow ev
+execute in minecraft:the_nether run data get entity @e[type=marker,tag=ev.at_dim,limit=1] Pos
+execute in minecraft:overworld run tp Bot 0 -60 0
+!wait 2
+scoreboard players get #dim ev
+# interaction entity with response, and a plain mob: does player_interacted_with_entity fire?
+summon interaction 0 -60 2 {Tags:["ev.I"],width:1.0f,height:2.0f,response:1b}
+player Bot look at 0 -59.2 2
+!wait 1
+player Bot use once
+!wait 1
+scoreboard players get #interact ev
+scoreboard players get #interact.on_target ev
+execute if entity @e[tag=ev.interacted]
+kill @e[type=interaction]
+summon zombie 0 -60 2 {Tags:["ev.M"],NoAI:1b,Silent:1b}
+player Bot look at 0 -59.2 2
+!wait 1
+player Bot use once
+!wait 1
+scoreboard players get #interact ev
+execute if entity @e[tag=ev.interacted]
+kill @e[type=!player]
+player Bot kill

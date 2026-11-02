@@ -1,0 +1,65 @@
+# every 5t: tick counter vs self-rescheduling schedule, 1 and 100 timers; schedule every 1t
+forceload add -32 -32 32 32
+!wait 2
+gamerule advance_time false
+gamerule spawn_mobs false
+kill @e[type=!player]
+scoreboard players reset * o2
+scoreboard players set #mode o2 0
+# A: baseline
+tick sprint 3000
+!wait 5
+tick sprint 3000
+!wait 5
+# B: one counter in the tick function
+scoreboard players set #mode o2 21
+tick sprint 3000
+!wait 4
+tick sprint 3000
+!wait 4
+scoreboard players get #ev o2
+scoreboard players set #mode o2 0
+# C: one self-rescheduling function every 5t
+scoreboard players set #ev o2 0
+function o2:sched/one
+tick sprint 3000
+!wait 4
+tick sprint 3000
+!wait 4
+scoreboard players get #ev o2
+schedule clear o2:sched/one
+!wait 1
+# D: 100 counters in the tick function
+scoreboard players set #ev o2 0
+scoreboard players set #mode o2 22
+tick sprint 3000
+!wait 4
+tick sprint 3000
+!wait 4
+scoreboard players get #ev o2
+scoreboard players set #mode o2 0
+# E: 100 self-rescheduling functions every 5t
+scoreboard players set #ev o2 0
+function o2:sched/start100
+tick sprint 3000
+!wait 4
+tick sprint 3000
+!wait 4
+scoreboard players get #ev o2
+function o2:sched/clear100
+!wait 1
+# F: one self-rescheduling function every 1t
+scoreboard players set #ev o2 0
+function o2:sched/one_1t
+tick sprint 3000
+!wait 4
+tick sprint 3000
+!wait 4
+scoreboard players get #ev o2
+schedule clear o2:sched/one_1t
+!wait 1
+# A again
+tick sprint 3000
+!wait 4
+tick sprint 3000
+!wait 4

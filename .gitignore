@@ -13,3 +13,5 @@ __pycache__/
 /docs/package-lock.json
 /docs/.vitepress/cache/
 /docs/.vitepress/dist/
+/server-carpet/
+/tools/packs/seam-test-*/

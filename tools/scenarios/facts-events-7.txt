@@ -1,0 +1,62 @@
+# Player death through damage (deathCount, entity_killed_player, health criterion); how soon a dead mob's scores vanish; an item predicate on consume_item
+forceload add -32 -32 32 32
+!wait 2
+gamerule advance_time false
+gamerule spawn_mobs false
+time set midnight
+kill @e[type=!player]
+scoreboard players reset * ev
+scoreboard players set #mode ev 0
+!wait 1
+player Bot spawn at 0 -60 0 facing 0 0 in minecraft:overworld in survival
+!wait 5
+list
+!expect Bot
+advancement revoke Bot everything
+scoreboard players reset * ev
+clear Bot
+# consume_item with a custom_data item predicate: plain golden apple must not fire, the tagged one must
+scoreboard players set #consume.revoke ev 1
+item replace entity Bot hotbar.0 with minecraft:golden_apple 1
+player Bot hotbar 1
+player Bot look at 0.5 -58 10
+player Bot use continuous
+!wait 2.5
+player Bot stop
+scoreboard players get #consume ev
+scoreboard players get #consume_gold ev
+item replace entity Bot hotbar.0 with minecraft:golden_apple[minecraft:custom_data={ev:"gold"}] 1
+player Bot use continuous
+!wait 2.5
+player Bot stop
+scoreboard players get #consume ev
+scoreboard players get #consume_gold ev
+item replace entity Bot hotbar.0 with minecraft:air
+# a dead mob's scores: how many ticks after death are they gone?
+summon zombie 0 -60 4 {Tags:["ev.D"],NoAI:1b,Silent:1b}
+scoreboard players set @e[tag=ev.D] ev.dt 5
+scoreboard players list
+kill @e[tag=ev.D]
+scoreboard players list
+time query gametime
+scoreboard players list
+time query gametime
+scoreboard players list
+time query gametime
+!wait 1
+scoreboard players list
+time query gametime
+# the player's death by a mob through the damage command: deathCount, health objective, entity_killed_player with `on attacker`
+summon zombie 3 -60 4 {Tags:["ev.K"],NoAI:1b,Silent:1b}
+scoreboard players get Bot ev.hp
+damage Bot 5 minecraft:mob_attack by @e[tag=ev.K,limit=1]
+scoreboard players get Bot ev.hp
+damage Bot 100 minecraft:mob_attack by @e[tag=ev.K,limit=1]
+!wait 2
+scoreboard players get Bot ev.deaths
+scoreboard players get Bot ev.hp
+scoreboard players get #killed_player ev
+scoreboard players get #killed_player.on_attacker ev
+execute if entity @e[tag=ev.killer]
+list
+kill @e[type=!player]

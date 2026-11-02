@@ -1,0 +1,5 @@
+# Part 3: which holder names carry the leave_game scores (Carpet lower-cases some bot names)
+scoreboard players list
+scoreboard players get b30 ev.leave
+scoreboard players get b31 ev.leave
+scoreboard players get B30 ev.leave

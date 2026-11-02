@@ -1,0 +1,195 @@
+# Players round 2: tick-trigger advancements with nbt / items / score / location predicates (never passing) vs tick-function scans, 8 then 12 bots
+forceload add -32 -32 32 32
+!wait 2
+gamerule advance_time false
+gamerule spawn_mobs false
+time set midnight
+kill @e[type=!player]
+scoreboard players reset * o2
+scoreboard players set #mode o2 0
+!wait 1
+player B1 spawn at 0 -60 0 facing 0 0 in minecraft:overworld in survival
+player B2 spawn at 2 -60 0 facing 0 0 in minecraft:overworld in survival
+player B3 spawn at 4 -60 0 facing 0 0 in minecraft:overworld in survival
+player B4 spawn at 6 -60 0 facing 0 0 in minecraft:overworld in survival
+player B5 spawn at 0 -60 2 facing 0 0 in minecraft:overworld in survival
+player B6 spawn at 2 -60 2 facing 0 0 in minecraft:overworld in survival
+player B7 spawn at 4 -60 2 facing 0 0 in minecraft:overworld in survival
+player B8 spawn at 6 -60 2 facing 0 0 in minecraft:overworld in survival
+!wait 8
+list
+!expect 8 of a max
+advancement grant @a everything
+!wait 2
+scoreboard players set #bulk o2 0
+# 8 players: baseline (warm-up first)
+tick sprint 2000
+!wait 20
+tick sprint 2000
+!wait 20
+tick sprint 2000
+!wait 20
+# 8 players: 100 tick-trigger advancements, nbt predicate never passing
+execute as @a run function o2:adv/revoke_nbt
+!wait 1
+tick sprint 2000
+!wait 20
+tick sprint 2000
+!wait 20
+scoreboard players get #bulk o2
+execute as @a run function o2:adv/grant_nbt
+!wait 1
+# 8 players: 100 tick-trigger advancements, items predicate never passing
+execute as @a run function o2:adv/revoke_items
+!wait 1
+tick sprint 2000
+!wait 20
+tick sprint 2000
+!wait 20
+scoreboard players get #bulk o2
+execute as @a run function o2:adv/grant_items
+!wait 1
+# 8 players: 100 tick-trigger advancements, score predicate never passing
+execute as @a run function o2:adv/revoke_score
+!wait 1
+tick sprint 2000
+!wait 20
+tick sprint 2000
+!wait 20
+scoreboard players get #bulk o2
+execute as @a run function o2:adv/grant_score
+!wait 1
+# 8 players: 100 tick-trigger advancements, loc predicate never passing
+execute as @a run function o2:adv/revoke_loc
+!wait 1
+tick sprint 2000
+!wait 20
+tick sprint 2000
+!wait 20
+scoreboard players get #bulk o2
+execute as @a run function o2:adv/grant_loc
+!wait 1
+# 8 players: tick-function scan mode 58 (58 if data, 59 if items, 60 scores=, 61 if predicate nbt), 100 lines
+scoreboard players set #mode o2 58
+tick sprint 2000
+!wait 20
+tick sprint 2000
+!wait 20
+scoreboard players set #mode o2 0
+# 8 players: tick-function scan mode 59 (58 if data, 59 if items, 60 scores=, 61 if predicate nbt), 100 lines
+scoreboard players set #mode o2 59
+tick sprint 2000
+!wait 20
+tick sprint 2000
+!wait 20
+scoreboard players set #mode o2 0
+# 8 players: tick-function scan mode 60 (58 if data, 59 if items, 60 scores=, 61 if predicate nbt), 100 lines
+scoreboard players set #mode o2 60
+tick sprint 2000
+!wait 20
+tick sprint 2000
+!wait 20
+scoreboard players set #mode o2 0
+# 8 players: tick-function scan mode 61 (58 if data, 59 if items, 60 scores=, 61 if predicate nbt), 100 lines
+scoreboard players set #mode o2 61
+tick sprint 2000
+!wait 20
+tick sprint 2000
+!wait 20
+scoreboard players set #mode o2 0
+player B9 spawn at 0 -60 4 facing 0 0 in minecraft:overworld in survival
+player B10 spawn at 2 -60 4 facing 0 0 in minecraft:overworld in survival
+player B11 spawn at 4 -60 4 facing 0 0 in minecraft:overworld in survival
+player B12 spawn at 6 -60 4 facing 0 0 in minecraft:overworld in survival
+!wait 8
+list
+!expect 12 of a max
+advancement grant @a everything
+!wait 2
+# 12 players: baseline (warm-up first)
+tick sprint 2000
+!wait 20
+tick sprint 2000
+!wait 20
+tick sprint 2000
+!wait 20
+# 12 players: 100 tick-trigger advancements, nbt predicate never passing
+execute as @a run function o2:adv/revoke_nbt
+!wait 1
+tick sprint 2000
+!wait 20
+tick sprint 2000
+!wait 20
+scoreboard players get #bulk o2
+execute as @a run function o2:adv/grant_nbt
+!wait 1
+# 12 players: 100 tick-trigger advancements, items predicate never passing
+execute as @a run function o2:adv/revoke_items
+!wait 1
+tick sprint 2000
+!wait 20
+tick sprint 2000
+!wait 20
+scoreboard players get #bulk o2
+execute as @a run function o2:adv/grant_items
+!wait 1
+# 12 players: 100 tick-trigger advancements, score predicate never passing
+execute as @a run function o2:adv/revoke_score
+!wait 1
+tick sprint 2000
+!wait 20
+tick sprint 2000
+!wait 20
+scoreboard players get #bulk o2
+execute as @a run function o2:adv/grant_score
+!wait 1
+# 12 players: 100 tick-trigger advancements, loc predicate never passing
+execute as @a run function o2:adv/revoke_loc
+!wait 1
+tick sprint 2000
+!wait 20
+tick sprint 2000
+!wait 20
+scoreboard players get #bulk o2
+execute as @a run function o2:adv/grant_loc
+!wait 1
+# 12 players: tick-function scan mode 58 (58 if data, 59 if items, 60 scores=, 61 if predicate nbt), 100 lines
+scoreboard players set #mode o2 58
+tick sprint 2000
+!wait 20
+tick sprint 2000
+!wait 20
+scoreboard players set #mode o2 0
+# 12 players: tick-function scan mode 59 (58 if data, 59 if items, 60 scores=, 61 if predicate nbt), 100 lines
+scoreboard players set #mode o2 59
+tick sprint 2000
+!wait 20
+tick sprint 2000
+!wait 20
+scoreboard players set #mode o2 0
+# 12 players: tick-function scan mode 60 (58 if data, 59 if items, 60 scores=, 61 if predicate nbt), 100 lines
+scoreboard players set #mode o2 60
+tick sprint 2000
+!wait 20
+tick sprint 2000
+!wait 20
+scoreboard players set #mode o2 0
+# 12 players: tick-function scan mode 61 (58 if data, 59 if items, 60 scores=, 61 if predicate nbt), 100 lines
+scoreboard players set #mode o2 61
+tick sprint 2000
+!wait 20
+tick sprint 2000
+!wait 20
+scoreboard players set #mode o2 0
+player B1 kill
+player B2 kill
+player B3 kill
+player B4 kill
+player B5 kill
+player B6 kill
+player B7 kill
+player B8 kill
+player B9 kill
+player B10 kill
+player B11 kill
+player B12 kill

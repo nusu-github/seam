@@ -1,0 +1,13 @@
+# Epoch probe part 1: at boot (no players) load sees nobody; a `/reload` with a bot online sees it and keeps the epoch
+scoreboard players get #loads ep
+scoreboard players get #present ep
+!expect #present has 0
+scoreboard players get #epoch ep
+player B40 spawn at 0 -60 0 facing 0 0 in minecraft:overworld in survival
+!wait 6
+reload
+!wait 3
+scoreboard players get #loads ep
+scoreboard players get #present ep
+!expect #present has 1
+scoreboard players get #epoch ep

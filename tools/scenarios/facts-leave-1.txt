@@ -1,0 +1,11 @@
+# Does `leave_game` survive a server stop with the player still online (the singleplayer quit path)? Part 1: create the objective, spawn a bot, stop with it online
+scoreboard objectives add ev.leave minecraft.custom:minecraft.leave_game
+scoreboard objectives add ev.join dummy
+scoreboard players reset B30 ev.leave
+player B30 spawn at 0 -60 0 facing 0 0 in minecraft:overworld in survival
+!wait 6
+list
+!expect 1 of a max
+scoreboard players set B30 ev.join 7
+scoreboard players get B30 ev.leave
+scoreboard players get B30 ev.join

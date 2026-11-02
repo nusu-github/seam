@@ -1,0 +1,50 @@
+# Longer waits for the record variants whose sprint exceeds 4 s (modes 27, 28, 30, 31, 33, 34), 100 entities
+forceload add -32 -32 32 32
+!wait 2
+gamerule advance_time false
+gamerule spawn_mobs false
+kill @e[type=!player]
+scoreboard players reset * opt
+scoreboard players set #mode opt 0
+execute positioned 0 -60 40 run function opt:summon_r
+scoreboard players set #id opt 0
+execute as @e[type=marker,tag=opt.R] run function opt:setup_rec
+execute as @e[type=marker,tag=opt.R5] run function opt:setup_rec
+scoreboard players set @e[type=marker,tag=opt.R] px 1
+tick sprint 3000
+!wait 5
+tick sprint 3000
+!wait 5
+scoreboard players set #mode opt 27
+tick sprint 2000
+!wait 16
+tick sprint 2000
+!wait 16
+scoreboard players set #mode opt 28
+tick sprint 2000
+!wait 16
+tick sprint 2000
+!wait 16
+scoreboard players set #mode opt 30
+tick sprint 2000
+!wait 16
+tick sprint 2000
+!wait 16
+scoreboard players set #mode opt 31
+tick sprint 2000
+!wait 16
+tick sprint 2000
+!wait 16
+scoreboard players set #mode opt 33
+tick sprint 2000
+!wait 16
+tick sprint 2000
+!wait 16
+scoreboard players set #mode opt 34
+tick sprint 2000
+!wait 16
+tick sprint 2000
+!wait 16
+scoreboard players set #mode opt 0
+scoreboard players get #b opt
+kill @e[type=!player]
