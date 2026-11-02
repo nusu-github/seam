@@ -1946,24 +1946,29 @@ fn join_and_leave_read_the_generation_and_leave_game() {
 }
 
 #[test]
-fn a_watched_field_is_scanned_against_its_shadow_and_copied_last() {
-    // #91, D41: the copy comes after every handler of the field, or a later
-    // scan would miss the change; the scan runs before the user's `tick`.
-    let body = "score n: int\nentity G : minecraft:zombie { score hp: int = 20\n on change hp { n = hp - old(hp) }\n on change hp at this { n = 2 } }\nentity E : G { on change hp { n = 3 } }\ntick { n = 9 }\n";
-    let tick = function(body, "tick");
+fn a_changed_instance_settles_its_shadow_and_then_runs_its_handlers() {
+    // #91, D41: an instance that has not changed pays one command per tick.
+    // A single handler is what the scan calls; it keeps the old value in a
+    // register and settles the shadow first. The user's `tick` comes after.
+    let body = "score n: int\nentity G : minecraft:zombie { score hp: int = 20\n on change hp { n = hp - old(hp) } }\ntick { n = 9 }\n";
     assert_eq!(
-        tick,
+        function(body, "tick"),
         [
-            "execute as @e[type=zombie,tag=t.G] unless score @s hp = @s t.prev.hp at @s run function t:g/change_hp_0",
-            "execute as @e[type=zombie,tag=t.G] unless score @s hp = @s t.prev.hp at @s run function t:g/change_hp_1",
-            "execute as @e[type=zombie,tag=t.E] unless score @s hp = @s t.prev.hp at @s run function t:e/change_hp_0",
-            "execute as @e[type=zombie,tag=t.G] run scoreboard players operation @s t.prev.hp = @s hp",
+            "execute as @e[type=zombie,tag=t.G,scores={hp=-2147483648..}] unless score @s hp = @s t.prev.hp at @s run function t:g/change_hp_0",
             "scoreboard players set #n t.seam 9",
         ]
     );
+    let handler = function(body, "g/change_hp_0");
+    assert_eq!(
+        handler[..2],
+        [
+            "scoreboard players operation #$old.hp t.seam = @s t.prev.hp",
+            "scoreboard players operation @s t.prev.hp = @s hp",
+        ]
+    );
     assert!(
-        function(body, "g/change_hp_0")[0].contains("\"t.prev.hp\""),
-        "old() reads the shadow"
+        handler[2].contains("#$old.hp"),
+        "old() reads the register: {handler:?}"
     );
     let load = function(body, "load");
     assert!(
@@ -1971,43 +1976,74 @@ fn a_watched_field_is_scanned_against_its_shadow_and_copied_last() {
             .any(|l| l == "scoreboard objectives add t.prev.hp dummy"),
         "{load:?}"
     );
-    // A new instance's shadow is up to date; a subclass's too, with the field
-    // of its ancestor.
-    for path in ["g/new", "g/attach", "e/new", "e/attach"] {
-        let lines = function(body, path);
-        assert_eq!(
-            lines.last().map(String::as_str),
-            Some("scoreboard players operation @s t.prev.hp = @s hp"),
-            "{path}: {lines:?}"
-        );
-    }
-    // A summon block's writes are not a change either.
-    let body = format!("{body}fn s() at {{ summon G {{ hp = 40 }} }}\n");
-    let block = function(&body, "s.0");
-    assert_eq!(
-        block.last().map(String::as_str),
-        Some("scoreboard players operation @s t.prev.hp = @s hp"),
-        "{block:?}"
-    );
-    // A class that nothing watches is untouched.
-    let lines = function(&body, "boss/new");
-    assert!(!lines.iter().any(|l| l.contains("prev")), "{lines:?}");
 }
 
 #[test]
-fn a_subclass_is_copied_with_its_ancestor_and_a_handler_on_it_alone_with_itself() {
-    let body = "entity G : minecraft:zombie { score hp: int\n score mp: int }\nentity E : G { on change hp { } }\nentity F : G { on change hp { } }\n";
-    let tick = function(body, "tick");
+fn several_handlers_of_a_field_share_one_function_for_the_class_and_its_subclasses() {
+    let body = "score n: int\nentity G : minecraft:zombie { score hp: int\n on change hp { n = 1 }\n on change hp at this { n = 2 } }\nentity E : G { on change hp { n = 3 } }\n";
     assert_eq!(
-        tick,
+        function(body, "tick"),
         [
-            "execute as @e[type=zombie,tag=t.E] unless score @s hp = @s t.prev.hp at @s run function t:e/change_hp_0",
-            "execute as @e[type=zombie,tag=t.F] unless score @s hp = @s t.prev.hp at @s run function t:f/change_hp_0",
-            "execute as @e[type=zombie,tag=t.E] run scoreboard players operation @s t.prev.hp = @s hp",
-            "execute as @e[type=zombie,tag=t.F] run scoreboard players operation @s t.prev.hp = @s hp",
+            "execute as @e[type=zombie,tag=t.G,scores={hp=-2147483648..}] unless score @s hp = @s t.prev.hp at @s run function t:_ev/change_g_hp"
         ]
     );
-    let lines = function(body, "g/new");
+    assert_eq!(
+        function(body, "_ev/change_g_hp"),
+        [
+            "scoreboard players operation #$old.hp t.seam = @s t.prev.hp",
+            "scoreboard players operation @s t.prev.hp = @s hp",
+            "function t:g/change_hp_0",
+            "function t:g/change_hp_1",
+            "execute if entity @s[tag=t.E] run function t:e/change_hp_0",
+        ]
+    );
+    assert_eq!(
+        function(body, "g/change_hp_0"),
+        ["scoreboard players set #n t.seam 1"]
+    );
+    // Two subclasses, no handler on the parent: one line each.
+    let body = "entity G : minecraft:zombie { score hp: int\n score mp: int }\nentity E : G { on change hp { } }\nentity F : G { on change hp { } }\n";
+    assert_eq!(
+        function(body, "tick"),
+        [
+            "execute as @e[type=zombie,tag=t.E,scores={hp=-2147483648..}] unless score @s hp = @s t.prev.hp at @s run function t:e/change_hp_0",
+            "execute as @e[type=zombie,tag=t.F,scores={hp=-2147483648..}] unless score @s hp = @s t.prev.hp at @s run function t:f/change_hp_0",
+        ]
+    );
+}
+
+#[test]
+fn a_new_instance_starts_up_to_date_and_an_attached_one_keeps_a_pending_change() {
+    // After the block, in a function of its own so that leaving the block early
+    // does not skip it; an `attach` copies only an unset shadow, because the
+    // entity may already be watched through another class.
+    let body = "entity G : minecraft:zombie { score hp: int = 20\n on change hp { } }\nentity E : G { }\nfn s() at { summon G }\nfn b() at { summon E { hp = 40 } }\nfn a() as G { attach E }\n";
+    assert_eq!(
+        function(body, "s.0"),
+        [
+            "function t:g/new",
+            "scoreboard players operation @s t.prev.hp = @s hp",
+        ]
+    );
+    assert_eq!(
+        function(body, "b.1"),
+        [
+            "function t:e/new",
+            "function t:b.0",
+            "scoreboard players operation @s t.prev.hp = @s hp",
+        ],
+    );
+    assert_eq!(function(body, "b.0"), ["scoreboard players set @s hp 40"]);
+    let attach = function(body, "a.0");
+    assert_eq!(
+        attach.last().map(String::as_str),
+        Some(
+            "execute unless score @s t.prev.hp = @s t.prev.hp run scoreboard players operation @s t.prev.hp = @s hp"
+        ),
+        "{attach:?}"
+    );
+    // A class that nothing watches is untouched.
+    let lines = function(body, "boss/new");
     assert!(!lines.iter().any(|l| l.contains("prev")), "{lines:?}");
 }
 

@@ -1217,6 +1217,10 @@ on Player.kill of Boss at this { k = k + 1; particle minecraft:flame ~ ~1 ~ 0 0 
         "another entity is the executor here",
     );
     rejects(
+        "entity G : minecraft:zombie { score hp: int\n on change hp { score hp = 3\n score d = old(hp) } }\n",
+        "in `on change hp`, `old` reads `hp`",
+    );
+    rejects(
         "entity G : minecraft:zombie { score hp: int\n on change hp { await 1t } }\n",
         "await",
     );

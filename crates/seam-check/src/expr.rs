@@ -171,7 +171,8 @@ impl Checker {
             Expr::Old(inner, span) => {
                 if let Some(field) = self.watched_field(cx) {
                     let names_it = match &**inner {
-                        Expr::Name(name) => name.name == field,
+                        // Not a local of the same name, which hides the field.
+                        Expr::Name(name) => name.name == field && cx.lookup(&name.name).is_none(),
                         Expr::Field { base, name } => {
                             matches!(&**base, Expr::This(_)) && name.name == field
                         }

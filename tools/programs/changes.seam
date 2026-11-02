@@ -11,6 +11,9 @@ score last_delta: int
 score enraged: int
 score phase_changes: int
 score coin_changes: int
+score clamps: int
+score passes: int
+score lethal: int
 
 entity Grunt : minecraft:zombie {
     score hp: int = 20
@@ -37,6 +40,26 @@ entity Grunt : minecraft:zombie {
     on change phase {
         phase_changes = phase_changes + 1
     }
+
+    // A write to its own field is a change on the next tick.
+    score clamped: int
+    on change clamped {
+        clamps = clamps + 1
+        if clamped > 100 {
+            clamped = 100
+        }
+    }
+
+    // A write to another instance's field is a change of that instance.
+    score pass_on: int
+    on change pass_on {
+        passes = passes + 1
+        for g in @e[Grunt] {
+            if g.pass_on == 0 {
+                g.pass_on = 1
+            }
+        }
+    }
 }
 
 entity Elite : Grunt {
@@ -50,6 +73,15 @@ entity Hero : Player {
 
     on change coins {
         coin_changes = coin_changes + 1
+    }
+
+    // A handler that kills its player does not fire again on the respawn.
+    score lives: int
+    on change lives {
+        lethal = lethal + 1
+        if lives <= 0 {
+            kill @s
+        }
     }
 }
 
@@ -105,4 +137,24 @@ tick {
 
 fn make_hero() as Player {
     attach Hero
+}
+
+// Leaving a summon block early does not make its writes a change.
+fn spawn_and_skip() at {
+    for i in 0..2 {
+        summon Grunt {
+            data merge entity @s {NoAI:1b,PersistenceRequired:1b,Silent:1b}
+            hp = 5
+            if i == 0 {
+                continue
+            }
+            hp = 6
+        }
+    }
+}
+
+// Attaching a subclass to a watched instance keeps a change it has not reported.
+fn promote() as Grunt {
+    hp = hp - 3
+    attach Elite
 }

@@ -467,7 +467,7 @@ struct Lowerer<'a> {
     /// Objectives with a criterion of the game, for the scanned events
     /// (spec 3.12): the name and the criterion.
     criteria: BTreeMap<String, String>,
-    /// While lowering an `on change` handler, the shadow score that
+    /// While lowering an `on change` handler, the register that
     /// `old(<field>)` reads.
     change_old: Option<Score>,
     /// The report function of each class invariant, shared by its methods.
@@ -827,7 +827,7 @@ impl<'a> Lowerer<'a> {
             for command in self.handler_prelude(index, &path, &fx) {
                 fx.emit(command);
             }
-            self.change_old = self.watched_shadow(index);
+            self.change_old = self.watched_old(index);
         }
         let result = if info.is_async {
             self.coroutine(&mut fx, decl, &info, id)
@@ -968,9 +968,6 @@ impl<'a> Lowerer<'a> {
                     )));
                 }
             }
-            let copies = self.shadow_copies(class);
-            commands.extend(copies.iter().cloned());
-            attach_commands.extend(copies);
             self.set_commands(id, commands);
             if let Some(attach) = self.attachers.get(&class).copied() {
                 self.set_commands(attach, attach_commands);
