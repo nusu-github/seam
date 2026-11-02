@@ -4,6 +4,7 @@
 **[15-Minute Tutorial](https://nusu-github.github.io/seam/tutorial.html)** ·
 **[Syntax & Built-ins](https://nusu-github.github.io/seam/syntax.html)** ·
 **[Language Specification](https://nusu-github.github.io/seam/spec.html)** ·
+**[Roadmap](https://nusu-github.github.io/seam/roadmap.html)** ·
 **[Releases](https://github.com/nusu-github/seam/releases)**
 
 Seam is a statically typed language that compiles to **Minecraft Java Edition
@@ -24,17 +25,21 @@ language to Minecraft, Seam is designed directly around the execution model of
   as statements, validated against the embedded Brigadier command tree and
   code-defined registries, and enhanced with `${expr}` splices for scores,
   storage, selectors, and JSON text components.
-- **Static command-chain budgets:** `seam cost` computes symbolic worst-case
-  command counts against `max_command_sequence_length`. Pairing
-  `assume count(@e[...]) <= k` with `cost <= N` turns tick-limit blowups into
-  compile errors.
-- **Multi-tick coroutines:** `async fn`, `await 40t`, and `await until hp == 0`
-  compile into game-time state machines that survive chunk unloads and cancel
-  cleanly on `/reload`.
+- **Static command-chain & tick budgets:** `seam cost` computes symbolic
+  worst-case command counts per function and per tick (`--tick`) against
+  `max_command_sequence_length`. Pairing `assume count(@e[...]) <= k` with
+  `cost <= N` turns tick-limit blowups into compile errors.
+- **Events, periodic tasks & coroutines:** `on Player.<event>`, `on trigger`,
+  and `on change <field>` handlers, `every <time>` schedules, and `async fn` /
+  `await` coroutines compile to advancement rewards, criteria scans, and
+  game-time state machines that survive chunk unloads and `/reload`.
 - **Watched debug builds:** `requires`, `ensures`, and `invariant` contracts—plus
   automatic runtime watches for 32-bit integer overflow, division by zero, and
   non-finite floats—report violations to in-game chat in `--debug` builds and
   compile away to zero commands in release builds.
+- **Multi-file modules & pack interop:** Split projects across files with
+  `import "<path>"`, bind external functions and objectives with `extern fn` and
+  `in "..."`, and merge existing data packs with `--merge`.
 
 ---
 
@@ -50,7 +55,7 @@ entity Boss : minecraft:zombie {
     tag   enraged
     invariant hp >= 0
 
-    fn hit(dmg: int)
+    fn hit(dmg: int) when hp > 0
         requires dmg > 0
         ensures  hp == old(hp) - dmg || hp == 0
     {
@@ -70,7 +75,7 @@ entity Boss : minecraft:zombie {
         }
     }
 
-    async fn phase2() {
+    async fn phase2() at this {
         tellraw @a "The boss is enraged"
         await 40t
         for i in 0..3 {
@@ -82,6 +87,10 @@ entity Boss : minecraft:zombie {
     }
 }
 
+on Player.kill of Boss {
+    tellraw @a "${this} defeated the boss!"
+}
+
 fn pulse() at
     assume count(@e[Boss, distance <= 10]) <= 8
     cost <= 150
@@ -91,14 +100,15 @@ fn pulse() at
 ```
 
 Running `seam build` verifies all context requirements and static cost budgets,
-then emits readable `.mcfunction` files:
+then emits readable `.mcfunction` and advancement files:
 
 ```sh
 # boss_fight:pulse  { at }
 scoreboard players set #boss.hit.dmg boss_fight.seam 5
-execute as @e[type=zombie,tag=boss_fight.Boss,distance=..10] run function boss_fight:boss/hit
+execute as @e[type=zombie,tag=boss_fight.Boss,distance=..10,scores={hp=1..}] run function boss_fight:boss/hit
 
 # boss_fight:boss/hit  { this: Boss }
+execute unless score @s hp matches 1.. run return 0
 execute store result score @s hp run compute default integer {type:"minecraft:max",inputs:[{type:"minecraft:sub",left:{type:"minecraft:score",target:"this",score:"hp"},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#boss.hit.dmg"},score:"boss_fight.seam"}},0]}
 execute if score @s hp matches ..99 unless entity @s[tag=enraged] run function boss_fight:boss/hit.1
 execute on attacker at @s run particle minecraft:angry_villager ~ ~2 ~ 0 0 0 0 5
@@ -140,12 +150,12 @@ code --install-extension seam-language-<version>.vsix
 
 | Command | Description |
 |---|---|
-| `seam check <file.seam>` | Parses, type-checks, and lowers `<file.seam>` as a release build, printing diagnostics and verifying all `cost <= N` budgets. |
-| `seam build <file.seam> -o <dir>` | Writes the compiled data pack to `<dir>` and prints function costs.<br>• `--debug`: Emits runtime checks for `requires`, `ensures`, `invariant`, `assume`, and watched arithmetic.<br>• `--merge <pack-dir>` (repeatable): Merges a hand-written data pack directory into `<dir>`, combining shared function tag JSON files. |
-| `seam cost <file.seam>` | Prints the symbolic worst-case `chain` cost of every function (`--debug` for the debug build). |
+| `seam check <file.seam>` | Parses, type-checks, and lowers `<file.seam>` (and any imported files) as a release build, printing diagnostics and verifying all `cost <= N` budgets. |
+| `seam build <file.seam> -o <dir>` | Writes the compiled data pack to `<dir>` and prints function costs.<br>• `--debug`: Emits runtime checks for `requires`, `ensures`, `invariant`, `assume`, and watched arithmetic.<br>• `--merge <pack-dir>` (repeatable): Merges a hand-written data pack directory into `<dir>`, combining shared function tag JSON files.<br>• `--chain-limit <N>`: Emits `gamerule max_command_sequence_length <N>` at the start of `<ns>:load`. |
+| `seam cost <file.seam>` | Prints the symbolic worst-case `chain` cost of every function (`--tick` aggregates per-tick entry points and selector scans; `--debug` inspects the debug build). |
 
 > [!WARNING]
-> **Note on output directories:** `seam build` owns `<dir>/data/<ns>/function/` and clears it before writing so renamed functions leave no stale files behind. Keep hand-written data pack files in a separate directory and pass `--merge <pack-dir>`.
+> **Note on output directories:** `seam build` owns `<dir>/data/<ns>/function/` and `<dir>/data/<ns>/advancement/on/`, clearing them before writing so renamed functions or handlers leave no stale files behind. Keep hand-written data pack files in a separate directory and pass `--merge <pack-dir>`.
 
 ---
 
@@ -156,18 +166,21 @@ The full documentation is published at **[https://nusu-github.github.io/seam/](h
 `seam-docs-<version>.zip`):
 
 - **[15-Minute Tutorial](docs/tutorial.md):** Self-contained hands-on guide from
-  context errors to coroutines and debug contracts.
+  context errors to events, coroutines, and debug contracts.
 - **[Migrating a Data Pack](docs/migration.md):** Incremental adoption using
-  `--merge` and lifting `.mcfunction` files into Seam one function at a time.
+  `--merge`, `extern fn`, `in "..."` bindings, and lifting `.mcfunction` files
+  into Seam one function at a time.
+- **[Roadmap](docs/roadmap.md):** Release history (`v0.1.0`, `v0.2.0`), current
+  `v0.3.0` scope, and planned milestones toward `v1.0.0`.
 - **[Syntax, Built-ins & CLI Reference](docs/syntax.md):** Quick-lookup tables
   for statements, operators, built-in functions, entity relations, selectors,
-  CLI options, and the EBNF grammar.
+  events, CLI options, and the EBNF grammar.
 - **[Language Specification](docs/spec.md):** Normative rules for context rows,
-  value locations, multiplicity tiers, contracts, coroutines, cost accounting,
-  and ecosystem comparison.
+  value locations, multiplicity tiers, contracts, coroutines, events, and cost
+  accounting.
 - **[Compiler Internals & Game Model](docs/internals.md):** Five-stage pipeline,
   measured 26.3 server facts, runtime ABI, and benchmark cost weights.
-- **[Examples (`examples/`)](examples/README.md):** Ten self-contained programs
+- **[Examples (`examples/`)](examples/README.md):** Self-contained programs
   ordered from a 20-line gaze particle effect (`01_gaze.seam`) to a 32-bit float
   ray tracer (`09_raytrace.seam`) and boids simulation (`10_boids.seam`).
 
@@ -210,6 +223,7 @@ and acceptance of the Minecraft EULA):
 
 ```sh
 python tools/mcserver.py setup server
+python tools/mcserver.py setup-carpet server-carpet   # Fabric + Carpet for player-action scenarios
 cargo run -p seam-cli -- build examples/boss.seam -o target/seam-boss-debug --debug
 python tools/mcserver.py run server tools/scenarios/boss-debug.txt --pack target/seam-boss-debug --report server/reports/boss-debug
 ```

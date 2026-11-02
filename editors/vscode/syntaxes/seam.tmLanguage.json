@@ -122,6 +122,10 @@
           "include": "#strings"
         },
         {
+          "name": "comment.line.double-slash.seam",
+          "match": "(?<=\\s)//.*$"
+        },
+        {
           "include": "#coordinates"
         },
         {
@@ -202,7 +206,7 @@
           }
         },
         {
-          "match": "\\b(async\\s+)?(fn)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "match": "\\b(extern\\s+|async\\s+)?(fn)\\s+(#?[A-Za-z_][A-Za-z0-9_.:/-]*)",
           "captures": {
             "1": {
               "name": "storage.modifier.async.seam"
@@ -358,15 +362,15 @@
       "patterns": [
         {
           "name": "keyword.control.seam",
-          "match": "\\b(if|else|for|while|match|return|break|continue|await|until|start|cancel)\\b"
+          "match": "\\b(if|else|for|while|match|when|return|break|continue|await|until|start|cancel|import|every)\\b"
         },
         {
           "name": "keyword.other.declaration.seam",
-          "match": "\\b(namespace|entity|fn|async|tick|load|score|nbt|tag|const|let|enum|dyn)\\b"
+          "match": "\\b(namespace|entity|fn|async|extern|tick|load|on|trigger|change|advancement|sweep|poll|grace|score|nbt|tag|const|let|enum|dyn)\\b"
         },
         {
           "name": "keyword.other.row.seam",
-          "match": "\\b(as|at|in|positioned|anchored|summon|attach|detach)\\b"
+          "match": "\\b(as|at|in|of|by|positioned|anchored|summon|attach|detach)\\b"
         },
         {
           "name": "keyword.other.contract.seam",

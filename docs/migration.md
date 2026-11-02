@@ -6,16 +6,17 @@ Edition 26.3 data pack without a "flag day" rewrite.
 The workflow is straightforward:
 
 1. Keep your existing data pack in its own directory (`old-pack/`).
-2. Write new or migrated logic in a `.seam` file and combine both into one output
+2. Write new or migrated logic in `.seam` files and combine both into one output
    pack at build time with `seam build ... --merge old-pack/`.
-3. Call across the boundary using stable function, objective, and tag names.
+3. Call across the boundary using stable function names, `extern fn`
+   declarations, and `in "..."` scoreboard/tag bindings.
 4. Lift existing `.mcfunction` files into Seam one function at a time, starting
-   with the functions that benefit most from context checking, coroutines, or
-   static cost budgets.
+   with the functions that benefit most from context checking, coroutines, event
+   handlers, or static cost budgets.
 
 ## 1. Combining directories with `--merge`
 
-`seam build` compiles a `.seam` source file into a data pack directory. When you
+`seam build` compiles a `.seam` program into a data pack directory. When you
 pass `--merge <dir>` (which may be repeated for multiple directories), the
 compiler merges your hand-written pack alongside the generated files:
 
@@ -27,32 +28,32 @@ Here is how `seam build --merge` handles files:
 
 | File type | Behavior |
 |---|---|
-| Hand-written functions, loot tables, predicates, advancements, recipes, structures | Copied byte-for-byte from `old-pack/data/...` into the output directory. |
+| Hand-written functions, loot tables, predicates, advancements, dialogs, enchantments, recipes, structures | Copied byte-for-byte from `old-pack/data/...` into the output directory. |
 | Function tag JSON (`data/minecraft/tags/function/tick.json`, `load.json`, etc.) | If both Seam and the merged pack write the same tag file, their `values` arrays are combined automatically. |
 | `pack.mcmeta` | The compiler's generated `pack.mcmeta` (format `121.0`) is used; `old-pack/pack.mcmeta` is ignored. |
-| Path collisions | Any other file path written by both sides is a build error, preventing a hand-written file from silently shadowing a generated function. |
+| Path collisions | Any other file path written by both sides is a build error, preventing a hand-written file from silently shadowing a generated function or advancement. |
 
 > [!WARNING]
-> **Output directory ownership:** The output directory `<out>/data/<ns>/function/` belongs to the compiler and is cleared before each build so renamed functions do not leave stale `.mcfunction` files behind. **Never edit files directly inside the `-o` output directory**—keep all hand-written files inside your `--merge` source directory.
->
-> To avoid path collisions, give your `.seam` file its own `namespace` distinct from your hand-written namespace, or migrate one namespace at a time.
+> **Output directory ownership:** The directories `<out>/data/<ns>/function/` and `<out>/data/<ns>/advancement/on/` belong to the compiler and are cleared before each build so renamed functions or removed event handlers do not leave stale files behind. **Never edit files directly inside the `-o` output directory**—keep all hand-written files inside your `--merge` source directory.
 
 ## 2. Public naming and ABI boundary
 
-Seam generates predictable, human-readable names for every top-level declaration
-so your existing `.mcfunction` files can interact with Seam code directly:
+Seam generates predictable, human-readable names for top-level declarations and
+lets you bind exact scoreboard objectives, holders, and tags with `in "..."` so
+your existing `.mcfunction` files can interact with Seam code directly:
 
-| Declared in Seam | Generated in data pack |
+| Declared in Seam | Generated / Bound in data pack |
 |---|---|
 | `fn pulse()` | Function `<ns>:pulse` |
 | `fn hit()` inside `entity Boss` | Function `<ns>:boss/hit` (class name in lowercase) |
 | `tick { ... }`, `load { ... }` | Functions `<ns>:tick` and `<ns>:load` (registered in `#minecraft:tick` and `#minecraft:load`) |
 | `entity Boss : minecraft:zombie` | Entity tag `<ns>.Boss` (selectors expand `@e[Boss]` to `@e[type=zombie,tag=<ns>.Boss]`) |
-| `score hp: int` on an entity class | Scoreboard objective `hp` (exact field name) |
-| `tag enraged` on an entity class | Entity tag `enraged` (exact field name) |
+| `score hp: int` on an entity class | Scoreboard objective `hp` (or `<obj>` when written `score hp: int in "<obj>"`) |
+| `tag enraged` on an entity class | Entity tag `enraged` (or `<tag>` when written `tag enraged in "<tag>"`) |
+| `score x: int in "$in old_pack.vars"` | Score holder `$in` in objective `old_pack.vars` |
 
 > [!NOTE]
-> **Compiler-internal names:** Generated helper functions (`.body`, `.k<n>`, `.m<n>`, `.arm<n>`, `.<n>`, `_rt/*`, `_dbg/*`), internal objectives (`<ns>.seam`, `<ns>.id`, `<ns>.co.*`), and `$`-prefixed score holders belong to the compiler and may change between builds. Do not call or read them from hand-written functions.
+> **Compiler-internal names:** Generated helper functions (`.body`, `.k<n>`, `.m<n>`, `.arm<n>`, `.<n>`, `on/*`, `every/*`, `_ev/*`, `_rt/*`, `_dbg/*`), internal objectives (`<ns>.seam`, `<ns>.id`, `<ns>.co.*`, `<ns>.ev.*`, `<ns>.t.*`, `<ns>.prev.*`), and `$`-prefixed score holders in `<ns>.seam` belong to the compiler and may change between builds. Do not call or read them from hand-written functions.
 
 ## 3. Calling Seam from vanilla `.mcfunction`
 
@@ -79,29 +80,36 @@ function boss_fight:reset_arena
 
 Function parameter registers are internal to the compiler. To pass values from
 vanilla `.mcfunction` into Seam, read shared entity scores (`score` fields on a
-class) or wrap the call in a parameterless Seam entry function that reads the
-scoreboard objective or NBT storage path your vanilla pack writes to.
+class) or global scores bound with `in "<holder> <objective>"`.
 
-## 4. Calling vanilla `.mcfunction` from Seam
+## 4. Calling external `.mcfunction` files and libraries from Seam
 
-Because vanilla commands are first-class statements in Seam, calling into your
-existing data pack is a single line:
+You can call functions in another namespace or `#function_tag` either directly
+via a vanilla `function` command or through a typed `extern fn` declaration:
 
 ```seam
-fn boss_died() as Boss at this {
-    function old_pack:boss/death_effects
-    execute as @e[tag=old_pack.minion] at @s run function old_pack:minion/flee
+// Bind external scoreboard registers (e.g. Bookshelf math inputs/outputs)
+score bs_sin_in:  int in "$sin.x bs.in"
+score bs_sin_out: int in "$sin bs.out"
+
+// Declare external functions or function tags with context row and cost bound
+extern fn #bs.math:sin() cost <= 18
+extern fn old_pack:boss/death_effects() as Boss at this cost <= 12
+
+fn boss_died() as Boss at this cost <= 35 {
+    bs_sin_in = 90000
+    #bs.math:sin()
+    old_pack:boss/death_effects()
 }
 ```
 
-- **External namespaces (`function other_ns:path`) and function tags (`function #ns:tag`):**
-  Accepted as-is and emitted verbatim. Because the compiler cannot see the body
-  of an external pack's function, `seam cost` reports its chain cost as `+ ?`
-  (unknown), and a Seam function that calls an external function cannot declare
-  a static `cost <= N` budget.
-- **Same-namespace calls (`function <ns>:path`):**
-  Resolved against the Seam file's own declarations, checked for context row
-  compatibility, and included in `seam cost`.
+- **Declared external functions (`extern fn`):**
+  `extern fn [#]ns:path() [-> int] [row] [cost <= N]` lets the compiler verify
+  that callers satisfy `row` (`as`, `at`, `in`), capture an integer return value
+  when `-> int` is specified, and include `1 + N` (marked `declared` in
+  `seam cost`) when verifying `cost <= M` budgets.
+- **Undeclared external calls (`function other_ns:path`):**
+  Accepted as-is in vanilla command statements with unknown cost (`+ ?`).
 
 ## 5. Lifting functions one at a time
 
@@ -122,21 +130,22 @@ fn pulse() as Boss at this {
 
 Everything inside ` ``` ... ``` ` is emitted verbatim. Each plain command line
 counts `1` toward `chain` cost, while a line that calls `function` or forks via
-`execute` (like the `execute ... run function` line above) marks the function's
-cost as unknown (`+ ?`) until lifted. Build and test: the pack behaves
-identically to before.
+`execute` marks the function's cost as unknown (`+ ?`) until lifted. Build and
+test: the pack behaves identically to before.
 
 Next, move lines out of the backtick fence one by one so the compiler can
 type-check and optimize them:
 
 ### Step 1: Comments (`#` → `//`)
 
-In Seam, `#` is reserved for fake player score holders (`#timer`) and function
-tags (`#minecraft:tick`), so comments use `//` or `/* ... */`.
+In Seam, `#` is reserved for fake player score holders (`#timer`), function
+tags (`#minecraft:tick`), and registry tags (`#minecraft:logs`), so comments use
+`//` (on their own line or after whitespace at the end of a command) or
+`/* ... */`.
 
 ```seam
 // Spawns flame particles around the boss
-particle minecraft:flame ~ ~1 ~ 1 1 1 0 50
+particle minecraft:flame ~ ~1 ~ 1 1 1 0 50 // trailing comment
 ```
 
 ### Step 2: Macro lines (`$(x)`) → Splices (`${expr}` and `dyn ${expr}`)
@@ -176,9 +185,10 @@ fn query_daytime() -> int {
 At the top level of a function, `return result of <command>` compiles to a
 single `return run <command>` line.
 
-### Step 4: Entity fan-out (`execute as ... run function`) → `for` and `if let`
+### Step 4: Entity fan-out (`execute as ... run function`) → `for`, `if let`, and `when`
 
-Replace manual `execute as` helper functions with `for` and `if let` blocks:
+Replace manual `execute as` helper functions with `for` and `if let` blocks (or
+`when` guards on methods, which hoist selector conditions automatically):
 
 - **Before (`.mcfunction` across two files):**
   ```mcfunction
@@ -194,47 +204,68 @@ Replace manual `execute as` helper functions with `for` and `if let` blocks:
 ### Step 5: Per-entity objectives and tags → `entity` fields
 
 Declare the objectives and tags your entities already use as `score` and `tag`
-fields on an `entity` class:
+fields on an `entity` class (using `in "..."` if the existing objective or tag
+name differs from the field identifier):
 
 ```seam
 entity Boss : minecraft:zombie {
-    score hp: int = 500
-    tag   enraged
+    score hp: int in "boss_hp" = 500
+    tag   enraged in "boss.enraged"
 }
 ```
 
-Because `score hp: int` uses the scoreboard objective `hp` directly and
-`tag enraged` uses the entity tag `enraged`, your unmigrated `.mcfunction` files
-can continue reading and writing `@s hp` and `@s[tag=enraged]` without changes.
+Your unmigrated `.mcfunction` files can continue reading and writing
+`@s boss_hp` and `@s[tag=boss.enraged]` without changes.
 
 > [!WARNING]
 > **Migrating storage (`nbt`) fields:** Unlike `score` and `tag` fields, an `nbt` field on an `entity` class is stored in the compiler's per-entity record (`<ns>:seam/e/<id>`). When moving a custom storage path into an entity `nbt` field, migrate all readers and writers of that path in the same step.
 
 ### Step 6: `schedule` chains → `async fn` and `await`
 
-Multi-file `schedule function` chains and scoreboard countdown timers can be collapsed into a single `async fn`:
+Multi-file `schedule function` chains and scoreboard countdown timers can be
+collapsed into a single `async fn`:
 
 ```seam
-async fn phase2() as Boss {
+async fn phase2() as Boss at this {
     tellraw @a "The boss is enraged!"
     await 40t
     for i in 0..3 {
-        at this {
-            particle minecraft:flame ~ ~1 ~ 1 1 1 0 50
-        }
+        particle minecraft:flame ~ ~1 ~ 1 1 1 0 50
         await 10t
     }
 }
 ```
 
+### Step 7: Advancement rewards, `/trigger` polls, and timers → `on` and `every`
+
+Hand-written advancement reward functions (and their manual `advancement revoke`
+lines), `deathCount` / `/trigger` polling loops in `tick.mcfunction`, and
+self-rescheduling `/schedule` timers can be replaced with `on` and `every`
+declarations ([Syntax Reference 9](syntax.md#_9-events-and-periodic-tasks)):
+
+```seam
+on Player.kill of Boss at this {
+    playsound minecraft:ui.toast.challenge_complete master @s ~ ~ ~ 1 1
+}
+
+on trigger shop(choice: int) at this {
+    if choice == 1 { give @s minecraft:golden_apple 1 }
+}
+
+every 1s {
+    bossbar set boss_fight:boss players @a
+}
+```
+
 ## 6. What stays in vanilla files
 
-Some parts of a data pack are data assets rather than procedural code and should
-remain in your `--merge` directory:
+Static data assets are not procedural code and remain in your `--merge`
+directory:
 
-- **JSON data assets:** Loot tables, predicates, item modifiers, advancements,
-  recipes, worldgen, and `.nbt` structure files stay in `old-pack/data/...` and
-  are referenced by resource location in Seam commands as usual.
+- **JSON data assets:** Loot tables, predicates, item modifiers, dialogs,
+  enchantments, recipes, worldgen, and `.nbt` structure files stay in
+  `old-pack/data/...` and are referenced by resource location in Seam commands
+  and `on` handlers as usual.
 - **Whole-command dynamic macros:** If a macro expands an entire command name
   from storage (`$$(cmd)`) rather than splicing arguments into a known command,
   keep that macro function in `old-pack/` and invoke it via `function`.

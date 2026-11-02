@@ -1,18 +1,18 @@
 # Syntax, Built-ins & CLI Reference
 
 This document is the quick reference for Seam's surface syntax, operators,
-built-in functions, entity relations, selector syntax, EBNF grammar, and CLI
-commands. For the full semantic specification and type-checking rules, see
-[Language Specification](spec.md).
+built-in functions, entity relations, selector syntax, event handlers, EBNF
+grammar, and CLI commands. For the full semantic specification and type-checking
+rules, see [Language Specification](spec.md).
 
 ## 1. Lexical structure
 
 | Element | Syntax & Rules | Examples |
 |---|---|---|
 | **Encoding** | UTF-8 source files (`.seam`). Keywords and identifiers are ASCII. | `boss_fight.seam` |
-| **Comments** | Line comments start with `//`. Block comments use `/* ... */` (non-nesting). `#` is **not** a comment character—it prefixes score holders and function tags in vanilla commands. | `// single-line comment` |
+| **Comments** | Line comments start with `//` (including at the end of a vanilla command when preceded by whitespace outside quotes and brackets). Block comments use `/* ... */` (non-nesting). `#` is **not** a comment character—it prefixes score holders, function tags, and registry tags. | `// single-line comment` |
 | **Identifiers** | `[A-Za-z_][A-Za-z0-9_]*`. Convention: `UpperCamelCase` for entity classes and enums, `lower_snake_case` for functions, fields, and variables, `UPPER_SNAKE_CASE` for constants. | `Boss`, `hit_count`, `MAX_HP` |
-| **Resource locations** | `ident [ ":" path ]` where `path` is `/`‑separated identifiers (no spaces). Omitting `<ns>:` defaults to `minecraft:`. | `minecraft:zombie`, `boss_fight:phase2` |
+| **Resource locations** | `ident [ ":" path ]` where `path` is `/`-separated identifiers (no spaces). Omitting `<ns>:` defaults to `minecraft:`. Prefixing `#` names a tag. | `minecraft:zombie`, `#minecraft:logs`, `#bs.math:sin` |
 | **Integers (`int`)** | Decimal digits (32-bit signed two's complement, `-2147483648` to `2147483647`). `-` is the unary negation operator. | `0`, `42`, `-10` |
 | **Floats (`float`)** | Decimal digits with a decimal point (32-bit IEEE 754 float). | `0.0`, `1.5`, `-3.14` |
 | **Strings (`string`)** | Double-quoted text supporting `\"`, `\\`, and `\n` escapes. | `"The boss is enraged"` |
@@ -29,54 +29,55 @@ A line break does **not** terminate an incomplete statement:
 
 - Inside unclosed `(` ... `)` or `[` ... `]` brackets.
 - Immediately after a binary operator, `=`, or `,`.
-- Between a `fn` header (parameters, context row, and clauses) and its opening `{`.
+- Between a `fn` header (parameters, `when` guard, context row, and clauses) and its opening `{`.
 
 ### Keywords and built-in names
 
 - **Keywords:**
   `anchored`, `as`, `assume`, `async`, `at`, `attach`, `await`, `break`,
   `cancel`, `const`, `continue`, `cost`, `detach`, `dyn`, `else`, `ensures`,
-  `entity`, `enum`, `false`, `fn`, `for`, `if`, `import`, `in`, `invariant`,
-  `let`, `load`, `match`, `namespace`, `nbt`, `old`, `positioned`, `requires`,
-  `return`, `score`, `start`, `summon`, `tag`, `this`, `tick`, `true`, `until`,
-  `while`.
+  `entity`, `enum`, `every`, `extern`, `false`, `fn`, `for`, `if`, `import`,
+  `in`, `invariant`, `let`, `load`, `match`, `namespace`, `nbt`, `old`,
+  `positioned`, `requires`, `return`, `score`, `start`, `summon`, `tag`, `this`,
+  `tick`, `true`, `until`, `when`, `while`.
 - **Contextual and built-in identifiers** (not reserved keywords):
-  `on`, `of`, `by`, `advancement` (event handlers),
+  `on`, `of`, `by`, `advancement`, `trigger`, `change`, `sweep`, `poll`, `grace`,
   `alive`, `count`, `exists`, `min`, `max`, `abs`, `swap`, `float`, `int`,
   `len`, `wrapping_add`, `wrapping_sub`, `wrapping_mul`, `sqrt`, `sin`, `cos`,
-  `pow`, `floor`, `ceil`, `round`, `truncate`, `avg`, `result`, `success`, `of`,
+  `pow`, `floor`, `ceil`, `round`, `truncate`, `avg`, `result`, `success`,
   `eyes`, `feet`, `Entity`, `Player`, `Query`.
 - **Operators and punctuation:**
-  `( ) { } [ ] , : ; . .. -> => ? ! = += -= *= /= %= == != < <= > >= + - * / % && || ~ ^`
+  `( ) { } [ ] , : ; . .. -> => ? ! # = += -= *= /= %= == != < <= > >= + - * / % && || ~ ^`
   and `` ` ``.
 
 ---
 
 ## 2. Program structure
 
-A program is a root file and the files it imports. The root file begins with
-a `namespace` declaration; `import` lines follow it, then the top-level items
-in any order (names are resolved across every file of the program). A file
-read through `import` may leave the `namespace` out and inherits the root's
-([spec 3.10](spec.md#_3-10-entry-points-and-pack-boundaries)):
+A program is a root file and the files it imports. The root file begins with a
+`namespace` declaration, followed by any `import` declarations and top-level
+items in any order. A file loaded via `import` may omit `namespace` to inherit
+the root file's namespace ([spec 3.10](spec.md#_3-10-entry-points-and-pack-boundaries)):
 
 ```seam
-namespace boss_fight
+namespace arena
 
 import "waves"          // waves.seam next to this file
-import "lib/zone"       // lib/zone.seam, which declares no namespace
+import "lib/zone"       // lib/zone.seam (inherits namespace `arena`)
 ```
 
 | Top-level item | Syntax | Description |
 |---|---|---|
-| **Entity class** | `entity Name [: Parent] { ... }` | Declares an entity class with fields, invariants, and methods ([Section 3](#_3-entities)). |
-| **Function** | `[async] fn name(...) [-> type] [row] { ... }` | Declares a free function or coroutine ([Section 4](#_4-functions)). |
-| **Global variable** | `score x: int = 0` / `nbt s: string = "hi"` | Declares a module-wide scoreboard or storage variable ([Section 5](#_5-globals-and-constants)). |
+| **Import** | `import "<path>"` | Includes another `.seam` file relative to the current file (`.seam` extension optional). Placed at the top of the file after `namespace`. |
+| **Entity class** | `entity Name [: Parent] { ... }` | Declares an entity class with fields, invariants, `on change` handlers, and methods ([Section 3](#_3-entities)). |
+| **Function** | `[async] fn name(...) [-> type] [when expr] [row] [poll every <time>] { ... }` | Declares a free function or coroutine ([Section 4](#_4-functions)). |
+| **External function** | `extern fn [#]ns:path() [-> int] [row] [cost <= N]` | Declares a function or `#function_tag` from another data pack ([Section 4](#_4-functions)). |
+| **Global variable** | `score x: int [in "..."] = 0`<br>`nbt s: string = "hi"` | Declares a pack-wide scoreboard or storage variable ([Section 5](#_5-globals-and-constants)). |
 | **Constant** | `const NAME [: type] = expr` | Declares a compile-time constant ([Section 5](#_5-globals-and-constants)). |
 | **Enumeration** | `enum Name { Variant1, Variant2 = 5 }` | Declares an integer-backed enumeration ([Section 5](#_5-globals-and-constants)). |
-| **Entry point** | `tick { ... }` / `load { ... }` | Runs every tick (`#minecraft:tick`) or on data pack load (`#minecraft:load`). Every file may have them; the bodies run in file order, an imported file's first. |
-| **Import** | `import "<path>"` | Reads another file of the program, relative to this one (`.seam` optional); only at the top of the file, after `namespace`. |
-| **Event handler** | `on Player.kill of Grunt [at this] [cost <= N] { ... }` | Runs as the player when the game pushes the event, through a hidden advancement ([spec 3.12](spec.md#_3-12-events)). Events: `kill of T`, `killed by T`, `hurt by T`, `consume <item>`, `place <block>`, `use_on <block>`, `inventory`, `dimension <dim>`, `sleep`, `tame`, `trade`, and ``advancement <trigger> [`<json>`]`` for any trigger. |
+| **Entry point** | `tick { ... }`<br>`load { ... }`<br>`every <time> { ... }` | Runs every tick (`#minecraft:tick`), on pack load (`#minecraft:load`), or every `<time>` via `/schedule` ([spec 3.10](spec.md#_3-10-entry-points-and-pack-boundaries)). |
+| **Event handler** | `on Player.<event> [filter] [at this] [cost <= N] { ... }`<br>`on trigger <name>[(v: int)] [at this] [cost <= N] { ... }` | Runs when a player action, scoreboard criterion, or `/trigger` fires ([Section 9](#_9-events-and-periodic-tasks)). |
+| **Record sweep** | `sweep every <time> [grace <time>]` | Opt-in periodic garbage collection of `<ns>:seam/e/<id>` NBT records for non-player entities that died outside `kill` ([spec 3.3](spec.md#_3-3-entities-classes-and-multiplicity)). |
 
 ---
 
@@ -84,13 +85,19 @@ import "lib/zone"       // lib/zone.seam, which declares no namespace
 
 ```seam
 entity Boss : minecraft:zombie {
-    score hp: int = 500
+    score hp: int in "boss_hp" = 500
     score phase: Phase = Phase.Idle
-    tag   enraged
+    tag   enraged in "boss.enraged"
     nbt   title: string = "Ancient King"
     invariant hp >= 0
 
-    fn hit(dmg: int) { ... }
+    on change hp at this {
+        if hp <= 100 && old(hp) > 100 {
+            enraged = true
+        }
+    }
+
+    fn hit(dmg: int) when hp > 0 { ... }
 }
 ```
 
@@ -107,15 +114,16 @@ Every field explicitly declares its storage location ([spec 3.3](spec.md#_3-3-en
 
 | Declaration | Allowed types | Default if omitted | Underlying Minecraft storage |
 |---|---|---|---|
-| `score <name>[: <type>] [= <const>]` | `int` (default if type omitted), `bool`, or an `enum` | `0`, `false`, or first enum variant | Scoreboard objective named `<name>` on `@s` |
-| `tag <name>` | `bool` (implicit) | Always starts `false` (no `= ...` initializer) | Entity tag `<name>` on `@s` |
+| `score <name>[: <type>] [in "<obj>"] [= <const>]` | `int` (default if type omitted), `bool`, or an `enum` | `0`, `false`, or first enum variant | Scoreboard objective `<name>` (or `<obj>`) on `@s` |
+| `tag <name> [in "<tag>"]` | `bool` (implicit) | Always starts `false` (no `= ...` initializer) | Entity tag `<name>` (or `<tag>`) on `@s` |
 | `nbt <name>: <type> [= <const>]` | `int`, `float`, `bool`, `string`, or an `enum` | `0`, `0.0`, `false`, `""`, or first enum variant | Per-entity storage record `<ns>:seam/e/<id>` |
 
-### Methods and invariants
+### Methods, invariants, and `on change`
 
 - **`invariant <expr>`** — Checked in `--debug` builds on entry to and exit from every method of the class, after `summon` and `attach` blocks, and on every resume of an `async` method.
+- **`on change <field> [at this] [cost <= N] { ... }`** — Runs at the start of `<ns>:tick` (with `{ this: Name, at: this }`) whenever the `score` field `<field>` changed since the previous tick. Inside the body, `old(<field>)` evaluates to the previous tick's value ([spec 3.12](spec.md#_3-12-events)).
 - **Methods** — Functions declared inside `entity Name { ... }` have `this: Name` as their implicit executor (never write `as` on a method). Fields and sibling methods can be accessed bare (`hp`, `burst()`) or via `this` (`this.hp`, `this.burst()`).
-- **Position in methods** — Running as an entity (`execute as`) does **not** automatically set the execution position to that entity. A method that uses `~`, `^`, or position-dependent commands around its own entity must declare `at this` (writing bare `at` on a method emits a warning).
+- **Position in methods** — Running as an entity (`execute as`) does **not** automatically set the execution position to that entity. A method (or entity `async fn`) that uses `~`, `^`, or position-dependent commands around its own entity declares `at this` (writing bare `at` on a method emits a warning).
 
 ---
 
@@ -128,29 +136,34 @@ fn pulse() at
 {
     for b in @e[Boss, distance <= 10] { b.hit(5) }
 }
+
+extern fn #bs.math:sin() cost <= 18
 ```
 
 ### Signature syntax
 
 ```ebnf
-[ async ] fn name ( [ param, ... ] ) [ -> type ] [ row ] { clause } block
+[ async ] fn name ( [ param, ... ] ) [ -> type ] [ when expr ] [ row ] [ poll every TIME ] { clause } block
+extern fn [ "#" ] resource ( ) [ -> "int" ] [ row ] [ "cost" "<=" INT ]
 ```
 
 1. **Parameters:** `name: type` (`int`, `bool`, `enum`, `float`, or `string`). Entities are passed via the context row, not as parameters.
 2. **Return type (`-> type`):** Supplied via `return expr`, `return result of <command>`, or `return success of <command>`.
-3. **Context requirement row ([spec 3.2](spec.md#_3-2-context-rows)):** Written after the parameter list and return type in this fixed order:
+3. **Call guard (`when <expr>`):** Optional on synchronous methods and `as <Class>` functions ([spec 3.5](spec.md#_3-5-functions-calls-and-forks)). `<expr>` is a boolean combination (`&&`, `!`) of comparisons on `this`'s `score` and `tag` fields. When false, the body is skipped (returning `0` / `false`); on single-call `for` forks, the guard is hoisted into the selector.
+4. **Context requirement row ([spec 3.2](spec.md#_3-2-context-rows)):** Written in this fixed order:
    - `as <Class>` — Required executor class (free functions only; implicit on methods).
-   - `at` or `at this` — Required execution position (`at` requires any valid position; `at this` requires the current executor's own position and rotation). An `async fn` on an entity may declare `at this` and nothing else here ([spec 3.8](spec.md#_3-8-multi-tick-control-flow-flat-async)).
-   - `in <dimension>` — Required dimension (e.g. `in minecraft:the_nether`).
-   - Omitting the row requires no context (`{ this: none, at: none, in: any }`). `tick` and `load` cannot declare a row.
-4. **Contract & cost clauses ([spec 3.7](spec.md#_3-7-contracts)):** Follow the row in any order:
+   - `at` or `at this` — Required execution position (`at` requires any valid position; `at this` requires the current executor's own position and rotation, and is supported on both synchronous functions and entity `async fn` coroutines).
+   - `in <dimension>` — Required dimension (e.g. `in minecraft:the_nether`; not allowed on `async fn`).
+   - Omitting the row requires no context (`{ this: none, at: none, in: any }`). `tick`, `load`, and `every` cannot declare a row.
+5. **Unloaded coroutine polling (`poll every <time>`):** Optional on entity `async fn` declarations ([spec 3.8](spec.md#_3-8-multi-tick-control-flow-flat-async)). Keeps rescheduling `.wake` every `<time>` while active instances exist so coroutines whose wake tick passed while unloaded resume after reloading.
+6. **Contract & cost clauses ([spec 3.7](spec.md#_3-7-contracts)):** Follow the row in any order:
 
 | Clause | Allowed on | Meaning |
 |---|---|---|
 | `requires <expr>` | Sync & `async` functions | Precondition checked on entry in `--debug` builds (`requires alive` verifies that `@s` exists). |
 | `ensures <expr>` | Sync functions only | Postcondition checked on exit in `--debug` builds. May reference `result` and `old(expr)`. |
 | `assume count(<query>) <= <k>` | Sync & `async` functions | Bounds selector cardinality `<query>` by `<k>` for static cost analysis; verified at runtime in `--debug` builds. |
-| `cost <= <N>` | Sync & `async` functions | Static compile-time check that the worst-case release `chain` cost does not exceed `<N>` commands. |
+| `cost <= <N>` | Sync, `async`, `extern` functions & `on` handlers | Static compile-time check that the worst-case release `chain` cost does not exceed `<N>` commands (or asserts `<N>` on `extern fn`). |
 
 ---
 
@@ -158,7 +171,8 @@ fn pulse() at
 
 ```seam
 score kills: int = 0
-score round_active: bool
+score bs_sin_in: int in "$sin.x bs.in"
+score bs_sin_out: int in "$sin bs.out"
 nbt   last_winner: string = "none"
 const BASE_DAMAGE: int = 5
 
@@ -170,8 +184,8 @@ enum Phase {
 }
 ```
 
-- **Global variables (`score` / `nbt`):** Declared at the top level. A `score` global lives in holder `#<name>` of `<ns>.seam`; an `nbt` global lives in storage `<ns>:seam` at `g.<name>`. Initializers run in `<ns>:load` (and may be any expression or `result of <command>` / `success of <command>` on a `score` global); uninitialized globals are set to their zero default only if unset, preserving their value across `/reload`.
-- **Constants (`const`):** Evaluated at compile time. The type annotation `: <type>` is optional and inferred from the initializer.
+- **Global variables (`score` / `nbt`):** Declared at the top level. By default, a `score` global lives in holder `#<name>` of `<ns>.seam`; adding `in "<holder> <obj>"` (or `in "<obj>"`, which uses holder `#<name>` in `<obj>`) binds it to that exact scoreboard holder and objective. An `nbt` global lives in storage `<ns>:seam` at `g.<name>`. Initializers run in `<ns>:load`; uninitialized globals are set to their zero default only if unset, preserving their value across `/reload`.
+- **Constants (`const`):** Evaluated at compile time (including `float` math built-ins and cross-file `const` references). The type annotation `: <type>` is optional and inferred from the initializer.
 - **Enumerations (`enum`):** Backed by `int`. Variants default to `0` for the first variant and increment by `1` unless assigned `= <int>` (which may be negative). All variant values in an enum must be distinct.
 
 ---
@@ -185,17 +199,19 @@ enum Phase {
 | **Command result** | `score y = result of <command>`<br>`ok = success of <command>` | Runs a vanilla command and stores its integer `result` or boolean `success` (`1`/`0`) into a `score` place. |
 | **Assignment** | `place = expr`<br>`place += expr` (`-=`, `*=`, `/=`, `%=`) | Assigns or updates a local, global, or entity field (`hp`, `this.hp`, `b.hp`). |
 | **In-place swap** | `swap(place1, place2)` | Swaps the values of two places. |
-| **Function / method call** | `pulse()`, `hit(5)`, `b.hit(5)` | Calls a free function or entity method. |
-| **Conditional** | `if expr { ... } else if expr { ... } else { ... }` | Branches on a `bool` expression. |
+| **Function / method call** | `pulse()`, `hit(5)`, `b.hit(5)`, `#bs.math:sin()` | Calls a free function, entity method, or declared `extern fn`. |
+| **Conditional** | `if expr { ... } else if expr { ... } else { ... }` | Branches on a `bool` expression at runtime. |
+| **Compile-time conditional** | `const if expr { ... } else { ... }` | Evaluates `expr` at compile time and checks/emits only the taken branch. |
 | **Pattern match** | `match expr { pat => { ... } _ => { ... } }` | Branches on an `enum` or `int` value against disjoint patterns (`Idle`, `Phase.Idle`, `5`, `0..10`, `a, b`, or `_`). |
 | **Optional entity binding** | `if let b = expr [at b] { ... } [else { ... }]` | Binds a `T?` relation or single-entity selector as the new executor `b` (`this`). With `at b`, also moves execution position to `b`. |
 | **Entity query loop** | `for b in query [at b] { ... }` | Forks execution over every entity matching `query` (`Query<T>`). Inside the body, `b` and `this` refer to the current entity. |
-| **Integer range loop** | `for i in start..end { ... }` | Loops `i` (`score` `int`) from `start` up to `end` (half-open: `end` is excluded). |
+| **Integer range loop** | `for i in start..end { ... }` | Loops `i` (`score` `int`) at runtime from `start` up to `end` (half-open: `end` is excluded). |
+| **Compile-time loop** | `const for i in start..end { ... }` | Unrolls the body at compile time (up to 4,096 copies) with `i` bound as a `const int` on each iteration ([spec 3.4](spec.md#_3-4-values-and-locations)). |
 | **While loop** | `while expr { ... }` | Repeats while `expr` is `true`. (Unbounded in `seam cost`, so incompatible with `cost <= N`). |
 | **Context block** | `at this { ... }`<br>`positioned ~ ~1 ~ { ... }`<br>`in minecraft:the_nether { ... }`<br>`anchored eyes { ... }` (`feet`) | Establishes execution position, dimension, or local coordinate (`^`) anchor for the enclosed statements. |
 | **Constructor** | `summon Boss`<br>`summon Boss { ... }` | Requires `at`. Summons `Boss`'s vanilla entity type, adds class tags, sets default fields, and runs the block as the new `Boss` with `{ this: Boss, at: this }`. |
 | **Dynamic class attachment** | `attach Boss`<br>`attach Boss { ... }`<br>`detach Boss` | `attach` turns the current executor `@s` into a `Boss` (if its vanilla type matches and it is not already a `Boss`), initializes unset fields, and runs the block. `detach` removes the class tags of `Boss` and its subclasses. |
-| **Return** | `return`<br>`return expr`<br>`return result of <command>`<br>`return success of <command>` | Exits the enclosing function. Allowed inside `if`, `if let`, `match`, `while`, range `for`, and context blocks; forbidden inside `for b in q` forks and `summon` blocks. |
+| **Return** | `return`<br>`return expr`<br>`return result of <command>`<br>`return success of <command>` | Exits the enclosing function or handler. Allowed inside `if`, `if let`, `match`, `while`, range `for`, and context blocks; forbidden inside `for b in q` forks and `summon` blocks. |
 | **Loop control** | `break`<br>`continue` | `break` exits a range `for` or `while` loop (forbidden in `for b in q` entity forks). `continue` skips the rest of the current iteration in any loop or fork. Neither is allowed inside a loop that `await`s. |
 | **Coroutine suspension** | `await 40t`<br>`await until expr`<br>`await callee(args)` | Suspends an `async fn` for a duration, until a condition holds (polled each tick), or until a same-owner async `callee` finishes. |
 | **Coroutine control** | `start b.phase2()`<br>`cancel b.phase2()` | Starts or cancels an `async fn` coroutine on an entity (or globally) and returns immediately. |
@@ -210,11 +226,9 @@ operator (`=`, `+=`, `-=`, `*=`, `/=`, `%=`) or `(`, `.`, `[` without whitespace
 (so `kill @s` is a command, `kill(this)` is a function call, and `time = 5` is
 an assignment).
 
-A command runs to the end of the line, `;`, an unmatched `}`, or a ` //`
-preceded by whitespace, all outside quotes (`"..."` and `'...'`) and brackets;
-the rest of such a line is a comment (`effect give @s minecraft:speed 5 1 true // dash buff`).
-A `//` inside quoted text or a JSON component (`"https://..."`) is part of the
-command. A block comment (`/* ... */`) cannot start on a command line.
+A command runs to the end of the line, `;`, an unmatched `}`, or a trailing `//`
+comment (preceded by whitespace) outside quotes (`"..."`, `'...'`) and brackets
+(`[...]`, `{...}`).
 
 #### Command tree validation & context inference
 
@@ -232,10 +246,12 @@ command tree:
   (enchantments, biomes, damage types, etc.), non-`minecraft:` IDs, and `#tags`.
 - **Inferred context requirements:**
   - `@s` or omitted entity targets (`kill`, `clear`, `gamemode <mode>`, `tp <dest>`, `effect clear`, `team join`, `trigger`, `spectate`, `transfer`) require `this`.
-  - `~` or `^` coordinates, `@p`, `@n`, spatial selector keys (`distance`, `dx`, `dy`, `dz` without all of `x`, `y`, `z`; `sort=nearest`, `sort=furthest`), or omitted positions (`summon <type>`, `particle <effect>`, `setworldspawn`, `spawnpoint`, `locate`, `place`) require `at`.
+  - `~` or `^` coordinates, `@p`, `@n`, spatial selector keys (`distance`, `dx`, `dy`, `dz` when any of `x`, `y`, `z` is omitted; `sort=nearest`, `sort=furthest`), or omitted positions (`summon <type>`, `particle <effect>`, `setworldspawn`, `spawnpoint`, `locate`, `place`) require `at`.
   - An `execute` prefix (`as`, `at`, `positioned`, `on`, `summon`) provides what it establishes to the rest of its own line.
 - **Stale position warning after moving `@s`:**
   Moving the executor (`tp @s`, `teleport @s`, `ride @s mount`, `spreadplayers` on `@s`) inside an `at this` context leaves Minecraft's execution position at the old coordinates. Using `~`, `^`, `@p`, `distance`, or calling an `at` function afterwards emits a compile-time warning; wrap subsequent statements in `at this { ... }` to re-anchor at the new position, or `positioned ~ ~ ~ { ... }` to intentionally keep the old position.
+- **Per-tick NBT diagnostics:**
+  In per-tick contexts (`tick`, `every` with period `< 20t`, criteria/trigger handlers, `on change` bodies, `await until`), testing or reading player entity NBT (`@a[nbt={...}]`, `data get entity @s`, `if data entity @s` on `Player`) is a compile error, and accessing entity `nbt` fields or mob entity NBT emits a warning ([spec 3.4](spec.md#_3-4-values-and-locations)).
 - **Automatic record cleanup on `kill`:**
   A whole-statement `kill`, `kill @s`, `kill ${this}`, or `kill ${b}` (where `b` is the executor) on a non-player class with `nbt` fields automatically drops the entity's `<ns>:seam/e/<id>` storage record before running `kill`.
 
@@ -283,7 +299,7 @@ tellraw @a ["", {"text": "Boss: ", "color": "red"}, ${this}, " has ", ${hp}, " H
 
 Wrap a single command in backticks (`` `...` ``) or multiple lines in a
 triple-backtick block (` ``` ... ``` `) to bypass command-tree parsing, context
-inference, and splice expansion:
+inference, per-tick NBT diagnostics, and splice expansion:
 
 ````seam
 `kill @s`
@@ -318,6 +334,11 @@ cost unknown `+ ?` and prevents declaring `cost <= N`).
 
 ### Built-in functions and intrinsics
 
+All numeric and conversion functions below (`min`, `max`, `abs`, `sqrt`, `sin`,
+`cos`, `pow`, `floor`, `ceil`, `round`, `truncate`, `avg`, `float`, `int`) also
+fold at compile time when applied to `const` arguments (including `const for`
+loop variables).
+
 #### Integer & general math
 
 | Function | Signature | Description |
@@ -335,8 +356,8 @@ cost unknown `+ ?` and prevents declaring `cost <= N`).
 | Function | Signature | Description |
 |---|---|---|
 | `sqrt(x)` | `(float) -> float` | Square root (`√x`). Negative input is a contract violation in `--debug` builds. |
-| `sin(x)` | `(float) -> float` | Sine of `x` (in radians), evaluated via 26.3 float provider. |
-| `cos(x)` | `(float) -> float` | Cosine of `x` (in radians), evaluated via 26.3 float provider. |
+| `sin(x)` | `(float) -> float` | Sine of `x` (in radians), evaluated via 26.3 float provider (or at compile time for `const`). |
+| `cos(x)` | `(float) -> float` | Cosine of `x` (in radians), evaluated via 26.3 float provider (or at compile time for `const`). |
 | `pow(base, exp)` | `(float, float) -> float` | Exponentiation (`base` raised to `exp`). |
 | `floor(x)` | `(float) -> float` | Largest integer value `≤ x` (rounds toward `−∞`). |
 | `ceil(x)` | `(float) -> float` | Smallest integer value `≥ x` (rounds toward `+∞`). |
@@ -358,7 +379,7 @@ cost unknown `+ ?` and prevents declaring `cost <= N`).
 | `count(query)` | Any expression | `(Query<T>) -> int` | Returns the number of entities currently matching `query`. Inside `assume`, bounds selector cardinality for `seam cost`. |
 | `exists(query)` | Any expression | `(Query<T>) -> bool` | Returns `true` if at least one entity matches `query` (`execute if entity`). |
 | `len(s)` | Any expression | `(string) -> int` | Character length of a `string`. |
-| `old(expr)` | `ensures` clause only | `(T) -> T` | Value of `expr` captured on entry to the function before the body ran. |
+| `old(expr)` | `ensures` clause or `on change <field>` body | `(T) -> T` | In `ensures`, the value of `expr` captured on function entry. In `on change <field>`, the previous tick's value of `<field>`. |
 | `result` | `ensures` clause only | Return type of `fn` | The value returned by the function. |
 | `alive` | `requires` clause only | `bool` | Checks that the current executor `@s` still exists in the world (`execute if entity @s`). |
 
@@ -386,8 +407,7 @@ declared entity class:
 ```seam
 @e[Boss, enraged, hp <= 100, distance <= 10]
 @e[Boss, !enraged, phase == Idle, limit = 1, sort = nearest]
-@a[5 <= distance <= 10, gamemode = survival]
-@a[x = X0, y = 64, z = X0 + 16, dx = SIZE - 1, dy = 10, dz = SIZE - 1]
+@a[x = ZONE_X + i * 16, y = 64, z = 0, dx = 15, dy = 10, dz = 15]
 ```
 
 ### Selector argument forms
@@ -399,15 +419,15 @@ declared entity class:
 | `hp <= 100`, `hp < 100`, `hp == 100`, `10 <= hp <= 50` | `score` `int` field comparison (`<` on integers adjusts by 1) | `scores={hp=..100}`, `scores={hp=..99}`, `scores={hp=100}`, `scores={hp=10..50}` |
 | `phase == Idle` or `phase == Phase.Idle` | `score` `enum` field equality | `scores={phase=0}` |
 | `distance <= 10`, `5 <= distance <= 10`, `level >= 5` | Vanilla numeric range key (`distance`, `x_rotation`, `y_rotation`, `level`) | `distance=..10`, `distance=5..10`, `level=5..` |
-| `x = 0`, `dx = SIZE - 1`, `x = X0 + 16` | Spatial point key (`x`, `y`, `z`, `dx`, `dy`, `dz`): one number, a literal or a compile-time constant expression | `x=0`, `dx=7`, `x=116` |
+| `x = 0`, `dx = SIZE - 1` | Spatial origin / box dimension key (`x`, `y`, `z`, `dx`, `dy`, `dz`); accepts any literal or compile-time `const` expression | `x=0`, `dx=31` |
 | `key = value` / `key = !value` | Vanilla key-value filter (`limit`, `sort`, `gamemode`, `team`, `type`, `tag`, `name`, `predicate`, `nbt={...}`) | Passed through (`limit=1`, `gamemode=!spectator`, etc.) |
 
 > [!NOTE]
-> **Selector range rules:**
+> **Selector range & origin rules:**
 > - Selector intervals in Minecraft are closed (`a..b` includes both `a` and `b`).
 > - On integer `score` fields, `<` and `>` are adjusted automatically (`hp < 100` compiles to `..99`). `!=` is not supported on score fields because vanilla selectors have no negated score range.
-> - On floating-point keys such as `distance`, strict `<` and `>` are compile errors; use `<=` and `>=`.
-> - `x`, `y`, `z`, `dx`, `dy`, `dz` take one number, never a range. A selector that gives all three of `x`, `y`, `z` measures from that point and needs no `at`; one with `distance` or `dx`/`dy`/`dz` alone measures from the execution position ([spec 3.2](spec.md#_3-2-context-rows)).
+> - On floating-point range keys (`distance`, `x_rotation`, `y_rotation`), strict `<` and `>` are compile errors; use `<=` and `>=`.
+> - Point and box keys (`x`, `y`, `z`, `dx`, `dy`, `dz`) take a single number or compile-time constant expression (`x = X0`). When all three of `x`, `y`, and `z` are specified, the selector measures from that origin and does not require `at` on the enclosing function or block.
 
 ### Selector multiplicity and types
 
@@ -421,13 +441,30 @@ declared entity class:
 
 ---
 
-## 9. Types
+## 9. Events and periodic tasks
+
+All `on` handlers execute with context row `{ this: <Class>, at: this, in: any }`
+([spec 3.12](spec.md#_3-12-events)). `every <time>` executes with
+`{ this: none, at: none, in: any }`.
+
+| Form | Placement | Lowering & Cost category |
+|---|---|---|
+| `on <PlayerClass>.kill of <Class> { ... }`<br>`on <PlayerClass>.killed by <Class> { ... }`<br>`on <PlayerClass>.hurt by <Class> { ... }`<br>`on <PlayerClass>.consume <item\|#tag> { ... }`<br>`on <PlayerClass>.place <block\|#tag> { ... }`<br>`on <PlayerClass>.use_on <block\|#tag> { ... }`<br>`on <PlayerClass>.inventory { ... }`<br>`on <PlayerClass>.dimension <dim> { ... }`<br>`on <PlayerClass>.sleep { ... }`<br>`on <PlayerClass>.tame { ... }`<br>`on <PlayerClass>.trade { ... }` | Top-level | Hidden advancement + reward function with `advancement revoke` (`per event`: `1 + body` per occurrence). |
+| ``on <PlayerClass>.advancement <trigger> [`<json>`] { ... }`` | Top-level | Hidden advancement for any 26.3 trigger with raw `conditions` JSON (`per event`). |
+| `on <PlayerClass>.death { ... }`<br>`on <PlayerClass>.join { ... }`<br>`on <PlayerClass>.leave { ... }`<br>`on <PlayerClass>.stat <criterion> { ... }` | Top-level | Scoreboard criteria & world-epoch scan over `@a` in `<ns>:_ev/scan` (`per tick`). |
+| `on trigger <name>[(v: int)] { ... }` | Top-level | `trigger` objective `<ns>.t.<name>` scanned and re-enabled over `@a` in `<ns>:_ev/scan` (`per tick`). |
+| `on change <field> { ... }` | Inside `entity <Class>` | Compares `score` field `<field>` against shadow `<ns>.prev.<field>` in `<ns>:tick`; provides `old(<field>)` (`per tick`). |
+| `every <time> { ... }` | Top-level | Self-rescheduling `/schedule` function `<ns>:every/<n>` with staggered start phase in `load` (`per tick`: `(1 + body) / period`). |
+
+---
+
+## 10. Types
 
 | Type | Values | Allowed locations | Notes |
 |---|---|---|---|
 | `int` | 32-bit signed integer (`i32`) | `score`, `nbt`, `const` | Floor division `/` and `%`. Overflow and `/ 0` are watched in `--debug` builds. |
 | `bool` | `true`, `false` | `score`, `nbt`, `const`, `tag` (entity fields) | Represented as `1` and `0` in scoreboards and NBT. |
-| `float` | 32-bit IEEE 754 float (`f32`) | `nbt`, `const` | Computed via 26.3 float providers. Non-finite results (`Infinity`, `NaN`) are watched in `--debug` builds. |
+| `float` | 32-bit IEEE 754 float (`f32`) | `nbt`, `const` | Computed via 26.3 float providers (or folded at compile time for `const`). Non-finite results (`Infinity`, `NaN`) are watched in `--debug` builds. |
 | `string` | UTF-8 text | `nbt`, `const` | Supports literals, variable copies, `len(s)`, `==` / `!=` against literals, `tellraw` display `${s}`, and `dyn ${s}`. |
 | `<Enum>` | Named variants backed by `int` | `score`, `nbt`, `const` | Supports `=`, `==`, `!=`, `match`, selector `field == Variant`, and `int(e)`. No arithmetic or `<`/`>` ordering. |
 | `<Class>` | Single entity (`this` / `@s`) | Execution context only | Cannot be stored in a data variable; captured across forks via `let me = this`. |
@@ -436,7 +473,7 @@ declared entity class:
 
 ---
 
-## 10. Grammar
+## 11. Grammar
 
 Formal EBNF of Seam. `NL` denotes a statement-ending line break, `;`, or the
 position immediately before `}`. Uppercase names (`INT`, `FLOAT`, `STRING`,
@@ -445,42 +482,52 @@ lexical tokens ([Section 1](#_1-lexical-structure)).
 
 ```ebnf
 program     = [ "namespace" ident NL ] { "import" STRING NL } { item } ;
-item        = entity | function | global | constant | enum | entry | handler ;
-handler     = "on" ident "." ident [ filter ] [ "at" "this" ] [ "cost" "<=" INT ] block ;
+item        = entity | function | extern_fn | global | constant | enum
+            | entry | handler | sweep ;
+
+handler     = "on" ident "." ident [ filter ] [ "at" "this" ] [ "cost" "<=" INT ] block
+            | "on" "trigger" ident [ "(" ident ":" "int" ")" ] [ "at" "this" ]
+              [ "cost" "<=" INT ] block ;
 filter      = ( "of" | "by" ) ident | resource | "#" resource
             | "advancement" resource [ RAW ] ;
+sweep       = "sweep" "every" TIME [ "grace" TIME ] NL ;
 
 enum        = "enum" ident "{" variant { "," variant } [ "," ] "}" ;
 variant     = ident [ "=" [ "-" ] INT ] ;
 
 entity      = "entity" ident [ ":" parent ] "{" { member } "}" ;
 parent      = ident | resource ;
-member      = field NL | "invariant" expr NL | function ;
-field       = "score" ident [ ":" ( "int" | "bool" | ident ) ] [ "=" expr ]
-            | "tag" ident
+member      = field NL | "invariant" expr NL | change_hdl | function ;
+field       = "score" ident [ ":" ( "int" | "bool" | ident ) ] [ "in" STRING ] [ "=" expr ]
+            | "tag" ident [ "in" STRING ]
             | "nbt" ident ":" type [ "=" expr ] ;
+change_hdl  = "on" "change" ident [ "at" "this" ] [ "cost" "<=" INT ] block ;
 
 function    = [ "async" ] "fn" ident "(" [ param { "," param } ] ")"
-              [ "->" type ] [ row ] { clause } block ;
+              [ "->" type ] [ "when" expr ] [ row ] [ "poll" "every" TIME ]
+              { clause } block ;
+extern_fn   = "extern" "fn" [ "#" ] resource "(" ")"
+              [ "->" "int" ] [ row ] [ "cost" "<=" INT ] NL ;
 param       = ident ":" type ;
 row         = [ "as" ident ] [ "at" [ "this" ] ] [ "in" resource ] ;
 clause      = "requires" expr | "ensures" expr | "assume" expr
             | "cost" "<=" INT ;
 
-global      = ( "score" ident [ ":" type ] | "nbt" ident ":" type ) [ "=" rhs ] NL ;
+global      = ( "score" ident [ ":" type ] [ "in" STRING ] | "nbt" ident ":" type )
+              [ "=" rhs ] NL ;
 constant    = "const" ident [ ":" type ] "=" expr NL ;
-entry       = ( "tick" | "load" ) block ;
+entry       = ( "tick" | "load" ) block | "every" TIME block ;
 
 block       = "{" { stmt } "}" ;
 stmt        = ( "score" | "nbt" | "const" ) ident [ ":" type ] "=" rhs NL
             | "let" ident "=" expr NL
             | place assign_op rhs NL
-            | "if" expr block { "else" "if" expr block } [ "else" block ]
+            | [ "const" ] "if" expr block { "else" "if" expr block } [ "else" block ]
             | "match" expr "{" arm { arm } "}"
             | "if" "let" ident "=" expr [ "at" ident ] block
               { "else" "if" expr block } [ "else" block ]
             | "for" ident "in" expr [ "at" ident ] block
-            | "for" ident "in" expr ".." expr block
+            | [ "const" ] "for" ident "in" expr ".." expr block
             | "while" expr block
             | "at" "this" block
             | "positioned" coord coord coord block
@@ -517,17 +564,16 @@ postfix     = primary { "." ident [ args ] | "[" expr "]" | args } ;
 args        = "(" [ expr { "," expr } ] ")" ;
 call        = postfix ;
 primary     = INT | FLOAT | STRING | "true" | "false" | "this" | ident
-            | selector | "(" expr ")" | "old" "(" expr ")" ;
+            | "#" resource | selector | "(" expr ")" | "old" "(" expr ")" ;
 
 selector    = SELECTOR [ "[" [ sel_arg { "," sel_arg } ] "]" ] ;
 sel_arg     = ident
             | "!" ident
             | ident cmp_op add_expr
             | add_expr cmp_op ident cmp_op add_expr
-            | sel_key "=" ( sel_value | add_expr ) ;
+            | sel_key "=" sel_value ;
 sel_key     = ident | "tag" | "nbt" ;
-sel_value   = ident | resource | [ "-" ] ( INT | FLOAT ) | STRING | "!" sel_value
-            | NBT ;
+sel_value   = add_expr | resource | STRING | "!" sel_value | NBT ;
 
 type        = "int" | "float" | "bool" | "string" | ident ;
 resource    = ident [ ":" ident { "/" ident } ] ;
@@ -536,17 +582,17 @@ coord       = REL | LOCAL | [ "-" ] ( INT | FLOAT ) ;
 
 ---
 
-## 11. CLI and cost formula reference
+## 12. CLI and cost formula reference
 
 ### CLI subcommands
 
 | Command | Flags | Behavior |
 |---|---|---|
-| `seam check <file.seam>` | None | Parses, type-checks, and lowers the program rooted at `<file.seam>` (its imports are read relative to it) in memory, verifying all `cost <= N` budgets and printing any errors or warnings. Exits `0` on success, non-zero on error. |
-| `seam build <file.seam> -o <out-dir>` | `-o <dir>` (required)<br>`--debug`<br>`--merge <pack-dir>` (repeatable) | Compiles `<file.seam>` into a Java Edition 26.3 data pack at `<out-dir>` and prints the chain cost of every function.<br>• `--debug`: Emits runtime contract checks (`requires`, `ensures`, `invariant`, `assume`) and watched arithmetic overflow / non-finite float diagnostics.<br>• `--merge <dir>`: Copies a hand-written data pack directory into `<out-dir>`, merging shared function tag JSON files ([Migrating a Data Pack](migration.md)). |
-| `seam cost <file.seam>` | `--debug` | Prints the symbolic worst-case `chain` cost of every function (and coroutine wake dispatcher) without writing files to disk. |
+| `seam check <file.seam>` | None | Parses, type-checks, and lowers the program rooted at `<file.seam>` (resolving `import` declarations relative to each file) in memory, verifying all `cost <= N` budgets and printing any errors or warnings. Exits `0` on success, non-zero on error. |
+| `seam build <file.seam> -o <out-dir>` | `-o <dir>` (required)<br>`--debug`<br>`--merge <pack-dir>` (repeatable)<br>`--chain-limit <N>` | Compiles `<file.seam>` into a Java Edition 26.3 data pack at `<out-dir>` and prints function costs.<br>• `--debug`: Emits runtime contract checks (`requires`, `ensures`, `invariant`, `assume`) and watched arithmetic overflow / non-finite float diagnostics.<br>• `--merge <dir>`: Copies a hand-written data pack directory into `<out-dir>`, merging shared function tag JSON files ([Migrating a Data Pack](migration.md)).<br>• `--chain-limit <N>`: Sets `gamerule max_command_sequence_length <N>` at the start of `<ns>:load`. |
+| `seam cost <file.seam>` | `--debug`<br>`--tick` | Prints the symbolic worst-case `chain` cost of every function (`--debug` for the debug build), or with `--tick`, prints the aggregated `per tick` and `per event` entry-point cost table. |
 
-### Reading `seam cost` output
+### Reading `seam cost` and `seam cost --tick` output
 
 `seam cost` prints symbolic formulas representing the worst-case number of
 commands counted against `max_command_sequence_length`:
@@ -555,97 +601,29 @@ commands counted against `max_command_sequence_length`:
 cost boss_fight:pulse = 3 + 17*|@e[type=zombie,tag=boss_fight.Boss,distance=..10]|
 ```
 
-- **`|<selector>|`:** Represents the runtime number of entities matched by
-  `<selector>`. In source code (`assume` clauses), write `count(<selector>)`.
-- **`+ ?`:** Indicates an unbounded or external cost (a `while` loop, a
-  recursive cycle, or a call to a `function` in another namespace). Functions
+With `--tick`, `seam cost --tick` aggregates all entry points that execute on a
+tick schedule alongside occurrence-driven event handlers:
+
+```text
+per tick
+  tick                      18 + 7*|Grunt|
+  _ev/scan                   8 + Σ fired*(1 + body)        (4 handlers)
+  Grunt.change (hp)          5 + |Grunt|                    scans: 2
+  every/0 (1s)              (1 + 12) / 20
+  grunt/attack.wake          3 + 4*|Grunt running|          (coroutine)
+  total                     27 + 8*|Grunt| + 4*|Grunt running| + Σ fired*... ; scans per tick: 3
+per event
+  on Player.kill of Grunt    1 + 7
+  on trigger ready           1 + 4
+```
+
+- **`|<selector>|` / `|<Class>|`:** Runtime number of entities matched by the
+  selector or class. In source code (`assume` clauses), write `count(<selector>)`.
+- **`scans per tick`:** Number of whole-world `@e` selector scans executed per
+  tick (selectors with `limit = 1` or a fixed `x, y, z, distance` chunk filter
+  do not scale with total world entity count).
+- **`declared`:** Marks a cost bound supplied by an `extern fn ... cost <= N`
+  declaration.
+- **`+ ?`:** Indicates an unbounded or undeclared external cost (a `while` loop,
+  a recursive cycle, or a call to an undeclared external `function`). Functions
   whose cost contains `?` cannot declare a static `cost <= N` budget.
-
----
-
-## 12. Complete example
-
-````seam
-namespace boss_fight
-
-const BASE_DAMAGE = 5
-score gametime: int
-
-entity Boss : minecraft:zombie {
-    score hp: int = 500
-    tag   enraged
-    invariant hp >= 0
-
-    fn hit(dmg: int)
-        requires dmg > 0
-        ensures  hp == old(hp) - dmg || hp == 0
-    {
-        hp = max(hp - dmg, 0)
-        if hp < 100 && !enraged {
-            enraged = true
-            start phase2()
-        }
-        if let a = this.attacker at a {
-            particle minecraft:angry_villager ~ ~2 ~ 0 0 0 0 5
-        }
-    }
-
-    fn burst() at this {
-        anchored eyes {
-            particle minecraft:flame ^ ^ ^1 1 1 1 0 50
-        }
-    }
-
-    async fn phase2() {
-        tellraw @a "The boss is enraged"
-        await 40t
-        for i in 0..3 {
-            burst()
-            await 10t
-        }
-        await until hp == 0
-        kill @s
-    }
-}
-
-fn spawn_boss() at {
-    summon Boss {
-        tellraw @a "A boss has appeared"
-    }
-}
-
-fn pulse() at
-    assume count(@e[Boss, distance <= 10]) <= 8
-    cost <= 150
-{
-    for b in @e[Boss, distance <= 10] { b.hit(BASE_DAMAGE) }
-}
-
-tick {
-    gametime = result of time query gametime
-    // The boss bar follows the boss: shown to everyone while one exists.
-    bossbar set boss_fight:boss players @a
-    if let b = @e[Boss, limit = 1] {
-        bossbar set boss_fight:boss visible true
-        execute store result bossbar boss_fight:boss value run scoreboard players get @s hp
-    } else {
-        bossbar set boss_fight:boss visible false
-    }
-    for p in @a at p { pulse() }
-}
-
-load {
-    // Unchecked: emitted verbatim without command-tree parsing.
-    ```
-    bossbar add boss_fight:boss "Boss"
-    bossbar set boss_fight:boss max 500
-    ```
-}
-````
-
-### How the compiler checks this program
-
-1. **Context rows:** Calling `burst()` inside `phase2()` type-checks because resuming after an `await` on an entity coroutine resets the row to `{ this: Boss, at: this }`. Calling `burst()` directly inside `hit()` would be rejected because `hit()` does not declare `at this`.
-2. **Static cost budget:** `pulse()` costs `3 + 17 * |@e[Boss, distance <= 10]|` commands (1 for the call to `pulse`, 1 for hoisting `BASE_DAMAGE`, 1 for `execute as`, and 17 per matched boss inside `hit()`). Under `assume count(@e[Boss, distance <= 10]) <= 8`, the worst-case chain cost is `3 + 17 * 8 = 139 <= 150`.
-3. **Constructors and defaults:** `summon Boss` in `spawn_boss()` requires `at`, summons a `minecraft:zombie` tagged `boss_fight.Boss`, sets `hp = 500`, and runs the constructor block as the new entity.
-4. **The seam:** `gametime = result of time query gametime` bridges the world side to the computation side via a single `execute store result score` command.

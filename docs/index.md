@@ -24,22 +24,20 @@ features:
     details: Every function and block tracks its required executor (this), position (at), and dimension (in). Using ~ or ^ without a position—or after tp @s moved the executor—is caught before the game runs.
   - title: Vanilla Commands First-Class
     details: Write vanilla 26.3 commands directly as statements. Each line is checked against the embedded Brigadier command tree and registries, with ${expr} splices for scores, storage, selectors, and text components.
-  - title: Static Command-Chain Budgets
-    details: seam cost computes symbolic worst-case command counts against max_command_sequence_length. Pair assume count(@e[...]) <= k with cost <= N to turn tick-limit blowups into compile errors.
-  - title: Multi-Tick Coroutines
-    details: Write multi-tick sequences top to bottom with async fn, await 40t, and await until hp == 0. The compiler lowers them into game-time state machines that survive chunk unloads and cancel cleanly on /reload.
+  - title: Static Command-Chain & Tick Budgets
+    details: seam cost computes symbolic worst-case command counts per function and per tick (--tick). Pair assume count(@e[...]) <= k with cost <= N to turn tick-limit blowups into compile errors.
+  - title: Events, Triggers & Coroutines
+    details: React to player actions, criteria, /trigger, and score changes with on handlers, schedule periodic work with every <time>, and write multi-tick sequences with async fn and await.
   - title: Watched Debug, Zero-Cost Release
     details: requires, ensures, and invariant clauses—plus automatic watches for integer overflow, division by zero, and non-finite floats—report violations to chat in --debug builds and compile away in release.
-  - title: Incremental Adoption (--merge)
-    details: Keep your existing data pack untouched and merge a Seam program alongside it at build time. Call across the boundary by stable function names and lift functions into Seam one at a time.
+  - title: Multi-File Modules & Pack Interop
+    details: Split projects across files with import, bind external functions and objectives with extern fn and in "...", and merge existing data packs at build time with --merge.
 ---
 
 ## At a glance
 
-A Seam program is a file of vanilla commands, functions, and entity classes.
-The **world side** is objects (entities and the execution context), the
-**computation side** is expressions (`score`, `nbt`, `const`), and the **seam**
-between them is explicit in the source:
+A Seam program combines vanilla commands, typed functions, event handlers, and
+entity classes in a single namespace:
 
 ```seam
 namespace boss_fight
@@ -51,7 +49,7 @@ entity Boss : minecraft:zombie {
     tag   enraged
     invariant hp >= 0
 
-    fn hit(dmg: int)
+    fn hit(dmg: int) when hp > 0
         requires dmg > 0
         ensures  hp == old(hp) - dmg || hp == 0
     {
@@ -71,7 +69,7 @@ entity Boss : minecraft:zombie {
         }
     }
 
-    async fn phase2() {
+    async fn phase2() at this {
         tellraw @a "The boss is enraged"
         await 40t
         for i in 0..3 {
@@ -81,6 +79,10 @@ entity Boss : minecraft:zombie {
         await until hp == 0
         kill @s
     }
+}
+
+on Player.kill of Boss {
+    tellraw @a "${this} defeated the boss!"
 }
 
 fn pulse() at
@@ -93,14 +95,16 @@ fn pulse() at
 
 When you run `seam build`, the compiler checks every context requirement,
 evaluates the symbolic command-chain cost against `cost <= 150`, and emits
-readable `.mcfunction` files for Java Edition 26.3 (pack format `121.0`):
+readable `.mcfunction` and advancement files for Java Edition 26.3 (pack format
+`121.0`):
 
 ```mcfunction
 # boss_fight:pulse  { at }
 scoreboard players set #boss.hit.dmg boss_fight.seam 5
-execute as @e[type=zombie,tag=boss_fight.Boss,distance=..10] run function boss_fight:boss/hit
+execute as @e[type=zombie,tag=boss_fight.Boss,distance=..10,scores={hp=1..}] run function boss_fight:boss/hit
 
 # boss_fight:boss/hit  { this: Boss }
+execute unless score @s hp matches 1.. run return 0
 execute store result score @s hp run compute default integer {type:"minecraft:max",inputs:[{type:"minecraft:sub",left:{type:"minecraft:score",target:"this",score:"hp"},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#boss.hit.dmg"},score:"boss_fight.seam"}},0]}
 execute if score @s hp matches ..99 unless entity @s[tag=enraged] run function boss_fight:boss/hit.1
 execute on attacker at @s run particle minecraft:angry_villager ~ ~2 ~ 0 0 0 0 5
@@ -127,9 +131,9 @@ The `seam` CLI has three everyday commands:
 
 | Command | Description |
 |---|---|
-| `seam check <file>` | Parses, type-checks, and lowers the file as a release build, printing diagnostics and verifying all `cost <= N` budgets. |
-| `seam build <file> -o <dir>` | Writes the data pack to `<dir>` and prints function costs. `--debug` adds runtime checks for `requires`, `ensures`, `invariant`, `assume`, and arithmetic overflow or non-finite floats. `--merge <pack-dir>` (repeatable) merges a hand-written data pack alongside the generated files. |
-| `seam cost <file>` | Prints the symbolic worst-case `chain` cost of every function (`--debug` for the debug build). |
+| `seam check <file>` | Parses, type-checks, and lowers `<file>` (and any imported files) as a release build, printing diagnostics and verifying all `cost <= N` budgets. |
+| `seam build <file> -o <dir>` | Writes the data pack to `<dir>` and prints function costs. `--debug` adds runtime checks for `requires`, `ensures`, `invariant`, `assume`, and arithmetic overflow or non-finite floats. `--merge <pack-dir>` (repeatable) merges a hand-written data pack alongside the generated files. `--chain-limit <N>` sets `gamerule max_command_sequence_length N` on load. |
+| `seam cost <file>` | Prints the symbolic worst-case `chain` cost of every function (`--tick` aggregates per-tick entry points and selector scans; `--debug` inspects the debug build). |
 
 ## Example programs
 
@@ -152,8 +156,9 @@ complexity, all verified against a headless 26.3 server:
 
 ## Where to go next
 
-- **[15-Minute Tutorial](./tutorial.md)** — Build your first Seam programs step by step, from context errors to multi-tick coroutines and debug contracts.
-- **[Migrating a Data Pack](./migration.md)** — Adopt Seam incrementally alongside an existing `.mcfunction` data pack using `--merge`.
-- **[Syntax, Built-ins & CLI Reference](./syntax.md)** — Quick-lookup tables for statements, operators, built-in functions, entity relations, selectors, CLI flags, and the EBNF grammar.
-- **[Language Specification](./spec.md)** — Complete semantics of execution context rows, value locations, multiplicity tiers, contracts, cost accounting, and ecosystem comparison.
+- **[15-Minute Tutorial](./tutorial.md)** — Build your first Seam programs step by step, from context errors to events, multi-tick coroutines, and debug contracts.
+- **[Migrating a Data Pack](./migration.md)** — Adopt Seam incrementally alongside an existing `.mcfunction` data pack using `--merge`, `extern fn`, and `in "..."` bindings.
+- **[Roadmap](./roadmap.md)** — Release history (`v0.1.0`, `v0.2.0`), current `v0.3.0` scope, and planned milestones toward `v1.0.0`.
+- **[Syntax, Built-ins & CLI Reference](./syntax.md)** — Quick-lookup tables for statements, operators, built-in functions, entity relations, selectors, events, CLI flags, and the EBNF grammar.
+- **[Language Specification](./spec.md)** — Complete semantics of execution context rows, value locations, multiplicity tiers, contracts, coroutines, events, and cost accounting.
 - **[Compiler Internals & Game Model](./internals.md)** — Five-stage compilation pipeline, Java Edition 26.3 server measurements, runtime ABI, and benchmark cost weights.

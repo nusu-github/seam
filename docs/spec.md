@@ -9,118 +9,46 @@ counts commands.
 - For the Java Edition 26.3 game model, lowering rules, and runtime ABI, see
   [Compiler Internals & Game Model](internals.md).
 
-## 1. Purpose
+## 1. Overview
 
-Seam is a systems language for the virtual machine that Minecraft Java Edition
-exposes through data packs: `.mcfunction` files plus the JSON tags and metadata
-around them. Its purpose is not to bring a general-purpose programming language
-into Minecraft, nor to hide mcfunction behind a game-engine API, but to capture
-in the type system the parts of mcfunction's execution model that data pack
-authors otherwise track by hand:
+Seam is a statically typed systems language that compiles to **Minecraft Java
+Edition 26.3** data packs (pack format `121.0`). Rather than hiding `mcfunction`
+behind a general-purpose runtime, Seam represents the execution model of
+Minecraft data packs directly in its type system:
 
-- **Execution contexts:** the implicit `@s` executor, execution position, and
-  dimension that `execute` establishes and that functions silently depend on;
-- **Value locations:** where each datum lives (scoreboard, NBT storage, or
-  compile time) and what each location costs;
-- **Selector multiplicity:** how many entities a selector or relation yields
-  (one, zero-or-one, or zero-or-many);
-- **Tick budgets & multi-tick control flow:** what a function costs in commands
-  per chain, and how multi-tick sequences suspend and resume across ticks;
-- **Entry points:** the paths by which the game calls the program (`tick`,
-  `load`, and the scheduled wake-ups of coroutines), each with a fixed context
-  row and a cost of its own ([3.10](#_3-10-entry-points-and-pack-boundaries)).
+- **Execution contexts:** the implicit `@s` executor (`this`), execution
+  position (`at`), and dimension (`in`) that `execute` establishes and that
+  functions depend on ([3.2](#_3-2-context-rows));
+- **Entity classes and selector multiplicity:** how many entities a selector or
+  relation yields (`T`, `T?`, or `Query<T>`) and which fields and methods belong
+  to each class ([3.3](#_3-3-entities-classes-and-multiplicity));
+- **Value locations:** where each datum lives (`score`, `nbt`, `const`, or
+  entity `tag`), its physical scoreboard or tag name (`in "..."`), and what
+  each location costs ([3.4](#_3-4-values-and-locations));
+- **Multi-tick control flow:** how `async fn` coroutines suspend and resume
+  across ticks via `await` ([3.8](#_3-8-multi-tick-control-flow-flat-async));
+- **Static command-chain budgets:** worst-case command counts per function
+  (`cost <= N`) and per tick (`seam cost --tick`) verified against
+  `max_command_sequence_length` ([3.9](#_3-9-cost-model));
+- **Typed entry points and events:** the paths by which the game invokes the
+  program (`tick`, `load`, `every`, coroutine wake-ups, and `on` event
+  handlers), each with a fixed context row and static cost accounting
+  ([3.10](#_3-10-entry-points-and-pack-boundaries), [3.12](#_3-12-events)).
 
-The core thesis of Seam is that **the world side is objects** (entities and the
-execution context), **the computation side is expressions**, and **the seam
-between them is explicit in the source**.
-
-The position Seam aims for is the one C holds over a machine and SPARK or Rust
-hold over unchecked code: **instructions as thin as C, checks as hard as
-Rust / SPARK.** Every command the compiler emits is one an experienced author
-would have written by hand for the same construct, and the mistakes that
-silently break hand-written mcfunction at run time—a `~` without a position, a
-method run on an entity that no longer exists, a chain past
-`max_command_sequence_length`—are rejected before the game runs.
-
-### 1.1 Where Seam fits in the ecosystem
-
-Seam is designed for entity-heavy data packs and for maps driven by many small
-entry points, where execution contexts, per-entity state, coroutines, and tick
-command budgets are worth checking statically before the game runs. Depending
-on your project, another tool in the Minecraft ecosystem may be a better fit—or
-a natural companion via `--merge`:
-
-| Tool / Approach | Best used when | Relationship to Seam |
-|---|---|---|
-| **Spyglass** | Your pack is small and editor syntax/argument checks on plain `.mcfunction` are sufficient. | No build step required. Seam embeds comparable 26.3 Brigadier command-tree checks alongside static context-row and cost verification. |
-| **Bookshelf** | You want a ready-made library of gameplay helpers (raycasting, math, schedules, block manipulation). | Seam does not bundle a gameplay helper library; libraries are the layer above the language ([1.2](#_1-2-scope-what-belongs-in-the-language)). A Seam program can call directly into Bookshelf via `seam build --merge`. |
-| **Bolt / mc-build** | Your primary goal is compile-time metaprogramming and unrolling templates into many generated files. | Seam focuses on static typing, context safety, and runtime state machines rather than arbitrary compile-time code generation. |
-| **Sniffer / CommandCrafter** | You want an interactive step debugger attached to a running server. | Seam's `--debug` mode compiles contracts (`requires`, `ensures`, `invariant`) and arithmetic overflow watches into runtime chat diagnostics; step debuggers can inspect the generated `.mcfunction` output directly. |
-| **Server Mods (Fabric / NeoForge)** | Your server allows mods and needs full access to the Java engine. | Data packs—and therefore Seam—only reach what Minecraft commands and registries expose. |
-
-### 1.2 Scope: what belongs in the language
-
-Seam is one layer of three. The game provides the machine: entities,
-scoreboards, storage, selectors, `execute`, `schedule`, and the entry points
-through which it calls functions. The language provides typed primitives over
-that machine: execution context rows, value locations, entity classes and
-multiplicities, entry points, contracts, and the static cost model. Everything
-above—items with charges, dialogs and menus, regions with enter and leave
-events, NPCs, quests—is a **framework**: ordinary Seam modules together with the
-data-driven JSON resources they need, brought into the pack with `--merge`.
-
-A construct is admitted into the language only if it passes all three of the
-following tests. A construct that fails any one of them is written above the
-language instead.
-
-1. **Thinness (the C test).** The construct lowers to the shortest
-   `.mcfunction` an experienced author would write for it, and every command
-   the compiler emits is attributable to a construct in the source and counted
-   by `seam cost`. No construct hides an entity NBT read, a storage macro, or
-   an unbounded `@e` scan behind an innocent-looking expression; where such a
-   cost is unavoidable, the source opts into it explicitly—an `nbt` field
-   declaration ([3.4](#_3-4-values-and-locations)), `dyn`
-   ([3.6](#_3-6-dynamic-features-dyn)), or a capture
-   ([3.3](#_3-3-entities-classes-and-multiplicity)).
-2. **Proof (the Rust / SPARK test).** The construct lets the checker reject at
-   compile time a class of bug that hand-written mcfunction only reveals at run
-   time: a position or executor the function was never given, an entity that
-   may be absent, a command chain past the game's limit, a value written to a
-   location whose cost the author did not choose.
-3. **Foundation (the framework test).** The construct is a primitive that lets
-   a higher-level mechanism be written as a Seam module—without changing the
-   compiler—rather than being that mechanism itself.
-
-Accordingly, the following are **not** language features and will not become
-ones:
-
-- Game-object declarations (`item`, `dialog`, `region`, NPC, menu, quest, and
-  the like). One syntax would hide costs of very different sizes (a 0.3 µs
-  score next to a 500 µs player NBT write) and tie the compiler to data-driven
-  JSON schemas that change with every game version. They are frameworks.
-- A bundled library of gameplay helpers (raycasting, menus, particle shapes,
-  math). Libraries are Seam modules or external packs such as Bookshelf.
-- Typed builders for data-driven resources: loot tables, item modifiers,
-  dialogs, enchantments, recipes, structures. They stay JSON and arrive through
-  `--merge`.
-- Arbitrary build-time metaprogramming, game versions before 26.3
-  (decision D1), a live debugger, a beginner-first surface, and ports of general-purpose
-  languages.
-
-The compiler generates only the resources that wire a program into the game's
-execution model. Today those are `data/<ns>/function/` and the `tick` and
-`load` function tags ([3.10](#_3-10-entry-points-and-pack-boundaries)). A
-further resource kind is generated only when a language construct needs it to
-receive the game's call, and the compiler then owns that directory in the same
-way as `function/`. Everything else in the pack is authored by hand or by
-another tool and merged in.
+The compiler generates only the executable resources that wire a program into
+the game's execution model: `.mcfunction` files under `data/<ns>/function/`,
+hidden advancements for player action handlers under
+`data/<ns>/advancement/on/`, the `tick` and `load` function tags, and
+`pack.mcmeta`. Static data-driven assets (loot tables, predicates, item
+modifiers, dialogs, enchantments, recipes, and structures) are authored as
+standard JSON files and combined into the output pack via `seam build --merge`.
 
 ---
 
 ## 2. Target platform
 
 Seam targets **Minecraft Java Edition 26.3** (data pack format `121.0`). Java
-Edition 26.3 introduced arithmetic number providers (`context_int_provider`,
+Edition 26.3 provides arithmetic number providers (`context_int_provider`,
 `context_float_provider`), the `/compute` command, and `int_value_check` /
 `float_value_check` predicates, which define the compiler's arithmetic and
 comparison model.
@@ -137,34 +65,29 @@ comparison model.
 | Command failure does not stop a function. A failing command (unset score read, division by zero, empty selector) is skipped and execution continues. Success and result are observable via `execute store`. | Contracts and watched arithmetic turn silent failures into chat diagnostics in `--debug` builds ([3.7](#_3-7-contracts)). |
 | `schedule` runs a function on a future tick from the server command source with no entity context. | Multi-tick code (`async fn`) compiles to a state machine that re-establishes its own entity context on wake-up ([3.8](#_3-8-multi-tick-control-flow-flat-async)). |
 
-The exact 26.3 mechanics and server measurements that the compiler relies on
-are documented in [Compiler Internals & Game Model](internals.md#_2-java-edition-26-3-game-model).
+The 26.3 mechanics and server measurements that the compiler relies on are
+documented in [Compiler Internals & Game Model](internals.md#_2-java-edition-26-3-game-model).
 
 ---
 
 ## 3. Core model
 
-### 3.1 Two sides and the seam
+### 3.1 Entities and values
 
-- **World side:** entities, tags, the execution context, and selectors. Values
-  here represent execution contexts, not data. They cannot be stored in a data
-  variable without paying the runtime cost of an ID score and selector scan ([3.3](#_3-3-entities-classes-and-multiplicity)).
-- **Computation side:** `int`, `float`, `bool`, `string`, `enum`, compile-time
-  constants, and expression trees. Values here declare an explicit storage
-  location ([3.4](#_3-4-values-and-locations)).
-- **The seam:** constructs that move information between the world and
-  computation. Every crossing is explicit in the source:
-  - *Computation → World:* command splices (`${expr}`, `dyn ${expr}`),
-    branch conditions (`if`, `while`, `match`), and `await`.
-  - *World → Computation:* `result of <command>`, `success of <command>`,
+Seam separates world-side entity contexts from computation-side data values:
+
+- **Entity contexts (`let`):** entities, selectors, and relations represent
+  execution targets rather than scalar data. They are bound with `let`
+  (`let b = this.attacker`, `let q = @e[Boss]`, `let me = this`) or entered via
+  `for` and `if let` blocks ([3.3](#_3-3-entities-classes-and-multiplicity)).
+- **Data values (`score`, `nbt`, `const`):** scalar values (`int`, `float`,
+  `bool`, `string`, `enum`) always declare their storage location explicitly
+  ([3.4](#_3-4-values-and-locations)). There is no location-untyped `let x = 5`.
+- **Crossing between commands and expressions:**
+  - *Expressions → Commands:* command splices (`${expr}`, `dyn ${expr}`),
+    branch conditions (`if`, `while`, `match`, `when`), and `await`.
+  - *Commands → Expressions:* `result of <command>`, `success of <command>`,
     `count(<query>)`, `exists(<query>)`, and reading entity fields.
-  - *Entering a world context:* `for`, `if let`, `at this`, `positioned`, `in`,
-    `anchored`, `summon`, and `attach`.
-
-Variable declarations follow the two sides: a world-side name is bound with
-`let` (`let b = this.attacker`, `let q = @e[Boss]`, `let me = this`), whereas a
-computation-side datum declares its storage location with `score`, `nbt`, or
-`const`. There is no untyped `let x = 5`.
 
 ### 3.2 Context rows
 
@@ -172,8 +95,8 @@ Every named function declares a context requirement row with three slots:
 
 | Slot | Possible states | Requirement arises from | Provided by |
 |---|---|---|---|
-| `this` (`as`) | `none`, or an entity class `T` | `this`, field access, method calls, `@s`, targetless entity commands | `for b in <query>`, `if let b = <relation>`, `summon` and `attach` blocks, `entity` blocks (implicit) |
-| `at` | `none`, `some`, `this` | `~` and `^` coordinates, `@p`, `@n`, selectors with `distance` or `dx`/`dy`/`dz` that do not give their own origin (all three of `x`, `y`, `z`), `sort=nearest` or `sort=furthest`, `summon`, and position-dependent vanilla commands ([3.11](#_3-11-vanilla-commands-in-source)) | `at this`, `positioned`, `for b in q at b`, `if let b = r at b`, `summon` blocks |
+| `this` (`as`) | `none`, or an entity class `T` | `this`, field access, method calls, `@s`, targetless entity commands | `for b in <query>`, `if let b = <relation>`, `summon` and `attach` blocks, `entity` blocks (implicit), `on` handlers |
+| `at` | `none`, `some`, `this` | `~` and `^` coordinates, `@p`, `@n`, selectors with `distance`, `dx`/`dy`/`dz` (unless `x`, `y`, and `z` are all present), `sort=nearest` or `sort=furthest`, `summon`, and position-dependent vanilla commands ([3.11](#_3-11-vanilla-commands-in-source)) | `at this`, `positioned`, `for b in q at b`, `if let b = r at b`, `summon` blocks, `on` handlers |
 | `in` | a dimension ID, or `any` | calling a function that requires a specific dimension | `in <dimension>` blocks |
 
 #### Context checking rules
@@ -198,6 +121,13 @@ Every named function declares a context requirement row with three slots:
   still exists, but it is no longer the current executor's. A method that uses
   `~` or `^` relative to its own entity declares `at this` and can only be
   called when `at` is `this`.
+- **Spatial selectors with fixed origin (`x`, `y`, `z`).**
+  When a selector specifies all three coordinate keys `x`, `y`, and `z` (for
+  example `@a[x = 0, y = 64, z = 0, dx = 32, dy = 16, dz = 32]` or
+  `@e[Boss, x = 0, y = 80, z = 0, distance <= 24]`), it measures from that
+  explicit origin rather than the execution position `~ ~ ~`, and therefore does
+  not require `at`. The selector still matches entities in the current
+  execution dimension (`in`).
 - **Stale position warning after moving `@s`.**
   In Minecraft, moving the executor (`tp @s ~ ~5 ~`) does not update the current
   execution position; subsequent `~` coordinates in the same context still
@@ -234,19 +164,12 @@ Every named function declares a context requirement row with three slots:
   matches entities in the current execution dimension, `at b` over such a
   selector preserves a known `in` dimension; an unbounded selector, a relation,
   or a spliced query resets `in` to `any`.
-- **Spatial selector keys.** `x`, `y`, `z`, `dx`, `dy`, `dz` take one number
-  each (the game has no range here), written `x = 0`, `dx = SIZE - 1` or
-  `x = X0 + 16` with any compile-time constant expression. `distance` and
-  `dx`/`dy`/`dz` measure from the execution position and so require `at`,
-  unless the selector gives all three of `x`, `y`, `z`: it then measures from
-  that point, and a world-context entry such as `tick` may use it. The
-  selector still searches the execution dimension, so a box in another
-  dimension is written inside `in <dimension> { ... }`.
 - **Defaults.** Context rows are explicit on every named function. Inside an
   `entity T { ... }` block, `this: T` is implicit. Free functions default to
-  `{ this: none, at: none, in: any }`. `tick` and `load` are fixed at that
-  default; an event handler `on Class.<event>` is fixed at
-  `{ this: Class, at: this, in: any }` ([3.12](#_3-12-events)). Block rows
+  `{ this: none, at: none, in: any }`. `tick`, `load`, and `every <time>` are
+  fixed at `{ this: none, at: none, in: any }`; event handlers (`on <Class>.<event>`,
+  `on trigger`, and `on change <field>`) are fixed at
+  `{ this: <Class>, at: this, in: any }` ([3.12](#_3-12-events)). Block rows
   are inferred.
 - **Local diagnostics.** Context row errors point directly at the call site
   (naming the callee's declared row) or at the construct inside a function body
@@ -308,42 +231,59 @@ Relations correspond to Minecraft's `execute on` relations:
 - **Constructors (`summon`).** `summon Boss { ... }` requires `at` and summons
   an entity of `Boss`'s vanilla type at the current position, applies the tags
   of `Boss` and its ancestors, initializes all `score` and `nbt` fields to their
-  declared defaults, and runs the block as the new entity with row
-  `{ this: Boss, at: this }`. A class without a vanilla entity type in its
-  ancestry cannot be summoned. In `--debug` builds, class invariants are checked
-  immediately after the constructor block.
+  declared defaults (as well as any `on change` shadow scores), and runs the
+  block as the new entity with row `{ this: Boss, at: this }`. A class without a
+  vanilla entity type in its ancestry cannot be summoned. In `--debug` builds,
+  class invariants are checked immediately after the constructor block.
 - **Dynamic attachment (`attach` and `detach`).**
   `attach T { ... }` requires an executor whose static class is compatible with
   `T`'s vanilla type. If the executor is of that vanilla type and does not yet
   have `T`'s class tag, `attach` adds the tags of `T` and its ancestors,
-  initializes any unset `score` and `nbt` fields to their defaults, and runs
-  the optional block as `T` at the unchanged position (checking invariants
-  afterwards in `--debug` builds). If the entity is already a `T`, `attach` does
-  nothing, so `for p in @a { attach Adventurer }` in `tick` safely attaches
-  new players. `detach T` removes the class tags of `T` and its subclasses
-  while keeping the entity's scores and `nbt` record intact so a subsequent
-  `attach` finds the previous state.
+  initializes any unset `score` and `nbt` fields to their defaults, synchronizes
+  any `on change` shadow scores, and runs the optional block as `T` at the
+  unchanged position (checking invariants afterwards in `--debug` builds). If
+  the entity is already a `T`, `attach` does nothing, so `for p in @a { attach Adventurer }`
+  safely attaches new players. `detach T` removes the class tags of `T` and its
+  subclasses while keeping the entity's scores and `nbt` record intact so a
+  subsequent `attach` finds the previous state.
 - **Lazy queries.** `let q = @e[Boss]` binds a name to the selector; every use
   of `q` re-evaluates the selector against the world.
-- **Fields.** An entity class may declare:
-  - `score name: type [= default]` — per-entity `int`, `bool`, or `enum` stored
-    in a scoreboard objective named `name` (defaults to `0`, `false`, or the
-    first enum variant).
-  - `tag name` — per-entity `bool` stored as an entity tag `name` (starts
-    `false`).
+- **Fields and physical storage bindings (`in "..."`).** An entity class may
+  declare:
+  - `score name[: type] [in "<objective>"] [= default]` — per-entity `int`,
+    `bool`, or `enum` stored in a scoreboard objective on `@s` (defaults to `0`,
+    `false`, or the first enum variant). The objective name defaults to `<name>`,
+    or uses `<objective>` when `in "<objective>"` is specified (for example to
+    bind an objective shared with another data pack or to give two classes
+    separate objectives for the same field name).
+  - `tag name [in "<tag_name>"]` — per-entity `bool` stored as an entity tag on
+    `@s` (starts `false`). Uses `<name>` by default, or `<tag_name>` when
+    `in "<tag_name>"` is specified.
   - `nbt name: type [= default]` — per-entity `int`, `float`, `bool`, `string`,
     or `enum` stored in the entity's NBT storage record ([3.4](#_3-4-values-and-locations)).
-- **Entity lifetime and record cleanup.**
+- **Entity lifetime, `kill` record drop, and `sweep every`.**
   Entities die, despawn, and unload in the game outside the program's control;
   there are no general destructors, and a `for` loop body may run on an entity
   killed by an earlier iteration (`requires alive` checks that `@s` still
-  exists). However, when the program kills the current executor with a
-  whole-statement `kill`, `kill @s`, `kill ${this}`, or `kill ${b}` (where `b`
-  is the executor) and the class has `nbt` fields and is not a player class,
-  the compiler drops the entity's `nbt` storage record before executing `kill`.
-  A `kill` under an `execute` prefix, a filtered `kill @s[...]`, or a bulk
-  `kill @e[Boss]` does not drop records; write `for b in @e[Boss] { kill @s }`
-  to drop each record. A player's record is never dropped.
+  exists).
+  - **Eager drop on `kill`:** When the program kills the current executor with a
+    whole-statement `kill`, `kill @s`, `kill ${this}`, or `kill ${b}` (where `b`
+    is the executor) and the class has `nbt` fields and is not a player class,
+    the compiler drops the entity's `<ns>:seam/e/<id>` storage record before
+    executing `kill`. A `kill` under an `execute` prefix, a filtered
+    `kill @s[...]`, or a bulk `kill @e[Boss]` does not drop records; write
+    `for b in @e[Boss] { kill @s }` to drop each record. A player's record is
+    never dropped.
+  - **Periodic record sweep (`sweep every`):** For non-player classes with `nbt`
+    fields whose instances may die from environmental damage or despawn outside
+    a tracked `kill`, a program may declare a top-level `sweep every <time> [grace <time>]`
+    directive (default grace period is `3 × <time>`). Every `<time>`, the
+    compiler's `_rt/sweep` task inspects a batch of up to 32 allocated record
+    IDs (`@e[scores={<ns>.id=n},limit=1]`) and removes the `<ns>:seam/e/<id>`
+    storage record of any entity that has been absent for at least the grace
+    period. When a program declares a non-player class with `nbt` fields and no
+    `sweep every`, `seam build` emits a note reminding that records of entities
+    dying outside `kill` remain in storage.
 
 ### 3.4 Values and locations
 
@@ -357,10 +297,13 @@ Every computation-side variable or field declares where it lives:
 
 #### Value semantics
 
-- **Explicit moves.** Because every variable declares its location
-  (`score x = ...`, `nbt f = ...`), assigning between a `score` place and an
-  `nbt` place is an explicit, visible move. The compiler never chooses or
-  migrates variable locations behind the scenes.
+- **Explicit moves and physical score bindings.** Because every variable
+  declares its location (`score x = ...`, `nbt f = ...`), assigning between a
+  `score` place and an `nbt` place is an explicit, visible move. A global
+  `score` declaration may also bind a specific scoreboard holder and objective
+  with `score name: type in "<holder> <objective>"` (or `in "<objective>"`,
+  which uses holder `#<name>` in `<objective>`), allowing direct register-level
+  interoperability with external data packs ([3.11](#_3-11-vanilla-commands-in-source)).
 - **`int`.**
   32-bit signed two's-complement integer (`-2147483648` to `2147483647`).
   Division `/` and modulo `%` are floor-based (rounding toward `−∞`,
@@ -416,14 +359,41 @@ Every computation-side variable or field declares where it lives:
   - Splicing a string's raw characters into command syntax requires
     `dyn ${s}` ([3.6](#_3-6-dynamic-features-dyn)). Comparing two runtime string
     variables and string concatenation are not supported.
-- **Entity `nbt` fields.**
+- **Compile-time evaluation (`const`, `const for`, `const if`).**
+  - `const` initializers may reference `const` declarations from any file in the
+    program and evaluate arithmetic, comparisons, type conversions (`float(i)`,
+    `int(f)`), and floating-point built-in functions (`sin`, `cos`, `sqrt`,
+    `pow`, `floor`, `ceil`, `round`, `truncate`, `avg`, `min`, `max`, `abs`) at
+    compile time in 32-bit `f32` precision.
+  - `const for i in start..end { ... }` unrolls its body at compile time for
+    each integer `i` in `start..end` (up to 4,096 iterations; `await` is not
+    allowed inside). On each unrolled iteration, `i` is a `const int` that folds
+    inside expressions, local `const` declarations, selector arguments (such as
+    `@a[x = X0 + i * 16]`), and `${...}` command splices.
+  - `const if <expr> { ... } [else { ... }]` evaluates the boolean constant
+    expression `<expr>` at compile time and type-checks and lowers only the
+    selected branch.
+- **Entity `nbt` fields and per-tick NBT diagnostics.**
   Global and local `nbt` variables live at static storage paths and cost one
   command per access. An `nbt` field declared on an entity class lives in an
   individual storage record keyed by the entity's runtime ID score, so every
   statement that reads or writes an entity's `nbt` field compiles to a
-  statement-level macro call. `seam cost` includes this cost automatically, and
-  no `dyn` keyword is needed at the use site: the field declaration
-  `nbt name: type` on the class is the explicit opt-in.
+  statement-level macro call.
+  Because NBT serialization and macro dispatches carry significant server cost
+  compared to scoreboards, the checker enforces two rules in per-tick execution
+  contexts (`tick`, `every` with period `< 20t`, criteria/trigger handlers,
+  `on change` bodies, `await until` conditions, and functions transitively
+  called from them):
+  - **Player entity NBT is a compile error:** Selector filters `@a[nbt={...}]`
+    and vanilla commands `data get entity @s` / `if data entity @s` targeting a
+    player are rejected in per-tick contexts because the server serializes the
+    entire player entity (including all unlocked recipes) on every check. Use a
+    `score` or `tag` field, or test inventory items with `execute if items`.
+  - **Entity `nbt` fields and mob NBT emit a warning:** Reading or writing an
+    entity `nbt` field (macro storage access) or reading a mob's entity NBT in a
+    per-tick context emits a warning recommending a `score` or `tag` field for
+    per-tick state. (For raw vanilla commands, the diagnostic can be bypassed
+    with an unchecked backtick block.)
 
 ### 3.5 Functions, calls and forks
 
@@ -443,6 +413,33 @@ Every computation-side variable or field declares where it lives:
     integer result or boolean success (`1` or `0`) of a vanilla command. At the
     top level of a function body, `return result of <command>` compiles to a
     single `return run <command>` line.
+- **`when` guards and fork guard hoisting.**
+  A synchronous method or `as <Class>` free function may declare a guard clause
+  `when <expr>` before its context row:
+  ```seam
+  entity Grunt : minecraft:zombie {
+      score hp: int = 20
+      tag   stunned
+
+      fn attack() when hp > 0 && !stunned at this cost <= 12 { ... }
+  }
+  ```
+  - `<expr>` must be a boolean combination (`&&`, `!`) of comparisons on `this`'s
+    `score` and `tag` fields—the forms representable in an entity selector
+    (`scores={...}`, `tag=...`, `tag=!...`). Other expressions belong in an `if`
+    inside the function body.
+  - When `<expr>` is false, the function body does not run and the call yields
+    `0` (`false` for `bool`). Unlike `requires` (which reports contract
+    violations in `--debug` builds), `when` is a normal runtime filter active in
+    both release and debug builds.
+  - **Selector hoisting on forks:** When a `for b in q` loop body is a single
+    call `b.f(...)` to a `when`-guarded function (with side-effect-free
+    arguments), or a single `if <cond> { ... }` statement whose condition
+    tests `b`'s `score` and `tag` fields, the compiler hoists those conditions
+    into the selector `q` (for example
+    `execute as @e[type=zombie,tag=ns.Grunt,scores={hp=1..},tag=!stunned] run ...`).
+    Any `assume count(q) <= k` bound declared on the enclosing function for the
+    base query `q` automatically applies to the narrowed selector `q[cond]`.
 - **Control flow across blocks and forks.**
   - `return` is a compile error inside `for b in q { ... }` and `summon`
     bodies, which run for multiple entities or a newly created entity. Inside
@@ -516,17 +513,18 @@ unknown external call (`+ ?`), or a total exceeding `N`, is a compile error.
 `async fn` functions may suspend execution across ticks using `await <time>`,
 `await until <expr>`, and `await <call>()`:
 
-- **Signature and context reset.** Only functions whose declared row is
-  `{ this: T }` or `{ this: T, at: this }` (an entity coroutine) or
-  `{ this: none }` (a global coroutine) may be `async`; a bare `at` or an `in`
-  names a position no resume can restore. Because `schedule` drops the
-  caller's execution context, resuming after any `await` resets the row to
-  `{ this: T, at: this, in: any }` for an entity coroutine and
-  `{ this: none, at: none, in: any }` for a global coroutine. An entity
-  coroutine declared `at this` starts with that same row: its caller needs only
-  the executor (`start b.launch()` inside `for b in q { }`), and the start, like
-  every resume, runs `at @s`. When only one branch of an `if` awaits, the row
-  after the `if` is the meet of the two branches ([3.2](#_3-2-context-rows)).
+- **Signature and context reset.** Only functions whose declared executor is an
+  entity class `T` (an entity coroutine) or `none` (a global coroutine) may be
+  `async`. An entity coroutine may optionally declare `at this`
+  (`async fn phase2() at this`), in which case both its initial segment before
+  the first `await` and every resumed segment run with
+  `{ this: T, at: this, in: any }` (and `start` or direct calls establish
+  `at @s` automatically). Without `at this` on the signature, the initial
+  segment enters with `{ this: T, at: none, in: any }` and each resume after an
+  `await` resets the row to `{ this: T, at: this, in: any }`. A global coroutine
+  always runs with `{ this: none, at: none, in: any }`. When only one branch of
+  an `if` awaits, the row after the `if` is the meet of the two branches
+  ([3.2](#_3-2-context-rows)).
 - **Where `await` may appear.** `await` may appear at the top level of an
   `async fn` body and inside `if`/`else`, `while`, and integer-range `for`
   blocks where `this` is the coroutine's owner. It is a compile error inside
@@ -542,26 +540,27 @@ unknown external call (`+ ?`), or a total exceeding `N`, is a compile error.
     awaiting a coroutine on a different entity (`await b.f()`) or recursive
     `await` chains are compile errors.
 - **Locals across `await`.** Only `score` locals and `score`-backed parameters
-  (`int`, `bool`, `enum`) may be live across an `await`. An `nbt` local
-  variable or an NBT-passed parameter (`float`, `string`) lives in storage
-  shared by every instance of the coroutine, so a use of one with an `await`
-  between its definition and the use is a compile error: a parameter read
-  after the first `await`, a local declared before a loop that awaits and read
-  inside it, a `while` condition or range bound read after the body's `await`.
-  A local declared and consumed between two awaits, even inside a loop that
-  awaits, is allowed; nothing of it survives a suspension.
+  (`int`, `bool`, `enum`) may be live across an `await`. An `nbt` local variable
+  or an NBT-passed parameter (`float`, `string`) whose value is defined before
+  an `await` and read after it (including across a loop back-edge) is a compile
+  error because those locations live in shared storage rather than per-entity
+  scores. An `nbt` local that is both declared and consumed between two `await`
+  points without crossing an `await` is allowed.
 - **Single instance per owner.** At most one instance of a given coroutine may
   run per entity (or globally for a global coroutine) at a time. Calling
   `start` while an instance is already running is a contract violation in
   `--debug` builds and restarts the coroutine from the beginning in release
   builds.
-- **Entity death, unloading, and `/reload`.**
+- **Entity death, unloading, `poll every`, and `/reload`.**
   - If an entity dies or is discarded while waiting, its coroutine is cancelled
     silently. (A player's scores and tags survive death, so a player coroutine
     continues across respawn.)
-  - If an entity's chunk is unloaded (or a player logs out) when its wake tick
-    arrives, it is skipped and resumes at the next wake or poll of that
-    coroutine after it reloads.
+  - If an entity's chunk is unloaded (or a player logs out) when its scheduled
+    wake tick arrives, it is skipped by the selector scan. Declaring
+    `poll every <time>` on an entity coroutine (`async fn patrol() at this poll every 5s`)
+    keeps rescheduling its `.wake` dispatcher every `<time>` whenever at least
+    one instance of the coroutine is active (`#<fn>.$active >= 1`), ensuring
+    unloaded entities resume within `<time>` after their chunk reloads.
   - On `/reload`, `load` compares a hash of the compiled program against the
     stored build ID; if the program changed, all running coroutine instances of
     the old build are cancelled so stale program counters cannot jump into a
@@ -587,9 +586,10 @@ The compiler tracks two cost metrics:
     `1` plus the callee's chain cost, per context;
   - `0` for `return <value>`, and the inner command's cost alone for top-level
     `return result of <command>` (`return run`);
-  - for an event handler ([3.12](#_3-12-events)), `1` for the `advancement
-    revoke` that opens its reward function, plus its body: the chain of one
-    occurrence of the event, which `cost <= N` on the handler bounds.
+  - for an action event handler ([3.12](#_3-12-events)), `1` for the
+    `advancement revoke` that opens its reward function, plus its body: the
+    chain of one occurrence of the event, which `cost <= N` on the handler
+    bounds.
 - **`time`:** A weighted relative cost derived from server benchmarks
   ([Compiler Internals & Game Model](internals.md#_5-lowering-cost-weights))
   that the compiler uses to choose between scoreboard operations and inline
@@ -603,78 +603,102 @@ rest of its line by that selector's cardinality variable; selectors limited to
 at most one entity (`@s`, `@p`, `@n`, `@r`, or `limit = 1`) do not fork and add
 no variable.
 
-A call to a `function` in another namespace, a `#tag`, or an unchecked command
-block that calls or forks has an unknown chain cost, printed as `+ ?` (e.g.
-`6 + ?`). A function whose cost contains `?` cannot declare a `cost <= N`
-clause.
+A call to an undeclared `function` in another namespace, an undeclared `#tag`,
+or an unchecked command block that calls or forks has an unknown chain cost,
+printed as `+ ?` (e.g. `6 + ?`). Declaring the target with `extern fn ... cost <= N`
+([3.11](#_3-11-vanilla-commands-in-source)) supplies an asserted bound `1 + N`
+(marked `declared`). A function whose cost contains `?` cannot declare a
+`cost <= N` clause.
+
+#### Per-tick cost summary (`seam cost --tick`) and `--chain-limit`
+
+- **`seam cost --tick <file.seam>`** groups entry points into two tables:
+  - **`per tick`:** sums the symbolic chain costs of all entry points that run on
+    a tick schedule—user `tick` blocks, the criteria/trigger scanner `_ev/scan`,
+    `on change` field scanners, `every <time>` blocks (amortized as
+    `(1 + body) / period`), active coroutine `.wake`/`.poll` dispatchers, and
+    `_rt/sweep`—and reports `scans per tick` (the number of whole-world `@e`
+    selector scans performed per tick).
+  - **`per event`:** lists the per-occurrence chain cost (`1 + body`) of each
+    advancement-backed `on <PlayerClass>.<event>` handler.
+- **`seam build --chain-limit <N>`** emits `gamerule max_command_sequence_length <N>`
+  at the beginning of `<ns>:load` and sets the reference limit displayed by
+  `seam cost --tick` (default `65536`).
+- **Check-first, commit-last lowering order.**
+  When a command chain exceeds `max_command_sequence_length`, Minecraft stops the
+  chain immediately without rolling back earlier writes. To minimize partial
+  state updates on a truncated chain, the compiler emits generated guard checks
+  (`when` guards and `--debug` entry checks) at the start of a function before
+  any user statements, and emits generated state commits (`<class>/drop`,
+  coroutine program-counter and wake updates, event epoch/leave resets, and
+  `on change` shadow copies) at the end of the function. User statement order is
+  never rearranged.
 
 ### 3.10 Entry points and pack boundaries
 
-- **Files and `import`.** A program is a root file and the files it names
-  with `import "<path>"`. The path is relative to the importing file, with
-  `.seam` optional; `import` lines stand at the top of a file, after
-  `namespace`. Imports are transitive, each file is read once, and a cycle is
-  allowed (names resolve after every file is read). One pack has one
-  namespace: the root file must declare it, and a file read through `import`
-  may omit the declaration and inherit it, or declare the same one (a
-  different one is an error), so a library file is reusable from any pack
-  unchanged. Every declaration (entity, function, global, constant, enum,
-  entry point) is visible from every file, and a name declared in two files
-  is an error, as within one file; there is no file-private declaration. An
-  imported file's items come before the items of the file that imports it, as
-  if the `import` line were replaced by the file's text, and `tick` and `load`
-  bodies are concatenated in that order; a program should not depend on it.
-  Diagnostics name the file they point into.
-- **`load` and `tick`.** All `load { ... }` blocks compile into `<ns>:load`
-  (registered in `#minecraft:load`, after compiler runtime initialization), and
-  all `tick { ... }` blocks compile into `<ns>:tick` (registered in
-  `#minecraft:tick`).
+- **Files and `import`.** A program consists of a root file (passed to
+  `seam check`, `seam build`, or `seam cost`) and any files it includes via
+  `import "<path>"`. The path is resolved relative to the importing file, with
+  the `.seam` extension optional. `import` declarations appear at the top of a
+  file, immediately after `namespace` (if present). Imports are transitive, each
+  file is loaded once, and import cycles are allowed because name resolution
+  runs after all files are parsed.
+  A data pack has a single namespace: the root file must declare `namespace <ns>`,
+  while an imported file may omit `namespace` to inherit the root file's
+  namespace (or declare the same namespace; a different namespace is an error).
+  This allows library modules (such as spatial zone helpers or external pack
+  wrappers) to be imported across projects without modification. All top-level
+  declarations share a single pack-wide namespace without `pub`/private
+  visibility modifiers.
+- **Entry points and tick execution order.**
+  Multiple files may declare `load { ... }`, `tick { ... }`, `every <time> { ... }`,
+  and `on` handlers; `load` and `tick` blocks are concatenated in depth-first
+  import order (imported files before the importing file). Within a single server
+  tick, generated code executes in the following order:
+
+  | Order | Entry / Phase | Invoked by |
+  |---|---|---|
+  | 1 | Player action handlers (`on <PlayerClass>.<action>`) | Synchronously by the game when the player action occurs |
+  | 2 | Criteria and trigger scan (`<ns>:_ev/scan`: `leave`, `join`, `death`, `stat`, `trigger`) | Start of `<ns>:tick` |
+  | 3 | Field change scans (`on change <field>`) | `<ns>:tick`, immediately after `_ev/scan` |
+  | 4 | User `tick { ... }` blocks | Remainder of `<ns>:tick` |
+  | 5 | Scheduled tasks (`every <time>`, coroutine `.wake` / `.poll`, `_rt/sweep`) | Server `/schedule` queue, after `#minecraft:tick` completes |
+
+  Because `_ev/scan` and `on change` run at the start of `<ns>:tick` before user
+  `tick` blocks, a score modified inside a user `tick` block triggers its
+  `on change` handler on the following tick, whereas a score modified inside a
+  synchronous player action handler before `<ns>:tick` is observed in the same
+  tick.
 - **Load order.** Minecraft runs `#minecraft:load` entries in data pack order.
   `load` sees another pack initialized only if that pack is ordered before the
   Seam pack in the world; therefore, `load` should not call functions of other
-  packs (`tick` and regular functions may).
+  packs (`tick`, `every`, and regular functions may).
 - **Stable public names.**
   - Free function `fn f()` → `<ns>:f`
   - Method `fn hit()` on `entity Boss` → `<ns>:boss/hit` (class name in
     lowercase)
   - Entry points → `<ns>:tick` and `<ns>:load`
   - Class tag for `entity Boss` → `<ns>.Boss`
-  - Entity `score` and `tag` fields → the bare field name (`hp`, `enraged`),
-    so vanilla commands and external packs share them directly without
-    translation.
-  - Event handler → `<ns>:on/<event>_<n>` and the advancement
-    `<ns>:on/<event>_<n>`, numbered per event in declaration order
-    ([3.12](#_3-12-events)); the number moves when a handler of the same
-    event is added before it, so other packs should not call them.
-  - Event handler → `<ns>:on/<event>_<n>` and the advancement
-    `<ns>:on/<event>_<n>`, numbered per event in declaration order
-    ([3.12](#_3-12-events)); the number moves when a handler of the same
-    event is added before it, so other packs should not call them.
-  - All other generated functions (`.body`, `.k<n>`, `.m<n>`, `.arm<n>`,
-    `_rt/`, `_dbg/`), objectives (`<ns>.seam`, `<ns>.id`, `<ns>.co.*`), and
-    `$`-prefixed score holders belong to the compiler and may change between
-    builds ([Compiler Internals & Game Model](internals.md#_3-1-naming-and-runtime-layout)).
+  - Entity `score` and `tag` fields → the bare field name (`hp`, `enraged`), or
+    the explicit name given by `in "<name>"`, so vanilla commands and external
+    packs share them directly.
+  - Global `score` with `in "<holder> <obj>"` → `<holder>` in `<obj>`.
+  - Event handlers (`<ns>:on/<event>_<n>`), periodic functions
+    (`<ns>:every/<n>`), and all other compiler-generated functions (`.body`,
+    `.k<n>`, `.m<n>`, `.arm<n>`, `_ev/`, `_rt/`, `_dbg/`), objectives
+    (`<ns>.seam`, `<ns>.id`, `<ns>.co.*`, `<ns>.ev.*`, `<ns>.t.*`,
+    `<ns>.prev.*`), and `$`-prefixed score holders belong to the compiler and
+    may change between builds ([Compiler Internals & Game Model](internals.md#_3-1-naming-and-runtime-layout)).
 - **Output directory and `--merge`.**
-  `seam build <root.seam> -o <out>` takes the root file; the files it imports
-  are read relative to it.
-  The compiler generates only the resources that wire the program into the
-  game's execution model ([1.2](#_1-2-scope-what-belongs-in-the-language)):
-  `data/<ns>/function/`, the advancements of its event handlers under
-  `data/<ns>/advancement/on/` ([3.12](#_3-12-events)), the `tick` and
-  `load` function tags under `data/minecraft/tags/function/`, and
-  `pack.mcmeta`. No language construct generates a data-driven resource (a
-  loot table, an item modifier, a dialog, an enchantment, a recipe, a
-  structure).
-  `seam build <file> -o <out>` owns `<out>/data/<ns>/function/` and
-  `<out>/data/<ns>/advancement/on/` and clears them before writing, warning
-  if any files from a previous build were removed (a removed handler's
-  advancement would otherwise keep firing).
+  `seam build <root.seam> -o <out>` owns `<out>/data/<ns>/function/` and
+  `<out>/data/<ns>/advancement/on/` and clears both directories before writing,
+  warning if any files from a previous build were removed.
   Hand-written data pack files (predicates, loot tables, structures, dialogs,
-  or hand-written functions) are kept in a separate directory and merged at
-  build time with `--merge <pack-dir>` (repeatable): tag JSON files (`data/*/tags/**/*.json`)
-  have their `values` arrays merged, `pack.mcmeta` in merged directories is
-  ignored with a warning, and any other path collision is an error checked
-  before modifying `<out>`.
+  enchantments, item modifiers, or hand-written functions) are kept in a
+  separate directory and merged at build time with `--merge <pack-dir>`
+  (repeatable): tag JSON files (`data/*/tags/**/*.json`) have their `values`
+  arrays merged, `pack.mcmeta` in merged directories is ignored with a warning,
+  and any other path collision is an error checked before modifying `<out>`.
 
 ### 3.11 Vanilla commands in source
 
@@ -687,22 +711,25 @@ an assignment operator or `(`, `.`, `[`) is a vanilla command
   - Unknown subcommands, missing arguments, and extra arguments are compile
     errors (with nearest-subcommand suggestions).
   - Checked argument contents: integer and float bounds, ranges, time literals,
-    selectors (keys, `limit`, `sort`, `gamemode`, ranges, and single-entity vs
-    player-only constraints), resource locations, code-defined `minecraft:`
-    registries (`attribute`, `block`, `entity_type`, `item`, `mob_effect`,
-    `particle_type`, `point_of_interest_type`), objective names, scoreboard
-    operations, and coordinates (`^` cannot be mixed with `~` or absolute
-    coordinates).
+    selectors (keys, `limit`, `sort`, `gamemode`, ranges, single-value point/box
+    keys `x`/`y`/`z`/`dx`/`dy`/`dz`, and single-entity vs player-only
+    constraints), resource locations, code-defined `minecraft:` registries
+    (`attribute`, `block`, `entity_type`, `item`, `mob_effect`, `particle_type`,
+    `point_of_interest_type`), objective names, scoreboard operations, and
+    coordinates (`^` cannot be mixed with `~` or absolute coordinates).
   - Consumed by shape only: text components, NBT compounds and paths, item
     components, block states, loot tables, dimensions, teams, and data-driven
     registries (enchantments, biomes, damage types, etc.), as well as IDs in
     non-`minecraft` namespaces and `#tags`.
+  - **Trailing comments:** A `//` preceded by whitespace and located outside
+    quotes (`"..."`, `'...'`) and brackets (`[...]`, `{...}`) ends the command
+    and starts a comment.
 - **Context row inference.** The compiler walks the parsed command and its
   `execute` subcommands from left to right:
   - `@s` requires `this`.
   - Relative (`~`) or local (`^`) coordinates, `@p`, `@n`, and distance-based
-    selector keys (`distance`, `dx`, `dy`, `dz` without all of `x`, `y`, `z`;
-    `sort=nearest`, `sort=furthest`) require `at`.
+    selector keys (`distance`, `dx`, `dy`, `dz` when any of `x`, `y`, `z` is
+    omitted, `sort=nearest`, `sort=furthest`) require `at`.
   - Commands whose target or position argument is optional in the command tree
     require `this` or `at` when that argument is omitted:
     - Omitted target requires `this`: `kill`, `clear`, `gamemode <mode>`,
@@ -719,15 +746,30 @@ an assignment operator or `(`, `.`, `[`) is a vanilla command
     arguments (`say`, `me`) scan for `@s`, `@p`, `@n`; JSON text components and
     NBT scan only the string values of `selector`, `score.name`, `entity`, and
     `block` keys.
-- **Function resolution.** A `function <ns>:<path>` argument (including inside
-  `execute if/unless function` or `execute run function`) in the program's own
-  namespace must name a declared function or method (`<ns>:<class>/<method>`),
-  and its required context row must be satisfied at that point by the enclosing
-  function's row plus the line's `execute` prefix. (`schedule function` and
-  `debug function` run from the server with an empty context, so they cannot
-  target a function with a non-empty row.) Calls to functions in the program's
-  namespace are included in the call graph and cost calculation. Functions in
-  other namespaces and `#tags` pass through with unknown cost (`+ ?`).
+- **Function resolution and `extern fn` declarations.**
+  - A `function <ns>:<path>` argument (including inside `execute if/unless function`
+    or `execute run function`) in the program's own namespace must name a
+    declared function or method (`<ns>:<class>/<method>`), and its required
+    context row must be satisfied at that point by the enclosing function's row
+    plus the line's `execute` prefix. (`schedule function` and `debug function`
+    run from the server with an empty context, so they cannot target a function
+    with a non-empty row.)
+  - **External functions (`extern fn`):** Functions and function tags belonging
+    to other data packs (such as Bookshelf or a `--merge` pack) may be declared
+    at the top level:
+    ```seam
+    extern fn #bs.math:sin() cost <= 18
+    extern fn old_pack:boss/death_effects() as Boss at this cost <= 12
+    extern fn other:compute() -> int cost <= 5
+    ```
+    A declared external function or `#tag` can be called with standard function
+    call syntax (`#bs.math:sin()`, `old_pack:boss/death_effects()`). The
+    checker verifies its declared context row (`as`, `at`, `in`), captures its
+    return value via `execute store result score` when `-> int` is declared, and
+    adds `1 + N` (marked `declared` in `seam cost`) when `cost <= N` is given.
+    Calling an undeclared external function via a raw `function other:path`
+    command passes through with unknown cost (`+ ?`), and emits a warning if an
+    `extern fn` declaration for that path exists.
 - **Splices (`${...}`).**
   An expression spliced into a command argument stands in for the grammatical
   shape of what it lowers to:
@@ -773,90 +815,137 @@ an assignment operator or `(`, `.`, `[`) is a vanilla command
 
 ### 3.12 Events
 
-The game calls a program through its entry points: `tick` and `load`
-([3.10](#_3-10-entry-points-and-pack-boundaries)), the scheduled wake-ups of
-coroutines ([3.8](#_3-8-multi-tick-control-flow-flat-async)), and the
-**event handlers** of this section, which the game runs when a player acts.
-Every entry point has a fixed context row and a chain cost of its own; what
-differs is who pays and when. A handler of this section costs nothing until
-its event happens: the game evaluates the trigger, and the handler runs as the
-reward of a hidden advancement. (Events that the game does not push, such as
-a criteria objective changing or a mob's field changing, are not in this
-version.)
+Seam provides uniform event and periodic entry points across three execution
+mechanisms, plus scheduled periodic tasks (`every <time>`). All `on` handlers
+run with a fixed context row `{ this: <Class>, at: this, in: any }`, accept an
+optional `at this` annotation and `cost <= N` budget clause, and forbid `await`
+(to start a multi-tick sequence from a handler, call `start f()`). Their cost
+category (`per event` vs `per tick`) is reported by `seam cost --tick`
+([3.9](#_3-9-cost-model)).
 
 ```seam
+// 1. Player action event (advancement reward; paid only when the action occurs)
 on Player.kill of Grunt at this {
-    kills = kills + 1
+    kills += 1
     particle minecraft:happy_villager ~ ~1 ~ 0.5 0.5 0.5 0 10
 }
 
-on Hero.consume minecraft:golden_apple {
-    coins = coins + 1
+// 2. Criteria & /trigger events (scanned once per tick over @a)
+on Player.join at this {
+    attach Hero
 }
 
-on Player.advancement minecraft:using_item
-    `{"item": {"items": "minecraft:carrot_on_a_stick", "predicates": {"minecraft:custom_data": {"grapnel": 1}}}}`
-{
-    fire_grapnel()
+on trigger shop(choice: int) at this {
+    if choice == 1 { buy_potion() }
+}
+
+// 3. Entity score field change handler (scanned once per tick against shadow score)
+entity Grunt : minecraft:zombie {
+    score hp: int = 20
+    on change hp at this {
+        if hp <= 5 && old(hp) > 5 { enrage() }
+    }
+}
+
+// 4. Periodic entry point (self-rescheduling /schedule function)
+every 1s {
+    update_timer()
 }
 ```
 
-- **Form.** `on <Class>.<event> [filter] [at this] [cost <= N] { ... }` is a
-  top-level item. `Class` is `Player` or a class derived from it: the game
-  pushes a player's actions, and nothing for a mob. The handler runs as the
-  player who acted, with row `{ this: Class, at: this, in: any }` (the reward
-  of an advancement runs as, at and in the player); `at this` may be written
-  to say so and changes nothing. `cost <= N` is the only clause: a handler
-  has no caller to hold a `requires` or `ensures` to. The body is ordinary
-  statements; `return` leaves the handler; `await` is an error (a handler is
-  not a coroutine: `start f()` escapes to one).
-- **The events.** The presets are the advancement triggers that fire on an
-  action, fire again after a `revoke`, and whose filter maps onto the
-  trigger's conditions:
+#### 1. Player action handlers (`on <PlayerClass>.<event>`)
 
-  | Event | Trigger | Filter | The other party |
-  |---|---|---|---|
-  | `kill of T` | `player_killed_entity` | the victim's class | not reachable from the handler (`this.target` is empty for a player) |
-  | `killed by T` | `entity_killed_player` | the killer's class | `if let a = this.attacker` |
-  | `hurt by T` | `entity_hurt_player` | the attacker's class | `if let a = this.attacker` |
-  | `consume <item>` | `consume_item` | an item id or `#tag` | — |
-  | `place <block>` | `placed_block` | a block id or `#tag` | — |
-  | `use_on <block>` | `item_used_on_block` | a block id or `#tag` | — |
-  | `inventory` | `inventory_changed` | none | — |
-  | `dimension <dim>` | `changed_dimension` | the dimension entered | — |
-  | `sleep` | `slept_in_bed` | none | — |
-  | `tame` | `tame_animal` | none | — |
-  | `trade` | `villager_trade` | none | — |
+Action handlers are declared at the top level on `Player` or any class derived
+from `Player` (`entity Hero : Player`). Each handler compiles to a hidden
+advancement under `data/<ns>/advancement/on/<event>_<n>.json` whose reward
+function `<ns>:on/<event>_<n>` immediately revokes the advancement
+(`advancement revoke @s only <ns>:on/<event>_<n>`) and runs the handler body.
+Nothing runs on ticks when the action does not occur; the chain cost is
+`1 + body` per occurrence.
 
-  `of T` and `by T` take a class: the condition names its vanilla type and
-  its class tag, so an untagged zombie is not a `Grunt`. The filter of a
-  class derived from `Player` is written the same way on the player side,
-  so `on Hero.kill of Grunt` fires only for a player that is a `Hero`.
-- **The escape hatch.** ``on Player.advancement <trigger> [`<conditions>`]``
-  takes any advancement trigger of the game version and its `conditions` as
-  JSON in backticks, emitted verbatim (inline assembly, as an unchecked
-  command is). A trigger the game evaluates every tick (`minecraft:tick`,
-  `minecraft:location`) is a poll, not an event, and costs its reward every
-  tick it holds; the presets exclude them for that reason. A number in a
-  `custom_data` item predicate is read into the smallest NBT type that holds
-  it and compared by type, so `{"grapnel": 1}` matches an item given
-  `custom_data={grapnel:1b}` and not `{grapnel:1}`; a string value avoids
-  the question.
-- **Several handlers.** Each handler is its own advancement, even for one
-  event with the same filter: the game fires the advancements of one action
-  in an order it does not promise (measured: neither declaration nor
-  alphabetical order), so Seam does not merge bodies and makes no promise
-  either.
-- **Lowering and cost.** A handler compiles to a hidden advancement
-  `data/<ns>/advancement/on/<event>_<n>.json` (no `display`, no `parent`,
-  one criterion with the trigger and the filter as its conditions) whose
-  reward is the function `<ns>:on/<event>_<n>`; the function's first line
-  revokes the advancement, so that the next action fires it again whatever
-  the body does, and the body follows. Its chain is `1 + body` per
-  occurrence ([3.9](#_3-9-cost-model)), and `cost <= N` bounds it. The
-  conditions follow the game's data: a condition is one loot condition
-  object keyed by `type`; an entity is filtered by `entity_properties` over
-  `entity_type` and `entity_tags`; a block by `location_check` over
-  `block.blocks`; an item by `item.items`; a dimension by `to`. In a
-  `--debug` build the handler, like a method, checks on entry that the
-  player's class fields are set.
+| Event | Advancement trigger | Filter | Other entity in body |
+|---|---|---|---|
+| `kill of T` | `minecraft:player_killed_entity` | Victim class `T` | Not reachable (`this.target` is empty on players) |
+| `killed by T` | `minecraft:entity_killed_player` | Killer class `T` | `if let a = this.attacker` |
+| `hurt by T` | `minecraft:entity_hurt_player` | Attacker class `T` | `if let a = this.attacker` |
+| `consume <item>` | `minecraft:consume_item` | Item ID or `#tag` | — |
+| `place <block>` | `minecraft:placed_block` | Block ID or `#tag` | — |
+| `use_on <block>` | `minecraft:item_used_on_block` | Block ID or `#tag` | — |
+| `inventory` | `minecraft:inventory_changed` | None | — |
+| `dimension <dim>` | `minecraft:changed_dimension` | Destination dimension ID | — |
+| `sleep` | `minecraft:slept_in_bed` | None | — |
+| `tame` | `minecraft:tame_animal` | None | — |
+| `trade` | `minecraft:villager_trade` | None | — |
+
+- **Class filters:** `of T`, `by T`, and a derived player class (`on Hero.kill of Grunt`)
+  compile to `minecraft:entity_properties` loot conditions matching `entity_type`
+  and `entity_tags.all_of: ["<ns>.<Class>"]` in the advancement JSON, so
+  non-matching entities never invoke the reward function and no entity NBT is
+  read.
+- **Generic advancement escape hatch:**
+  ``on <PlayerClass>.advancement <trigger> [`<conditions_json>`] { ... }``
+  accepts any advancement trigger resource location and an optional raw JSON
+  `conditions` object in backticks (validated for JSON syntax and emitted
+  verbatim). Note that triggers evaluated by the game on a timer
+  (`minecraft:tick`, `minecraft:location`) or continuously while held
+  (`minecraft:using_item`, `minecraft:enter_block`) run their reward function on
+  every matching tick.
+- **Multiple handlers:** Each handler generates its own advancement. When
+  multiple handlers match the same player action, their relative execution order
+  is unspecified.
+
+#### 2. Scoreboard criteria and `/trigger` handlers
+
+Criteria and trigger handlers are declared at the top level and scanned once per
+tick over `@a` in `<ns>:_ev/scan` at the start of `<ns>:tick`:
+
+| Handler | Underlying criterion | Behavior |
+|---|---|---|
+| `on <PlayerClass>.death { ... }` | `deathCount` | Runs on the tick after the player's `deathCount` increments (at respawn position) and resets the score to `0`. |
+| `on <PlayerClass>.join { ... }` | World epoch `#$epoch` + `minecraft.custom:minecraft.leave_game` | Runs on initial join, after reconnecting from a disconnect, and after reopening a singleplayer world or restarting the server. |
+| `on <PlayerClass>.leave { ... }` | Same (deferred) | Runs on the tick the player returns, immediately before any `join` handlers for that player. Does not run on a player's first join. |
+| `on <PlayerClass>.stat <criterion> { ... }` | `<criterion>` (e.g. `minecraft.custom:minecraft.jump`) | Runs when `<criterion>` is `≥ 1` and resets the score to `0`. |
+| `on trigger <name>[(v: int)] { ... }` | `trigger` (`<ns>.t.<name>`) | Enables `<ns>.t.<name>` for `@a` each tick. When triggered via `/trigger <ns>.t.<name> [set\|add <v>]`, binds `v` (if declared), runs the body, and resets/re-enables the trigger. |
+
+- **`join` and deferred `leave` detection:** Because stopping a server or
+  closing a singleplayer world while players are online does not increment
+  `leave_game`, `<ns>:load` increments a world-load epoch `#$epoch` in
+  `<ns>.seam` whenever `@a` is empty at load time. A player whose stored
+  `<ns>.ev.epoch` differs from `#$epoch` or whose `leave_game` score is `≥ 1`
+  has re-entered the world; `_ev/back` runs any `leave` handlers (except on
+  first join when `<ns>.ev.epoch` was unset), then any `join` handlers, and
+  updates `<ns>.ev.epoch` and `<ns>.ev.leave`.
+
+#### 3. Field change handlers (`on change <field>`)
+
+Inside an `entity <Class>` declaration, `on change <field> [at this] [cost <= N] { ... }`
+watches a `score` field of `<Class>` (or an ancestor class) across tick
+boundaries:
+
+- **Shadow comparison:** `<ns>:load` creates a shadow objective
+  `<ns>.prev.<field>`. In `<ns>:tick` (after `_ev/scan`), the compiler runs
+  `execute as @e[...,tag=<ns>.<Class>] at @s unless score @s <field> = @s <ns>.prev.<field> run function ...`
+  for every handler watching `<field>`, and then copies `@s <field>` into
+  `@s <ns>.prev.<field>`.
+- **`old(<field>)` and edge detection:** Inside an `on change <field>` body,
+  `old(<field>)` (or `old(this.<field>)`) reads `@s <ns>.prev.<field>`, allowing
+  rising-edge (`if x > old(x)`), falling-edge (`if hp < old(hp)`), and threshold
+  (`if hp <= 5 && old(hp) > 5`) checks without manual shadow variables.
+- **Initialization:** `summon` and `attach` initialize `@s <ns>.prev.<field>` to
+  `@s <field>` so newly created or attached entities do not fire a spurious
+  change event on their first tick.
+
+#### 4. Periodic entry points (`every <time>`)
+
+A top-level `every <time> { ... }` block runs periodically with context row
+`{ this: none, at: none, in: any }` (the same row as `tick`):
+
+- **Self-rescheduling lowering:** Each `every` block compiles to `<ns>:every/<n>`,
+  whose first command is `schedule function <ns>:every/<n> <time> replace`
+  followed by the block body. Placing `schedule` first ensures the periodic loop
+  continues even if the body is cut short by `max_command_sequence_length`.
+- **Phase staggering:** To avoid firing all periodic tasks on the same tick,
+  `<ns>:load` starts the `k`-th periodic entry point (`k = 0, 1, ...`) with an
+  initial delay of `1 + (k mod period_ticks)` ticks using `replace` (and clears
+  any leftover schedules if the number of `every` blocks decreased across a
+  `/reload`).
