@@ -1,0 +1,83 @@
+# Mob death: DeathTime from a tick function, scores after death; scores and tags across chunk unload; zombie to drowned conversion
+# Server: Carpet (`setup-carpet`). Pack: `python tools/gen_events_pack.py` then `--pack tools/packs/seam-test-events`
+forceload add -32 -32 32 32
+!wait 2
+gamerule advance_time false
+gamerule spawn_mobs false
+time set midnight
+kill @e[type=!player]
+scoreboard players reset * ev
+scoreboard players set #mode ev 3
+!wait 1
+# A zombie watched every tick; kill it and count the DeathTime values the tick function sees
+summon zombie 0 -60 4 {Tags:["ev.D"],NoAI:1b,Silent:1b}
+scoreboard players set @e[tag=ev.D] ev.dt 0
+!wait 1
+scoreboard players list
+kill @e[tag=ev.D]
+data get entity @e[tag=ev.D,limit=1]
+data get entity @e[tag=ev.D,limit=1] Health
+execute if entity @e[tag=ev.D,nbt={Health:0.0f}]
+!wait 3
+scoreboard players get #dw.seen ev
+scoreboard players get #dw.dt1 ev
+scoreboard players get #dw.dt19 ev
+scoreboard players get #dw.dt20 ev
+scoreboard players get #dw.first ev
+scoreboard players get #dw.last_dt ev
+scoreboard players get #dw.last_when ev
+scoreboard players list
+execute if entity @e[tag=ev.D]
+# Damage instead of kill: does Health 0 show the same DeathTime sequence?
+scoreboard players reset #dw.seen ev
+scoreboard players reset #dw.dt1 ev
+scoreboard players reset #dw.dt20 ev
+scoreboard players reset #dw.first ev
+summon zombie 0 -60 4 {Tags:["ev.D"],NoAI:1b,Silent:1b,Health:1f}
+!wait 1
+damage @e[tag=ev.D,limit=1] 5 minecraft:generic
+!wait 3
+scoreboard players get #dw.seen ev
+scoreboard players get #dw.dt1 ev
+scoreboard players get #dw.dt20 ev
+scoreboard players get #dw.first ev
+scoreboard players get #dw.last_dt ev
+scoreboard players set #mode ev 0
+# Unload: a scored, tagged zombie in a chunk far from everything
+forceload add 200 200
+!wait 2
+summon zombie 200 -60 200 {Tags:["ev.U"],NoAI:1b,Silent:1b,PersistenceRequired:1b}
+scoreboard players set @e[tag=ev.U] ev.dt 42
+execute as @e[tag=ev.U] run data get entity @s UUID
+scoreboard players list
+forceload remove 200 200
+!wait 4
+execute if entity @e[tag=ev.U]
+!expect Test failed
+scoreboard players list
+forceload add 200 200
+!wait 4
+execute if entity @e[tag=ev.U]
+!expect Test passed
+scoreboard players get @e[tag=ev.U,limit=1] ev.dt
+!expect has 42
+forceload remove 200 200
+# Conversion: a zombie with AI in a sealed water pool becomes a drowned (600 ticks under water, then 300 to convert) at sprint speed
+fill 9 -62 9 13 -55 13 minecraft:glass
+fill 10 -61 10 12 -56 12 minecraft:water
+summon zombie 11 -60 11 {Tags:["ev.C"],Silent:1b,PersistenceRequired:1b}
+scoreboard players set @e[tag=ev.C] ev.dt 77
+execute as @e[tag=ev.C] run data get entity @s UUID
+!wait 1
+tick sprint 1500
+!wait 8
+tick query
+execute if entity @e[type=zombie,tag=ev.C]
+execute if entity @e[type=drowned,tag=ev.C]
+execute if entity @e[type=drowned]
+execute as @e[type=drowned,limit=1] run data get entity @s UUID
+execute as @e[type=drowned,limit=1] run data get entity @s Tags
+scoreboard players get @e[type=drowned,limit=1] ev.dt
+scoreboard players list
+kill @e[type=!player]
+fill 9 -62 9 13 -55 13 minecraft:air

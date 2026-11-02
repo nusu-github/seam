@@ -1,0 +1,99 @@
+# Scans with 5100 markers, short sprints (500 ticks) so the heavy ones complete
+# Server: Carpet (`setup-carpet`). Pack: `python tools/gen_opt2_pack.py` then `--pack tools/packs/seam-test-opt2`
+forceload add -32 -32 32 32
+!wait 2
+gamerule advance_time false
+gamerule spawn_mobs false
+kill @e[type=!player]
+scoreboard players reset * o2
+scoreboard players set #mode o2 0
+execute positioned 0 -60 20 run function o2:summon_e
+execute positioned 20 -60 0 run function o2:summon_a
+execute positioned 0 -60 0 run function o2:summon_r5
+execute positioned -20 -60 0 run function o2:summon_r
+execute positioned 0 -60 -20 run function o2:summon_n
+execute positioned 0 -60 -20 run function o2:summon_n
+execute positioned 0 -60 -20 run function o2:summon_n
+execute positioned 0 -60 -20 run function o2:summon_n
+execute positioned 0 -60 -20 run function o2:summon_n
+!wait 1
+execute if entity @e[type=marker,tag=o2.N]
+!expect Count: 5000
+# baseline with 5305 entities
+tick sprint 500
+!wait 8
+tick sprint 500
+!wait 8
+tick sprint 500
+!wait 8
+# mode 43
+scoreboard players set #mode o2 43
+tick sprint 500
+!wait 14
+tick sprint 500
+!wait 14
+# mode 44
+scoreboard players set #mode o2 44
+tick sprint 500
+!wait 14
+tick sprint 500
+!wait 14
+# mode 45
+scoreboard players set #mode o2 45
+tick sprint 500
+!wait 14
+tick sprint 500
+!wait 14
+# mode 46
+scoreboard players set #mode o2 46
+tick sprint 500
+!wait 14
+tick sprint 500
+!wait 14
+# mode 47
+scoreboard players set #mode o2 47
+tick sprint 500
+!wait 14
+tick sprint 500
+!wait 14
+# mode 48
+scoreboard players set #mode o2 48
+tick sprint 500
+!wait 14
+tick sprint 500
+!wait 14
+# mode 49
+scoreboard players set #mode o2 49
+tick sprint 500
+!wait 14
+tick sprint 500
+!wait 14
+# mode 50
+scoreboard players set #mode o2 50
+tick sprint 500
+!wait 14
+tick sprint 500
+!wait 14
+# mode 29
+scoreboard players set #mode o2 29
+tick sprint 500
+!wait 14
+tick sprint 500
+!wait 14
+# mode 33
+scoreboard players set #mode o2 33
+tick sprint 500
+!wait 14
+tick sprint 500
+!wait 14
+# mode 41
+scoreboard players set #mode o2 41
+tick sprint 500
+!wait 14
+tick sprint 500
+!wait 14
+scoreboard players set #mode o2 0
+tick sprint 500
+!wait 8
+tick sprint 500
+!wait 8

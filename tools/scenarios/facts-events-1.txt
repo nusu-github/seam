@@ -1,0 +1,124 @@
+# Player events on the Carpet 26.3 server: advancement rewards, criteria objectives, interaction entities
+# Server: Carpet (`setup-carpet`). Pack: `python tools/gen_events_pack.py` then `--pack tools/packs/seam-test-events`. The first-join expectations need `--fresh-world` (a bot's advancement progress persists in the world).
+forceload add -32 -32 32 32
+!wait 2
+gamerule advance_time false
+gamerule spawn_mobs false
+gamerule send_command_feedback true
+time set noon
+kill @e[type=!player]
+scoreboard players reset * ev
+scoreboard players reset Bot
+scoreboard players set #mode ev 0
+scoreboard players set #tick_join.revoke ev 0
+!wait 1
+# A survival fake player at the spawn, facing south (+z)
+player Bot spawn at 0 -60 0 facing 0 0 in minecraft:overworld in survival
+!wait 5
+list
+!expect Bot
+# tick trigger without revoke: fires once (first join) and never again
+!wait 2
+scoreboard players get Bot ev.joins
+!expect has 1
+scoreboard players get #join.first ev
+time query gametime
+# tick trigger with revoke in the reward: fires every tick
+scoreboard players set #tick_join.revoke ev 1
+advancement revoke Bot only ev:tick_join
+!wait 2
+scoreboard players get Bot ev.joins
+scoreboard players set #tick_join.revoke ev 0
+!wait 1
+scoreboard players get Bot ev.joins
+!wait 1
+scoreboard players get Bot ev.joins
+# player_killed_entity: reward row (@s, position, dimension), timing, and chain accounting. A zombie has 2 armor, so a 1-damage punch leaves 0.08 of 1 hp; start at 0.5. It is noon here, so keep it from burning before the punch.
+summon zombie 0 -60 2 {Tags:["ev.Target"],Health:0.5f,NoAI:1b,Silent:1b}
+effect give @e[tag=ev.Target] minecraft:fire_resistance 60 0 true
+gamerule max_command_sequence_length 25
+player Bot look at 0 -59.2 2
+!wait 2
+player Bot attack once
+!wait 2
+gamerule max_command_sequence_length 65536
+scoreboard players get Bot ev.kills
+!expect has 1
+scoreboard players get #kill.s_is_player ev
+scoreboard players get #kill.in_ow ev
+scoreboard players get #kill.victim_alive ev
+scoreboard players get #kill.victim_dt0 ev
+scoreboard players get #kill.when ev
+scoreboard players get #chain ev
+data get entity @e[type=marker,tag=ev.at_kill,limit=1] Pos
+data get entity Bot Pos
+scoreboard players get Bot ev.kz
+scoreboard players get Bot ev.dmg
+execute if entity @e[tag=ev.Target]
+!wait 1
+execute if entity @e[tag=ev.Target]
+# inventory_changed three times inside one function: once per give, or once per tick?
+scoreboard players set #inv ev 0
+advancement revoke Bot only ev:inv
+!wait 1
+scoreboard players set #inv ev 0
+execute as Bot run function ev:give3
+!wait 1
+scoreboard players get #inv ev
+scoreboard players get #inv.when ev
+scoreboard players get #give3.when ev
+# criteria objectives: jump, sneak, walk
+player Bot jump
+!wait 1
+scoreboard players get Bot ev.jump
+player Bot sneak
+!wait 1
+player Bot unsneak
+scoreboard players get Bot ev.sneak
+player Bot move forward
+!wait 1
+player Bot stop
+scoreboard players get Bot ev.walk
+data get entity Bot Pos
+# trigger objective: enable, fire, value, and firing without enable
+tp Bot 0 -60 0
+execute as Bot run trigger ev.t set 7
+scoreboard players get Bot ev.t
+scoreboard players enable Bot ev.t
+execute as Bot run trigger ev.t set 7
+scoreboard players get Bot ev.t
+execute as Bot run trigger ev.t set 9
+scoreboard players get Bot ev.t
+# interaction entity: use and attack, NBT, `on target` / `on attacker`, and the advancement
+summon interaction 0 -60 2 {Tags:["ev.I"],width:1.0f,height:2.0f}
+player Bot look at 0 -59.2 2
+!wait 1
+player Bot use once
+!wait 1
+data get entity @e[type=interaction,tag=ev.I,limit=1] interaction
+data get entity @e[type=interaction,tag=ev.I,limit=1] attack
+scoreboard players get #interact ev
+scoreboard players get #interact.s_is_player ev
+execute as @e[type=interaction,tag=ev.I,limit=1] on target run say target-after-use
+execute as @e[type=interaction,tag=ev.I,limit=1] on attacker run say attacker-after-use
+player Bot attack once
+!wait 1
+data get entity @e[type=interaction,tag=ev.I,limit=1] attack
+execute as @e[type=interaction,tag=ev.I,limit=1] on attacker run say attacker-after-attack
+execute as @e[type=interaction,tag=ev.I,limit=1] on target run say target-after-attack
+scoreboard players get Bot ev.dmg
+# death of a player: deathCount and the health criterion
+scoreboard players get Bot ev.hp
+kill Bot
+!wait 2
+scoreboard players get Bot ev.deaths
+scoreboard players get Bot ev.leave
+list
+player Bot spawn at 0 -60 0 facing 0 0 in minecraft:overworld in survival
+!wait 3
+scoreboard players get Bot ev.deaths
+scoreboard players get Bot ev.joins
+scoreboard players get Bot ev.leave
+player Bot kill
+!wait 1
+scoreboard players get Bot ev.leave

@@ -1,0 +1,436 @@
+# Timing round 2: record pieces, nbt/item checks, on-change, scans with 100 -> 1100 -> 5100 markers, globals
+# Server: Carpet (`setup-carpet`). Pack: `python tools/gen_opt2_pack.py` then `--pack tools/packs/seam-test-opt2`
+forceload add -32 -32 32 32
+!wait 2
+gamerule advance_time false
+gamerule spawn_mobs false
+kill @e[type=!player]
+scoreboard players reset * o2
+scoreboard players set #mode o2 0
+scoreboard players set #g o2 1
+execute positioned 0 -60 20 run function o2:summon_e
+execute positioned 20 -60 0 run function o2:summon_a
+execute positioned 0 -60 0 run function o2:summon_r5
+execute positioned -20 -60 0 run function o2:summon_r
+scoreboard players reset #id o2
+execute if entity @e[type=marker,tag=o2.M]
+!expect Count: 10
+execute if entity @e[type=armor_stand,tag=o2.AM]
+!expect Count: 10
+execute if entity @e[type=marker,tag=o2.R5]
+!expect Count: 5
+execute if entity @e[type=marker,tag=o2.R]
+!expect Count: 100
+data get storage o2:e/3
+data get entity @e[type=marker,tag=o2.R,limit=1,sort=nearest] data
+# A: baseline
+scoreboard players set #mode o2 0
+tick sprint 3000
+!wait 5
+tick sprint 3000
+!wait 5
+# B: record pieces over 5 entities (x20 per tick)
+scoreboard players set #mode o2 1
+tick sprint 3000
+!wait 6
+tick sprint 3000
+!wait 6
+scoreboard players set #mode o2 2
+tick sprint 3000
+!wait 6
+tick sprint 3000
+!wait 6
+scoreboard players set #mode o2 3
+tick sprint 3000
+!wait 6
+tick sprint 3000
+!wait 6
+scoreboard players set #mode o2 4
+tick sprint 3000
+!wait 6
+tick sprint 3000
+!wait 6
+scoreboard players set #mode o2 5
+tick sprint 3000
+!wait 6
+tick sprint 3000
+!wait 6
+scoreboard players set #mode o2 6
+tick sprint 3000
+!wait 6
+tick sprint 3000
+!wait 6
+scoreboard players set #mode o2 7
+tick sprint 3000
+!wait 6
+tick sprint 3000
+!wait 6
+scoreboard players set #mode o2 8
+tick sprint 3000
+!wait 6
+tick sprint 3000
+!wait 6
+scoreboard players set #mode o2 9
+tick sprint 3000
+!wait 6
+tick sprint 3000
+!wait 6
+# B2: corrected record forms, 100 entities (misses) and 5 (hits)
+scoreboard players set #mode o2 10
+tick sprint 2000
+!wait 12
+tick sprint 2000
+!wait 12
+scoreboard players set #mode o2 11
+tick sprint 2000
+!wait 12
+tick sprint 2000
+!wait 12
+scoreboard players set #mode o2 12
+tick sprint 2000
+!wait 12
+tick sprint 2000
+!wait 12
+scoreboard players set #mode o2 13
+tick sprint 2000
+!wait 12
+tick sprint 2000
+!wait 12
+scoreboard players set #mode o2 14
+tick sprint 2000
+!wait 12
+tick sprint 2000
+!wait 12
+scoreboard players set #mode o2 15
+tick sprint 2000
+!wait 12
+tick sprint 2000
+!wait 12
+scoreboard players set #mode o2 16
+tick sprint 2000
+!wait 12
+tick sprint 2000
+!wait 12
+scoreboard players set #mode o2 17
+tick sprint 2000
+!wait 12
+tick sprint 2000
+!wait 12
+scoreboard players set #mode o2 18
+tick sprint 2000
+!wait 12
+tick sprint 2000
+!wait 12
+scoreboard players set #mode o2 19
+tick sprint 2000
+!wait 12
+tick sprint 2000
+!wait 12
+scoreboard players set #mode o2 20
+tick sprint 2000
+!wait 12
+tick sprint 2000
+!wait 12
+scoreboard players set #mode o2 21
+tick sprint 2000
+!wait 12
+tick sprint 2000
+!wait 12
+scoreboard players set #mode o2 22
+tick sprint 2000
+!wait 12
+tick sprint 2000
+!wait 12
+scoreboard players set #mode o2 23
+tick sprint 2000
+!wait 12
+tick sprint 2000
+!wait 12
+scoreboard players set #mode o2 24
+tick sprint 2000
+!wait 12
+tick sprint 2000
+!wait 12
+scoreboard players set #mode o2 25
+tick sprint 2000
+!wait 12
+tick sprint 2000
+!wait 12
+scoreboard players set #mode o2 26
+tick sprint 2000
+!wait 12
+tick sprint 2000
+!wait 12
+scoreboard players set #mode o2 27
+tick sprint 2000
+!wait 12
+tick sprint 2000
+!wait 12
+# C: nbt checks, 100 markers
+scoreboard players set #mode o2 28
+tick sprint 3000
+!wait 6
+tick sprint 3000
+!wait 6
+scoreboard players set #mode o2 29
+tick sprint 3000
+!wait 6
+tick sprint 3000
+!wait 6
+scoreboard players set #mode o2 30
+tick sprint 3000
+!wait 6
+tick sprint 3000
+!wait 6
+scoreboard players set #mode o2 31
+tick sprint 3000
+!wait 6
+tick sprint 3000
+!wait 6
+scoreboard players set #mode o2 32
+tick sprint 3000
+!wait 6
+tick sprint 3000
+!wait 6
+scoreboard players set #mode o2 33
+tick sprint 3000
+!wait 6
+tick sprint 3000
+!wait 6
+# D: item checks, 100 armor stands
+scoreboard players set #mode o2 34
+tick sprint 3000
+!wait 6
+tick sprint 3000
+!wait 6
+scoreboard players set #mode o2 35
+tick sprint 3000
+!wait 6
+tick sprint 3000
+!wait 6
+scoreboard players set #mode o2 36
+tick sprint 3000
+!wait 6
+tick sprint 3000
+!wait 6
+scoreboard players set #mode o2 37
+tick sprint 3000
+!wait 6
+tick sprint 3000
+!wait 6
+scoreboard players set #mode o2 38
+tick sprint 3000
+!wait 6
+tick sprint 3000
+!wait 6
+# E: on change, 100 markers
+scoreboard players set #mode o2 41
+tick sprint 3000
+!wait 6
+tick sprint 3000
+!wait 6
+scoreboard players set #mode o2 42
+tick sprint 3000
+!wait 6
+tick sprint 3000
+!wait 6
+# F: globals and if function (x100 per tick)
+scoreboard players set #mode o2 51
+tick sprint 3000
+!wait 6
+tick sprint 3000
+!wait 6
+scoreboard players set #mode o2 52
+tick sprint 3000
+!wait 6
+tick sprint 3000
+!wait 6
+scoreboard players set #mode o2 53
+tick sprint 3000
+!wait 6
+tick sprint 3000
+!wait 6
+scoreboard players set #mode o2 54
+tick sprint 3000
+!wait 6
+tick sprint 3000
+!wait 6
+scoreboard players set #mode o2 55
+tick sprint 3000
+!wait 6
+tick sprint 3000
+!wait 6
+scoreboard players set #mode o2 56
+tick sprint 3000
+!wait 6
+tick sprint 3000
+!wait 6
+scoreboard players set #mode o2 57
+tick sprint 3000
+!wait 6
+tick sprint 3000
+!wait 6
+# G: scans with 100 markers (x100 per tick)
+scoreboard players set #mode o2 43
+tick sprint 3000
+!wait 6
+tick sprint 3000
+!wait 6
+scoreboard players set #mode o2 44
+tick sprint 3000
+!wait 6
+tick sprint 3000
+!wait 6
+scoreboard players set #mode o2 45
+tick sprint 3000
+!wait 6
+tick sprint 3000
+!wait 6
+scoreboard players set #mode o2 46
+tick sprint 3000
+!wait 6
+tick sprint 3000
+!wait 6
+scoreboard players set #mode o2 47
+tick sprint 3000
+!wait 6
+tick sprint 3000
+!wait 6
+scoreboard players set #mode o2 48
+tick sprint 3000
+!wait 6
+tick sprint 3000
+!wait 6
+scoreboard players set #mode o2 49
+tick sprint 3000
+!wait 6
+tick sprint 3000
+!wait 6
+scoreboard players set #mode o2 50
+tick sprint 3000
+!wait 6
+tick sprint 3000
+!wait 6
+# H: scans with 1100 markers
+execute positioned 0 -60 -20 run function o2:summon_n
+!wait 1
+scoreboard players set #mode o2 0
+tick sprint 3000
+!wait 6
+tick sprint 3000
+!wait 6
+scoreboard players set #mode o2 43
+tick sprint 2000
+!wait 10
+tick sprint 2000
+!wait 10
+scoreboard players set #mode o2 44
+tick sprint 2000
+!wait 10
+tick sprint 2000
+!wait 10
+scoreboard players set #mode o2 45
+tick sprint 2000
+!wait 10
+tick sprint 2000
+!wait 10
+scoreboard players set #mode o2 46
+tick sprint 2000
+!wait 10
+tick sprint 2000
+!wait 10
+scoreboard players set #mode o2 47
+tick sprint 2000
+!wait 10
+tick sprint 2000
+!wait 10
+scoreboard players set #mode o2 48
+tick sprint 2000
+!wait 10
+tick sprint 2000
+!wait 10
+scoreboard players set #mode o2 49
+tick sprint 2000
+!wait 10
+tick sprint 2000
+!wait 10
+scoreboard players set #mode o2 50
+tick sprint 2000
+!wait 10
+tick sprint 2000
+!wait 10
+# I: scans with 5100 markers
+execute positioned 0 -60 -20 run function o2:summon_n
+execute positioned 0 -60 -20 run function o2:summon_n
+execute positioned 0 -60 -20 run function o2:summon_n
+execute positioned 0 -60 -20 run function o2:summon_n
+!wait 1
+execute if entity @e[type=marker,tag=o2.N]
+!expect Count: 5000
+scoreboard players set #mode o2 0
+tick sprint 3000
+!wait 6
+tick sprint 3000
+!wait 6
+scoreboard players set #mode o2 43
+tick sprint 2000
+!wait 14
+tick sprint 2000
+!wait 14
+scoreboard players set #mode o2 44
+tick sprint 2000
+!wait 14
+tick sprint 2000
+!wait 14
+scoreboard players set #mode o2 45
+tick sprint 2000
+!wait 14
+tick sprint 2000
+!wait 14
+scoreboard players set #mode o2 46
+tick sprint 2000
+!wait 14
+tick sprint 2000
+!wait 14
+scoreboard players set #mode o2 47
+tick sprint 2000
+!wait 14
+tick sprint 2000
+!wait 14
+scoreboard players set #mode o2 48
+tick sprint 2000
+!wait 14
+tick sprint 2000
+!wait 14
+scoreboard players set #mode o2 49
+tick sprint 2000
+!wait 14
+tick sprint 2000
+!wait 14
+scoreboard players set #mode o2 50
+tick sprint 2000
+!wait 14
+tick sprint 2000
+!wait 14
+# J: nbt checks again with 5100 markers in the world
+scoreboard players set #mode o2 29
+tick sprint 2000
+!wait 14
+tick sprint 2000
+!wait 14
+scoreboard players set #mode o2 33
+tick sprint 2000
+!wait 14
+tick sprint 2000
+!wait 14
+scoreboard players set #mode o2 41
+tick sprint 2000
+!wait 14
+tick sprint 2000
+!wait 14
+kill @e[type=marker,tag=o2.N]
+scoreboard players set #mode o2 0
+tick sprint 3000
+!wait 6
+tick sprint 3000
+!wait 6

@@ -1,0 +1,7 @@
+# Epoch probe part 2: after a stop with the bot online and a restart, load ran again with nobody present, so the epoch advanced
+# Server: Carpet (`setup-carpet`). Pack: `python tools/gen_events_pack.py` then `--pack tools/packs/seam-test-epoch`
+scoreboard players get #loads ep
+scoreboard players get #present ep
+!expect #present has 0
+scoreboard players get #epoch ep
+!expect #epoch has 2

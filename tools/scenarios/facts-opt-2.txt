@@ -1,0 +1,264 @@
+# Tick time of lowering variants (sprint 3000 twice, second figure counts; see tools/gen_opt_pack.py for the modes)
+# Server: Carpet (`setup-carpet`). Pack: `python tools/gen_opt_pack.py` then `--pack tools/packs/seam-test-opt`
+forceload add -32 -32 32 32
+!wait 2
+gamerule advance_time false
+gamerule spawn_mobs false
+kill @e[type=!player]
+scoreboard players reset * opt
+scoreboard players set #mode opt 0
+scoreboard players set #cond opt 1
+scoreboard players set #a opt 1
+scoreboard players set #b3 opt 3
+scoreboard players set #c3 opt 1
+execute positioned 0 -60 20 run function opt:summon_e
+scoreboard players set @e[type=marker,tag=opt.E] f 0
+scoreboard players set @e[type=marker,tag=opt.E,limit=10] f 1
+scoreboard players set @e[type=marker,tag=opt.E] px 1
+scoreboard players set @e[type=marker,tag=opt.E] py 1
+scoreboard players set @e[type=marker,tag=opt.E] pz 1
+scoreboard players set @e[type=marker,tag=opt.E] vx 1
+scoreboard players set @e[type=marker,tag=opt.E] vy 1
+scoreboard players set @e[type=marker,tag=opt.E] vz 1
+execute positioned 0 -60 40 run function opt:summon_r
+scoreboard players set #id opt 0
+execute as @e[type=marker,tag=opt.R] run function opt:setup_rec
+execute as @e[type=marker,tag=opt.R5] run function opt:setup_rec
+scoreboard players set @e[type=marker,tag=opt.R5] px 1
+scoreboard players set @e[type=marker,tag=opt.R] px 1
+# warm-up and mode 0 baseline
+tick sprint 3000
+!wait 5
+tick sprint 3000
+!wait 5
+tick sprint 3000
+!wait 5
+# mode 1: if_a
+scoreboard players set #mode opt 1
+tick sprint 3000
+!wait 4
+tick sprint 3000
+!wait 4
+# mode 2: if_b
+scoreboard players set #mode opt 2
+tick sprint 3000
+!wait 4
+tick sprint 3000
+!wait 4
+# mode 3: if_c
+scoreboard players set #mode opt 3
+tick sprint 3000
+!wait 4
+tick sprint 3000
+!wait 4
+# mode 4: if_1fn
+scoreboard players set #mode opt 4
+tick sprint 3000
+!wait 4
+tick sprint 3000
+!wait 4
+# mode 5: if_1inl
+scoreboard players set #mode opt 5
+tick sprint 3000
+!wait 4
+tick sprint 3000
+!wait 4
+# mode 10: sw_lin_16
+scoreboard players set #mode opt 10
+tick sprint 3000
+!wait 4
+tick sprint 3000
+!wait 4
+# mode 11: sw_ret_16
+scoreboard players set #mode opt 11
+tick sprint 3000
+!wait 4
+tick sprint 3000
+!wait 4
+# mode 12: sw_tree_16
+scoreboard players set #mode opt 12
+tick sprint 3000
+!wait 4
+tick sprint 3000
+!wait 4
+# mode 13: sw_mac_16
+scoreboard players set #mode opt 13
+tick sprint 3000
+!wait 4
+tick sprint 3000
+!wait 4
+# mode 14: sw_lin_64
+scoreboard players set #mode opt 14
+tick sprint 3000
+!wait 4
+tick sprint 3000
+!wait 4
+# mode 16: sw_tree_64
+scoreboard players set #mode opt 16
+tick sprint 3000
+!wait 4
+tick sprint 3000
+!wait 4
+# mode 17: sw_mac_64
+scoreboard players set #mode opt 17
+tick sprint 3000
+!wait 4
+tick sprint 3000
+!wait 4
+# mode 18: fk_body
+scoreboard players set #mode opt 18
+tick sprint 3000
+!wait 4
+tick sprint 3000
+!wait 4
+# mode 19: fk_mod
+scoreboard players set #mode opt 19
+tick sprint 3000
+!wait 4
+tick sprint 3000
+!wait 4
+# mode 20: fk_sel
+scoreboard players set #mode opt 20
+tick sprint 3000
+!wait 4
+tick sprint 3000
+!wait 4
+# mode 21: fk_pred
+scoreboard players set #mode opt 21
+tick sprint 3000
+!wait 4
+tick sprint 3000
+!wait 4
+# mode 22: fk_ifpred
+scoreboard players set #mode opt 22
+tick sprint 3000
+!wait 4
+tick sprint 3000
+!wait 4
+# mode 23: lp_cur
+scoreboard players set #mode opt 23
+tick sprint 3000
+!wait 4
+tick sprint 3000
+!wait 4
+# mode 24: lp_tail
+scoreboard players set #mode opt 24
+tick sprint 3000
+!wait 4
+tick sprint 3000
+!wait 4
+# mode 25: lp_unroll
+scoreboard players set #mode opt 25
+tick sprint 3000
+!wait 4
+tick sprint 3000
+!wait 4
+# mode 26: lp_x4
+scoreboard players set #mode opt 26
+tick sprint 3000
+!wait 4
+tick sprint 3000
+!wait 4
+# mode 27: rec_mac_1_r
+scoreboard players set #mode opt 27
+tick sprint 3000
+!wait 4
+tick sprint 3000
+!wait 4
+# mode 28: rec_load_1_r
+scoreboard players set #mode opt 28
+tick sprint 3000
+!wait 4
+tick sprint 3000
+!wait 4
+# mode 29: rec_score_1_r
+scoreboard players set #mode opt 29
+tick sprint 3000
+!wait 4
+tick sprint 3000
+!wait 4
+# mode 30: rec_mac_3_r
+scoreboard players set #mode opt 30
+tick sprint 3000
+!wait 4
+tick sprint 3000
+!wait 4
+# mode 31: rec_load_3_r
+scoreboard players set #mode opt 31
+tick sprint 3000
+!wait 4
+tick sprint 3000
+!wait 4
+# mode 32: rec_score_3_r
+scoreboard players set #mode opt 32
+tick sprint 3000
+!wait 4
+tick sprint 3000
+!wait 4
+# mode 33: rec_mac_10_r
+scoreboard players set #mode opt 33
+tick sprint 3000
+!wait 4
+tick sprint 3000
+!wait 4
+# mode 34: rec_load_10_r
+scoreboard players set #mode opt 34
+tick sprint 3000
+!wait 4
+tick sprint 3000
+!wait 4
+# mode 35: rec_score_10_r
+scoreboard players set #mode opt 35
+tick sprint 3000
+!wait 4
+tick sprint 3000
+!wait 4
+# mode 39: rec_mac_3_r5
+scoreboard players set #mode opt 39
+tick sprint 3000
+!wait 4
+tick sprint 3000
+!wait 4
+# mode 40: rec_load_3_r5
+scoreboard players set #mode opt 40
+tick sprint 3000
+!wait 4
+tick sprint 3000
+!wait 4
+# mode 41: rec_score_3_r5
+scoreboard players set #mode opt 41
+tick sprint 3000
+!wait 4
+tick sprint 3000
+!wait 4
+# mode 45: cond3_score
+scoreboard players set #mode opt 45
+tick sprint 3000
+!wait 4
+tick sprint 3000
+!wait 4
+# mode 46: cond3_pred
+scoreboard players set #mode opt 46
+tick sprint 3000
+!wait 4
+tick sprint 3000
+!wait 4
+# mode 47: sum_fn
+scoreboard players set #mode opt 47
+tick sprint 3000
+!wait 4
+tick sprint 3000
+!wait 4
+# mode 48: sum_lines
+scoreboard players set #mode opt 48
+tick sprint 3000
+!wait 4
+tick sprint 3000
+!wait 4
+# mode 0 again
+scoreboard players set #mode opt 0
+tick sprint 3000
+!wait 4
+tick sprint 3000
+!wait 4
+kill @e[type=!player]

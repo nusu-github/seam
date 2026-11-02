@@ -94,7 +94,7 @@ entity Boss : minecraft:zombie {
 
 ### Entity fields
 
-Every field explicitly declares its storage location ([spec 3.3](spec.md#33-entities-classes-and-multiplicity)):
+Every field explicitly declares its storage location ([spec 3.3](spec.md#_3-3-entities-classes-and-multiplicity)):
 
 | Declaration | Allowed types | Default if omitted | Underlying Minecraft storage |
 |---|---|---|---|
@@ -129,12 +129,12 @@ fn pulse() at
 
 1. **Parameters:** `name: type` (`int`, `bool`, `enum`, `float`, or `string`). Entities are passed via the context row, not as parameters.
 2. **Return type (`-> type`):** Supplied via `return expr`, `return result of <command>`, or `return success of <command>`.
-3. **Context requirement row ([spec 3.2](spec.md#32-context-rows)):** Written after the parameter list and return type in this fixed order:
+3. **Context requirement row ([spec 3.2](spec.md#_3-2-context-rows)):** Written after the parameter list and return type in this fixed order:
    - `as <Class>` — Required executor class (free functions only; implicit on methods).
    - `at` or `at this` — Required execution position (`at` requires any valid position; `at this` requires the current executor's own position and rotation).
    - `in <dimension>` — Required dimension (e.g. `in minecraft:the_nether`).
    - Omitting the row requires no context (`{ this: none, at: none, in: any }`). `tick` and `load` cannot declare a row.
-4. **Contract & cost clauses ([spec 3.7](spec.md#37-contracts)):** Follow the row in any order:
+4. **Contract & cost clauses ([spec 3.7](spec.md#_3-7-contracts)):** Follow the row in any order:
 
 | Clause | Allowed on | Meaning |
 |---|---|---|

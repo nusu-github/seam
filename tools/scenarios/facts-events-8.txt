@@ -1,0 +1,84 @@
+# Eight players: tick-trigger advancements vs tick-function scans (misode's benchmark says advancements lose at 8+)
+# Server: Carpet (`setup-carpet`). Pack: `python tools/gen_events_pack.py` then `--pack tools/packs/seam-test-events`
+forceload add -32 -32 32 32
+!wait 2
+gamerule advance_time false
+gamerule spawn_mobs false
+time set midnight
+kill @e[type=!player]
+scoreboard players reset * ev
+scoreboard players set #mode ev 0
+scoreboard players set #pass.revoke ev 0
+!wait 1
+player B1 spawn at 0 -60 0 facing 0 0 in minecraft:overworld in survival
+player B2 spawn at 2 -60 0 facing 0 0 in minecraft:overworld in survival
+player B3 spawn at 4 -60 0 facing 0 0 in minecraft:overworld in survival
+player B4 spawn at 6 -60 0 facing 0 0 in minecraft:overworld in survival
+player B5 spawn at 0 -60 2 facing 0 0 in minecraft:overworld in survival
+player B6 spawn at 2 -60 2 facing 0 0 in minecraft:overworld in survival
+player B7 spawn at 4 -60 2 facing 0 0 in minecraft:overworld in survival
+player B8 spawn at 6 -60 2 facing 0 0 in minecraft:overworld in survival
+!wait 8
+list
+!expect 8 of a max
+advancement grant @a everything
+!wait 2
+scoreboard players reset #bulk ev
+# warm-up and A: baseline
+tick sprint 3000
+!wait 6
+tick sprint 3000
+!wait 6
+tick sprint 3000
+!wait 6
+# B: 100 tick-trigger advancements with a false predicate, 8 players
+execute as @a run function ev:revoke_never
+!wait 1
+tick sprint 3000
+!wait 6
+tick sprint 3000
+!wait 6
+scoreboard players get #bulk ev
+execute as @a run function ev:grant_never
+!wait 1
+# C: tick function with 100 `execute as @a if predicate` lines (8 contexts each)
+scoreboard players set #mode ev 1
+tick sprint 3000
+!wait 6
+tick sprint 3000
+!wait 6
+scoreboard players set #mode ev 0
+# D: 100 tick-trigger advancements firing every tick for 8 players, revoking themselves
+scoreboard players set #bulk ev 0
+scoreboard players set #pass.revoke ev 1
+execute as @a run function ev:revoke_pass
+!wait 1
+tick sprint 3000
+!wait 6
+tick sprint 3000
+!wait 6
+scoreboard players get #bulk ev
+scoreboard players set #pass.revoke ev 0
+!wait 1
+# E: tick function with 100 `execute as @a run function` lines (800 calls per tick)
+scoreboard players set #bulk ev 0
+scoreboard players set #mode ev 2
+tick sprint 3000
+!wait 6
+tick sprint 3000
+!wait 6
+scoreboard players get #bulk ev
+scoreboard players set #mode ev 0
+# A again
+tick sprint 3000
+!wait 6
+tick sprint 3000
+!wait 6
+player B1 kill
+player B2 kill
+player B3 kill
+player B4 kill
+player B5 kill
+player B6 kill
+player B7 kill
+player B8 kill

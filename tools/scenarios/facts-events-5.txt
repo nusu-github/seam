@@ -1,0 +1,104 @@
+# Per-tick costs at sprint speed (3000 ticks, twice each, the second figure counts): tick-trigger advancements vs tick-function scans; shadow-objective diffs over 100 mobs
+# Server: Carpet (`setup-carpet`). Pack: `python tools/gen_events_pack.py` then `--pack tools/packs/seam-test-events`
+forceload add -32 -32 32 32
+!wait 2
+gamerule advance_time false
+gamerule spawn_mobs false
+time set midnight
+kill @e[type=!player]
+scoreboard players reset * ev
+scoreboard players set #mode ev 0
+scoreboard players set #pass.revoke ev 0
+!wait 1
+player Bot spawn at 0 -60 0 facing 0 0 in minecraft:overworld in survival
+!wait 5
+list
+!expect Bot
+advancement grant Bot everything
+!wait 1
+scoreboard players reset #bulk ev
+# Warm-up, then A: baseline, everything granted, tick function idle
+tick sprint 3000
+!wait 8
+tick sprint 3000
+!wait 8
+tick sprint 3000
+!wait 8
+scoreboard players get #bulk ev
+# B: 100 tick-trigger advancements with a false predicate, evaluated by the game every tick (no reward ever runs)
+execute as Bot run function ev:revoke_never
+!wait 1
+tick sprint 3000
+!wait 8
+tick sprint 3000
+!wait 8
+scoreboard players get #bulk ev
+execute as Bot run function ev:grant_never
+!wait 1
+# C: tick function with 100 `execute as @a if predicate` lines (same predicate, never passes)
+scoreboard players set #mode ev 1
+tick sprint 3000
+!wait 8
+tick sprint 3000
+!wait 8
+scoreboard players get #bulk ev
+scoreboard players set #mode ev 0
+# D: 100 tick-trigger advancements that pass every tick and revoke themselves in the reward
+scoreboard players set #bulk ev 0
+scoreboard players set #pass.revoke ev 1
+execute as Bot run function ev:revoke_pass
+!wait 1
+tick sprint 3000
+!wait 8
+tick sprint 3000
+!wait 8
+scoreboard players get #bulk ev
+scoreboard players set #pass.revoke ev 0
+!wait 1
+scoreboard players get #bulk ev
+# E: tick function with 100 `execute as @a run function` lines
+scoreboard players set #bulk ev 0
+scoreboard players set #mode ev 2
+tick sprint 3000
+!wait 8
+tick sprint 3000
+!wait 8
+scoreboard players get #bulk ev
+scoreboard players set #mode ev 0
+# F: 100 zombies, idle tick
+execute positioned 0 -60 20 run function ev:summon100
+!wait 1
+execute if entity @e[tag=ev.S]
+tick sprint 3000
+!wait 8
+tick sprint 3000
+!wait 8
+# G: shadow diff with `data get Health` + compare + copy, per zombie
+scoreboard players set #mode ev 4
+tick sprint 3000
+!wait 8
+tick sprint 3000
+!wait 8
+scoreboard players get #diff.fired ev
+# H: shadow diff on a score field only (compare + copy)
+scoreboard players set #mode ev 5
+tick sprint 3000
+!wait 8
+tick sprint 3000
+!wait 8
+# I: one nbt selector test per tick over the class (DeathTime:1s)
+scoreboard players set #mode ev 6
+tick sprint 3000
+!wait 8
+tick sprint 3000
+!wait 8
+# A again: baseline at the end
+scoreboard players set #mode ev 0
+kill @e[tag=ev.S]
+!wait 2
+tick sprint 3000
+!wait 8
+tick sprint 3000
+!wait 8
+kill @e[type=!player]
+player Bot kill

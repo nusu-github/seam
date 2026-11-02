@@ -5,12 +5,21 @@
         verified), accept the EULA, write server.properties for a flat,
         quiet test world.
 
-    mcserver.py run <server-dir> <scenario.txt> [--pack <dir>]... [--report <base>]
+    mcserver.py setup-carpet <server-dir>
+        The second test server, for facts that need players: the Fabric
+        server launcher (FABRIC_LOADER, FABRIC_INSTALLER) as server.jar,
+        Carpet for VERSION from Modrinth into mods/ (SHA-512 verified),
+        the EULA, and server.properties on CARPET_PORT with room for
+        CARPET_PLAYERS fake players. The first `run` lets the launcher
+        fetch the vanilla server jar. The shipped pack stays vanilla.
+
+    mcserver.py run <server-dir> <scenario.txt> [--pack <dir>]... [--report <base>] [--fresh-world]
         Install the packs into world/datapacks (replacing earlier seam-*
         packs), start the server, send the scenario's commands one by one,
         record every console line, stop the server, and write
         <base>.md (commands with their output and PASS/FAIL marks) and
-        <base>.log (the whole console).
+        <base>.log (the whole console). --fresh-world deletes world/ first,
+        for scenarios about a player's first join or a world's first load.
 
 Scenario lines: a command; `# text` (kept as a heading); `!wait <seconds>`;
 `!expect <text>` (passes when the previous command's output contains it).
@@ -28,13 +37,25 @@ import time
 
 MANIFEST = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
 VERSION = "26.3"
+PORT = 25599
+PLAYERS = 2
+
+# The second test server (Fabric + Carpet): fake players for the facts about
+# advancement rewards, criteria objectives, logins and dialogs.
+FABRIC_META = "https://meta.fabricmc.net/v2"
+FABRIC_LOADER = "0.20.1"
+FABRIC_INSTALLER = "1.1.2"
+MODRINTH = "https://api.modrinth.com/v2"
+CARPET_PROJECT = "carpet"
+CARPET_PORT = 25598
+CARPET_PLAYERS = 12
 ADOPTIUM = pathlib.Path(
     r"C:\Program Files\Eclipse Adoptium\jdk-25.0.4.101-hotspot\bin\java.exe"
 )
 USER_AGENT = {"User-Agent": "seam-compiler-dev/0.1"}
 
 PROPERTIES = """# seam test server (written by mcserver.py)
-server-port=25599
+server-port={port}
 online-mode=false
 enforce-secure-profile=false
 level-name=world
@@ -45,7 +66,7 @@ spawn-animals=false
 spawn-npcs=false
 difficulty=normal
 gamemode=creative
-max-players=2
+max-players={players}
 view-distance=4
 simulation-distance=4
 spawn-protection=0
@@ -73,12 +94,32 @@ def java() -> str:
     return "java"
 
 
-def sha1(path: pathlib.Path) -> str:
-    digest = hashlib.sha1()
+def checksum(path: pathlib.Path, algorithm: str) -> str:
+    digest = hashlib.new(algorithm)
     with open(path, "rb") as f:
         for chunk in iter(lambda: f.read(1 << 20), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def sha1(path: pathlib.Path) -> str:
+    return checksum(path, "sha1")
+
+
+def download(url: str, target: pathlib.Path) -> None:
+    import requests
+
+    with requests.get(url, headers=USER_AGENT, stream=True, timeout=600) as r:
+        r.raise_for_status()
+        with open(target, "wb") as f:
+            f.writelines(r.iter_content(1 << 20))
+
+
+def write_server_files(server: pathlib.Path, port: int, players: int) -> None:
+    (server / "eula.txt").write_text("eula=true\n", encoding="utf-8", newline="\n")
+    (server / "server.properties").write_text(
+        PROPERTIES.format(port=port, players=players), encoding="utf-8", newline="\n"
+    )
 
 
 def setup(server: pathlib.Path) -> None:
@@ -88,27 +129,94 @@ def setup(server: pathlib.Path) -> None:
     manifest = requests.get(MANIFEST, headers=USER_AGENT, timeout=60).json()
     entry = next(v for v in manifest["versions"] if v["id"] == VERSION)
     meta = requests.get(entry["url"], headers=USER_AGENT, timeout=60).json()
-    download = meta["downloads"]["server"]
+    download_info = meta["downloads"]["server"]
     jar = server / "server.jar"
-    if jar.exists() and sha1(jar) == download["sha1"]:
+    if jar.exists() and sha1(jar) == download_info["sha1"]:
         print("server.jar already present, sha1 ok")
     else:
-        with requests.get(
-            download["url"], headers=USER_AGENT, stream=True, timeout=600
-        ) as r:
-            r.raise_for_status()
-            with open(jar, "wb") as f:
-                f.writelines(r.iter_content(1 << 20))
+        download(download_info["url"], jar)
         got = sha1(jar)
-        if got != download["sha1"]:
+        if got != download_info["sha1"]:
             jar.unlink()
-            sys.exit(f"sha1 mismatch: {got} != {download['sha1']}")
+            sys.exit(f"sha1 mismatch: {got} != {download_info['sha1']}")
         print(f"downloaded server.jar: {jar.stat().st_size / 1e6:.1f} MB, sha1 ok")
-    (server / "eula.txt").write_text("eula=true\n", encoding="utf-8", newline="\n")
-    (server / "server.properties").write_text(
-        PROPERTIES, encoding="utf-8", newline="\n"
-    )
+    write_server_files(server, PORT, PLAYERS)
     print(f"version {VERSION}, java {meta['javaVersion']['majorVersion']} required")
+
+
+def launcher_versions(jar: pathlib.Path) -> dict[str, str]:
+    """The `install.properties` of a Fabric server launcher jar."""
+    import zipfile
+
+    try:
+        with zipfile.ZipFile(jar) as z:
+            text = z.read("install.properties").decode("utf-8")
+    except (OSError, KeyError, zipfile.BadZipFile):
+        return {}
+    pairs = (line.split("=", 1) for line in text.splitlines() if "=" in line)
+    return {k.strip(): v.strip() for k, v in pairs}
+
+
+def setup_carpet(server: pathlib.Path) -> None:
+    """Fabric + Carpet: the second test server, for facts that need players.
+
+    The launcher jar downloads the vanilla server of VERSION on its first
+    start (so the first `run` takes longer); Carpet adds `/player <name>
+    spawn` and the other fake-player commands the `facts-events-*`,
+    `facts-leave-*` and `facts-opt-*` scenarios use. The output of the
+    compiler is unchanged: this server only observes.
+    """
+    import requests
+
+    server.mkdir(parents=True, exist_ok=True)
+    (server / "mods").mkdir(exist_ok=True)
+
+    jar = server / "server.jar"
+    wanted = {"fabric-loader-version": FABRIC_LOADER, "game-version": VERSION}
+    have = launcher_versions(jar)
+    if all(have.get(k) == v for k, v in wanted.items()):
+        print(
+            f"server.jar already present: Fabric launcher {FABRIC_INSTALLER}, loader {have['fabric-loader-version']}"
+        )
+    else:
+        url = f"{FABRIC_META}/versions/loader/{VERSION}/{FABRIC_LOADER}/{FABRIC_INSTALLER}/server/jar"
+        download(url, jar)
+        have = launcher_versions(jar)
+        if not all(have.get(k) == v for k, v in wanted.items()):
+            jar.unlink()
+            sys.exit(f"the launcher jar from {url} declares {have}, not {wanted}")
+        print(
+            f"downloaded server.jar: Fabric launcher {FABRIC_INSTALLER}, loader {FABRIC_LOADER}, game {VERSION}"
+        )
+
+    versions = requests.get(
+        f"{MODRINTH}/project/{CARPET_PROJECT}/version",
+        params={"game_versions": f'["{VERSION}"]', "loaders": '["fabric"]'},
+        headers=USER_AGENT,
+        timeout=60,
+    ).json()
+    releases = [v for v in versions if v["version_type"] == "release"] or versions
+    if not releases:
+        sys.exit(f"Modrinth lists no Carpet build for {VERSION}")
+    newest = max(releases, key=lambda v: v["date_published"])
+    file = next((f for f in newest["files"] if f["primary"]), newest["files"][0])
+    mod = server / "mods" / file["filename"]
+    if mod.exists() and checksum(mod, "sha512") == file["hashes"]["sha512"]:
+        print(f"{mod.name} already present, sha512 ok")
+    else:
+        for old in (server / "mods").glob("fabric-carpet-*.jar"):
+            old.unlink()
+        download(file["url"], mod)
+        got = checksum(mod, "sha512")
+        if got != file["hashes"]["sha512"]:
+            mod.unlink()
+            sys.exit(f"sha512 mismatch for {mod.name}")
+        print(f"downloaded {mod.name} (Carpet {newest['version_number']}), sha512 ok")
+
+    write_server_files(server, CARPET_PORT, CARPET_PLAYERS)
+    print(
+        f"port {CARPET_PORT}, max-players {CARPET_PLAYERS}; the first `run` downloads the vanilla {VERSION} server"
+    )
 
 
 class Server:
@@ -200,7 +308,10 @@ def run(
     scenario: pathlib.Path,
     packs: list[pathlib.Path],
     report: pathlib.Path,
+    fresh_world: bool = False,
 ) -> int:
+    if fresh_world and (server / "world").exists():
+        shutil.rmtree(server / "world")
     datapacks = server / "world" / "datapacks"
     datapacks.mkdir(parents=True, exist_ok=True)
     for old in datapacks.iterdir():
@@ -293,21 +404,27 @@ def main(argv: list[str]) -> int:
     if len(argv) >= 3 and argv[1] == "setup":
         setup(pathlib.Path(argv[2]))
         return 0
+    if len(argv) >= 3 and argv[1] == "setup-carpet":
+        setup_carpet(pathlib.Path(argv[2]))
+        return 0
     if len(argv) >= 4 and argv[1] == "run":
         server = pathlib.Path(argv[2])
         scenario = pathlib.Path(argv[3])
         packs: list[pathlib.Path] = []
         report = pathlib.Path(argv[3]).with_suffix("")
         rest = argv[4:]
+        fresh_world = False
         while rest:
             flag = rest.pop(0)
             if flag == "--pack":
                 packs.append(pathlib.Path(rest.pop(0)))
             elif flag == "--report":
                 report = pathlib.Path(rest.pop(0))
+            elif flag == "--fresh-world":
+                fresh_world = True
             else:
                 sys.exit(f"unknown flag {flag}")
-        return run(server, scenario, packs, report)
+        return run(server, scenario, packs, report, fresh_world)
     print(__doc__)
     return 2
 

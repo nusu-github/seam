@@ -1,0 +1,194 @@
+# Chain costs round 2 (cost = 997 - #c under max_command_sequence_length 1000)
+# Server: Carpet (`setup-carpet`). Pack: `python tools/gen_opt2_pack.py` then `--pack tools/packs/seam-test-opt2`
+forceload add -32 -32 32 32
+!wait 2
+gamerule advance_time false
+gamerule spawn_mobs false
+kill @e[type=!player]
+scoreboard players reset * o2
+scoreboard players set #mode o2 0
+scoreboard players set #g o2 1
+execute positioned 0 -60 20 run function o2:summon_e
+execute positioned 20 -60 0 run function o2:summon_a
+execute positioned 0 -60 0 run function o2:summon_r5
+execute positioned -20 -60 0 run function o2:summon_r
+scoreboard players reset #id o2
+execute if entity @e[type=marker,tag=o2.M]
+!expect Count: 10
+execute if entity @e[type=armor_stand,tag=o2.AM]
+!expect Count: 10
+execute if entity @e[type=marker,tag=o2.R5]
+!expect Count: 5
+data get storage o2:e/3
+data get entity @e[type=marker,tag=o2.R5,limit=1] data
+gamerule max_command_sequence_length 1000
+# record pieces over 5 entities: per-entity chain = (cost - 2) / 5
+scoreboard players set #c o2 0
+function o2:m/rp0
+scoreboard players get #c o2
+scoreboard players set #c o2 0
+function o2:m/rp1
+scoreboard players get #c o2
+scoreboard players set #c o2 0
+function o2:m/rp2
+scoreboard players get #c o2
+scoreboard players set #c o2 0
+function o2:m/rp3
+scoreboard players get #c o2
+scoreboard players set #c o2 0
+function o2:m/rp4
+scoreboard players get #c o2
+scoreboard players set #c o2 0
+function o2:m/rp5
+scoreboard players get #c o2
+scoreboard players set #c o2 0
+function o2:m/rp6
+scoreboard players get #c o2
+scoreboard players set #c o2 0
+function o2:m/rp7
+scoreboard players get #c o2
+scoreboard players set #c o2 0
+function o2:m/rp8
+scoreboard players get #c o2
+data get storage o2:cur
+# corrected record forms: per-statement macro / load+save / score, over 5 then 100 entities
+scoreboard players set #c o2 0
+function o2:m/rl_mac_1_r5
+scoreboard players get #c o2
+scoreboard players set #c o2 0
+function o2:m/rl_ls_1_r5
+scoreboard players get #c o2
+scoreboard players set #c o2 0
+function o2:m/rl_sc_1_r5
+scoreboard players get #c o2
+scoreboard players set #c o2 0
+function o2:m/rl_mac_3_r5
+scoreboard players get #c o2
+scoreboard players set #c o2 0
+function o2:m/rl_ls_3_r5
+scoreboard players get #c o2
+scoreboard players set #c o2 0
+function o2:m/rl_sc_3_r5
+scoreboard players get #c o2
+scoreboard players set #c o2 0
+function o2:m/rl_mac_10_r5
+scoreboard players get #c o2
+scoreboard players set #c o2 0
+function o2:m/rl_ls_10_r5
+scoreboard players get #c o2
+scoreboard players set #c o2 0
+function o2:m/rl_sc_10_r5
+scoreboard players get #c o2
+scoreboard players set #c o2 0
+function o2:m/rl_mac_1_r
+scoreboard players get #c o2
+scoreboard players set #c o2 0
+function o2:m/rl_ls_1_r
+scoreboard players get #c o2
+scoreboard players set #c o2 0
+function o2:m/rl_sc_1_r
+scoreboard players get #c o2
+scoreboard players set #c o2 0
+function o2:m/rl_mac_3_r
+scoreboard players get #c o2
+scoreboard players set #c o2 0
+function o2:m/rl_ls_3_r
+scoreboard players get #c o2
+scoreboard players set #c o2 0
+function o2:m/rl_sc_3_r
+scoreboard players get #c o2
+scoreboard players set #c o2 0
+function o2:m/rl_mac_10_r
+scoreboard players get #c o2
+scoreboard players set #c o2 0
+function o2:m/rl_ls_10_r
+scoreboard players get #c o2
+scoreboard players set #c o2 0
+function o2:m/rl_sc_10_r
+scoreboard players get #c o2
+data get storage o2:e/3
+# nbt checks, 100 markers, 10 match
+scoreboard players set #c o2 0
+function o2:m/nbt_ifdata
+scoreboard players get #c o2
+scoreboard players set #c o2 0
+function o2:m/nbt_sel
+scoreboard players get #c o2
+scoreboard players set #c o2 0
+function o2:m/nbt_pred
+scoreboard players get #c o2
+scoreboard players set #c o2 0
+function o2:m/nbt_ifpred
+scoreboard players get #c o2
+scoreboard players set #c o2 0
+function o2:m/nbt_cache
+scoreboard players get #c o2
+scoreboard players set #c o2 0
+function o2:m/nbt_score
+scoreboard players get #c o2
+scoreboard players get #b o2
+# item checks, 100 armor stands, 10 match
+scoreboard players set #c o2 0
+function o2:m/it_items
+scoreboard players get #c o2
+scoreboard players set #c o2 0
+function o2:m/it_cd
+scoreboard players get #c o2
+scoreboard players set #c o2 0
+function o2:m/it_data
+scoreboard players get #c o2
+scoreboard players set #c o2 0
+function o2:m/it_pred
+scoreboard players get #c o2
+scoreboard players set #c o2 0
+function o2:m/it_score
+scoreboard players get #c o2
+# every 5t counter form (one tick), on change (100 markers, no change)
+scoreboard players set #c o2 0
+function o2:m/ev_cnt
+scoreboard players get #c o2
+scoreboard players set #c o2 0
+function o2:m/chg_fn
+scoreboard players get #c o2
+scoreboard players set #c o2 0
+function o2:m/chg_lines
+scoreboard players get #c o2
+# globals and if function
+scoreboard players set #c o2 0
+function o2:m/g_score_set
+scoreboard players get #c o2
+scoreboard players set #c o2 0
+function o2:m/g_stor_set
+scoreboard players get #c o2
+scoreboard players set #c o2 0
+function o2:m/g_score_if
+scoreboard players get #c o2
+scoreboard players set #c o2 0
+function o2:m/g_stor_if
+scoreboard players get #c o2
+scoreboard players set #c o2 0
+function o2:m/g_stor_get
+scoreboard players get #c o2
+scoreboard players set #c o2 0
+function o2:m/g_fn_if
+scoreboard players get #c o2
+scoreboard players set #c o2 0
+function o2:m/g_fn_if_score
+scoreboard players get #c o2
+# scans
+scoreboard players set #c o2 0
+function o2:m/sc_tag
+scoreboard players get #c o2
+scoreboard players set #c o2 0
+function o2:m/sc_limit1
+scoreboard players get #c o2
+scoreboard players set #c o2 0
+function o2:m/sc_dist
+scoreboard players get #c o2
+scoreboard players set #c o2 0
+function o2:m/sc_n
+scoreboard players get #c o2
+scoreboard players set #c o2 0
+function o2:m/sc_as_fn
+scoreboard players get #c o2
+gamerule max_command_sequence_length 65536
