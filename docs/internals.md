@@ -216,8 +216,12 @@ Java Edition 26.3 server mechanics:
     around it leave the target score untouched. A function exited via
     `return run function <report>`, where `<report>` ends in `return fail`,
     reports `returned 0` and stores `success = 0`.
-  - `schedule function` runs from the server command source (no `@s`, world
-    spawn position, Overworld dimension) after `#minecraft:tick` completes.
+  - `#minecraft:load` and `#minecraft:tick` functions, and `schedule function`
+    after `#minecraft:tick` completes, run from the server command source: no
+    `@s`, at the world spawn position, in the world spawn's dimension. That
+    dimension is the Overworld unless `/setworldspawn` was run in another one
+    (`MinecraftServer.createCommandSourceStack` reads the dimension from the
+    spawn's respawn data; read from the 26.3 server code).
   - Dedicated servers with no players online keep zero chunks loaded unless
     `forceload add` is active. When a non-player entity dies, it immediately
     becomes invisible to selectors and its scoreboard entries are removed ~20

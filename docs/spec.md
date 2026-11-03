@@ -127,7 +127,14 @@ Every named function declares a context requirement row with three slots:
   `@e[Boss, x = 0, y = 80, z = 0, distance <= 24]`), it measures from that
   explicit origin rather than the execution position `~ ~ ~`, and therefore does
   not require `at`. The selector still matches entities in the current
-  execution dimension (`in`).
+  execution dimension (`in`). `tick`, `load`, `every` and `schedule`d bodies
+  run from the server's command source, in the dimension of the world spawn:
+  the Overworld, unless `/setworldspawn` was run in another dimension. A box
+  or a sphere in another dimension is therefore written inside
+  `in <dimension> { ... }`:
+  `in minecraft:the_nether { for p in @a[x = 0, y = 64, z = 0, dx = 32, dy = 16, dz = 32] { ... } }`.
+  Without the block it compiles and matches only entities at those
+  coordinates in the spawn's dimension.
 - **Stale position warning after moving `@s`.**
   In Minecraft, moving the executor (`tp @s ~ ~5 ~`) does not update the current
   execution position; subsequent `~` coordinates in the same context still

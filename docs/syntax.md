@@ -450,6 +450,7 @@ declared entity class:
 > - A `for b in q { if <cond> { ... } }` without `else` moves the tests of `b`'s `score` and `tag` fields in `<cond>` into `q`'s selector when `q` has no `limit` or `sort` ([spec 3.5](spec.md#_3-5-functions-calls-and-forks)).
 > - On floating-point range keys (`distance`, `x_rotation`, `y_rotation`), strict `<` and `>` are compile errors; use `<=` and `>=`.
 > - Point and box keys (`x`, `y`, `z`, `dx`, `dy`, `dz`) take a single number or compile-time constant expression (`x = X0`). When all three of `x`, `y`, and `z` are specified, the selector measures from that origin and does not require `at` on the enclosing function or block.
+> - Such a selector still searches only the execution dimension. `tick`, `load` and `every` bodies run in the world spawn's dimension (the Overworld unless the spawn was moved), so a box elsewhere goes inside `in minecraft:the_nether { ... }` ([spec 3.2](spec.md#_3-2-context-rows)).
 
 ### Selector multiplicity and types
 
