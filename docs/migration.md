@@ -140,8 +140,8 @@ fn boss_died() as Boss at this cost <= 35 {
 - **Entry points with macro arguments:** an `extern fn` has no parameters, so a
   function or tag that takes macro arguments, such as Bookshelf's
   `function #bs.raycast:run {with:{max_distance:10}}`, is called with the
-  vanilla line, as in `tools/programs/bookshelf.seam`; its cost is `+ ?` and
-  its outputs are read with `result of scoreboard players get ...`.
+  vanilla line; its cost is `+ ?` and its outputs are read with
+  `result of scoreboard players get ...`.
 - **Load order:** `load` runs in data pack order, so it should not call another
   pack's functions; `tick`, `every` and ordinary functions may. `load` does
   create the objectives that `in "..."` binds, as `dummy`; when it runs first,
@@ -152,7 +152,7 @@ fn boss_died() as Boss at this cost <= 35 {
   The server appends a pack it finds for the first time after the packs
   already enabled, several new packs in ascending order of their
   `file/<name>`, and level.dat keeps that position across restarts and later
-  additions (`tools/scenarios/bookshelf.txt`). On a fresh world, name the
+  additions. On a fresh world, name the
   files so that the other pack sorts first.
   An installed pack is already enabled, and `datapack enable ... before ...`
   refuses it, so: `/datapack disable "file/<pack>"`, then
@@ -219,7 +219,7 @@ splices:
   automatically.
 
 > [!TIP]
-> **Macro cache awareness:** Minecraft caches up to 8 distinct argument combinations per macro function (`MacroFunction.MAX_CACHE_ENTRIES`). `dyn ${expr}` is fast when argument values repeat across calls, but splicing a value that takes a new value every tick (such as a continuously varying `float`) misses the cache and re-parses the command on every call (~18× a scoreboard operation). Prefer entity movement (`tp @s`) or fixed steps when running in hot per-tick loops.
+> **Macro cache awareness:** Minecraft caches up to 8 distinct argument combinations per macro function (`MacroFunction.MAX_CACHE_ENTRIES`). `dyn ${expr}` is fast when argument values repeat across calls, but splicing a value that takes a new value every tick (such as a continuously varying `float`) misses the cache and re-parses the command on every call, at the price of some twenty scoreboard operations ([the weight table](internals.md#_5-lowering-cost-weights)). Prefer entity movement (`tp @s`) or fixed steps when running in hot per-tick loops.
 
 ### Step 3: `return run` → `return result of`
 

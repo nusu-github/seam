@@ -75,7 +75,7 @@ comparison model.
 
 The compiler is structured as a five-stage pipeline across the Cargo workspace:
 
-1. **Load and parse (`seam::load`, `seam-syntax`):** Reads the root file and,
+1. **Load and parse (`seam-syntax`):** Reads the root file and,
    through `import "<path>"`, the files it includes (each once, cycles allowed),
    parsing each into an AST ([Grammar](language/grammar.md)). All files share one
    byte-offset address space in `SourceMap` (`base_{k+1} = base_k + len_k + 1`),
@@ -95,7 +95,7 @@ The compiler is structured as a five-stage pipeline across the Cargo workspace:
    typed and folded after every declaration is collected, in whatever order
    they read each other. Constant positions (`const` initializers, `const for`
    bounds, `const if` conditions, constant splices, selector arguments, field
-   defaults) are folded by `seam_check::eval`, which follows the 26.3 number
+   defaults) are folded by the checker's evaluator, which follows the 26.3 number
    providers ([Values and Locations](language/values.md#rules)). The body of a
    `const for` is checked once, its variable a constant whose value is not
    known.
@@ -113,7 +113,7 @@ The compiler is structured as a five-stage pipeline across the Cargo workspace:
    `<class>/attach`, `<class>/drop`), event advancements and scanners (`on/*`,
    `_ev/*`), periodic tasks (`every/*`, `_rt/sweep`), debug contract wrappers
    (`contract`), and recursion frame saves/restores.
-4. **Lowering selection (`seam-lower::provider`):** Uses measured cost weights
+4. **Lowering selection (`seam-lower`):** Uses measured cost weights
    ([Section 5](#_5-lowering-cost-weights)) to choose between scoreboard
    operations and inline 26.3 number providers / value-check predicates:
    - An integer expression whose scoreboard lowering requires two or more
@@ -125,7 +125,7 @@ The compiler is structured as a five-stage pipeline across the Cargo workspace:
    - Providers and predicates are emitted inline as SNBT rather than as
      registry JSON files (inline evaluation is faster and avoids emitting one
      file per expression).
-5. **Emit (`seam-mir::emit`, `seam-cli`):** Renders
+5. **Emit (`seam-mir`, `seam-cli`):** Renders
    `data/<ns>/function/**/*.mcfunction`, `data/<ns>/advancement/on/*.json`,
    `data/minecraft/tags/function/{tick,load}.json`, and `pack.mcmeta` (pinned
    to format `121.0`). When `--merge <pack-dir>` is passed to `seam build`, the
@@ -267,13 +267,16 @@ Java Edition 26.3 server mechanics:
 - **Selector scan scaling and entity NBT serialization:**
   - `@e` selector scans without `limit=1` or a spatial chunk filter (`x, y, z`
     with `distance` or `dx, dy, dz`) iterate over every loaded entity in the
-    world (~27 ns per loaded entity). `@a` scans only the player list.
+    world, at a cost proportional to the entity count
+    ([Section 5](#_5-lowering-cost-weights)). `@a` scans only the player list.
   - Testing or reading a player's entity NBT (`@a[nbt={...}]`,
     `data get entity @s`, or an advancement `nbt` condition) serializes the
-    full player NBT including all unlocked recipes (~9 µs base + ~0.3 µs per
-    unlocked recipe, exceeding 500 µs per check when all 1,746 vanilla recipes
-    are unlocked). Testing equipment or inventory items via `execute if items`
-    or an `items`/`equipment` predicate avoids NBT serialization (< 1 µs).
+    full player NBT including all unlocked recipes: tens of scoreboard
+    operations' worth of time, plus one per unlocked recipe, over a thousand
+    with every vanilla recipe unlocked ([Section 5](#_5-lowering-cost-weights)).
+    Testing equipment or inventory items via `execute if items` or an
+    `items`/`equipment` predicate avoids NBT serialization and costs about
+    one scoreboard operation.
 - **Macros, `return`, `schedule`, and spatial selectors:**
   - Macro functions cache the 8 most recent argument sets per function
     (`MacroFunction.MAX_CACHE_ENTRIES`). Re-parsing occurs only on a cache
@@ -512,32 +515,32 @@ which may return early or run out of chain.
     evaluated into caller temporaries first and then copied into the callee's
     parameter registers.
 - **`extern fn` calls ([Functions and Context Rows](language/functions.md#rules)):**
-  - `ns:path()` and `#ns:path()` lower to `function <id>` (MIR
-    `Body::Foreign { id, declared }`), with no parameter registers and no
-    guard. A call used as a value is `scoreboard players set <r> 0` and
+  - `ns:path()` and `#ns:path()` lower to `function <id>`, with no parameter
+    registers and no guard. A call used as a value is
+    `scoreboard players set <r> 0` and
     `execute store result score <r> run function <id>`, where `<r>` is the
-    destination when it is a register of the function (`#<fn>.<local>`,
-    `#<fn>.$t<n>`, `Lowerer::own_register`) and otherwise a temporary copied
-    into the destination after the call; `result of` a line that calls a
-    `function` does the same. `Lowerer::reads` counts a call of an extern or of
-    a declared function as reading every score but those registers, and a
-    name as reading its place (a local by its scope, `@s <ns>.co.*` for one
-    kept on a coroutine's instance; a global by `Lowerer::global_score`), so an
-    expression does not write its destination before such a call.
-  - `seam_mir::cost` counts the line `1 + N` when the declaration has
-    `cost <= N` and adds the id to `Cost::declared`, which `Display` prints as
-    `(declared: <id>, ...)`; without a bound it counts `1` and `unknown`. The
-    scans of a foreign call are unknown either way.
-  - A field or global bound with `in "..."` keeps its Seam name in the checker;
-    `FieldInfo::physical` and `VarInfo::physical` carry the objective, tag or
-    holder, and every lowering site that writes one (`Lowerer::global_score`,
-    the field arms of `value`, `place`, `provider`, the selector and guard
-    tests, `new`/`attach`, the contract checks and `on change`) reads it there.
+    destination itself when that is a register of the calling function
+    (`#<fn>.<local>`, `#<fn>.$t<n>`) and otherwise a temporary copied into the
+    destination after the call; `result of` a line that calls a `function`
+    does the same. The lowering treats a call of an extern or of a declared
+    function as a read of every score except the function's own registers,
+    and a name as a read of its place (a local by its scope, `@s <ns>.co.*`
+    for one kept on a coroutine's instance, a global by its holder), so an
+    expression never writes its destination before such a call.
+  - The cost counts the line `1 + N` when the declaration has `cost <= N` and
+    records the id, which `seam cost` prints as `(declared: <id>, ...)`;
+    without a bound it counts `1` and marks the cost unknown. The scans of a
+    foreign call are unknown either way.
+  - A field or global bound with `in "..."` keeps its Seam name in the checker,
+    which carries the objective, tag or holder beside it; every lowering site
+    that writes one (global and field reads and writes, providers, the
+    selector and guard tests, `new`/`attach`, the contract checks and
+    `on change`) reads the physical name there.
 - **`when` guards ([Functions and Context Rows](language/functions.md#rules)):**
-  - The checker records a guard as selector tests of the executor
-    (`seam_check::GuardTest`): `Score { field, low, high }` with the tests of
-    one field intersected, and `Tag { field, set }`, where `field` is the
-    field's objective or tag (its `in "..."` name when it has one).
+  - The checker records a guard as selector tests of the executor: a score
+    test, with the tests of one field intersected into one range, and a tag
+    test, each under the field's objective or tag (its `in "..."` name when it
+    has one).
   - The callee's first line, ahead of the `--debug` entry checks and the
     block-return flag, is `execute unless score @s hp matches 1.. run return 0`
     for one score test, `execute unless entity @s[tag=x]` (or `if entity` for
@@ -548,27 +551,26 @@ which may return early or run out of chain.
     after the call's own `as`/`on` hops, so `@s` is the callee's executor. A
     call used as a value carries none: the callee's `return 0` is the result
     (an `execute store` on a failed `if` would leave the target stale).
-- **Fork guards (`guard::narrow_fork`):**
+- **Fork guards:**
   - A fork `execute as <selector> [at @s] run <one command>` tests every selected
     entity against the command's leading `if`/`unless` subcommands before it
-    runs the command for any (vanilla's `BuildContexts` applies each stage to
-    all sources), so `Lowerer::fork` moves those that test the executor and a
+    runs the command for any (the game's `BuildContexts` applies each stage
+    to all sources), so the lowering moves those that test the executor and a
     selector can write (`if score @s <obj> matches <range>`, `if|unless entity @s[tag=x]`)
-    into the selector: `seam_mc::selector::narrow` intersects each score test
-    with the selector's own and appends the tags. The scan keeps other pure
-    tests in place and stops at `if function` and raw tests, which may have an
-    effect. A selector with `limit` or `sort`, or of `@p`, `@n`, `@r` or `@s`,
-    is left alone.
+    into the selector, intersecting each score test with the selector's own
+    and appending the tags. The scan keeps other pure tests in place and
+    stops at `if function` and raw tests, which may have an effect. A
+    selector with `limit` or `sort`, or of `@p`, `@n`, `@r` or `@s`, is left
+    alone.
   - This covers a guarded call with constant arguments (whose argument sets
     move in front of the fork first), an `if` without `else` over the entity's
     fields, and `attach`'s tag test. A per-entity argument or a second
     statement makes the body a function, and the test stays inside it.
-  - `assume count(q) <= k` bounds every selector `q'` that narrows `q`
-    (`seam_mc::selector::narrows`: `q`'s arguments, more `tag=` arguments, score
-    tests inside `q`'s). `seam_mir::cost::bound_of` takes a selector's own bound,
-    else the smallest bound of a selector it narrows, in `cost_check`, in
-    `Cost::substitute` for the tick report, and for the `--debug` recheck in
-    front of a fork.
+  - `assume count(q) <= k` bounds every selector `q'` that narrows `q` (`q`'s
+    arguments, more `tag=` arguments, score tests inside `q`'s). A selector's
+    bound is its own, else the smallest bound of a selector it narrows, in the
+    `cost <= N` check, in the tick report's substitution, and for the
+    `--debug` recheck in front of a fork.
 - **Recursion stack:**
   The compiler computes the strongly connected components (SCCs) of the call
   graph. Around any call edge that stays within an SCC, the *caller* pushes a
@@ -875,9 +877,15 @@ return fail
 
 ## 5. Lowering cost weights
 
-Measured on a 26.3 dedicated server using the `bench/` data pack
-(`bench/results.md`). All weights are normalized to 1 scoreboard operation
-(~0.27 µs):
+Two measurements feed the compiler's choice of lowering and the price tags of
+the language pages. Every time in this document comes from one of them; the
+other sections, and every other page, quote ratios and link here.
+
+### Weights
+
+Measured on 2026-10-31 on a vanilla 26.3 dedicated server with the `bench/`
+data pack (procedure B of `bench/README.md`, `tick sprint`; the raw numbers
+are in `bench/results.md`). Normalized to one scoreboard operation, 0.27 µs:
 
 | Operation | Relative time weight | Lowering consequence |
 |---|---|---|
@@ -892,20 +900,31 @@ Measured on a 26.3 dedicated server using the `bench/` data pack
 | Macro call (cache miss, re-parse) | `17.9` | Expected cost at miss rate `p` is `6.2(1 − p) + 17.9p`; warn on per-tick entity `nbt` field access |
 | `execute as @e[...]` fork | `0.7` per matched entity + `0.1` per loaded world entity (unless chunk-filtered by `x,y,z,distance` or `limit=1`) | Hoist `when` and `if` guards into selectors and report `scans per tick` in `seam cost --tick` |
 
-The price tags of [Values and Locations](language/values.md#rules) quote times
-measured on the Carpet server with `tools/scenarios/facts-opt-*.txt`
-(2026-11-02), not these weights. A macro function keeps up to 8
-instantiations (`MacroFunction.MAX_CACHE_ENTRIES`), keyed by the values of
-its declared arguments; a record macro declares only `$(id0)`, so each
-statement's macro misses once more than 8 entities pass through it.
-The timing runs (`facts-opt-2.txt`, `-3.txt`; the record variants of
-`tools/gen_opt_pack.py` over 100 and 5 markers) put a macro call at about
-2 µs with its argument set cached and 3.8 µs (a short line) to 6 µs (a long
-line) on a miss, and a statement on an `nbt` field that 9 or more entities
-reach in a tick at 6 µs per entity, which is the "6 µs above 8 entities" of
-the price tag.
-The bench macro above is another function (2.43 and 6.98 µs in
-`bench/results.md`).
+### Times
+
+Measured on 2026-11-02 on the Carpet test server with the `facts-opt`
+scenarios over the generated `seam-test-opt` packs (`tick sprint`, one
+player, the second of two runs). The price tags of
+[Values and Locations](language/values.md#rules) quote these:
+
+| Measurement | Time |
+|---|---|
+| One chain unit (a plain command) | 0.2 to 0.5 µs |
+| A scoreboard operation | 0.3 µs |
+| A selector scan | 27 ns per loaded entity (150 µs at 5,305 entities); `limit=1` and `x`, `y`, `z` with `distance` are the only forms that do not scan |
+| A mob's NBT read or write (`data get/modify entity`) | about 3 µs |
+| A player's NBT test (`@a[nbt=...]`, `if data entity`) | 9 µs plus 0.3 µs per unlocked recipe (over 500 µs with all 1,746 vanilla recipes unlocked) |
+| `execute if items`, an `items` or `equipment` predicate | under 1 µs |
+| A macro call, argument set among the 8 cached | about 2 µs |
+| A macro call, cache miss | 3.8 µs (a short line) to 6 µs (a long line) |
+| A statement on an `nbt` field reached by 9 or more entities in a tick | 6 µs per entity: a record macro declares only `$(id0)`, and a function keeps its 8 most recent argument sets, so every call misses |
+| A self-rescheduling `schedule` | cheaper than a counter tested in `tick` |
+
+Loading a record once per method and saving it once at the end costs a chain
+of `7 + 2S` for `S` statements, against `2 + 3S` for one macro per
+statement. The macro of the bench pack (2.43 and 6.98 µs) and the record
+macro of this table are different lines; the weights above come from the
+bench pack.
 
 ## References
 

@@ -121,4 +121,4 @@ execute on attacker at @s run particle minecraft:angry_villager ~ ~2 ~ 0 0 0 0 5
 - **[Security Considerations](./security.md)** — What the compiler checks and what it cannot: player input, other data packs, debug builds, cut chains, and what the world keeps.
 - **[Compiler Internals & Game Model](./internals.md)** — Five-stage compilation pipeline, the Java Edition 26.3 game model, runtime ABI, and benchmark cost weights.
 - **[Roadmap](./roadmap.md)** — Planned milestones toward `v1.0.0`; what each release contained is in the [changelog](https://github.com/nusu-github/seam/blob/main/CHANGELOG.md).
-- **[Examples](https://github.com/nusu-github/seam/tree/main/examples#readme)** — Ten programs ordered by complexity, from a gaze particle effect to a ray tracer and a boids flock, each verified on a 26.3 server.
+- **[Examples](https://github.com/nusu-github/seam/tree/main/examples#readme)** — Ten programs ordered by complexity, from a gaze particle effect to a ray tracer and a boids flock.

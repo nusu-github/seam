@@ -163,7 +163,19 @@ server, driven from a scenario by `!client <name> join`, `respawn`, `cmd <comman
 | `bench-profile.txt`, `bench-sprint.txt` | The two procedures of the `bench/` data pack behind the weights of [internals section 5](docs/internals.md#5-lowering-cost-weights) ([Benchmarks](#benchmarks)) |
 
 Every example in `examples/01_gaze.seam` through `examples/10_boids.seam` also
-has a corresponding server scenario in `tools/scenarios/ex-*.txt`.
+has a corresponding server scenario in `tools/scenarios/ex-*.txt`:
+
+```sh
+cargo run -p seam-cli -- build examples/08_hanoi.seam -o target/seam-ex-hanoi
+python tools/mcserver.py run server tools/scenarios/ex-hanoi.txt --pack target/seam-ex-hanoi --report server/reports/ex-hanoi
+```
+
+For `09_raytrace.seam`, the rendered block canvas is compared pixel by pixel
+with a 32-bit IEEE 754 float reference after its scenario has run:
+
+```sh
+python tools/read_blocks.py server/world 0 100 0 191 227 0 | python tools/raytrace_reference.py target/raytrace
+```
 
 ### The Carpet test server
 

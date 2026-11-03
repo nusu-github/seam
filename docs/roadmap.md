@@ -12,7 +12,7 @@ The milestones planned toward `v1.0.0`, as themes with the issues that track the
 - **Persistent world migration (`seam build --from`)**: Layout hashing and generated `_rt/migrate` functions so in-place world upgrades preserve state when fields are renamed or retyped.
 - **Ergonomics**: Positional `summon Class ~ ~1 ~` syntax, contextual `enum` variant inference in comparisons and assignments, and `for x in q { ... } else { ... }` empty-query branches.
 - **Random providers**: `rand` and `chance` as intrinsics over the game's random number providers, with `fixed`, `lerp`, and `clamp` written as Seam modules ([#101](https://github.com/nusu-github/seam/issues/101)).
-- **Framework modules (dogfood)**: Zones, dialogs over `/trigger`, items over advancement triggers, and Bookshelf wrappers written as ordinary Seam modules plus `--merge` JSON, with no compiler change, and one minigame built on them; the first proof that these are frameworks, not syntax (D35, [#100](https://github.com/nusu-github/seam/issues/100)).
+- **Framework modules (dogfood)**: Zones, dialogs over `/trigger`, items over advancement triggers, and Bookshelf wrappers written as ordinary Seam modules plus `--merge` JSON, with no compiler change, and one minigame built on them; the first proof that these are frameworks, not syntax ([#100](https://github.com/nusu-github/seam/issues/100)).
 
 ### v0.5.0 — Language Server, Testing & Inspection
 

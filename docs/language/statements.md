@@ -89,7 +89,7 @@ From lowest to highest:
 
 | Intrinsic | Context | Signature | Description |
 |---|---|---|---|
-| `count(query)` | Any expression | `(Query<T>) -> int` | The number of entities currently matching `query`. Inside `assume`, bounds the selector for `seam cost`. |
+| `count(query)` | Any expression | `(Query<T>) -> int` | The number of entities matching `query` when the expression is evaluated. Inside `assume`, bounds the selector for `seam cost`. |
 | `exists(query)` | Any expression | `(Query<T>) -> bool` | `true` when at least one entity matches `query`. |
 | `len(s)` | Any expression | `(string) -> int` | The character length of a `string`. |
 | `old(expr)` | `ensures` clause or `on change <field>` body | `(T) -> T` | In `ensures`, the value of `expr` on function entry. In `on change <field>`, the previous tick's value of `<field>`. |

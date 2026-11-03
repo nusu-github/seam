@@ -2,8 +2,8 @@
 
 Ten self-contained programs ordered by complexity, from a 20-line gaze particle
 effect to a 32-bit float ray tracer and boids simulation. Every program is
-compiled in both release and `--debug` mode by the test suite and verified
-against a headless Java Edition 26.3 server in `tools/scenarios/ex-*.txt`.
+compiled in both release and `--debug` mode by the test suite and runs on a
+headless Java Edition 26.3 server.
 
 | Level | File | What it demonstrates | What to experiment with |
 |---|---|---|---|
@@ -40,39 +40,28 @@ runtime contract and arithmetic checks.
 
 `seam build` and `seam check` put a price tag on NBT that per-tick code reads
 or writes ([Values and Locations](../docs/language/values.md#rules)): the game
-serializes the whole entity for each access, about 3 µs where a score is
-0.3 µs. Three examples keep such accesses, and their builds warn:
+serializes the whole entity for each access, about ten scores' worth of time
+([the weight table](../docs/internals.md#5-lowering-cost-weights)). Three
+examples keep such accesses, and their builds warn:
 
 - **`03_slime_king`** (2 warnings): `King.watch` reads the slime's `Health`
   with `data get entity` from `tick`, since a mob has no health score and
   Seam has no damage event for mobs; `hurt`, which `watch` calls, merges a
-  child's `Size` once per king. One king costs about 3 µs a tick. Moving
-  `watch` to an `every 1s` block reads it once a second, at the price of
-  noticing a hit up to a second late, and the warnings say "periodically"
+  child's `Size` once per king. One king costs about ten scores a tick.
+  Moving `watch` to an `every 1s` block reads it once a second, at the price
+  of noticing a hit up to a second late, and the warnings say "periodically"
   instead of "every tick".
 - **`05_wisp`** (1 warning over 5 sites): the `nbt` field `angle` is turned
   every tick, and each statement on an `nbt` field is a macro call on the
-  wisp's record (about 2 µs, 6 µs above 8 wisps). A `score angle: int` in
-  thousandths of a radian, read into a `float` local with
-  `float(angle) / 1000.0`, removes the warning.
+  wisp's record (about six scores, and three times that above 8 wisps, where
+  every call misses the macro cache). A `score angle: int` in thousandths of
+  a radian, read into a `float` local with `float(angle) / 1000.0`, removes
+  the warning.
 - **`10_boids`** (3 warnings): `Bird.store_position` writes `Pos[0]`, `Pos[1]`
   and `Pos[2]` with `execute store result entity`, which serializes each bird
   three times a tick. A vanilla command cannot take a position from scores
   any other way short of a macro `tp`, which re-parses for every bird, so the
   example pays this price, and the warning shows it.
 
-## Running against the headless server
-
-To run an automated server scenario (see the [root README](../README.md)):
-
-```sh
-cargo run -p seam-cli -- build examples/08_hanoi.seam -o target/seam-ex-hanoi
-python tools/mcserver.py run server tools/scenarios/ex-hanoi.txt --pack target/seam-ex-hanoi --report server/reports/ex-hanoi
-```
-
-For `09_raytrace.seam`, the rendered block canvas can be compared pixel-by-pixel
-against a 32-bit IEEE 754 float reference after running its scenario:
-
-```sh
-python tools/read_blocks.py server/world 0 100 0 191 227 0 | python tools/raytrace_reference.py target/raytrace
-```
+How each example is run on the test server is in
+[CONTRIBUTING.md](../CONTRIBUTING.md#server-verification).
