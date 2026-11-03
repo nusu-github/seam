@@ -18,8 +18,10 @@
         packs), start the server, send the scenario's commands one by one,
         record every console line, stop the server, and write
         <base>.md (commands with their output and PASS/FAIL marks) and
-        <base>.log (the whole console). --fresh-world deletes world/ first,
-        for scenarios about a player's first join or a world's first load.
+        <base>.log (the whole console). <base> defaults to
+        <server-dir>/reports/<scenario name without .txt>, inside the
+        ignored server directory. --fresh-world deletes world/ first, for
+        scenarios about a player's first join or a world's first load.
 
 Scenario lines: a command; `# text` (kept as a heading); `!wait <seconds>`;
 `!expect <text>` (passes when the previous command's output contains it);
@@ -427,7 +429,7 @@ def main(argv: list[str]) -> int:
         server = pathlib.Path(argv[2])
         scenario = pathlib.Path(argv[3])
         packs: list[pathlib.Path] = []
-        report = pathlib.Path(argv[3]).with_suffix("")
+        report = server / "reports" / scenario.stem
         rest = argv[4:]
         fresh_world = False
         while rest:
