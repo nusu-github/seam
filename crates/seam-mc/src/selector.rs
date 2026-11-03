@@ -194,8 +194,12 @@ fn parts(selector: &str) -> Option<Parts<'_>> {
                     }
                     let (objective, range) = entry.split_once('=')?;
                     let (low, high) = crate::range::parse_int_range(range.trim())?;
+                    // Vanilla keeps the last range of an objective written
+                    // twice.
+                    let objective = objective.trim().to_owned();
+                    tests.retain(|t: &ScoreTest| t.objective != objective);
                     tests.push(ScoreTest {
-                        objective: objective.trim().to_owned(),
+                        objective,
                         low,
                         high,
                     });
@@ -212,11 +216,12 @@ fn parts(selector: &str) -> Option<Parts<'_>> {
     })
 }
 
-/// Intersect `test` into `tests`; false when no score passes both.
+/// Intersect `test` into `tests`; false when no score passes them, `test`
+/// alone included.
 fn intersect(tests: &mut Vec<ScoreTest>, test: &ScoreTest) -> bool {
     let Some(known) = tests.iter_mut().find(|t| t.objective == test.objective) else {
         tests.push(test.clone());
-        return true;
+        return !matches!((test.low, test.high), (Some(low), Some(high)) if low > high);
     };
     known.low = known.low.max(test.low);
     known.high = match (known.high, test.high) {
@@ -416,6 +421,28 @@ mod tests {
     }
 
     #[test]
+    fn a_repeated_objective_reads_as_vanilla_reads_it() {
+        // Vanilla keeps `..10` of `f=5..,f=..10`.
+        assert_eq!(
+            narrow(
+                "@e[tag=t.G,scores={f=5..,f=..10}]",
+                &[test("f", Some(0), None)],
+                &[]
+            )
+            .as_deref(),
+            Some("@e[tag=t.G,scores={f=0..10}]")
+        );
+        assert!(!narrows(
+            "@e[tag=t.G,scores={f=1..3,f=..100}]",
+            "@e[tag=t.G,scores={f=1..}]"
+        ));
+        assert!(narrows(
+            "@e[tag=t.G,scores={f=..100,f=1..3}]",
+            "@e[tag=t.G,scores={f=1..}]"
+        ));
+    }
+
+    #[test]
     fn an_objective_is_written_once() {
         assert_eq!(
             scores_arg(&[
@@ -430,5 +457,6 @@ mod tests {
             scores_arg(&[test("hp", Some(6), None), test("hp", None, Some(2))]),
             None
         );
+        assert_eq!(scores_arg(&[test("hp", Some(6), Some(5))]), None);
     }
 }

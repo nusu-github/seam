@@ -2394,11 +2394,15 @@ Decision.
   (`seam_mc::selector::narrows`). The design asked only for the narrowed fork to
   keep its base's bound; comparing the selectors instead of recording the base
   also covers a narrower query the user writes. The cost check, the tick report
-  and the debug recheck use the same lookup.
+  and the debug recheck use the same lookup, and the recheck is chosen by the
+  fork's selector after its tests moved, the one the cost check bounded. A
+  `scores={...}` written out with an objective twice is read as vanilla reads it,
+  by its last range.
 - A selector writes each objective once. Vanilla reads `scores={...}` into a
   `HashMap`, so `scores={hp=5..,hp=..10}` tested only `..10`: tests of one field
   now intersect, which hoisting needs and which fixes selectors written with two
-  comparisons. Tests that leave no value are an error.
+  comparisons. Tests that leave no value are an error, `5 < hp < 6` among them,
+  which used to write `hp=6..5`, a range vanilla refuses to read.
 - `FnDecl`'s `Debug` prints `guard` only when there is one, so the build id of
   every existing program is unchanged.
 

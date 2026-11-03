@@ -519,7 +519,7 @@ it mentions:
 | Unset `score` field or out-of-range `enum` field | Abandons call (`return fail`) | Abandons `start` | Not checked |
 | `requires` | Abandons call (`return fail`) | Abandons `start` | Not checked |
 | `invariant` on entry | Abandons call (`return fail`) | Abandons `start` | Reports only |
-| `assume` | Reports on entry and before each `for` over the query | Same | Same |
+| `assume` | Reports on entry and before each `for` over the query or a selector that narrows it | Same | Same |
 | `ensures` and `invariant` on exit | Reports | Not allowed / not checked | Not checked |
 | Arithmetic overflow, `/ 0`, or non-finite `float` ([3.4](#_3-4-values-and-locations)) | Reports, stores `0` / `0.0` | Reports, stores `0` / `0.0` | Reports, stores `0` / `0.0` |
 | `invariant` after `summon` or `attach` | Reports | Reports | Reports |

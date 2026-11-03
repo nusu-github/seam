@@ -426,7 +426,7 @@ declared entity class:
 > **Selector range & origin rules:**
 > - Selector intervals in Minecraft are closed (`a..b` includes both `a` and `b`).
 > - On integer `score` fields, `<` and `>` are adjusted automatically (`hp < 100` compiles to `..99`). `!=` is not supported on score fields because vanilla selectors have no negated score range.
-> - Two tests of one score field intersect into one entry (`hp >= 5, hp <= 10` compiles to `scores={hp=5..10}`), since vanilla keeps only the last entry of an objective; tests that leave no value are a compile error.
+> - Two tests of one score field intersect into one entry (`hp >= 5, hp <= 10` compiles to `scores={hp=5..10}`), since vanilla keeps only the last entry of an objective; tests that leave no value (`hp > 5, hp < 3`, `5 < hp < 6`) are a compile error.
 > - A `for b in q { if <cond> { ... } }` without `else` moves the tests of `b`'s `score` and `tag` fields in `<cond>` into `q`'s selector when `q` has no `limit` or `sort` ([spec 3.5](spec.md#_3-5-functions-calls-and-forks)).
 > - On floating-point range keys (`distance`, `x_rotation`, `y_rotation`), strict `<` and `>` are compile errors; use `<=` and `>=`.
 > - Point and box keys (`x`, `y`, `z`, `dx`, `dy`, `dz`) take a single number or compile-time constant expression (`x = X0`). When all three of `x`, `y`, and `z` are specified, the selector measures from that origin and does not require `at` on the enclosing function or block.

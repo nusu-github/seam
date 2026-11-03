@@ -178,9 +178,9 @@ bossbar set boss_fight:boss max 500
 # boss_fight:pulse  { at }
 execute store result score #pulse.$t0 boss_fight.seam if entity @e[type=zombie,tag=boss_fight.Boss,distance=..10]
 execute unless score #pulse.$t0 boss_fight.seam matches ..8 run function boss_fight:_dbg/pulse.assume
+scoreboard players set #boss.hit.dmg boss_fight.seam 5
 execute store result score #pulse.$t1 boss_fight.seam if entity @e[type=zombie,tag=boss_fight.Boss,distance=..10]
 execute unless score #pulse.$t1 boss_fight.seam matches ..8 run function boss_fight:_dbg/pulse.assume
-scoreboard players set #boss.hit.dmg boss_fight.seam 5
 execute as @e[type=zombie,tag=boss_fight.Boss,distance=..10] run function boss_fight:boss/hit
 
 ==> data/boss_fight/function/spawn_boss.0.mcfunction <==

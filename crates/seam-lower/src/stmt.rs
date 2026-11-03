@@ -517,7 +517,7 @@ impl Lowerer<'_> {
                 let then_commands = self.fork_body(fx, name, class, then)?;
                 match otherwise {
                     None => {
-                        self.fork(fx, modifiers, then_commands, class, *at, false);
+                        self.fork(fx, modifiers, then_commands, class, *at, false, false)?;
                         self.propagate(fx, marks);
                         Ok(())
                     }
@@ -555,11 +555,7 @@ impl Lowerer<'_> {
                 body,
             } => {
                 let world = self.world(fx, query)?;
-                if self.profile == Profile::Debug
-                    && let World::Selector(selector) = &world
-                {
-                    self.fork_assume_checks(fx, selector)?;
-                }
+                let recheck = matches!(world, World::Selector(_));
                 let mut modifiers = world.modifiers();
                 if *at {
                     modifiers.push(Modifier::At("@s".to_owned()));
@@ -571,7 +567,7 @@ impl Lowerer<'_> {
                 // body function; each iteration starts with the flag
                 // cleared, and the fork clears it when it is done.
                 let continues = fx.continues > marks.continues;
-                self.fork(fx, modifiers, commands, class, *at, continues);
+                self.fork(fx, modifiers, commands, class, *at, continues, recheck)?;
                 if continues {
                     fx.emit(set(&fx.continued_flag(), 0));
                     fx.continues = marks.continues;
@@ -1362,6 +1358,10 @@ impl Lowerer<'_> {
     /// that is one call hoisted in front of the fork, so that the call can be
     /// inlined. With `clear_continue`, the body starts by clearing the
     /// continue flag, after the hoisting, so that each iteration starts afresh.
+    /// With `recheck`, a debug build checks the function's `assume` clauses
+    /// on the fork's selector right before it, as the tests of a body of one
+    /// command left it: the cost check bounds that selector.
+    #[allow(clippy::too_many_arguments)]
     fn fork(
         &mut self,
         fx: &mut FnLower,
@@ -1370,7 +1370,8 @@ impl Lowerer<'_> {
         class: ClassId,
         at: bool,
         clear_continue: bool,
-    ) {
+        recheck: bool,
+    ) -> Lowered<()> {
         if self.only_sets_arguments(&commands) {
             let call = commands.split_off(commands.len() - 1);
             for command in std::mem::replace(&mut commands, call) {
@@ -1384,12 +1385,20 @@ impl Lowerer<'_> {
             [command] => guard::narrow_fork(modifiers, command),
             _ => modifiers,
         };
+        if recheck
+            && self.profile == Profile::Debug
+            && let Some(Modifier::As(selector)) = modifiers.first()
+        {
+            let selector = selector.clone();
+            self.fork_assume_checks(fx, &selector)?;
+        }
         let row = Row {
             this: This::Entity(class),
             at: if at { At::This } else { At::Some },
             dim: In::Any,
         };
         wrap(self, fx, modifiers, commands, row);
+        Ok(())
     }
 
     /// Whether `commands` are constant sets of the parameter registers of

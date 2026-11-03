@@ -2303,3 +2303,43 @@ fn the_guard_comes_before_the_entry_checks() {
         "{lowered:?}"
     );
 }
+
+#[test]
+fn a_debug_build_rechecks_the_bound_a_narrowed_fork_relies_on() {
+    // The cost check bounds the second fork by the `hp > 0` clause only once
+    // its guard is in its selector, so that is where the recheck goes.
+    let body = format!(
+        "{GRUNT}fn f() assume count(@e[Grunt, hp > 0]) <= 2 {{ for g in @e[Grunt] {{ g.hp = 1 }}\n for g in @e[Grunt] {{ g.attack() }} }}\n"
+    );
+    let lowered = debug(&body, "f");
+    let fork = lowered
+        .iter()
+        .position(|c| {
+            c == "execute as @e[type=husk,tag=t.Grunt,tag=!stunned,scores={hp=1..}] run function t:grunt/attack"
+        })
+        .unwrap_or_else(|| panic!("no narrowed fork in {lowered:?}"));
+    assert!(
+        lowered[fork - 1].ends_with("run function t:_dbg/f.assume"),
+        "{lowered:?}"
+    );
+    let checks = lowered
+        .iter()
+        .filter(|c| c.ends_with("run function t:_dbg/f.assume"))
+        .count();
+    assert_eq!(
+        checks, 2,
+        "on entry and before the narrowed fork: {lowered:?}"
+    );
+}
+
+#[test]
+fn a_range_with_no_value_is_an_error() {
+    let body = format!("{GRUNT}fn f() {{ for g in @e[Grunt, 5 < hp < 6] {{ kill @s }} }}\n");
+    assert!(
+        lowering_errors(&body)
+            .iter()
+            .any(|m| m.contains("this selector matches no entity")),
+        "{:?}",
+        lowering_errors(&body)
+    );
+}
