@@ -1,0 +1,9 @@
+---
+source: crates/seam/tests/examples.rs
+expression: tick_of(path)
+input_file: tools/programs/loops.seam
+---
+per tick
+  total           0
+  scans per tick  0
+  chain limit     65536 (the default)

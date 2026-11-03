@@ -1,0 +1,15 @@
+---
+source: crates/seam/tests/examples.rs
+expression: tick_of(path)
+input_file: tools/programs/extern.seam
+---
+per tick
+  on change             3 + 4*|@e[type=marker,tag=ex.Probe,scores={xl.hp=-2147483648..}]|
+  tick                  1
+  probe/co_run.wake     5 + 18*|@e[type=marker,tag=ex.Probe,tag=ex.co.probe.co_run]| (declared: xl:inc)   (coroutine, when a wake is due)
+  probe/co_run.poll     5 + 18*|@e[type=marker,tag=ex.Probe,tag=ex.co.probe.co_run]| (declared: xl:inc)   (coroutine, while one waits on a condition)
+  total                 14 + 4*|@e[type=marker,tag=ex.Probe,scores={xl.hp=-2147483648..}]| + 36*|@e[type=marker,tag=ex.Probe,tag=ex.co.probe.co_run]| (declared: xl:inc)
+  scans per tick        3 + ?
+  chain limit           65536 (the default)
+per event
+  on change hp (Probe)  4

@@ -1,0 +1,17 @@
+---
+source: crates/seam/tests/examples.rs
+expression: tick_of(path)
+input_file: tools/programs/awaits.seam
+---
+per tick
+  mage/charge.wake  5 + 23*|@e[type=zombie,tag=aw.Mage,tag=aw.co.mage.charge]|   (coroutine, when a wake is due)
+  mage/charge.poll  5 + 23*|@e[type=zombie,tag=aw.Mage,tag=aw.co.mage.charge]|   (coroutine, while one waits on a condition)
+  mage/cast.wake    5 + 88*|@e[type=zombie,tag=aw.Mage,tag=aw.co.mage.cast]|   (coroutine, when a wake is due)
+  mage/cast.poll    5 + 88*|@e[type=zombie,tag=aw.Mage,tag=aw.co.mage.cast]|   (coroutine, while one waits on a condition)
+  beat.wake         9   (coroutine, when a wake is due)
+  beat.poll         9   (coroutine, while one waits on a condition)
+  drum.wake         20   (coroutine, when a wake is due)
+  drum.poll         20   (coroutine, while one waits on a condition)
+  total             78 + 176*|@e[type=zombie,tag=aw.Mage,tag=aw.co.mage.cast]| + 46*|@e[type=zombie,tag=aw.Mage,tag=aw.co.mage.charge]|
+  scans per tick    4
+  chain limit       65536 (the default)

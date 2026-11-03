@@ -1,0 +1,10 @@
+---
+source: crates/seam/tests/examples.rs
+expression: tick_of(path)
+input_file: tools/programs/zone.seam
+---
+per tick
+  tick            12 + |@e[type=marker,tag=zone.Marker,x=0,y=60,z=0,dx=7,dy=7,dz=7]| + |@e[type=marker,tag=zone.Marker]|
+  total           12 + |@e[type=marker,tag=zone.Marker,x=0,y=60,z=0,dx=7,dy=7,dz=7]| + |@e[type=marker,tag=zone.Marker]|
+  scans per tick  1
+  chain limit     65536 (the default)

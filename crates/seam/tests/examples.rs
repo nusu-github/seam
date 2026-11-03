@@ -94,15 +94,13 @@ fn every_example_reports_its_tick() {
     });
 }
 
+/// Every probe, not a list of those with per-tick code: a probe with none
+/// pins that nothing runs per tick (#269).
 #[test]
-fn every_event_probe_reports_its_tick() {
-    insta::glob!(
-        "../../../tools/programs",
-        "{events,events2,changes,every,sweep}.seam",
-        |path| {
-            insta::assert_snapshot!(tick_of(path));
-        }
-    );
+fn every_probe_program_reports_its_tick() {
+    insta::glob!("../../../tools/programs", "*.seam", |path| {
+        insta::assert_snapshot!(tick_of(path));
+    });
 }
 
 #[test]

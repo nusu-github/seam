@@ -1,0 +1,11 @@
+---
+source: crates/seam/tests/examples.rs
+expression: tick_of(path)
+input_file: tools/programs/global.seam
+---
+per tick
+  pulse.wake      21   (coroutine, when a wake is due)
+  pulse.poll      21   (coroutine, while one waits on a condition)
+  total           42
+  scans per tick  0
+  chain limit     65536 (the default)
