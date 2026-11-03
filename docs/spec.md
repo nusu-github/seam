@@ -589,6 +589,14 @@ Every computation-side variable or field declares where it lives:
   Synchronous functions may be directly or mutually recursive; callers inside a
   recursive cycle save and restore their live state on an NBT stack. Recursion
   through `dyn` calls and recursion among `async` functions are compile errors.
+  A recursion that the game cuts short at `max_command_sequence_length` never
+  reaches the pops after its calls: its frames stay on `<ns>:seam/stack frames`
+  and the result of the aborted call is stale, until the next `load` clears
+  the frames (`tools/scenarios/frames-reload.txt`: `fact(100)` under a limit
+  of 200 leaves frames, `/reload` removes them). Later calls still work, since
+  each pushes and pops its own frame. `/reload`, or anything else that runs
+  `load`, from inside a recursive call is undefined: that `load` clears frames
+  the running chain still needs.
 - **Parameters and return values.**
   Functions may take parameters and return a value of type `int`, `bool`,
   `enum`, `float`, or `string`. Entities cannot be passed as parameters or

@@ -507,7 +507,10 @@ which may return early or run out of chain.
   saves its parameters, live locals, and active temporaries into `frames[-1]`,
   invokes the callee, restores its state from `frames[-1]`, and pops the frame
   (`data remove storage <ns>:seam/stack frames[-1]`). Because the callee never
-  touches the stack, every exit path of the callee leaves the stack balanced.
+  touches the stack, every exit path of the callee leaves the stack balanced
+  when the chain completes. A chain cut short by `max_command_sequence_length`
+  never reaches the pops, so its frames stay until `load` clears the list
+  ([3.1](#_3-1-naming-and-runtime-layout), `tools/scenarios/frames-reload.txt`).
 - **Constant argument hoisting:**
   When a `for b in q` fork body consists solely of a single method/function
   call whose arguments are loop-invariant constants, the parameter writes are
