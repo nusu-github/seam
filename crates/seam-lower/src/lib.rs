@@ -1413,7 +1413,19 @@ impl<'a> Lowerer<'a> {
                     let quoted = serde_json::Value::String(text).to_string();
                     out.push_str(&quoted[1..quoted.len() - 1]);
                 }
-                Rendered::Text(text) => out.push_str(&text),
+                // Inside a quoted SNBT string, as that string's text (#128).
+                Rendered::Text(text) => {
+                    let before: Vec<_> = command.splices[..index]
+                        .iter()
+                        .map(|s| s.start..s.end)
+                        .collect();
+                    match seam_mc::snbt::quote_at(&command.text, splice.start, &before) {
+                        Some((quote, _)) if !splice.dynamic => {
+                            out.push_str(&seam_mc::snbt::escape(&text, quote));
+                        }
+                        _ => out.push_str(&text),
+                    }
+                }
                 Rendered::Component(value) => out.push_str(&value.to_string()),
             }
             from = splice.end;

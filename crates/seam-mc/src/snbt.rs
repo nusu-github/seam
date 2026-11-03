@@ -3,19 +3,75 @@
 /// A string literal in double quotes, with `"`, `\`, newline, tab and
 /// carriage return escaped.
 pub fn string(text: &str) -> String {
-    let mut out = String::from("\"");
+    format!("\"{}\"", escape(text, b'"'))
+}
+
+/// Text as the inside of a string quoted with `quote` (`"` or `'`): that
+/// quote, `\`, newline, tab and carriage return escaped (#128).
+///
+/// ```
+/// use seam_mc::snbt::escape;
+/// assert_eq!(escape("q\"q's", b'"'), "q\\\"q's");
+/// assert_eq!(escape("q\"q's", b'\''), "q\"q\\'s");
+/// assert_eq!(escape("a\\b", b'"'), "a\\\\b");
+/// ```
+pub fn escape(text: &str, quote: u8) -> String {
+    let mut out = String::new();
     for c in text.chars() {
         match c {
-            '"' => out.push_str("\\\""),
             '\\' => out.push_str("\\\\"),
             '\n' => out.push_str("\\n"),
             '\t' => out.push_str("\\t"),
             '\r' => out.push_str("\\r"),
+            c if c.is_ascii() && c as u8 == quote => {
+                out.push('\\');
+                out.push(c);
+            }
             other => out.push(other),
         }
     }
-    out.push('"');
     out
+}
+
+/// The quoted string that byte `at` of a command line lies in, if any: the
+/// quote character and the index of the opening quote. A single quote
+/// opens a string only where SNBT has one, at the start of a word or after
+/// `[`, `{`, `,`, `:` or `=`, so that an apostrophe in a message is text.
+/// The `skip` ranges (the splices, or their placeholders) are not read.
+///
+/// ```
+/// use seam_mc::snbt::quote_at;
+/// assert_eq!(quote_at("say it's", 7, &[]), None);
+/// assert_eq!(quote_at("give @s stone[item_name='a b']", 26, &[]), Some((b'\'', 24)));
+/// assert_eq!(quote_at("data modify storage t:x a set value \"q\"", 37, &[]), Some((b'"', 36)));
+/// ```
+pub fn quote_at(text: &str, at: usize, skip: &[std::ops::Range<usize>]) -> Option<(u8, usize)> {
+    let bytes = text.as_bytes();
+    let mut quote: Option<(u8, usize)> = None;
+    let mut i = 0;
+    while i < at.min(bytes.len()) {
+        if let Some(range) = skip.iter().find(|r| r.start <= i && i < r.end) {
+            i = range.end;
+            continue;
+        }
+        match (quote, bytes[i]) {
+            (Some(_), b'\\') => i += 1,
+            (Some((q, _)), b) if b == q => quote = None,
+            (None, b'"') => quote = Some((b'"', i)),
+            (None, b'\'')
+                if i == 0
+                    || matches!(
+                        bytes[i - 1],
+                        b' ' | b'\t' | b'[' | b'{' | b',' | b':' | b'='
+                    ) =>
+            {
+                quote = Some((b'\'', i));
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    quote
 }
 
 /// A float literal, always with a decimal point (or an exponent, `inf`

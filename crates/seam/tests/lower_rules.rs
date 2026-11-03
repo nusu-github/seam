@@ -2956,6 +2956,20 @@ fn the_ring_unrolls_into_sixteen_particle_lines() {
 }
 
 #[test]
+fn a_string_constant_in_a_quoted_string_is_escaped_for_it() {
+    // #128: the lowering writes, and the checker reads, the constant's text
+    // escaped for the quote around it; outside quotes it is as written.
+    let body = "const Q = \"a\\\" b\\\\\"\nconst A = \"it's\"\nfn go() as Boss {\n  data modify storage t:x a set value \"${Q}\"\n  give @s stone[item_name=\"${Q}\"]\n  data modify storage t:x b set value '${A}'\n  tellraw @a {\"text\":\"${Q}\"}\n  say ${A}\n}\n";
+    insta::assert_snapshot!(function(body, "go").join("\n"), @r#"
+    data modify storage t:x a set value "a\" b\\"
+    give @s stone[item_name="a\" b\\"]
+    data modify storage t:x b set value 'it\'s'
+    tellraw @a {"text":"a\" b\\"}
+    say it's
+    "#);
+}
+
+#[test]
 fn a_const_for_folds_each_copy_into_selectors_splices_and_scores() {
     insta::assert_snapshot!(function(
         "score n: int\nfn f() at {\n  const for i in 0..3 {\n    if exists(@e[x = i * 16, y = 64, z = i - 5, distance <= 1]) { n += i }\n  }\n}\n",

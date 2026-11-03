@@ -1587,7 +1587,17 @@ impl Checker {
         for (splice, ty) in command.splices.iter().zip(types) {
             text.push_str(&command.text[from..splice.start]);
             let start = text.len();
-            let (placeholder, checked) = self.placeholder(cx, row, splice, ty.as_ref());
+            let (mut placeholder, checked) = self.placeholder(cx, row, splice, ty.as_ref());
+            // A string constant inside a quoted string is escaped for it,
+            // as the lowering writes it (#128).
+            if matches!(self.consts.get(&splice.expr.span()), Some(Const::Str(_)))
+                && !splice.dynamic
+            {
+                let skip: Vec<_> = placed.iter().map(|(new, _)| new.clone()).collect();
+                if let Some((quote, _)) = seam_mc::snbt::quote_at(&text, start, &skip) {
+                    placeholder = seam_mc::snbt::escape(&placeholder, quote);
+                }
+            }
             text.push_str(&placeholder);
             if !checked {
                 unchecked.push(start..text.len());
@@ -1980,7 +1990,7 @@ impl Checker {
             let in_component = components
                 .iter()
                 .any(|c| c.start <= new.start && new.end <= c.end);
-            let quote = quote_at(text, new.start, &skip);
+            let quote = seam_mc::snbt::quote_at(text, new.start, &skip);
             if in_component {
                 match quote {
                     Some((b'"', open)) => match string_end(text, new.end, &skip) {
@@ -2127,40 +2137,6 @@ fn source_range(
         shifted.max(0) as usize
     };
     shift(range.start)..shift(range.end)
-}
-
-/// The quoted string that byte `at` of a command line lies in, if any: the
-/// quote character and the index of the opening quote. A single quote
-/// opens a string only where SNBT has one, at the start of a word or after
-/// `[`, `{`, `,`, `:` or `=`, so that an apostrophe in a message is text.
-/// The `skip` ranges (the placeholders of splices) are not read.
-fn quote_at(text: &str, at: usize, skip: &[std::ops::Range<usize>]) -> Option<(u8, usize)> {
-    let bytes = text.as_bytes();
-    let mut quote: Option<(u8, usize)> = None;
-    let mut i = 0;
-    while i < at.min(bytes.len()) {
-        if let Some(range) = skip.iter().find(|r| r.start <= i && i < r.end) {
-            i = range.end;
-            continue;
-        }
-        match (quote, bytes[i]) {
-            (Some(_), b'\\') => i += 1,
-            (Some((q, _)), b) if b == q => quote = None,
-            (None, b'"') => quote = Some((b'"', i)),
-            (None, b'\'')
-                if i == 0
-                    || matches!(
-                        bytes[i - 1],
-                        b' ' | b'\t' | b'[' | b'{' | b',' | b':' | b'='
-                    ) =>
-            {
-                quote = Some((b'\'', i));
-            }
-            _ => {}
-        }
-        i += 1;
-    }
-    quote
 }
 
 /// The index of the double quote that closes the string open at `from`,
