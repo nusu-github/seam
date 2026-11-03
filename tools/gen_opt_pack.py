@@ -4,7 +4,8 @@ tick time are compared in tools/scenarios/facts-opt-*.txt.
     python tools/gen_opt_pack.py
 
 Every variant is a function `opt:v/<name>`. `opt:m/<name>` measures its chain
-cost (run it under `max_command_sequence_length 1000`: cost = 998 - #c), and
+cost (run it under `max_command_sequence_length 1000`: cost = 997 - #c, as
+the entry call and the calls of `v/<name>` and `count1000` count 1 each), and
 `opt:r/<name>` repeats it for the timing runs (`#mode` selects one in `opt:tick`).
 """
 import json, pathlib, shutil
@@ -100,8 +101,8 @@ fn("v/lp_x4.b", ["scoreboard players add #b opt 1"] * 4 + ["scoreboard players a
                  "execute if score #i opt matches ..99 run function opt:v/lp_x4.b"])
 variant("lp_x4", ["scoreboard players set #i opt 0", "function opt:v/lp_x4.b"], reps=10)
 
-# ---- X5 entity records: markers `opt.R` (100) and `opt.R5` (5) with opt.id and storage opt:e/<id> {x,y}
-fn("setup_rec.m", ["$data modify storage opt:e/$(id) x set value 1", "$data modify storage opt:e/$(id) y set value 2"])
+# ---- X5 entity records: markers `opt.R` (100) and `opt.R5` (5) with opt.id and storage opt:e/<id> r {x,y}
+fn("setup_rec.m", ["$data modify storage opt:e/$(id) r set value {x:1,y:2}"])
 fn("setup_rec", ["scoreboard players add #id opt 1", "scoreboard players operation @s opt.id = #id opt",
                  "execute store result storage opt:args id int 1 run scoreboard players get @s opt.id",
                  "function opt:setup_rec.m with storage opt:args"])
@@ -110,14 +111,14 @@ for tag in ("R", "R5"):
         name = f"rec_mac_{S}_{tag.lower()}"
         body = []
         for j in range(S):
-            fn(f"v/{name}.m{j}", ["$execute store result score #b opt run data get storage opt:e/$(id) x"])
+            fn(f"v/{name}.m{j}", ["$execute store result score #b opt run data get storage opt:e/$(id) r.x"])
             body += ["execute store result storage opt:args id int 1 run scoreboard players get @s opt.id",
                      f"function opt:v/{name}.m{j} with storage opt:args"]
         fn(f"v/{name}.0", body)
         variant(name, [f"execute as @e[type=marker,tag=opt.{tag}] run function opt:v/{name}.0"], reps=1)
         name = f"rec_load_{S}_{tag.lower()}"
-        fn(f"v/{name}.l", ["$data modify storage opt:cur rec set from storage opt:e/$(id)"])
-        fn(f"v/{name}.s", ["$data modify storage opt:e/$(id) set from storage opt:cur rec"])
+        fn(f"v/{name}.l", ["$data modify storage opt:cur rec set from storage opt:e/$(id) r"])
+        fn(f"v/{name}.s", ["$data modify storage opt:e/$(id) r set from storage opt:cur rec"])
         fn(f"v/{name}.0", ["execute store result storage opt:args id int 1 run scoreboard players get @s opt.id",
                            f"function opt:v/{name}.l with storage opt:args"] +
                           ["execute store result score #b opt run data get storage opt:cur rec.x"] * S +

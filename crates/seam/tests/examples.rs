@@ -45,6 +45,26 @@ fn packs_of(map: &SourceMap, module: &Module) -> String {
 }
 
 #[test]
+fn a_program_saved_with_crlf_builds_the_pack_of_lf() {
+    // #126: the build id hashes spans, which line ends would move.
+    let path = Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../examples/boss.seam"
+    ));
+    let text = std::fs::read_to_string(path).expect("the program is readable");
+    let lf = text.replace("\r\n", "\n");
+    let crlf = lf.replace('\n', "\r\n");
+    let pack = |text: &str| {
+        let file = SourceFile::new("boss.seam", text);
+        let module = parse(&file).unwrap_or_else(|d| panic!("{}", diag::render(&file, &d)));
+        let mut map = SourceMap::default();
+        map.add(file);
+        packs_of(&map, &module)
+    };
+    assert_eq!(pack(&lf), pack(&crlf));
+}
+
+#[test]
 fn the_multi_file_program_builds_the_same_pack() {
     let root = Path::new(concat!(
         env!("CARGO_MANIFEST_DIR"),
