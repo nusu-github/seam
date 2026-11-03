@@ -160,6 +160,8 @@ view-distance=4
 simulation-distance=4
 spawn-protection=0
 max-tick-time=-1
+# The server stops ticking after 60 s with nobody on it by default (#277).
+pause-when-empty-seconds=-1
 enable-command-block=true
 function-permission-level=4
 sync-chunk-writes=false

@@ -943,9 +943,8 @@ the server's data generator (`reports/packets.json`). `events2*.txt`,
 8. **An empty server stops ticking.** 26.3 pauses a server with no player
    online after `pause-when-empty-seconds` (60 by default), which stops
    `schedule`, `every`, coroutines and sprints in a long scenario without a
-   player. The measurements ran with `pause-when-empty-seconds=-1`, which
-   `setup` and `setup-carpet` do not write yet (#277); set it in
-   `server.properties` by hand.
+   player. `setup` and `setup-carpet` write `pause-when-empty-seconds=-1`;
+   a server set up before that needs the line in `server.properties`.
 
 ## References
 
