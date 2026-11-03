@@ -2151,12 +2151,12 @@ fn a_sweep_indexes_records_and_drops_them_after_grace() {
     // once the stamp is the grace old.
     let body = "sweep every 10s grace 1d\nentity Mage : minecraft:husk {\n nbt mana: int = 3\n fn die() { kill @s }\n fn rename() { mana = 4 }\n}\nentity Pet : minecraft:husk { nbt bond: int }\nentity Hero : Player { nbt gold: int }\nentity Mark : minecraft:player { nbt level: int }\nfn adopt() as Mage { attach Pet }\nfn hire() as Player { attach Hero }\nfn mark() as Player { attach Mark }\nfn spread() as Mage { let me = this\n for p in @e[Pet] { p.bond = 1 } }\n";
     insta::assert_snapshot!(function(body, "mage/new.m0").join("\n"), @"
-    $data modify storage t:seam/e/$(id0) mana set value 3
     $execute unless data storage t:seam/e/$(id0) $ix store success storage t:seam/e/$(id0) $ix byte 1 run data modify storage t:seam ids append value {id:$(id0)}
+    $data modify storage t:seam/e/$(id0) mana set value 3
     ");
     insta::assert_snapshot!(function(body, "pet/attach.m0").join("\n"), @"
-    $execute unless data storage t:seam/e/$(id0) bond run data modify storage t:seam/e/$(id0) bond set value 0
     $execute unless data storage t:seam/e/$(id0) $ix store success storage t:seam/e/$(id0) $ix byte 1 run data modify storage t:seam ids append value {id:$(id0)}
+    $execute unless data storage t:seam/e/$(id0) bond run data modify storage t:seam/e/$(id0) bond set value 0
     ");
     // A method's write: the record may have been dropped by the sweep, or
     // started by this method, which gave the entity its id.
@@ -2171,6 +2171,9 @@ fn a_sweep_indexes_records_and_drops_them_after_grace() {
     ");
     // A player's record outlives a logout (D30): never indexed, whether the
     // class is under `Player` or has the type `minecraft:player`.
+    // Nor dropped at a `kill` (D30): every instance of `Mark` is a player.
+    let marked = "entity Mark : minecraft:player {\n nbt level: int\n fn die() { kill @s }\n}\n";
+    assert_eq!(function(marked, "mark/die"), ["kill @s"]);
     for path in ["hero/attach.m0", "mark/attach.m0"] {
         assert!(
             function(body, path)
@@ -2286,8 +2289,8 @@ fn poll_every_counts_instances_and_wakes_from_its_own_function() {
     // wake itself, whose pending times belong to other instances.
     let body = "every 5s { }\nentity G : minecraft:husk {\n async fn w() poll every 5s {\n  await 10t\n  if hp_low() { return }\n  await 10t\n }\n fn hp_low() -> bool { return true }\n fn stop() { cancel w() }\n fn die() { kill @s }\n}\nentity E : G { }\nentity Pal : minecraft:husk { fn die() { kill @s } }\nentity Hero : Player {\n async fn r() poll every 1s { await 10t }\n fn die() { kill @s }\n}\nfn x() as E { kill @s }\nfn y() as Boss { kill @s }\nfn smite() as Entity { kill @s }\n";
     insta::assert_snapshot!(function(body, "g/w").join("\n"), @"
-    execute unless score @s t.co.g.w = #g.w.$gen t.seam run scoreboard players add #g.w.$active t.seam 1
-    scoreboard players operation @s t.co.g.w = #g.w.$gen t.seam
+    execute unless score @s t.co.g.w-gen = #g.w.$gen t.seam run scoreboard players add #g.w.$active t.seam 1
+    scoreboard players operation @s t.co.g.w-gen = #g.w.$gen t.seam
     tag @s add t.co.g.w
     scoreboard players set @s t.co.g.w.pc 1
     execute store result score @s t.co.g.w.wake run time query gametime
@@ -2295,8 +2298,8 @@ fn poll_every_counts_instances_and_wakes_from_its_own_function() {
     schedule function t:g/w.wake 10t append
     ");
     insta::assert_snapshot!(function(body, "g/w.end").join("\n"), @"
-    execute if score @s t.co.g.w = #g.w.$gen t.seam run scoreboard players remove #g.w.$active t.seam 1
-    scoreboard players reset @s t.co.g.w
+    execute if score @s t.co.g.w-gen = #g.w.$gen t.seam run scoreboard players remove #g.w.$active t.seam 1
+    scoreboard players reset @s t.co.g.w-gen
     tag @s remove t.co.g.w
     ");
     insta::assert_snapshot!(function(body, "g/w.every").join("\n"), @"
@@ -2325,6 +2328,19 @@ fn poll_every_counts_instances_and_wakes_from_its_own_function() {
             .iter()
             .chain(&function(body, "g/w.wake"))
             .all(|line| !line.contains("wake") || !line.contains("replace")),
+    );
+    // The generation's objective is no local's: a free coroutine `watcher`
+    // keeps its parameter `watch` in `t.co.watcher.watch`.
+    let shared = "entity Watcher : minecraft:husk {\n async fn watch() poll every 20t { await 10t }\n}\nasync fn watcher(watch: int) as Watcher {\n await 5t\n score n = watch\n}\n";
+    let start = function(shared, "watcher/watch");
+    assert!(
+        start[1].starts_with("scoreboard players operation @s t.co.watcher.watch-gen = "),
+        "{start:?}"
+    );
+    assert!(
+        function(shared, "watcher")
+            .iter()
+            .any(|line| line.contains("@s t.co.watcher.watch = ")),
     );
     // A rebuild starts a new generation: an instance it cannot reach is no
     // longer counted, and its restart counts.

@@ -258,14 +258,21 @@ impl Lowerer<'_> {
     /// death (D30), so the sweep and the `poll every` count leave these
     /// alone.
     pub(super) fn may_be_player(&self, class: ClassId) -> bool {
+        self.checked.symbols.vanilla_type(class).is_none() || self.is_player(class)
+    }
+
+    /// Whether every instance of `class` is a player: its vanilla type, own
+    /// or inherited, is `minecraft:player`.
+    pub(super) fn is_player(&self, class: ClassId) -> bool {
         self.checked
             .symbols
             .vanilla_type(class)
-            .is_none_or(|vanilla| vanilla.trim_start_matches("minecraft:") == "player")
+            .is_some_and(|vanilla| vanilla.trim_start_matches("minecraft:") == "player")
     }
 
-    /// The line that indexes a record for the sweep before a write to it
-    /// (D49): `record` is `<ns>:seam/e/$(<key>)`, in a macro. The record
+    /// The line that indexes a record for the sweep, first in a macro that
+    /// writes it (D49), so that a chain cut after a write cannot leave the
+    /// record unindexed: `record` is `<ns>:seam/e/$(<key>)`. The record
     /// holds `$ix: 1b` while its id is in `<ns>:seam ids`, and both the
     /// sweep and `<class>/drop` remove it with the fields, so that a record
     /// written again after a drop, or first written by a method that gave
@@ -289,10 +296,13 @@ impl Lowerer<'_> {
     /// The scores of a `poll every` coroutine: `#<prefix>.$active`, the
     /// number of counted instances; `#<prefix>.$gen`, the generation, which
     /// `_rt/rebuild` advances; and the per-entity `<ns>.co.<prefix>`, the
-    /// generation an instance was counted in (named like the instance tag,
-    /// which no local's objective can be).
+    /// generation an instance was counted in, `<ns>.co.<prefix>-gen`: a
+    /// local's objective is `<ns>.co.<prefix>.<name>` for some coroutine,
+    /// and no identifier or path holds a `-` (an objective name takes
+    /// `[0-9A-Za-z_.+-]`, `StringReader.isAllowedInUnquotedString`, and
+    /// `ObjectiveArgument` sets no length).
     pub(super) fn poll_scores(&mut self, prefix: &str) -> (Score, Score, Score) {
-        let generation = Score::new("@s", self.scoped(&format!("co.{prefix}")));
+        let generation = Score::new("@s", self.scoped(&format!("co.{prefix}-gen")));
         self.objectives.insert(generation.objective.clone());
         (
             self.register(format!("#{prefix}.$active")),

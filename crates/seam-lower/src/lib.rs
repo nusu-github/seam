@@ -969,7 +969,11 @@ impl<'a> Lowerer<'a> {
                     };
                     let macro_id = self.add_function(path, row);
                     let record = format!("{}:seam/e/$(id0)", self.program.namespace);
-                    let mut lines: Vec<Command> = nbt_defaults
+                    // The index first: a chain cut after a default must not
+                    // leave a record outside the index (D49).
+                    let mut lines: Vec<Command> =
+                        self.sweep_index(Some(class), &record).into_iter().collect();
+                    lines.extend(nbt_defaults
                         .iter()
                         .map(|(name, text)| {
                             let mut line = if attach_only_if_unset {
@@ -984,8 +988,7 @@ impl<'a> Lowerer<'a> {
                             line.macro_line = true;
                             line
                         })
-                        .collect();
-                    lines.extend(self.sweep_index(Some(class), &record));
+                        );
                     self.set_commands(macro_id, lines);
                     target.push(Command::raw(format!(
                         "execute store result storage {} {prefix}.id0 int 1 run scoreboard players get {}",
@@ -1505,10 +1508,10 @@ impl<'a> Lowerer<'a> {
     /// whose record outlives a death (design 3.4, D30). Created the first
     /// time a `kill` of the executor needs it.
     fn drop_function(&mut self, class: ClassId) -> Option<FnId> {
-        let symbols = &self.checked.symbols;
-        if symbols.classes.is_subclass(class, symbols.player()) {
+        if self.is_player(class) {
             return None;
         }
+        let symbols = &self.checked.symbols;
         let mut fields: Vec<String> = symbols
             .classes
             .ancestors(class)
