@@ -1574,6 +1574,7 @@ fn the_forms_that_serialize_a_player_in_per_tick_code() {
         "const N: int = 3\ntick { execute as @a[nbt={foodLevel:${N}}] run say hi }\n",
         "tick { execute if entity @a[name='{',nbt={a:1b}] run say x }\n",
         "fn look() as Player { data get entity @s SelectedItem }\non Player.advancement minecraft:using_item { look() }\n",
+        "on Player.advancement minecraft:tick { data get entity @s SelectedItem }\n",
     ] {
         assert!(
             diagnosed(body).starts_with(error),
