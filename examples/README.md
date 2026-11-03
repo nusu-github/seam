@@ -20,7 +20,7 @@ against a headless Java Edition 26.3 server in `tools/scenarios/ex-*.txt`.
 
 Additional test programs in this directory:
 
-- [`boss.seam`](boss.seam) — Complete annotated boss fight program from [docs/syntax.md](../docs/syntax.md).
+- [`boss.seam`](boss.seam) — The boss fight of the README's "At a glance", extended with a constructor and a global score; the reference program of the snapshot tests.
 - [`fact.seam`](fact.seam) — Minimal recursive factorial function.
 
 ## Building and running an example

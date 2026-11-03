@@ -58,7 +58,7 @@ seam build gaze.seam -o <world>/datapacks/gaze
 function:
 
 ```text
-ok: 3 items in namespace `gaze`, 2 classes, 1 functions
+ok: 3 items in namespace `gaze` from 1 file, 2 classes, 1 functions
 cost gaze:midas = 3
 cost gaze:tick = 4 + |@a|
 cost gaze:load = 2
@@ -185,6 +185,12 @@ Build the pack, run `/execute positioned ~ ~ ~5 run function slime_king:spawn`
 in game, and hit the slime: you are launched into the air, and at half health
 three small slimes split off.
 
+The build prints one warning, on `data get entity @s Health`: the game
+serializes the whole entity for every NBT read, and `watch` runs every tick.
+A mob has no health score and Seam has no damage event for mobs, so this
+example accepts the price for one king; the warning is there so that you
+notice it before a hundred kings pay it.
+
 ## 3. Proving a tick budget at compile time
 
 When a data pack exceeds `max_command_sequence_length` (65,536 commands by
@@ -200,10 +206,10 @@ entity Bullet : minecraft:armor_stand {
     score life: int = 100
 
     fn step() at this
-        cost <= 8
+        cost <= 6
     {
-        tp @s ^ ^ ^0.5
         particle minecraft:crit ~ ~ ~ 0 0 0 0 1
+        tp @s ^ ^ ^0.5
         life -= 1
         if life <= 0 {
             kill @s
@@ -213,7 +219,7 @@ entity Bullet : minecraft:armor_stand {
 
 fn update_all()
     assume count(@e[Bullet]) <= 100
-    cost <= 803
+    cost <= 603
 {
     for b in @e[Bullet] at b {
         b.step()
@@ -224,28 +230,40 @@ fn update_all()
 Run `seam cost bullets.seam`:
 
 ```text
-cost bullets:bullet/step = 8
-cost bullets:update_all = 3 + 8*|@e[type=armor_stand,tag=bullets.Bullet]|
-cost bullets:load = 2
+ok: 2 items in namespace `bullets` from 1 file, 3 classes, 1 functions
+cost bullets:bullet/step = 6
+cost bullets:update_all = 3 + 6*|@e[type=armor_stand,tag=bullets.Bullet]|
+cost bullets:bullet/new = 3
+cost bullets:bullet/attach = 3
+cost bullets:load = 3
 ```
 
-In `update_all`, the `assume count(@e[Bullet]) <= 100` clause tells the static
-checker that at most 100 bullets exist at once (and in `--debug` builds, the
-compiled pack verifies this assumption at runtime). Under that bound,
-`3 + 8 * 100 = 803`, satisfying `cost <= 803`.
+(`bullet/new` and `bullet/attach` are the constructor and the `attach`
+function the class gets; `load` creates the objective.) In `update_all`, the
+`assume count(@e[Bullet]) <= 100` clause tells the static checker that at most
+100 bullets exist at once (and in `--debug` builds, the compiled pack verifies
+this assumption at runtime). Under that bound, `3 + 6 * 100 = 603`,
+satisfying `cost <= 603`.
 
-Now add one extra command—`say step`—inside `step()` and run `seam check bullets.seam`:
+Now add one extra command—`say step`—as the first line of `step()` and run
+`seam check bullets.seam`:
 
 ```text
-error: `bullet/step` costs up to 9 commands per chain, more than its budget of 8
+error: `bullet/step` costs up to 7 commands per chain, more than its budget of 6
   --> bullets.seam:7:17
+  |
+7 |         cost <= 6
+  |                 ^ chain cost 7 under the assumptions
+  |
+  = help: raise the budget, tighten the assumptions, or shorten the function
+
+error: `update_all` costs up to 703 commands per chain, more than its budget of 603
+   --> bullets.seam:21:13
    |
- 7 |         cost <= 8
-   |                 ^ chain cost 9 under the assumptions
+21 |     cost <= 603
+   |             ^^^ chain cost 3 + 7*|@e[type=armor_stand,tag=bullets.Bullet]| under the assumptions
    |
    = help: raise the budget, tighten the assumptions, or shorten the function
-
-error: `update_all` costs up to 903 commands per chain, more than its budget of 803
 ```
 
 Exceeding a tick budget becomes an immediate build error rather than a silent
@@ -385,7 +403,9 @@ on trigger start_wave at this {
 }
 
 every 1s {
-    effect give @e[Grunt, enraged] minecraft:glowing 2 0 true
+    for g in @e[Grunt, enraged] {
+        effect give @s minecraft:glowing 2 0 true
+    }
 }
 ```
 
@@ -397,10 +417,34 @@ every 1s {
   dialog button).
 - **`on change hp`** compares each `Grunt`'s `hp` score against its previous
   tick's value and provides `old(hp)` for threshold checks.
-- **`every 1s`** reschedules itself every 20 ticks via `/schedule`.
+- **`every 1s`** reschedules itself every 20 ticks via `/schedule`. A class
+  name is a selector argument only in Seam's own constructs (`for`, `if let`,
+  `count`, `${...}`), not inside a vanilla command, so the block forks with
+  `for` and runs the command as `@s`.
 
 Run `seam cost --tick arena.seam` to inspect the combined per-tick and
-per-event command budget.
+per-event command budget:
+
+```text
+ok: 6 items in namespace `arena` from 1 file, 3 classes, 0 functions
+per tick
+  _ev/scan                 4 + 9*|@e[type=player,scores={arena.t.start_wave=1..}]|
+  on change                3 + 8*|@e[type=zombie,tag=arena.Grunt,scores={hp=-2147483648..}]|
+  tick                     1
+  every/0 (20t)            (3 + |@e[type=zombie,tag=arena.Grunt,tag=enraged]|) / 20
+  total                    8 + 9*|@e[type=player,scores={arena.t.start_wave=1..}]| + 8*|@e[type=zombie,tag=arena.Grunt,scores={hp=-2147483648..}]| + (3 + |@e[type=zombie,tag=arena.Grunt,tag=enraged]|) / 20
+  scans per tick           1 + 1 / 20
+  chain limit              65536 (the default)
+per event
+  on change hp (Grunt)     8
+  on Player.kill of Grunt  4
+  on trigger start_wave    9
+```
+
+The `per tick` table is what every tick pays whether or not anything happens:
+the scan for `/trigger`, the `on change` comparison over every `Grunt`, and
+the `every` block amortized over its period. The `per event` table is the
+chain of one occurrence of each handler.
 
 ## 7. Merging with an existing data pack
 

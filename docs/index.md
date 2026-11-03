@@ -87,14 +87,14 @@ on Player.kill of Boss {
 
 fn pulse() at
     assume count(@e[Boss, distance <= 10]) <= 8
-    cost <= 150
+    cost <= 160
 {
     for b in @e[Boss, distance <= 10] { b.hit(BASE_DAMAGE) }
 }
 ```
 
 When you run `seam build`, the compiler checks every context requirement,
-evaluates the symbolic command-chain cost against `cost <= 150`, and emits
+evaluates the symbolic command-chain cost against `cost <= 160`, and emits
 readable `.mcfunction` and advancement files for Java Edition 26.3 (pack format
 `121.0`):
 
@@ -106,7 +106,7 @@ execute as @e[type=zombie,tag=boss_fight.Boss,distance=..10,scores={hp=1..}] run
 # boss_fight:boss/hit  { this: Boss }
 execute unless score @s hp matches 1.. run return 0
 execute store result score @s hp run compute default integer {type:"minecraft:max",inputs:[{type:"minecraft:sub",left:{type:"minecraft:score",target:"this",score:"hp"},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#boss.hit.dmg"},score:"boss_fight.seam"}},0]}
-execute if score @s hp matches ..99 unless entity @s[tag=enraged] run function boss_fight:boss/hit.1
+execute if score @s hp matches ..99 unless entity @s[tag=enraged] run function boss_fight:boss/hit.0
 execute on attacker at @s run particle minecraft:angry_villager ~ ~2 ~ 0 0 0 0 5
 ```
 

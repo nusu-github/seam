@@ -1,5 +1,6 @@
 ---
 source: crates/seam/tests/lower_boss.rs
+assertion_line: 76
 expression: pack.dump()
 ---
 ==> data/boss_fight/function/_rt/rebuild.mcfunction <==
@@ -105,8 +106,8 @@ scoreboard objectives add boss_fight.co.boss.phase2.pc dummy
 scoreboard objectives add boss_fight.co.boss.phase2.wake dummy
 scoreboard objectives add boss_fight.seam dummy
 scoreboard objectives add hp dummy
-execute unless data storage boss_fight:seam {"$build":"e1cbf51a99038410"} run function boss_fight:_rt/rebuild
-data modify storage boss_fight:seam $build set value "e1cbf51a99038410"
+execute unless data storage boss_fight:seam {"$build":"aab8a220506d18b8"} run function boss_fight:_rt/rebuild
+data modify storage boss_fight:seam $build set value "aab8a220506d18b8"
 execute unless score #gametime boss_fight.seam = #gametime boss_fight.seam run scoreboard players set #gametime boss_fight.seam 0
 bossbar add boss_fight:boss "Boss"
 bossbar set boss_fight:boss max 500

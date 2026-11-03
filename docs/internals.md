@@ -684,7 +684,7 @@ schedule function ns:boss/phase2.poll 1t replace
 
 ## 4. Worked example
 
-Source ([Syntax Reference](syntax.md)):
+Source:
 
 ```seam
 entity Boss : minecraft:zombie {

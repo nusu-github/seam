@@ -1,6 +1,6 @@
-// The complete example of docs/syntax.md section 12: the worked example of
-// docs/design.md section 5 plus a coroutine, a constructor, and the seam in
-// the other direction. `seam check` parses it.
+// The boss fight of the README's "At a glance", extended with a constructor
+// and a global score. The release and debug builds are pinned by the snapshot
+// tests in crates/seam/tests.
 
 namespace boss_fight
 

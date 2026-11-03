@@ -166,7 +166,7 @@ extern fn FUNCTION_ID ( ) [ -> "int" ] [ row ] [ "cost" "<=" INT ]
    - `in <dimension>` — Required dimension (e.g. `in minecraft:the_nether`; not allowed on `async fn`).
    - Omitting the row requires no context (`{ this: none, at: none, in: any }`). `tick`, `load`, and `every` cannot declare a row.
 5. **External functions (`extern fn`):** No parameters, no body, and no clause besides the row and `cost <= N`. The id is in another namespace than the program's; `#` names a function tag. The return type is `int` or nothing. Calls are written `ns:path()` or `#ns:path()`, checked against the declared row, and never `async` ([spec 3.11](spec.md#_3-11-vanilla-commands-in-source)).
-6. **Unloaded coroutine polling (`poll every <time>`):** Optional on an entity `async fn` that awaits ([spec 3.8](spec.md#_3-8-multi-tick-control-flow-flat-async)), once, anywhere among the clauses of item 6; an error on a synchronous function and on a global coroutine, and a warning where a coroutine without it awaits one with it (the awaited body is inlined into the caller's instance). A periodic function `<fn>.every` calls the wake dispatcher every `<time>` while `#<fn>.$active` (the running instances) is above 0, so an instance whose wake passed while it was unloaded resumes within `<time>` of being loaded again. `.wake` itself keeps its `append` schedule.
+6. **Unloaded coroutine polling (`poll every <time>`):** Optional on an entity `async fn` that awaits ([spec 3.8](spec.md#_3-8-multi-tick-control-flow-flat-async)), once, anywhere among the clauses of item 7; an error on a synchronous function and on a global coroutine, and a warning where a coroutine without it awaits one with it (the awaited body is inlined into the caller's instance). A periodic function `<fn>.every` calls the wake dispatcher every `<time>` while `#<fn>.$active` (the running instances) is above 0, so an instance whose wake passed while it was unloaded resumes within `<time>` of being loaded again. `.wake` itself keeps its `append` schedule.
 7. **Contract & cost clauses ([spec 3.7](spec.md#_3-7-contracts)):** Follow the row in any order, `poll every` among them:
 
 | Clause | Allowed on | Meaning |
@@ -636,22 +636,31 @@ tick schedule alongside occurrence-driven event handlers:
 
 ```text
 per tick
-  _ev/scan        3 + 3*|@e[type=player,scores={ar.t.ready=1..}]|
-  on change       6 + 3*|@e[type=zombie,tag=ar.Grunt]|
-  tick            2 + 7*|@e[type=zombie,tag=ar.Grunt]|
-  attack.wake     9   (coroutine, when a wake is due)
-  every/0 (20t)   13 / 20
-  total           20 + 10*|@e[type=zombie,tag=ar.Grunt]| + 13 / 20
-  scans per tick  3
-  with `assume`   520 + 13 / 20
-  chain limit     65536 (the default)
+  _ev/scan                 4 + 3*|@e[type=player,scores={ar.t.ready=1..}]|
+  on change                3 + 14*|@e[type=zombie,tag=ar.Grunt,scores={hp=-2147483648..}]|
+  tick                     4 + |@e[type=zombie,tag=ar.Grunt]|
+  grunt/attack.wake        5 + 5*|@e[type=zombie,tag=ar.Grunt,tag=ar.co.grunt.attack]|   (coroutine, when a wake is due)
+  grunt/attack.poll        5 + 5*|@e[type=zombie,tag=ar.Grunt,tag=ar.co.grunt.attack]|   (coroutine, while one waits on a condition)
+  every/0 (20t)            3 / 20
+  total                    21 + 3*|@e[type=player,scores={ar.t.ready=1..}]| + 14*|@e[type=zombie,tag=ar.Grunt,scores={hp=-2147483648..}]| + 10*|@e[type=zombie,tag=ar.Grunt,tag=ar.co.grunt.attack]| + |@e[type=zombie,tag=ar.Grunt]| + 3 / 20
+  scans per tick           4
+  with `assume`            1271 + 3*|@e[type=player,scores={ar.t.ready=1..}]| + 3 / 20
+  chain limit              65536 (the default)
 per event
+  on change hp (Grunt)     14
   on Player.kill of Grunt  3
   on trigger ready         3
 ```
 
 - **`|<selector>|`:** Runtime number of entities matched by the selector. In
   source code (`assume` clauses), write `count(<selector>)`.
+- **Coroutine rows:** `<fn>.wake` is the chain of a wake dispatcher on a tick
+  when a wake is due, `<fn>.poll` that of the poll on a tick when an instance
+  waits on `await until`; each is counted as if due on every tick.
+- **`with `assume``:** The `total` with every selector that an `assume` clause
+  bounds replaced by its bound; selectors no clause bounds stay symbolic.
+- **`per event`:** The chain of one occurrence of each handler. An `on change`
+  row here is one firing; its scan is already in `per tick`.
 - **`scans per tick`:** Number of selector evaluations per tick that walk every
   loaded entity. `@e` with `type=player`, with `limit = 1`, with a bound `distance`
   or with a box does not count; each counted one costs about 0.03 µs per entity.
