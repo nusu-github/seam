@@ -344,6 +344,23 @@ fn declarations_are_checked_once() {
 }
 
 #[test]
+fn a_run_time_value_in_a_plain_string_field_of_a_component_is_an_error() {
+    // #127: 26.3 reads `text` as a string, so the array of a splice does
+    // not parse there.
+    rejects(
+        "score hp: int\nfn f() { tellraw @a {\"text\":\"x ${hp}\"} }\n",
+        "a run-time value cannot be spliced into this string of a text component",
+    );
+    rejects(
+        "score hp: int\nfn f() { tellraw @a [\"\",{\"text\":\"a\",\"color\":\"${hp}\"}] }\n",
+        "a run-time value cannot be spliced into this string of a text component",
+    );
+    accepts(
+        "score hp: int\nfn f() { tellraw @a [\"\",\"x ${hp}\",{\"text\":\"a\",\"extra\":[\"${hp}\"]}] }\n",
+    );
+}
+
+#[test]
 fn a_string_constant_with_a_space_is_one_component_only_in_component_position() {
     // #129: a component argument reads it as a string; another argument
     // reads its words as they stand.
@@ -643,8 +660,8 @@ fn a_splice_in_a_text_component_displays_its_value() {
     // quoted string with splices, a splice in component position, in any
     // command the tree types as a component.
     accepts("fn f() as Boss { tellraw @a \"HP: ${hp}\" }\n");
-    accepts("fn f() as Boss { tellraw @a {\"text\":\"HP: ${hp * 2}\"} }\n");
-    accepts("nbt name: string = \"x\"\nfn f() { tellraw @a {\"text\":\"${name}\"} }\n");
+    accepts("fn f() as Boss { tellraw @a {\"text\":\"\",\"extra\":[\"HP: ${hp * 2}\"]} }\n");
+    accepts("nbt name: string = \"x\"\nfn f() { tellraw @a [\"${name}\"] }\n");
     accepts("fn f() as Boss { tellraw @a [\"\",{\"text\":\"HP: \",\"color\":\"red\"},${hp}] }\n");
     accepts("fn f() as Boss { title @a actionbar \"HP ${hp}\" }\n");
     accepts("fn f() as Boss { bossbar set t:bar name \"Boss ${hp}\" }\n");
@@ -654,7 +671,14 @@ fn a_splice_in_a_text_component_displays_its_value() {
     accepts(
         "fn f() as Boss { tellraw @a {\"score\":{\"name\":\"${this}\",\"objective\":\"hp\"}} }\n",
     );
-    accepts("fn f() as Boss { tellraw @a {\"text\":\"\\\"quoted\\\" ${hp}\",\"bold\":true} }\n");
+    accepts(
+        "fn f() as Boss { tellraw @a [\"\\\"quoted\\\" ${hp}\",{\"text\":\"\",\"bold\":true}] }\n",
+    );
+    // A field that takes a plain string cannot hold a component (#127).
+    rejects(
+        "fn f() as Boss { tellraw @a {\"text\":\"HP: ${hp * 2}\"} }\n",
+        "a run-time value cannot be spliced into this string of a text component",
+    );
     // Only JSON strings are interpolated.
     rejects(
         "fn f() as Boss { tellraw @a {text:'HP ${hp}'} }\n",

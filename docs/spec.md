@@ -1170,6 +1170,12 @@ an assignment operator or `(`, `.`, `[`) is a vanilla command
     component (`string` with `"interpret": true` so quotes are omitted; `float`
     displays as SNBT `1.5f`); an entity or query becomes a `{"selector": ...}`
     component; a constant folds into the surrounding text.
+  - Only a string that stands where a component is read becomes an array: the
+    argument itself, an element of a component array, of `extra` or of `with`,
+    a `separator`, or a `hover_event`'s `value`. A field that takes a plain
+    string (`text`, `color`, a `click_event`'s `command`, a `score`'s `name`)
+    takes a constant or an entity's selector as text; a run-time value there is
+    a compile error, since 26.3 reads the field with a string codec.
   - Inside quoted strings of non-component arguments (such as `say "HP: ${hp}"`),
     splicing a runtime `score` or `nbt` place is a compile error unless marked
     `dyn ${hp}`, because the game would print the literal holder name `@s hp`.

@@ -1271,7 +1271,10 @@ Decisions.
   `"HP: ${hp} / ${MAX}"` into
   `["HP: ",{"score":{"name":"@s","objective":"hp"}}," / 500"]`. A splice
   in component position becomes the component object; the author's own
-  text around it is not re-serialised.
+  text around it is not re-serialised. Only a string in component
+  position becomes an array (#127): 26.3 reads `text`, `color` and the
+  other plain fields with a string codec, and refuses
+  `{"text":["x ",{...}]}`, so a run-time value there is an error.
 - The component by type: a `score` place is `score`; a computed value a
   temporary, then `score`; an `nbt` global or local is `storage` on its
   path; an `nbt` field of an entity `storage` on `<ns>:seam/e/$(id0)`,

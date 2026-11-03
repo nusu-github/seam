@@ -171,6 +171,114 @@ const MOVERS: &[&str] = &["tp", "teleport", "ride", "spreadplayers"];
 /// executor: a selector, or a position.
 const RESOLVED_KEYS: &[&str] = &["selector", "name", "entity", "block"];
 
+/// Whether the string that opens at byte `at` of a text component argument
+/// stands where a component is read (#127): the argument itself, an element
+/// of a component array, of `extra` or of `with`, a `separator`, or the
+/// `value` of a `hover_event`. Other fields, such as `text`, `color` or a
+/// `click_event`'s `command`, take a plain string. The `skip` ranges (the
+/// placeholders of splices) are values, not read.
+///
+/// ```
+/// use seam_mc::command::component_position as at;
+/// assert!(at("\"x\"", 0, &[]));
+/// assert!(at("[\"\",\"x\"]", 4, &[]));
+/// assert!(at("{\"text\":\"a\",\"extra\":[\"x\"]}", 21, &[]));
+/// assert!(at("{text:'a',with:[1,'x']}", 18, &[]));
+/// assert!(at("{\"text\":\"\",\"hover_event\":{\"action\":\"show_text\",\"value\":\"x\"}}", 55, &[]));
+/// assert!(!at("{\"text\":\"x\"}", 8, &[]));
+/// assert!(!at("[\"\",{\"text\":\"x\",\"color\":\"red\"}]", 12, &[]));
+/// assert!(!at("{\"click_event\":{\"action\":\"run_command\",\"command\":\"x\"}}", 49, &[]));
+/// assert!(!at("{\"text\":\"\"}", 1, &[]));
+/// ```
+pub fn component_position(text: &str, at: usize, skip: &[Range<usize>]) -> bool {
+    #[derive(Clone, Copy, PartialEq)]
+    enum Slot {
+        Component,
+        List,
+        Plain,
+    }
+    struct Frame {
+        array: bool,
+        slot: Slot,
+        /// The key this container is the value of.
+        own: Option<String>,
+        /// The key whose value comes next, in an object.
+        key: Option<String>,
+    }
+    let slot = |stack: &[Frame]| match stack.last() {
+        None => Slot::Component,
+        Some(frame) if frame.array => match frame.slot {
+            Slot::Plain => Slot::Plain,
+            _ => Slot::Component,
+        },
+        Some(frame) => match (frame.slot, frame.key.as_deref()) {
+            (_, None) => Slot::Plain,
+            (Slot::Component, Some("extra" | "with")) => Slot::List,
+            (Slot::Component, Some("separator")) => Slot::Component,
+            (_, Some("value")) if frame.own.as_deref() == Some("hover_event") => Slot::Component,
+            _ => Slot::Plain,
+        },
+    };
+    let bytes = text.as_bytes();
+    let mut stack: Vec<Frame> = Vec::new();
+    let mut last = String::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        if let Some(range) = skip.iter().find(|r| r.start <= i && i < r.end) {
+            i = range.end;
+            continue;
+        }
+        match bytes[i] {
+            quote @ (b'"' | b'\'') => {
+                if i == at {
+                    return slot(&stack) == Slot::Component;
+                }
+                let mut end = i + 1;
+                while end < bytes.len() && bytes[end] != quote {
+                    end += if bytes[end] == b'\\' { 2 } else { 1 };
+                }
+                last = text[i + 1..end.min(bytes.len())].to_owned();
+                i = end;
+            }
+            open @ (b'{' | b'[') => {
+                let own = stack.last().and_then(|frame| frame.key.clone());
+                let slot = slot(&stack);
+                stack.push(Frame {
+                    array: open == b'[',
+                    slot,
+                    own,
+                    key: None,
+                });
+            }
+            b'}' | b']' => {
+                stack.pop();
+            }
+            b':' => {
+                if let Some(frame) = stack.last_mut() {
+                    frame.key = Some(std::mem::take(&mut last));
+                }
+            }
+            b',' => {
+                if let Some(frame) = stack.last_mut().filter(|frame| !frame.array) {
+                    frame.key = None;
+                }
+            }
+            b if b.is_ascii_alphanumeric() || b == b'_' => {
+                let start = i;
+                while i + 1 < bytes.len()
+                    && (bytes[i + 1].is_ascii_alphanumeric() || bytes[i + 1] == b'_')
+                {
+                    i += 1;
+                }
+                last = text[start..=i].to_owned();
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    false
+}
+
 /// What an `execute` prefix has provided so far.
 #[derive(Clone, Copy, Debug, Default)]
 struct Provided {

@@ -2028,8 +2028,10 @@ impl Checker {
 
     /// Where each splice stands (design 3.11, #16). Inside a text component
     /// argument it becomes a component, in component position
-    /// (`["", ${hp}]`) or inside a double-quoted string (`"HP: ${hp}"`),
-    /// which the lowering reads from `text_splices`; inside a
+    /// (`["", ${hp}]`) or inside a double-quoted string that stands where
+    /// a component is read (`"HP: ${hp}"`, #127), which the lowering reads
+    /// from `text_splices`; in a field that takes a plain string (`text`)
+    /// a run-time value is an error; inside a
     /// single-quoted string it is an error, since only JSON text is
     /// interpolated. Inside quoted text of any other argument a run-time
     /// value is an error: its place would land as text for the player to
@@ -2052,11 +2054,21 @@ impl Checker {
         let skip: Vec<std::ops::Range<usize>> = placed.iter().map(|(new, _)| new.clone()).collect();
         for (splice, (new, _)) in command.splices.iter().zip(placed) {
             let ty = self.types.get(&splice.expr.span());
-            let in_component = components
+            let component = components
                 .iter()
-                .any(|c| c.start <= new.start && new.end <= c.end);
+                .find(|c| c.start <= new.start && new.end <= c.end);
             let quote = seam_mc::snbt::quote_at(text, new.start, &skip);
-            if in_component {
+            // A field that takes a plain string, such as `text` (#127).
+            let plain = component.is_some_and(|c| {
+                let inner: Vec<_> = skip
+                    .iter()
+                    .filter(|r| c.start <= r.start && r.end <= c.end)
+                    .map(|r| r.start - c.start..r.end - c.start)
+                    .collect();
+                matches!(quote, Some((b'"', open))
+                    if !seam_mc::command::component_position(&text[c.clone()], open - c.start, &inner))
+            });
+            if component.is_some() && !plain {
                 match quote {
                     Some((b'"', open)) => match string_end(text, new.end, &skip) {
                         Some(close) => {
@@ -2093,6 +2105,17 @@ impl Checker {
                     Expr::Field { name, .. } => format!("`{}`", name.name),
                     _ => "the expression".to_owned(),
                 };
+                if plain {
+                    self.error(
+                        Diagnostic::error(
+                            "a run-time value cannot be spliced into this string of a text component",
+                        )
+                        .with_label(splice.expr.span(), "a run-time value")
+                        .with_note("the game reads this field as a plain string, which cannot hold the component that displays the value")
+                        .with_help(r#"move the value into a component of `extra`, as in `{"text":"HP ","extra":[${hp}]}`, or write `dyn ${...}`"#),
+                    );
+                    continue;
+                }
                 self.error(
                     Diagnostic::error(
                         "`${...}` inside quoted text splices the place of the value, not the value",

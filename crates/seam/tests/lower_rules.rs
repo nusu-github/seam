@@ -2980,6 +2980,19 @@ fn a_string_constant_in_a_quoted_string_is_escaped_for_it() {
 }
 
 #[test]
+fn a_quoted_string_becomes_an_array_only_in_component_position() {
+    // #127: `extra`, `with` and a `hover_event`'s `value` read components;
+    // `text` and the `name` of a `score` read plain strings.
+    let body = "const Q = \"q\"\nfn f() {\n  tellraw @a {\"text\":\"a\",\"extra\":[\"x ${n}\"]}\n  tellraw @a {\"text\":\"\",\"hover_event\":{\"action\":\"show_text\",\"value\":\"x ${n}\"}}\n  tellraw @a {\"text\":\"x ${Q}\"}\n  for b in @e[Boss] { tellraw @a {\"score\":{\"name\":\"${b}\",\"objective\":\"hp\"}} }\n}\n";
+    insta::assert_snapshot!(function(&format!("score n: int\n{body}"), "f").join("\n"), @r##"
+    tellraw @a {"text":"a","extra":[["x ",{"score":{"name":"#n","objective":"t.seam"}}]]}
+    tellraw @a {"text":"","hover_event":{"action":"show_text","value":["x ",{"score":{"name":"#n","objective":"t.seam"}}]}}
+    tellraw @a {"text":"x q"}
+    execute as @e[type=zombie,tag=t.Boss] run tellraw @a {"score":{"name":"@s","objective":"hp"}}
+    "##);
+}
+
+#[test]
 fn a_string_constant_with_a_space_is_a_component_in_component_position() {
     // #129: the checker reads it quoted there, as the lowering writes it.
     let body =
