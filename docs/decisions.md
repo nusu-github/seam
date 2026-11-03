@@ -2466,8 +2466,9 @@ Decision.
 - A rotation is an angle inside the key's extent: the pitch in -90..90, where
   `Entity.setXRot` clamps it, and the yaw in -180..180, where the predicate wraps
   it, 180 and -180 being one direction. Its ends are taken as vanilla reads them,
-  as `float`, so that `10.0000001 <= y_rotation <= 10` is the one direction
-  vanilla matches. An end beyond the extent is an error. Both ends are written,
+  as `float`, and written as that `float`, so that `10.0000001 <= y_rotation <= 10`
+  is one direction (`y_rotation=10`) and vanilla compares the very ends the
+  compiler did. An end beyond the extent is an error. Both ends are written,
   an open one as the end of the extent, so the ends vanilla puts in for an open
   one never apply; a range over the whole extent leaves the key out, since
   `y_rotation=-180..180` wraps to one direction. A range from a higher to a

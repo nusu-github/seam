@@ -81,21 +81,27 @@ pub fn key_range(
     // `-0` reads as 0; write it so.
     let number = |value: f64| format!("{}", if value == 0.0 { 0.0 } else { value });
     if let Some((min, max)) = rotation_extent(key) {
-        let (low, high) = (low.unwrap_or(min), high.unwrap_or(max));
-        let read = |value: f64| f64::from(value as f32);
-        let beyond = |value: f64| read(value) < min || read(value) > max;
-        if beyond(low) || beyond(high) {
+        // The `float` of each end is compared and written: Rust writes the
+        // shortest text that reads back as that `float`, so vanilla reads
+        // what was compared, not a second rounding of the source's number.
+        let (min, max) = (min as f32, max as f32);
+        let (low, high) = (
+            low.map_or(min, |v| v as f32),
+            high.map_or(max, |v| v as f32),
+        );
+        if [low, high].iter().any(|value| *value < min || *value > max) {
             return Err(KeyRangeError::Beyond {
-                low: min,
-                high: max,
+                low: f64::from(min),
+                high: f64::from(max),
             });
         }
-        return Ok(if read(low) == min && read(high) == max {
+        let write = |value: f32| format!("{}", if value == 0.0 { 0.0 } else { value });
+        return Ok(if low == min && high == max {
             None
-        } else if read(low) == read(high) {
-            Some(number(low))
+        } else if low == high {
+            Some(write(low))
         } else {
-            Some(format!("{}..{}", number(low), number(high)))
+            Some(format!("{}..{}", write(low), write(high)))
         });
     }
     if high.is_some_and(|value| value < 0.0) {
@@ -267,13 +273,17 @@ mod tests {
         // extent, an end on the extent's edge.
         assert_eq!(
             range("y_rotation", Some(10.000_000_1), Some(10.0)).as_deref(),
-            Some("10.0000001")
+            Some("10")
         );
         assert_eq!(
             range("y_rotation", Some(-180.0), Some(179.999_999_99)),
             None
         );
         assert_eq!(range("y_rotation", None, Some(180.000_000_1)), None);
+        assert_eq!(
+            range("x_rotation", Some(-0.0), Some(0.1)).as_deref(),
+            Some("0..0.1")
+        );
         assert_eq!(
             key_range("y_rotation", Some(0.0), Some(360.0)),
             Err(KeyRangeError::Beyond {
