@@ -38,6 +38,11 @@ scoreboard players operation #n rg.seam = #here.$t0 rg.seam
 execute store result score #joined.$t0 rg.seam if entity @e[type=marker,tag=rg.Spot,scores={f=1..,g=2..}]
 scoreboard players operation #n rg.seam = #joined.$t0 rg.seam
 
+==> data/rg/function/joined_blank.mcfunction <==
+# rg:joined_blank  {}
+execute store result score #joined_blank.$t0 rg.seam if entity @e[type=marker,tag=rg.Spot,scores={f=1..,g=..2147483647}]
+scoreboard players operation #n rg.seam = #joined_blank.$t0 rg.seam
+
 ==> data/rg/function/levels.mcfunction <==
 # rg:levels  {}
 execute store result score #levels.$t0 rg.seam if entity @a[level=0..10]
@@ -65,6 +70,11 @@ scoreboard players operation #n rg.seam = #pitch_band.$t0 rg.seam
 # rg:pitch_down  {}
 execute store result score #pitch_down.$t0 rg.seam if entity @e[type=marker,tag=rg.Dir,x_rotation=0..90]
 scoreboard players operation #n rg.seam = #pitch_down.$t0 rg.seam
+
+==> data/rg/function/pitch_steep.mcfunction <==
+# rg:pitch_steep  {}
+execute store result score #pitch_steep.$t0 rg.seam if entity @e[type=marker,tag=rg.Dir,x_rotation=45..-45]
+scoreboard players operation #n rg.seam = #pitch_steep.$t0 rg.seam
 
 ==> data/rg/function/pitch_up.mcfunction <==
 # rg:pitch_up  {}
@@ -176,6 +186,11 @@ scoreboard players operation #n rg.seam = #here.$t0 rg.seam
 execute store result score #joined.$t0 rg.seam if entity @e[type=marker,tag=rg.Spot,scores={f=1..,g=2..}]
 scoreboard players operation #n rg.seam = #joined.$t0 rg.seam
 
+==> data/rg/function/joined_blank.mcfunction <==
+# rg:joined_blank  {}
+execute store result score #joined_blank.$t0 rg.seam if entity @e[type=marker,tag=rg.Spot,scores={f=1..,g=..2147483647}]
+scoreboard players operation #n rg.seam = #joined_blank.$t0 rg.seam
+
 ==> data/rg/function/levels.mcfunction <==
 # rg:levels  {}
 execute store result score #levels.$t0 rg.seam if entity @a[level=0..10]
@@ -203,6 +218,11 @@ scoreboard players operation #n rg.seam = #pitch_band.$t0 rg.seam
 # rg:pitch_down  {}
 execute store result score #pitch_down.$t0 rg.seam if entity @e[type=marker,tag=rg.Dir,x_rotation=0..90]
 scoreboard players operation #n rg.seam = #pitch_down.$t0 rg.seam
+
+==> data/rg/function/pitch_steep.mcfunction <==
+# rg:pitch_steep  {}
+execute store result score #pitch_steep.$t0 rg.seam if entity @e[type=marker,tag=rg.Dir,x_rotation=45..-45]
+scoreboard players operation #n rg.seam = #pitch_steep.$t0 rg.seam
 
 ==> data/rg/function/pitch_up.mcfunction <==
 # rg:pitch_up  {}

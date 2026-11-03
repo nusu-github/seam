@@ -197,36 +197,48 @@ fn parts(selector: &str) -> Option<Parts<'_>> {
     })
 }
 
-/// The tests of a `scores` value, `{hp=1..,mp=..3}`. Vanilla reads the value
-/// into a `HashMap`, so an objective written twice keeps its last range.
-/// `None` for text that is not one.
+/// The tests of a `scores` value, `{hp=1..,mp=..3}`, read as vanilla reads
+/// it: blanks between the parts, a comma after an entry optional, and an
+/// objective written twice keeping its last range (the value is read into a
+/// `HashMap`). `None` for text that is not one.
 ///
 /// ```
 /// use seam_mc::selector::score_tests;
 /// let tests = score_tests("{f=5.., g=1, f=..10}").unwrap();
 /// assert_eq!(tests.len(), 2);
 /// assert_eq!((tests[1].objective.as_str(), tests[1].low, tests[1].high), ("f", None, Some(10)));
+/// assert_eq!(score_tests("{ a.b = 1.. c=2 }").unwrap().len(), 2);
 /// assert!(score_tests("{f=1.5}").is_none());
+/// assert!(score_tests("{,}").is_none());
 /// ```
 pub fn score_tests(value: &str) -> Option<Vec<ScoreTest>> {
-    let value = value.trim().strip_prefix('{')?.strip_suffix('}')?;
+    let mut rest = value.trim().strip_prefix('{')?.strip_suffix('}')?;
     let mut tests: Vec<ScoreTest> = Vec::new();
-    for entry in split_top_level(value) {
-        let entry = entry.trim();
-        if entry.is_empty() {
-            continue;
+    // `StringReader.readUnquotedString`, then the characters
+    // `MinMaxBounds$Ints` reads.
+    let unquoted = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '+');
+    let number = |c: char| c.is_ascii_digit() || matches!(c, '-' | '.');
+    loop {
+        rest = rest.trim_start();
+        if rest.is_empty() {
+            return Some(tests);
         }
-        let (objective, range) = entry.split_once('=')?;
-        let (low, high) = crate::range::parse_int_range(range.trim())?;
-        let objective = objective.trim().to_owned();
+        let (objective, after) = rest.split_at(rest.find(|c| !unquoted(c)).unwrap_or(rest.len()));
+        let after = after.trim_start().strip_prefix('=')?.trim_start();
+        let (range, after) = after.split_at(after.find(|c| !number(c)).unwrap_or(after.len()));
+        let (low, high) = crate::range::parse_int_range(range)?;
+        if objective.is_empty() {
+            return None;
+        }
         tests.retain(|t| t.objective != objective);
         tests.push(ScoreTest {
-            objective,
+            objective: objective.to_owned(),
             low,
             high,
         });
+        let after = after.trim_start();
+        rest = after.strip_prefix(',').unwrap_or(after);
     }
-    Some(tests)
 }
 
 /// Intersect `test` into `tests`; false when no score passes them, `test`
@@ -253,7 +265,7 @@ fn has_value(test: &ScoreTest) -> bool {
 }
 
 /// `scores={...}` of `tests`, each objective once: vanilla keeps only the
-/// last test of an objective written twice. `None` when two tests of one
+/// last test of an objective written twice. `None` when the tests of an
 /// objective leave no score.
 pub fn scores_arg(tests: &[ScoreTest]) -> Option<String> {
     let mut merged = Vec::new();
@@ -264,7 +276,13 @@ pub fn scores_arg(tests: &[ScoreTest]) -> Option<String> {
     }
     let entries: Vec<String> = merged
         .iter()
-        .map(|t| format!("{}={}", t.objective, crate::range::int_range(t.low, t.high)))
+        .map(|t| {
+            // An end beyond the 32 bits, which vanilla cannot read, passes
+            // the scores the 32-bit end does.
+            let low = t.low.map(|low| low.max(i64::from(i32::MIN)));
+            let high = t.high.map(|high| high.min(i64::from(i32::MAX)));
+            format!("{}={}", t.objective, crate::range::int_range(low, high))
+        })
         .collect();
     Some(format!("scores={{{}}}", entries.join(",")))
 }
@@ -485,6 +503,12 @@ mod tests {
         assert_eq!(
             scores_arg(&[test("hp", Some(2_147_483_647), None)]).as_deref(),
             Some("scores={hp=2147483647..}")
+        );
+        // A `scores` written out may reach beyond them; vanilla could not
+        // read that end.
+        assert_eq!(
+            scores_arg(&[test("hp", Some(-2_147_483_649), Some(2_147_483_648))]).as_deref(),
+            Some("scores={hp=-2147483648..2147483647}")
         );
     }
 }

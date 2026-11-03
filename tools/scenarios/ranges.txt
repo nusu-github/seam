@@ -66,6 +66,10 @@ scoreboard players get #n rg.seam
 function rg:pitch_band
 scoreboard players get #n rg.seam
 !expect has 3
+# The pitch's arc across 180: steeper than 45 up or down
+function rg:pitch_steep
+scoreboard players get #n rg.seam
+!expect has 4
 # Distance: a negative low end raised to 0, two tests as one range
 execute positioned 0 -60 0 run function rg:near
 scoreboard players get #n rg.seam
@@ -85,6 +89,12 @@ scoreboard players get #n rg.seam
 function rg:joined
 scoreboard players get #n rg.seam
 !expect has 2
+# Blanks for commas and an end beyond 32 bits, read as vanilla reads them: s0, s2 and s6 have f >= 1
+function rg:joined_blank
+scoreboard players get #n rg.seam
+!expect has 3
+execute if entity @e[type=marker,scores={ f=1.. g=2.. }]
+!expect Count: 2
 # Score tests beyond 32 bits in a body: never, and its negation always
 function rg:beyond
 scoreboard players get #n rg.seam

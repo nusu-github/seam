@@ -106,9 +106,10 @@ impl Lowerer<'_> {
                     let low = end(self.selector_bound(low)?, *low_op == BinaryOp::Lt, 1.0);
                     let high = end(self.selector_bound(high)?, *high_op == BinaryOp::Lt, -1.0);
                     // Vanilla refuses to read a range whose low end is above
-                    // its high end, and the function would not load; a yaw's
-                    // range is the arc across 180 instead (`FloatDegrees`).
-                    if key.name != "y_rotation" && low > high {
+                    // its high end, and the function would not load; a
+                    // rotation's range is the arc across 180 instead
+                    // (`FloatDegrees`).
+                    if !is_rotation(&key.name) && low > high {
                         return Err(self.error(
                             key.span,
                             "this selector matches no entity",
@@ -167,7 +168,7 @@ impl Lowerer<'_> {
                 }
                 Err(KeyRangeError::Beyond { low, high }) => {
                     let note = if range.key == "y_rotation" {
-                        "vanilla reads a yaw wrapped into -180..180; a range from a higher to a lower end is the arc across 180, as in `170 <= y_rotation <= -170`"
+                        "vanilla reads a yaw wrapped into -180..180, where 180 and -180 are one direction; a range from a higher to a lower end is the arc across 180, as in `170 <= y_rotation <= -170`"
                     } else {
                         "the game keeps an entity's pitch in -90..90"
                     };
@@ -204,8 +205,8 @@ impl Lowerer<'_> {
 
     /// The test `low <= key <= high`, either end open: a score field's goes
     /// among the score tests, a vanilla range key's intersects the key's
-    /// earlier tests. A yaw's range may be an arc across 180, which two
-    /// tests could cut in two, so `y_rotation` is tested once.
+    /// earlier tests. A rotation's range may be an arc across 180, which a
+    /// second test could cut in two, so a rotation key is tested once.
     fn key_test(
         &mut self,
         class: ClassId,
@@ -234,12 +235,12 @@ impl Lowerer<'_> {
             out.parts.push(String::new());
             return Ok(());
         };
-        if key.name == "y_rotation" {
+        if is_rotation(&key.name) {
             self.errors.push(
-                Diagnostic::error("`y_rotation` is tested twice")
+                Diagnostic::error(format!("`{}` is tested twice", key.name))
                     .with_label(key.span, "tested again here")
                     .with_label(known.span, "first tested here")
-                    .with_help("write the yaw's range once, as in `-45 <= y_rotation <= 45`; a range from a higher to a lower end is the arc across 180"),
+                    .with_help(format!("write its range once, as in `-45 <= {} <= 45`; a range from a higher to a lower end is the arc across 180", key.name)),
             );
             return Err(Failed);
         }
@@ -265,6 +266,11 @@ impl Lowerer<'_> {
             _ => Err(self.unsupported(expr.span(), "a run-time value in a selector")),
         }
     }
+}
+
+/// `x_rotation` and `y_rotation`, whose ranges vanilla wraps.
+fn is_rotation(key: &str) -> bool {
+    matches!(key, "x_rotation" | "y_rotation")
 }
 
 fn number(bound: Bound) -> f64 {

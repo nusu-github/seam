@@ -66,59 +66,54 @@ fn rotation_extent(key: &str) -> Option<(f64, f64)> {
 ///   a negative end: a negative high end leaves no value, a negative low end
 ///   is raised to 0. The key stays, since `distance` keeps the selector in
 ///   the execution dimension and `level` keeps it to players.
-/// - Vanilla reads a rotation's open ends as 0 and 359 and wraps both ends
-///   into `-180..180` (`createRotationPredicate`), so both are written, an
-///   open one as the end of the key's extent, and an end beyond the extent
-///   is an error. The whole extent leaves the key out: `-180..180` would
-///   wrap to `-180..-180`. A `y_rotation` range whose low end is above its
-///   high end is the arc across 180, as vanilla reads it; a pitch does not
-///   wrap.
+/// - A rotation's ends are taken as vanilla reads them, as `float`. Vanilla
+///   reads an open end as 0 or 359 and wraps both ends into `-180..180`
+///   (`createRotationPredicate`), so both are written, an open one as the end
+///   of the key's extent, and an end beyond the extent is an error. The whole
+///   extent leaves the key out: `-180..180` would wrap to `-180..-180`. A low
+///   end above the high end is the arc across 180, as vanilla reads it; for
+///   the pitch, that is the two steep ends of its extent.
 pub fn key_range(
     key: &str,
     low: Option<f64>,
     high: Option<f64>,
 ) -> Result<Option<String>, KeyRangeError> {
-    let (low, high) = match rotation_extent(key) {
-        Some((min, max)) => {
-            let beyond = |end: Option<f64>| end.is_some_and(|value| value < min || value > max);
-            if beyond(low) || beyond(high) {
-                return Err(KeyRangeError::Beyond {
-                    low: min,
-                    high: max,
-                });
-            }
-            let (low, high) = (low.unwrap_or(min), high.unwrap_or(max));
-            // Vanilla reads each end as a `float`.
-            if low as f32 == min as f32 && high as f32 == max as f32 {
-                return Ok(None);
-            }
-            if low > high && key != "y_rotation" {
-                return Err(KeyRangeError::Empty);
-            }
-            (Some(low), Some(high))
-        }
-        None => {
-            if high.is_some_and(|value| value < 0.0) {
-                return Err(KeyRangeError::Empty);
-            }
-            let low = match low {
-                Some(value) if value > 0.0 => Some(value),
-                Some(_) => Some(0.0),
-                None => high.is_none().then_some(0.0),
-            };
-            if let (Some(low), Some(high)) = (low, high)
-                && low > high
-            {
-                return Err(KeyRangeError::Empty);
-            }
-            if key == "level" && low.is_some_and(|value| value > f64::from(i32::MAX)) {
-                return Err(KeyRangeError::Empty);
-            }
-            (low, high)
-        }
-    };
     // `-0` reads as 0; write it so.
     let number = |value: f64| format!("{}", if value == 0.0 { 0.0 } else { value });
+    if let Some((min, max)) = rotation_extent(key) {
+        let (low, high) = (low.unwrap_or(min), high.unwrap_or(max));
+        let read = |value: f64| f64::from(value as f32);
+        let beyond = |value: f64| read(value) < min || read(value) > max;
+        if beyond(low) || beyond(high) {
+            return Err(KeyRangeError::Beyond {
+                low: min,
+                high: max,
+            });
+        }
+        return Ok(if read(low) == min && read(high) == max {
+            None
+        } else if read(low) == read(high) {
+            Some(number(low))
+        } else {
+            Some(format!("{}..{}", number(low), number(high)))
+        });
+    }
+    if high.is_some_and(|value| value < 0.0) {
+        return Err(KeyRangeError::Empty);
+    }
+    let low = match low {
+        Some(value) if value > 0.0 => Some(value),
+        Some(_) => Some(0.0),
+        None => high.is_none().then_some(0.0),
+    };
+    if let (Some(low), Some(high)) = (low, high)
+        && low > high
+    {
+        return Err(KeyRangeError::Empty);
+    }
+    if key == "level" && low.is_some_and(|value| value > f64::from(i32::MAX)) {
+        return Err(KeyRangeError::Empty);
+    }
     Ok(Some(match (low, high) {
         (Some(low), Some(high)) if low == high => number(low),
         (low, high) => format!(
@@ -265,9 +260,20 @@ mod tests {
         assert_eq!(range("y_rotation", Some(-180.0), None), None);
         assert_eq!(range("x_rotation", None, Some(90.0)), None);
         assert_eq!(
-            key_range("x_rotation", Some(45.0), Some(-45.0)),
-            Err(KeyRangeError::Empty)
+            range("x_rotation", Some(45.0), Some(-45.0)).as_deref(),
+            Some("45..-45")
         );
+        // The ends as vanilla reads them, as `float`: one direction, the whole
+        // extent, an end on the extent's edge.
+        assert_eq!(
+            range("y_rotation", Some(10.000_000_1), Some(10.0)).as_deref(),
+            Some("10.0000001")
+        );
+        assert_eq!(
+            range("y_rotation", Some(-180.0), Some(179.999_999_99)),
+            None
+        );
+        assert_eq!(range("y_rotation", None, Some(180.000_000_1)), None);
         assert_eq!(
             key_range("y_rotation", Some(0.0), Some(360.0)),
             Err(KeyRangeError::Beyond {

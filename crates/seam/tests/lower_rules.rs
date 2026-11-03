@@ -2452,10 +2452,6 @@ fn tests_of_one_range_key_are_one_argument() {
         grunt_selector("level >= 2, 1 <= level <= 9, level < 7").as_deref(),
         Ok("@e[type=husk,tag=t.Grunt,level=2..6]")
     );
-    assert_eq!(
-        grunt_selector("x_rotation >= -30, x_rotation <= 30").as_deref(),
-        Ok("@e[type=husk,tag=t.Grunt,x_rotation=-30..30]")
-    );
     let errors = grunt_selector("distance <= 1, distance >= 2").unwrap_err();
     assert!(
         errors
@@ -2463,14 +2459,19 @@ fn tests_of_one_range_key_are_one_argument() {
             .any(|m| m.contains("this selector matches no entity")),
         "{errors:?}"
     );
-    // A yaw's range may be an arc, which a second test could cut in two.
-    let errors = grunt_selector("y_rotation >= 0, y_rotation <= 90").unwrap_err();
-    assert!(
-        errors
-            .iter()
-            .any(|m| m.contains("`y_rotation` is tested twice")),
-        "{errors:?}"
-    );
+    // A rotation's range may be an arc, which a second test could cut in two.
+    for (args, key) in [
+        ("y_rotation >= 0, y_rotation <= 90", "y_rotation"),
+        ("x_rotation >= -30, x_rotation <= 30", "x_rotation"),
+    ] {
+        let errors = grunt_selector(args).unwrap_err();
+        assert!(
+            errors
+                .iter()
+                .any(|m| m.contains(&format!("`{key}` is tested twice"))),
+            "{errors:?}"
+        );
+    }
     // A `scores` written out joins the score fields' tests.
     assert_eq!(
         grunt_selector("scores = {phase=1..}, hp >= 5").as_deref(),
@@ -2479,6 +2480,12 @@ fn tests_of_one_range_key_are_one_argument() {
     assert_eq!(
         grunt_selector("hp >= 5, scores = {hp=..10}").as_deref(),
         Ok("@e[type=husk,tag=t.Grunt,scores={hp=5..10}]")
+    );
+    // Read as vanilla reads it: blanks, an optional comma, ends beyond the
+    // 32 bits.
+    assert_eq!(
+        grunt_selector("scores = { phase=1.. hp=..2147483648 }").as_deref(),
+        Ok("@e[type=husk,tag=t.Grunt,scores={phase=1..,hp=..2147483647}]")
     );
     let errors = grunt_selector("scores = {hp=..3}, hp >= 5").unwrap_err();
     assert!(
@@ -2510,18 +2517,15 @@ fn a_rotation_range_writes_both_ends() {
         grunt_selector("-180 <= y_rotation <= 180").as_deref(),
         Ok("@e[type=husk,tag=t.Grunt]")
     );
-    // A yaw's range from a higher to a lower end is the arc across 180; a
-    // pitch does not wrap.
+    // A rotation's range from a higher to a lower end is the arc across 180:
+    // for the pitch, its two steep ends.
     assert_eq!(
         grunt_selector("170 <= y_rotation <= -170").as_deref(),
         Ok("@e[type=husk,tag=t.Grunt,y_rotation=170..-170]")
     );
-    let errors = grunt_selector("45 <= x_rotation <= -45").unwrap_err();
-    assert!(
-        errors
-            .iter()
-            .any(|m| m.contains("this selector matches no entity")),
-        "{errors:?}"
+    assert_eq!(
+        grunt_selector("45 <= x_rotation <= -45").as_deref(),
+        Ok("@e[type=husk,tag=t.Grunt,x_rotation=45..-45]")
     );
     let errors = grunt_selector("0 <= y_rotation <= 360").unwrap_err();
     assert!(

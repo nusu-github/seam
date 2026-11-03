@@ -1,8 +1,9 @@
 // Probe: selector ranges (D45). Rotation ranges with both ends written, the
-// whole yaw extent left out, the arc across 180; `distance` and `level` with
-// a negative low end raised to 0; two tests of one key as one argument; a
-// `scores` written out joined with a score field's test; score tests beyond
-// 32 bits in a body. Each function stores a count in `n`.
+// whole yaw extent left out, the arcs across 180 of the yaw and the pitch;
+// `distance` and `level` with a negative low end raised to 0; two tests of one
+// key as one argument; a `scores` written out joined with a score field's
+// test, and one with blanks for commas and an end beyond 32 bits; score tests
+// beyond 32 bits in a body. Each function stores a count in `n`.
 // Scenario: tools/scenarios/ranges.txt.
 namespace rg
 
@@ -42,7 +43,11 @@ fn yaw_north() {
 }
 
 fn pitch_band() {
-    n = count(@e[Dir, x_rotation >= -50, x_rotation <= 40])
+    n = count(@e[Dir, -50 <= x_rotation <= 40])
+}
+
+fn pitch_steep() {
+    n = count(@e[Dir, 45 <= x_rotation <= -45])
 }
 
 fn near() at {
@@ -63,6 +68,10 @@ fn levels() {
 
 fn joined() {
     n = count(@e[Spot, scores = {f=1..}, g >= 2])
+}
+
+fn joined_blank() {
+    n = count(@e[Spot, scores = { f=1.. g=..2147483648 }])
 }
 
 fn beyond() {
