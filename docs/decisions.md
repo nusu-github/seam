@@ -3,7 +3,7 @@
 One entry per design decision: context, decision, consequences, alternatives
 considered. Dates are when the decision was taken.
 
-## D1. Target Java Edition 26.3 and later only (2026-10-31)
+## D1. Target Java Edition 26.3 only (2026-10-31)
 
 Context. Java Edition 26.3 (2026-09-15) added arithmetic number providers in
 two registries (`context_int_provider`, `context_float_provider`), the
@@ -12,8 +12,10 @@ commands could only compute 32-bit integers through scoreboard operations and
 float arithmetic was impossible. The existing data pack languages (Debris,
 JMC, Bolt, wasmcraft2) predate this.
 
-Decision. The language targets 26.3 and later. Earlier versions are treated as
-a different instruction set and are not supported.
+Decision. The language targets 26.3; a later release is supported only once
+the compiler has been moved to it (see the addendum). Earlier versions are
+treated as a different instruction set and are not supported. (Amended
+2026-11-01: the decision first read "26.3 and later".)
 
 Consequences. Arithmetic has two lowering paths (scoreboard operations and
 providers) whose relative cost must be measured. Conditions can lower to
