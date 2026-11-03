@@ -89,6 +89,7 @@ fn main() -> ExitCode {
                 if let Some(limit) = chain_limit {
                     program.set_chain_limit(limit);
                 }
+                note_unswept(&program);
                 write_pack(&program, &out, &merge)
             }
             None => ExitCode::FAILURE,
@@ -137,6 +138,21 @@ fn check_file(path: &Path) -> Option<(SourceMap, seam::syntax::ast::Module, chec
             None
         }
     }
+}
+
+/// The note of D49: the records of these classes outlive a death the
+/// program does not see, because nothing sweeps them. Not a warning: a
+/// program whose mobs die only through its own `kill` needs no sweep.
+fn note_unswept(program: &Program) {
+    let classes = &program.unswept;
+    if classes.is_empty() {
+        return;
+    }
+    let verb = if classes.len() == 1 { "has" } else { "have" };
+    eprintln!(
+        "note: {} {verb} nbt fields and no `sweep every`; records of mobs that die outside `kill` stay in storage",
+        classes.join(", ")
+    );
 }
 
 fn profile(debug: bool) -> Profile {

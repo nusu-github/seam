@@ -8,6 +8,10 @@ use std::collections::BTreeMap;
 use crate::cost::{Cost, CostError, chain_cost, commands_cost, world_scans};
 use crate::mir::{Body, FnId, Program};
 
+/// The ids one run of `_rt/sweep` looks up, each a world scan when missing
+/// (spec 3.3, D49).
+pub const SWEEP_BATCH: u64 = 32;
+
 /// The limit the game starts with, `max_command_sequence_length`.
 pub const DEFAULT_CHAIN_LIMIT: u64 = 65536;
 
@@ -143,7 +147,28 @@ pub fn tick_report(program: &Program) -> String {
         }
     }
     for (id, period) in &program.periodic {
-        rows.push(function_row(program, *id, Some(*period), ""));
+        let path = &program.function(*id).path;
+        if path == "_rt/sweep" {
+            // A lookup by id has `limit=1`, which stops at a match; a missing
+            // id has none, so its lookup walks every loaded entity (D49).
+            let mut row = function_row(
+                program,
+                *id,
+                Some(*period),
+                "a world scan per missing id, 32 at most",
+            );
+            row.scans = Ok(Cost::constant(SWEEP_BATCH));
+            rows.push(row);
+        } else if path.ends_with(".every") {
+            rows.push(function_row(
+                program,
+                *id,
+                Some(*period),
+                "`poll every`; the wake while an instance runs",
+            ));
+        } else {
+            rows.push(function_row(program, *id, Some(*period), ""));
+        }
     }
     let mut out = String::from("per tick\n");
     let width = rows

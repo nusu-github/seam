@@ -1,6 +1,7 @@
 //! `seam build --merge` (#50, D31): a hand-written pack directory is copied
 //! into the output, tag files are merged, a collision is an error, and the
-//! compiler's function directory is cleared of stale files.
+//! compiler's function directory is cleared of stale files. Also the note
+//! `seam build` prints for the records nothing sweeps (D49).
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -144,4 +145,42 @@ fn the_function_directory_belongs_to_the_compiler() {
     let (ok, _, stderr) = build(&out, &[]);
     assert!(ok, "{stderr}");
     assert!(!stderr.contains("removed"), "{stderr}");
+}
+
+/// Run `seam <verb> <program> [-o <out>]`; returns success and stderr.
+fn run_on(verb: &str, program: &str, out: Option<&Path>) -> (bool, String) {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_seam"));
+    command.arg(verb).arg(repo().join(program));
+    if let Some(out) = out {
+        command.arg("-o").arg(out);
+    }
+    let output = command.output().expect("run seam");
+    (
+        output.status.success(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    )
+}
+
+#[test]
+fn build_notes_the_classes_whose_records_nothing_sweeps() {
+    // D49: one line per build, not a warning; `check` does not print it.
+    let (ok, stderr) = run_on("build", "tools/programs/mages.seam", Some(&fresh("note")));
+    assert!(ok, "{stderr}");
+    assert_eq!(
+        stderr
+            .lines()
+            .filter(|line| line.starts_with("note:"))
+            .collect::<Vec<_>>(),
+        [
+            "note: Mage has nbt fields and no `sweep every`; records of mobs that die outside `kill` stay in storage"
+        ],
+        "{stderr}"
+    );
+    let (ok, stderr) = run_on("check", "tools/programs/mages.seam", None);
+    assert!(ok && !stderr.contains("note:"), "{stderr}");
+    // A program with `sweep every`, or without `nbt` fields, gets none.
+    for program in ["tools/programs/sweep.seam", "examples/boss.seam"] {
+        let (ok, stderr) = run_on("build", program, Some(&fresh("quiet")));
+        assert!(ok && !stderr.contains("note:"), "{program}: {stderr}");
+    }
 }

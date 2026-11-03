@@ -78,15 +78,29 @@ impl Lowerer<'_> {
         // whose state lives in registers, with a running flag (3.8).
         let tag = owner.map(|_| self.scoped(&format!("co.{prefix}")));
         let running = fx.register(format!("#{prefix}.$running"));
-        let finish = match &tag {
-            Some(tag) => Command::raw(format!("tag @s remove {tag}")),
-            None => set(&running, 0),
+        // `poll every` (D49): an instance counts in `$active` while it runs,
+        // and its end counts it out.
+        let poll = match (decl.poll, owner, fx.reference) {
+            (Some((period, _)), Some(_), Some(reference)) => self
+                .coroutine_end(reference)
+                .map(|end| (period, end, fx.register(format!("#{prefix}.$active")))),
+            _ => None,
+        };
+        let finish = match (&tag, &poll) {
+            (Some(_), Some((_, end, _))) => Command::new(Body::Call(*end)),
+            (Some(tag), None) => Command::raw(format!("tag @s remove {tag}")),
+            (None, _) => set(&running, 0),
         };
         let cancel_all = match &tag {
             Some(tag) => Command::raw(format!("tag @e[tag={tag}] remove {tag}")),
             None => set(&running, 0),
         };
         self.coroutine_resets.push(cancel_all);
+        if let Some((_, _, active)) = &poll {
+            // The instances `cancel_all` reaches are not counted; those it
+            // misses, unloaded, are not resumed by the poll (D49).
+            self.coroutine_resets.push(set(active, 0));
+        }
         if !decl.body.awaits() {
             // No await: an ordinary function, with its entry checks when debugging.
             if self.profile == Profile::Debug {
@@ -130,6 +144,14 @@ impl Lowerer<'_> {
         };
         let base = fx.path.clone();
         let wake_id = self.add_function(format!("{base}.wake"), Row::EMPTY);
+        if let Some((period, _, active)) = &poll {
+            self.polls.push(periodic::Poll {
+                base: base.clone(),
+                period: *period,
+                active: active.clone(),
+                wake: wake_id,
+            });
+        }
         let poll_id = self.add_function(format!("{base}.poll"), Row::EMPTY);
         let resume_id = self.add_function(format!("{base}.resume"), resumed_row.clone());
         for id in [wake_id, poll_id] {
@@ -181,6 +203,12 @@ impl Lowerer<'_> {
             fx.entity_names = entity_names;
             if self.profile == Profile::Debug {
                 self.entry_checks(fx, decl, info)?;
+            }
+            if let Some((_, _, active)) = &poll {
+                // A restart of a running instance is not a second one.
+                fx.emit(
+                    add(active, 1).with(Modifier::Unless(Cond::Entity(format!("@s[tag={tag}]")))),
+                );
             }
             fx.emit(Command::raw(format!("tag @s add {tag}")));
         } else {

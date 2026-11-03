@@ -1164,6 +1164,9 @@ impl Lowerer<'_> {
             // singleton with a running flag (3.8).
             let mut command = if info.row.this == This::None {
                 set(&fx.register(format!("#{callee_prefix}.$running")), 0)
+            } else if let Some(end) = self.coroutine_end(reference) {
+                // `poll every`: counted out of `$active` with its tag (D49).
+                Command::new(Body::Call(end))
             } else {
                 Command::raw(format!(
                     "tag @s remove {}",

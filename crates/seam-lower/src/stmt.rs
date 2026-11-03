@@ -974,6 +974,14 @@ impl Lowerer<'_> {
                 {
                     fx.emit(Command::new(Body::Call(drop)));
                 }
+                // And ends the `poll every` instances it may run (D49).
+                if seam_mc::command::kills_executor(&text)
+                    && let Some(class) = fx.this
+                {
+                    for end in self.kill_ends(class) {
+                        fx.emit(Command::new(Body::Call(end)));
+                    }
+                }
                 let line = self.vanilla_line(text);
                 fx.emit(line);
                 for command in after {
