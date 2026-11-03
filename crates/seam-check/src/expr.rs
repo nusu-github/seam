@@ -49,6 +49,40 @@ impl Checker {
         )
     }
 
+    /// The value of an expression in a constant position (#18): a `const`
+    /// initializer, a `const for` bound, a `const if` condition, a
+    /// constant splice or selector argument. Folded by the shared
+    /// evaluator, recorded at its span for the lowering; an expression
+    /// with no value (an overflow, a result that is not finite) is an
+    /// error. `None` too when it reads a constant whose value is known only
+    /// per copy of a `const for`; the lowering folds it then.
+    pub(super) fn const_eval(&mut self, cx: &FnCtx, expr: &Expr) -> Option<Const> {
+        let result = eval(
+            expr,
+            &|name| match cx.lookup(name) {
+                Some(Binding::Local { value, .. }) => value.clone(),
+                Some(Binding::World { .. }) => None,
+                None => self.symbols.const_named(name).and_then(|c| c.value.clone()),
+            },
+            &|prefix, variant| self.variant_value(cx, prefix, variant),
+            &|span| match self.calls.get(&span) {
+                Some(CallTarget::Builtin(name)) => Some(*name),
+                _ => None,
+            },
+        );
+        match result {
+            Ok(value) => {
+                self.consts.insert(expr.span(), value.clone());
+                Some(value)
+            }
+            Err(EvalError::Invalid(span, message)) => {
+                self.error_at(span, message, "here");
+                None
+            }
+            Err(EvalError::Unknown) => None,
+        }
+    }
+
     /// The value of `Enum.Variant`, when `prefix` names an enum that no
     /// binding in scope shadows and `variant` is one of its variants.
     pub(super) fn variant_value(&self, cx: &FnCtx, prefix: &str, variant: &str) -> Option<Const> {
@@ -1120,7 +1154,7 @@ impl Checker {
                         };
                         if let SelValue::Name(ident) = value
                             && value_ty.is_some()
-                            && !self.consts.contains_key(&ident.span)
+                            && !self.is_constant(cx, &Expr::Name(ident.clone()))
                         {
                             self.error_at(
                                 ident.span,
@@ -1373,6 +1407,14 @@ impl Checker {
         for splice in &command.splices {
             let ty = self.expr(cx, row, &splice.expr);
             types.push(ty.clone());
+            // A constant splice is its value's text (#18).
+            if !splice.dynamic
+                && !matches!(ty, Some(Ty::Entity(..) | Ty::Unit) | None)
+                && !self.consts.contains_key(&splice.expr.span())
+                && self.is_constant(cx, &splice.expr)
+            {
+                self.const_eval(cx, &splice.expr);
+            }
             match ty {
                 Some(Ty::Unit) => self.error_at(
                     splice.expr.span(),
@@ -1507,10 +1549,21 @@ impl Checker {
         if let Some(value) = self.consts.get(&splice.expr.span()) {
             let text = match value {
                 Const::Int(n) => n.to_string(),
-                Const::Float(f) => seam_mc::snbt::float(*f),
+                Const::Float(f) => seam_mc::snbt::float32(*f as f32),
                 Const::Str(s) => s.clone(),
             };
             return (text, true);
+        }
+        // A constant known only per copy of a `const for`: a number of its
+        // type, read by shape only, since a bound of the argument may hold
+        // for every copy but not for the number put here; the lowering
+        // reads each copy's line against the tree.
+        if self.is_constant(cx, &splice.expr) {
+            return match ty {
+                Some(Ty::Float) => ("0.0".to_owned(), false),
+                Some(Ty::Str) => ("$seam_splice".to_owned(), false),
+                _ => ("0".to_owned(), false),
+            };
         }
         let location = match ty {
             Some(Ty::Float | Ty::Str) => Location::Nbt,
@@ -1800,14 +1853,32 @@ impl Checker {
             },
             Expr::Unary { expr: inner, .. } => self.is_constant(cx, inner),
             Expr::Binary { lhs, rhs, .. } => self.is_constant(cx, lhs) && self.is_constant(cx, rhs),
-            Expr::Call { callee, args, .. } => {
-                matches!(&**callee, Expr::Name(name) if name.name == "float" || name.name == "int")
+            // A built-in that folds, on constants (syntax 7).
+            Expr::Call { callee, args, span } => {
+                let builtin = match self.calls.get(span) {
+                    Some(CallTarget::Builtin(name)) => Some(*name),
+                    Some(CallTarget::Fn(_)) => None,
+                    // Not typed yet: a plain name of a built-in.
+                    None => match &**callee {
+                        Expr::Name(name) if cx.lookup(&name.name).is_none() => {
+                            FOLDING_BUILTINS.iter().copied().find(|b| *b == name.name)
+                        }
+                        _ => None,
+                    },
+                };
+                builtin.is_some_and(|name| FOLDING_BUILTINS.contains(&name))
                     && args.iter().all(|arg| self.is_constant(cx, arg))
             }
             _ => false,
         }
     }
 }
+
+/// The built-ins that fold on constant arguments (syntax 7).
+const FOLDING_BUILTINS: &[&str] = &[
+    "abs", "avg", "ceil", "cos", "float", "floor", "int", "max", "min", "pow", "round", "sin",
+    "sqrt", "truncate",
+];
 
 /// A command's text for a message: cut after 39 characters.
 fn shorten(command: &str) -> String {

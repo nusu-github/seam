@@ -2561,3 +2561,131 @@ fn a_score_test_beyond_32_bits_is_constant() {
     execute unless score #f.$t1 t.seam matches 1 run say always
     ");
 }
+
+#[test]
+fn the_ring_unrolls_into_sixteen_particle_lines() {
+    // The issue's example (#18): 16 lines, each coordinate the `f32` the
+    // game's `cos` and `sin` providers give, times 3, in its shortest
+    // digits and never with an exponent.
+    let ring = "fn ring() at {\n  const for i in 0..16 {\n    const a = float(i) * (6.2831853 / 16.0)\n    const dx = cos(a) * 3.0\n    const dz = sin(a) * 3.0\n    particle minecraft:flame ~${dx} ~0.5 ~${dz} 0 0 0 0 1\n  }\n}\n";
+    let lines = function(ring, "ring");
+    assert_eq!(lines.len(), 16);
+    // The literal 6.2831853 rounds to the `f32` of τ.
+    let step = std::f32::consts::TAU / 16.0;
+    for (i, line) in lines.iter().enumerate() {
+        let a = i as f32 * step;
+        let dx = seam::check::game_cos(a) * 3.0;
+        let dz = seam::check::game_sin(a) * 3.0;
+        assert_eq!(
+            *line,
+            format!(
+                "particle minecraft:flame ~{} ~0.5 ~{} 0 0 0 0 1",
+                seam::mc::snbt::float32(dx),
+                seam::mc::snbt::float32(dz)
+            )
+        );
+        let words: Vec<&str> = line.split(' ').collect();
+        assert!(!words[2].contains('e') && !words[4].contains('e'), "{line}");
+    }
+    insta::assert_snapshot!(lines[..5].join("\n"), @"
+    particle minecraft:flame ~3.0 ~0.5 ~0.0 0 0 0 0 1
+    particle minecraft:flame ~2.7716384 ~0.5 ~1.1480503 0 0 0 0 1
+    particle minecraft:flame ~2.1213202 ~0.5 ~2.1213202 0 0 0 0 1
+    particle minecraft:flame ~1.1480503 ~0.5 ~2.7716384 0 0 0 0 1
+    particle minecraft:flame ~0.00000000000000036739406 ~0.5 ~3.0 0 0 0 0 1
+    ");
+    // The copies count as written: 16 lines, where one line costs 2.
+    let one = "fn ring() at {\n  particle minecraft:flame ~ ~ ~ 0 0 0 0 1\n}\n";
+    assert_eq!(cost_of(one, "ring"), "2");
+    assert_eq!(cost_of(ring, "ring"), "17");
+}
+
+#[test]
+fn a_const_for_folds_each_copy_into_selectors_splices_and_scores() {
+    insta::assert_snapshot!(function(
+        "score n: int\nfn f() at {\n  const for i in 0..3 {\n    if exists(@e[x = i * 16, y = 64, z = i - 5, distance <= 1]) { n += i }\n  }\n}\n",
+        "f"
+    ).join("\n"), @"
+    execute if entity @e[x=0,y=64,z=-5,distance=..1] run scoreboard players add #n t.seam 0
+    execute if entity @e[x=16,y=64,z=-4,distance=..1] run scoreboard players add #n t.seam 1
+    execute if entity @e[x=32,y=64,z=-3,distance=..1] run scoreboard players add #n t.seam 2
+    ");
+    // A string splice of a copy's constant stays a string, not a component.
+    insta::assert_snapshot!(function(
+        "fn f() {\n  const for i in 0..2 {\n    tellraw @a \"i=${i * 2}\"\n  }\n}\n",
+        "f"
+    ).join("\n"), @r#"
+    tellraw @a "i=0"
+    tellraw @a "i=2"
+    "#);
+    // A local `const` per copy, and a `score` that folds per copy.
+    insta::assert_snapshot!(function(
+        "score n: int\nfn f() {\n  const for i in 1..3 {\n    const k = i * i\n    score s = k + 1\n    n += s\n  }\n}\n",
+        "f"
+    ).join("\n"), @"
+    scoreboard players set #f.s t.seam 2
+    scoreboard players operation #n t.seam += #f.s t.seam
+    scoreboard players set #f.s t.seam 5
+    scoreboard players operation #n t.seam += #f.s t.seam
+    ");
+}
+
+#[test]
+fn a_const_if_lowers_one_branch() {
+    // Chosen once by the checker: no test at run time.
+    insta::assert_snapshot!(function(
+        "const MODE = \"fast\"\nscore n: int\nfn f() {\n  const if MODE == \"fast\" { n = 1 } else if MODE == \"slow\" { n = 2 } else { n = 3 }\n}\n",
+        "f"
+    ).join("\n"), @"scoreboard players set #n t.seam 1");
+    // Chosen per copy.
+    insta::assert_snapshot!(function(
+        "score n: int\nfn f() {\n  const for i in 0..4 {\n    const if i % 2 == 0 { n += i } else { n -= 1 }\n  }\n}\n",
+        "f"
+    ).join("\n"), @"
+    scoreboard players add #n t.seam 0
+    scoreboard players remove #n t.seam 1
+    scoreboard players add #n t.seam 2
+    scoreboard players remove #n t.seam 1
+    ");
+}
+
+#[test]
+fn a_copy_that_fails_is_reported_once_with_its_copy() {
+    let source = format!(
+        "{HEADER}fn f() {{\n  const for i in 0..5 {{\n    const k = 10 / (i - 3)\n  }}\n}}\n"
+    );
+    let file = SourceFile::new("t.seam", source);
+    let module = parse(&file).unwrap();
+    let checked = check(&module).unwrap();
+    let errors = lower(&module, &checked, Profile::Release).unwrap_err();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].message, "division by zero in a constant");
+    assert_eq!(errors[0].notes, ["in the copy where `i = 3`"]);
+    // A line that the copy's constant makes invalid: a negative count.
+    let errors = lowering_errors(
+        "fn f() at {\n  const for i in 0..2 {\n    particle minecraft:flame ~ ~ ~ 0 0 0 0 ${i - 1}\n  }\n}\n",
+    );
+    assert_eq!(errors, ["`-1` is below the minimum 0 of <count>"]);
+    // Nested loops count together.
+    let errors = lowering_errors(
+        "fn f() {\n  const for i in 0..100 {\n    const for j in 0..100 {\n      say hi\n    }\n  }\n}\n",
+    );
+    assert_eq!(
+        errors,
+        ["these nested `const for` loops make 10000 copies of this body; the limit is 4096"]
+    );
+}
+
+#[test]
+fn a_score_local_of_an_unrolled_body_after_an_await_lives_per_entity() {
+    insta::assert_snapshot!(function(
+        "entity Mage : minecraft:zombie {\n  async fn cast() {\n    await 1t\n    const for i in 0..2 {\n      score s = i + 1\n      tellraw @a [\"\", ${s}]\n    }\n  }\n}\n",
+        "mage/cast.s1"
+    ).join("\n"), @r#"
+    scoreboard players set @s t.co.mage.cast.s 1
+    tellraw @a ["", {"score":{"name":"@s","objective":"t.co.mage.cast.s"}}]
+    scoreboard players set @s t.co.mage.cast.s 2
+    tellraw @a ["", {"score":{"name":"@s","objective":"t.co.mage.cast.s"}}]
+    tag @s remove t.co.mage.cast
+    "#);
+}

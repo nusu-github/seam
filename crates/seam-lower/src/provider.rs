@@ -27,7 +27,7 @@ impl Lowerer<'_> {
     /// The provider for an expression, when every leaf and operator has one.
     /// Emits nothing.
     pub(super) fn provider(&mut self, fx: &mut FnLower, expr: &Expr) -> Option<Provider> {
-        if let Some(value) = self.const_int(expr) {
+        if let Some(value) = self.const_int(fx, expr) {
             return Some(Provider::Int(value));
         }
         match expr {

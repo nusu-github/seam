@@ -315,7 +315,7 @@ impl Lowerer<'_> {
                 let counter = fx.local(&name.name);
                 self.note_objective(&counter);
                 self.lower_into(fx, &counter, from)?;
-                let condition = match self.const_int(to) {
+                let condition = match self.const_int(fx, to) {
                     Some(value) => Cond::ScoreMatches {
                         holder: counter.holder.clone(),
                         objective: counter.objective.clone(),
@@ -597,7 +597,9 @@ fn block_span(stmt: &Stmt) -> Span {
         | Stmt::Positioned(_, body)
         | Stmt::In(_, body)
         | Stmt::Anchored(_, body) => body.span,
-        Stmt::Summon { span, .. } => *span,
+        Stmt::Summon { span, .. } | Stmt::ConstIf { span, .. } | Stmt::ConstFor { span, .. } => {
+            *span
+        }
         Stmt::Return(_, span)
         | Stmt::AwaitTime(_, span)
         | Stmt::Command(_, span)

@@ -71,12 +71,12 @@ impl Lowerer<'_> {
                     if seam_mc::selector::POINT_KEYS.contains(&key.name.as_str()) =>
                 {
                     // `x = X0 + 16`: one number, folded (#88).
-                    let value = self.selector_bound(value)?;
+                    let value = self.selector_bound(fx, value)?;
                     out.parts
                         .push(format!("{}={}", key.name, render_point(value)));
                 }
                 SelectorArg::Compare { key, op, value } => {
-                    let value = self.selector_bound(value)?;
+                    let value = self.selector_bound(fx, value)?;
                     let int = matches!(value, Bound::Int(_));
                     let value = number(value);
                     let ends = match cmp_of(*op) {
@@ -103,8 +103,12 @@ impl Lowerer<'_> {
                     high_op,
                     high,
                 } => {
-                    let low = end(self.selector_bound(low)?, *low_op == BinaryOp::Lt, 1.0);
-                    let high = end(self.selector_bound(high)?, *high_op == BinaryOp::Lt, -1.0);
+                    let low = end(self.selector_bound(fx, low)?, *low_op == BinaryOp::Lt, 1.0);
+                    let high = end(
+                        self.selector_bound(fx, high)?,
+                        *high_op == BinaryOp::Lt,
+                        -1.0,
+                    );
                     // Vanilla refuses to read a range whose low end is above
                     // its high end, and the function would not load; a
                     // rotation's range is the arc across 180 instead
@@ -122,10 +126,17 @@ impl Lowerer<'_> {
                     key,
                     value: SelValue::Name(ident),
                 } if seam_mc::selector::POINT_KEYS.contains(&key.name.as_str()) => {
-                    // `x = X0`: the constant the checker folded at the name.
-                    let text = match self.checked.const_at(ident.span) {
+                    // `x = X0`: the constant the checker folded at the
+                    // name, or a constant of the current copy of a `const
+                    // for` (`x = i`).
+                    let value = match fx.lookup(&ident.name) {
+                        Some(Var::Const(value)) => Some(seam_check::Const::Int(*value)),
+                        Some(Var::ConstFloat(value)) => Some(seam_check::Const::Float(*value)),
+                        _ => self.checked.const_at(ident.span).cloned(),
+                    };
+                    let text = match value {
                         Some(seam_check::Const::Int(value)) => value.to_string(),
-                        Some(seam_check::Const::Float(value)) => render_point(Bound::Float(*value)),
+                        Some(seam_check::Const::Float(value)) => render_point(Bound::Float(value)),
                         _ => {
                             return Err(self.error(
                                 ident.span,
@@ -257,11 +268,11 @@ impl Lowerer<'_> {
     }
 
     /// Selector arguments are compile-time constants in this version.
-    fn selector_bound(&mut self, expr: &Expr) -> Lowered<Bound> {
-        if let Some(value) = self.const_int(expr) {
+    fn selector_bound(&mut self, fx: &FnLower, expr: &Expr) -> Lowered<Bound> {
+        if let Some(value) = self.const_int(fx, expr) {
             return Ok(Bound::Int(value));
         }
-        match self.const_value(expr) {
+        match self.const_value(fx, expr) {
             Some(expr::Value::Float(value)) => Ok(Bound::Float(value)),
             _ => Err(self.unsupported(expr.span(), "a run-time value in a selector")),
         }

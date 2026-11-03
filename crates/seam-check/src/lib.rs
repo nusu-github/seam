@@ -6,6 +6,7 @@
 //! stopping at the first. The result, [`Checked`], holds the symbol tables
 //! and the type of every expression, for the lowering that follows.
 
+mod eval;
 mod expr;
 mod guard;
 mod price;
@@ -23,7 +24,9 @@ use seam_base::source::Span;
 use seam_base::types::{Location, Ty};
 use seam_syntax::ast::*;
 
+pub use eval::{EvalError, eval, game_cos, game_round, game_sin, int_op};
 pub use guard::GuardTest;
+pub use stmt::MAX_COPIES;
 pub use symbols::{BUILTIN_FUNCTIONS, RELATIONS};
 pub use symbols::{
     ClassInfo, EVENTS, EventTakes, FieldInfo, FnInfo, FnRef, HandlerMeta, HandlerTarget, Symbols,
@@ -108,25 +111,7 @@ pub(crate) fn fold(
             else {
                 return None;
             };
-            match op {
-                BinaryOp::Add => l.checked_add(r),
-                BinaryOp::Sub => l.checked_sub(r),
-                BinaryOp::Mul => l.checked_mul(r),
-                BinaryOp::Div if r != 0 => {
-                    Some(l.div_euclid(r) - i32::from(r < 0 && l.rem_euclid(r) != 0))
-                }
-                BinaryOp::Rem if r != 0 => Some(l - r * (l as i64).div_euclid(r as i64) as i32),
-                BinaryOp::Eq => Some(i32::from(l == r)),
-                BinaryOp::Ne => Some(i32::from(l != r)),
-                BinaryOp::Lt => Some(i32::from(l < r)),
-                BinaryOp::Le => Some(i32::from(l <= r)),
-                BinaryOp::Gt => Some(i32::from(l > r)),
-                BinaryOp::Ge => Some(i32::from(l >= r)),
-                BinaryOp::And => Some(i32::from(l != 0 && r != 0)),
-                BinaryOp::Or => Some(i32::from(l != 0 || r != 0)),
-                _ => None,
-            }
-            .map(Const::Int)
+            int_op(*op, l, r).map(Const::Int)
         }
         _ => None,
     }
@@ -147,6 +132,9 @@ pub struct Checked {
     pub text_splices: HashMap<Span, TextForm>,
     /// The tests of every `when` guard, by function (spec 3.5).
     pub guards: HashMap<FnRef, Vec<GuardTest>>,
+    /// The branch every `const if` whose condition folds keeps, by the
+    /// statement's span: `true` for the first block (spec 3.4).
+    pub const_branches: HashMap<Span, bool>,
     pub warnings: Vec<Diagnostic>,
 }
 
@@ -175,6 +163,12 @@ impl Checked {
             Some(CallTarget::Builtin(name)) => Some(name),
             _ => None,
         }
+    }
+
+    /// The branch a `const if` keeps when its condition folded in the
+    /// checker; `None` when it depends on a `const for` variable.
+    pub fn const_branch(&self, span: Span) -> Option<bool> {
+        self.const_branches.get(&span).copied()
     }
 
     /// The tests of the `when` guard of `reference`, if it has one.
@@ -213,6 +207,7 @@ pub fn check(module: &Module) -> Result<Checked, Vec<Diagnostic>> {
         consts: HashMap::new(),
         text_splices: HashMap::new(),
         guards: HashMap::new(),
+        const_branches: HashMap::new(),
         errors,
         warnings: Vec::new(),
         await_edges: Vec::new(),
@@ -231,6 +226,7 @@ pub fn check(module: &Module) -> Result<Checked, Vec<Diagnostic>> {
             consts: checker.consts,
             text_splices: checker.text_splices,
             guards: checker.guards,
+            const_branches: checker.const_branches,
             warnings: checker.warnings,
         })
     } else {
@@ -249,6 +245,7 @@ struct Checker {
     consts: HashMap<Span, Const>,
     text_splices: HashMap<Span, TextForm>,
     guards: HashMap<FnRef, Vec<GuardTest>>,
+    const_branches: HashMap<Span, bool>,
     errors: Vec<Diagnostic>,
     warnings: Vec<Diagnostic>,
     /// Every `await f()`: the caller, the callee and the call's span, for
@@ -398,6 +395,8 @@ struct LoopEntry {
     fork: bool,
     /// Whether the body awaits, which splits it into continuations.
     awaits: bool,
+    /// Whether the loop is a `const for`, unrolled: nothing to leave.
+    unrolled: bool,
 }
 
 impl FnCtx {
@@ -677,7 +676,9 @@ impl Checker {
                     "default",
                 );
             }
-            if !self.is_constant(&cx, default) {
+            if self.is_constant(&cx, default) {
+                self.const_eval(&cx, default);
+            } else {
                 self.error_at(
                     default.span(),
                     "a field default must be a constant",
@@ -793,7 +794,7 @@ impl Checker {
         cx.unit = Unit::Fn(reference);
         self.block(&mut cx, row, &decl.body);
         if let Some(ret) = &info.ret
-            && !returns(&decl.body)
+            && !returns(&decl.body, &self.const_branches)
         {
             let wanted = self.render(ret);
             self.error(
@@ -856,15 +857,29 @@ impl Checker {
 }
 
 /// Whether every path through a block ends in `return`: its last statement
-/// is a `return`, or an `if` whose both branches return.
-fn returns(block: &Block) -> bool {
+/// is a `return`, an `if` whose both branches return, or a `const if`
+/// whose kept branch returns (both, when the branch is chosen per copy).
+fn returns(block: &Block, branches: &HashMap<Span, bool>) -> bool {
     match block.stmts.last() {
         Some(Stmt::Return(..)) => true,
         Some(Stmt::If {
             then,
             otherwise: Some(otherwise),
             ..
-        }) => returns(then) && returns(otherwise),
+        }) => returns(then, branches) && returns(otherwise, branches),
+        Some(Stmt::ConstIf {
+            then,
+            otherwise,
+            span,
+            ..
+        }) => {
+            let otherwise = otherwise.as_ref().is_some_and(|b| returns(b, branches));
+            match branches.get(span) {
+                Some(true) => returns(then, branches),
+                Some(false) => otherwise,
+                None => returns(then, branches) && otherwise,
+            }
+        }
         _ => false,
     }
 }
@@ -1010,6 +1025,24 @@ impl StorageWalk {
             }
             Stmt::ForQuery { query, body, .. } => {
                 self.uses(query);
+                self.block(&body.stmts);
+            }
+            // No await inside either (spec 3.4).
+            Stmt::ConstIf {
+                cond,
+                then,
+                otherwise,
+                ..
+            } => {
+                self.uses(cond);
+                self.block(&then.stmts);
+                if let Some(block) = otherwise {
+                    self.block(&block.stmts);
+                }
+            }
+            Stmt::ConstFor { from, to, body, .. } => {
+                self.uses(from);
+                self.uses(to);
                 self.block(&body.stmts);
             }
             Stmt::AtThis(body)

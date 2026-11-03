@@ -221,8 +221,14 @@ impl Lowerer<'_> {
 
     /// Lower an expression to a value.
     pub(super) fn value(&mut self, fx: &mut FnLower, expr: &Expr) -> Lowered<Value> {
-        if let Some(value) = self.const_int(expr) {
+        if let Some(value) = self.const_int(fx, expr) {
             return Ok(Value::Const(value));
+        }
+        // In a copy of a `const for`, a `float` or string constant too.
+        if let Some(value) = self.const_value(fx, expr)
+            && fx.unrolling > 0
+        {
+            return Ok(value);
         }
         match expr {
             Expr::Int(value, span) => match i32::try_from(*value) {
@@ -585,7 +591,7 @@ impl Lowerer<'_> {
         target: &Score,
         expr: &Expr,
     ) -> Lowered<()> {
-        if let Some(value) = self.const_int(expr) {
+        if let Some(value) = self.const_int(fx, expr) {
             fx.emit(set(target, value));
             return Ok(());
         }
@@ -913,7 +919,7 @@ impl Lowerer<'_> {
 
     /// A boolean expression as conditions.
     pub(super) fn test(&mut self, fx: &mut FnLower, expr: &Expr) -> Lowered<Test> {
-        if let Some(value) = self.const_int(expr) {
+        if let Some(value) = self.const_int(fx, expr) {
             return Ok(if value != 0 {
                 Test::default()
             } else {

@@ -1513,3 +1513,116 @@ fn nbt_outside_per_tick_code_has_no_price_tag() {
         assert_eq!(diagnosed(body), "", "{body}");
     }
 }
+
+#[test]
+fn a_const_for_unrolls_constant_bounds_without_await_or_break() {
+    accepts("fn f() { const for i in 0..4 { score x = i * 2 } }\n");
+    accepts("const N = 3\nfn f() { const for i in -N..N { const k = i + 1\n score x = k } }\n");
+    rejects(
+        "fn f() as Boss { const for i in 0..hp { } }\n",
+        "a `const for` needs constant bounds",
+    );
+    rejects(
+        "fn f() { const for i in 0..4097 { } }\n",
+        "this `const for` makes 4097 copies of its body; the limit is 4096",
+    );
+    accepts("fn f() { const for i in 0..4096 { } }\n");
+    rejects(
+        "entity E : minecraft:zombie { async fn g() { const for i in 0..2 { await 1t } } }\n",
+        "`await` is not allowed in a `const for`",
+    );
+    rejects(
+        "fn f() { const for i in 0..2 { break } }\n",
+        "`break` cannot leave a `const for`",
+    );
+    rejects(
+        "fn f() { const for i in 0..2 { continue } }\n",
+        "`continue` cannot leave a `const for`",
+    );
+    // A run-time loop inside is its own loop; `return` is allowed.
+    accepts("fn f() { const for i in 0..2 { while true { break } } }\n");
+    accepts("fn f() -> int { const for i in 0..2 { return i } return 0 }\n");
+    rejects(
+        "fn f() { const for i in 0..2 { i = 3 } }\n",
+        "`i` is a constant and cannot be assigned",
+    );
+}
+
+#[test]
+fn a_const_if_keeps_one_branch() {
+    // The other branch is not checked when the condition folds here.
+    accepts(
+        "const DEBUG = false\nfn f() { const if DEBUG { nowhere = 1 } else { score x = 1 } }\n",
+    );
+    accepts(
+        "const MODE = \"a\"\nfn f() { const if MODE == \"a\" { score x = 1 } else if MODE == \"b\" { unknown() } }\n",
+    );
+    rejects(
+        "fn f() as Boss { const if hp > 0 { } }\n",
+        "a `const if` needs a constant condition",
+    );
+    // Per copy, both branches are checked.
+    rejects(
+        "fn f() { const for i in 0..2 { const if i == 0 { nowhere = 1 } } }\n",
+        "unknown name `nowhere`",
+    );
+    rejects(
+        "entity E : minecraft:zombie { async fn g() { const if true { await 1t } } }\n",
+        "`await` is not allowed in a `const if`",
+    );
+    // A `const if` that returns in the branch it keeps returns.
+    accepts("fn f() -> int { const if true { return 1 } }\n");
+    rejects(
+        "fn f() -> int { const if false { return 1 } }\n",
+        "not every path ends in `return`",
+    );
+}
+
+#[test]
+fn constants_fold_floats_and_built_ins() {
+    accepts(
+        "const A = sqrt(2.0) * sin(1.0) + pow(2.0, 0.5)\nconst B = int(round(A))\nconst C = max(1, 2) + abs(-3)\nconst D = avg(1.0, 2.0, 4.0)\n",
+    );
+    accepts("fn f() { const k = float(3) * 0.5\n nbt x: float = k }\n");
+    rejects(
+        "const A = sqrt(-1.0)\n",
+        "this constant `float` is not finite",
+    );
+    rejects(
+        "const A = int(pow(10.0, 38.0) * 10.0)\n",
+        "this constant `float` is not finite",
+    );
+    rejects("const A = int(30000000000.0)\n", "outside the `int` range");
+    rejects(
+        "const A = 2147483647 + 1\n",
+        "this constant overflows `int`",
+    );
+    rejects("const A = 1 / 0\n", "division by zero in a constant");
+    rejects(
+        "fn f() { const k = 1.0 / 0.0 }\n",
+        "this constant `float` is not finite",
+    );
+    rejects(
+        "fn f() { const k = pow(0.0, 0.0) }\n",
+        "this constant `float` is not finite",
+    );
+}
+
+#[test]
+fn global_constants_are_read_in_any_order() {
+    accepts("const A = B * 2.0\nconst B = 1.5\nfn f() { nbt x: float = A }\n");
+    rejects(
+        "const A = B + 1\nconst B = A + 1\n",
+        "the value of `A` depends on itself",
+    );
+    rejects("const A = A\n", "the value of `A` depends on itself");
+    rejects("const A = NOPE\n", "a `const` needs a constant initializer");
+}
+
+#[test]
+fn per_copy_constants_stand_in_selectors_and_splices() {
+    accepts(
+        "fn f() at { const for i in 0..4 { const dx = cos(float(i)) * 3.0\n particle minecraft:flame ~${dx} ~0.5 ~${i} 0 0 0 0 1\n score n = count(@e[x = i * 16, y = 0, z = 0, distance <= 1])\n score m = count(@e[x = i, y = 0, z = 0, dx = 1]) } }\n",
+    );
+    accepts("fn f() { const for i in 0..3 { tellraw @a \"i=${i}\" } }\n");
+}

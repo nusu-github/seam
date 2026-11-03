@@ -98,6 +98,18 @@ impl Lowerer<'_> {
     /// a float place: a literal as a value, a float variable as a copy,
     /// anything else as one `compute`.
     pub(super) fn float_into(&mut self, fx: &mut FnLower, place: &Nbt, expr: &Expr) -> Lowered<()> {
+        // In a copy of a `const for`, a constant expression is its value.
+        if fx.unrolling > 0
+            && !matches!(expr, Expr::Float(..))
+            && let Some(expr::Value::Float(value)) = self.const_value(fx, expr)
+        {
+            fx.emit(Command::raw(format!(
+                "data modify {} set value {}f",
+                place.render(),
+                snbt::float32(value as f32)
+            )));
+            return Ok(());
+        }
         match expr {
             Expr::Float(value, _) => {
                 fx.emit(Command::raw(format!(
@@ -258,7 +270,7 @@ impl Lowerer<'_> {
         place: &Nbt,
         expr: &Expr,
     ) -> Lowered<()> {
-        if let Some(value) = self.const_int(expr) {
+        if let Some(value) = self.const_int(fx, expr) {
             fx.emit(Command::raw(format!(
                 "data modify {} set value {value}",
                 place.render()
