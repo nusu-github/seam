@@ -8,6 +8,7 @@
 
 mod expr;
 mod guard;
+mod price;
 mod stmt;
 mod symbols;
 
@@ -215,9 +216,14 @@ pub fn check(module: &Module) -> Result<Checked, Vec<Diagnostic>> {
         errors,
         warnings: Vec::new(),
         await_edges: Vec::new(),
+        price_sites: Vec::new(),
+        call_edges: Vec::new(),
+        coroutines: HashMap::new(),
     };
+    checker.collect_coroutines(module);
     checker.module(module);
     checker.async_cycles();
+    checker.per_tick_nbt();
     let mut errors = checker.errors;
     if errors.is_empty() {
         Ok(Checked {
@@ -250,6 +256,68 @@ struct Checker {
     /// Every `await f()`: the caller, the callee and the call's span, for
     /// the async recursion check (3.8).
     await_edges: Vec<(FnRef, FnRef, Span)>,
+    /// Every read or write of NBT that has a price per tick (spec 3.4).
+    price_sites: Vec<PriceSite>,
+    /// Every call that runs the callee in the caller's tick: a call, an
+    /// `await f()`, a `function` line, and a `start`, which runs the
+    /// coroutine's first segment.
+    call_edges: Vec<CallEdge>,
+    /// The body of every coroutine and its owner's class, for whether an
+    /// `await f()` waits.
+    coroutines: HashMap<FnRef, (Option<ClassId>, Block)>,
+}
+
+/// A call, for the price tags: from a unit, to a function, whether it is
+/// in the first segment of a coroutine, and whether it runs only the
+/// callee's first segment (`start f()`, `await f()`).
+#[derive(Clone, Copy, Debug)]
+struct CallEdge {
+    from: Unit,
+    to: FnRef,
+    first: bool,
+    start: bool,
+}
+
+/// What a statement runs as part of, for the price tags of NBT in per-tick
+/// code (spec 3.4, #96): the roots are what runs every tick.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Unit {
+    Fn(FnRef),
+    Tick,
+    /// An `every` block, by its period in ticks.
+    Every(u64),
+    /// The condition of an `await until` in a coroutine, which its `.poll`
+    /// evaluates every tick while an instance waits.
+    Poll(FnRef),
+    /// The first segment of a coroutine, which `start` runs in its own
+    /// chain: what comes before the coroutine's first wait.
+    Start(FnRef),
+    /// `load`, a contract clause, an initializer: never per tick.
+    Other,
+}
+
+/// What an access of NBT costs, by whose NBT it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Price {
+    /// A player's entity NBT: 9 µs and 0.3 µs per unlocked recipe.
+    Player,
+    /// Another entity's NBT, or one that may not be a player: about 3 µs.
+    Mob { maybe_player: bool },
+    /// An `nbt` field, through the macro of its record: 2 to 6 µs.
+    Field,
+}
+
+/// One access of NBT: where it is, what it costs, and, for a field, its
+/// name (the accesses of one field in one unit make one warning).
+#[derive(Clone, Debug)]
+struct PriceSite {
+    unit: Unit,
+    price: Price,
+    span: Span,
+    /// A field's name and the span of its declaration.
+    field: Option<(String, Span)>,
+    /// Whether it is in the first segment of a coroutine.
+    first: bool,
 }
 
 /// What a name in scope refers to.
@@ -342,6 +410,11 @@ struct FnCtx {
     /// The loops the current statement is in, innermost last.
     loops: Vec<LoopEntry>,
     clause: Clause,
+    /// What the statements run as part of, for the per-tick price tags.
+    unit: Unit,
+    /// Whether the statement is in the first segment of the coroutine,
+    /// which `start` runs in the caller's chain: no `await` comes before it.
+    first: bool,
 }
 
 /// A loop around the current statement, for `break` and `continue`.
@@ -369,6 +442,8 @@ impl FnCtx {
             block_depth: 0,
             loops: Vec::new(),
             clause: Clause::None,
+            unit: Unit::Other,
+            first: true,
         }
     }
 
@@ -423,6 +498,14 @@ impl FnCtx {
             if moved.is_none() || scope.moved == moved {
                 scope.moved = None;
             }
+        }
+    }
+
+    /// The class of the coroutine's owner, whose methods a bare call names.
+    fn owner_class(&self) -> Option<ClassId> {
+        match self.owner {
+            This::Entity(class) => Some(class),
+            This::None => None,
         }
     }
 
@@ -545,8 +628,8 @@ impl Checker {
                 }
                 Item::Global(decl) => self.global(decl),
                 Item::Const(_) | Item::Enum(_) => {}
-                Item::Tick(block) => self.entry("tick", block),
-                Item::Load(block) => self.entry("load", block),
+                Item::Tick(block) => self.entry("tick", Unit::Tick, block),
+                Item::Load(block) => self.entry("load", Unit::Other, block),
                 Item::Every(ticks, span, block) => {
                     if *ticks == 0 || *ticks > i32::MAX as u64 {
                         self.error_at(
@@ -555,7 +638,7 @@ impl Checker {
                             "period",
                         );
                     }
-                    self.entry("every", block);
+                    self.entry("every", Unit::Every(*ticks), block);
                 }
                 // Resolved by the loader before checking (spec 3.10).
                 Item::Import(_) => {}
@@ -576,8 +659,9 @@ impl Checker {
         }
     }
 
-    fn entry(&mut self, name: &str, block: &Block) {
+    fn entry(&mut self, name: &str, unit: Unit, block: &Block) {
         let mut cx = FnCtx::new(name, This::None, None, false);
+        cx.unit = unit;
         self.block(&mut cx, Row::EMPTY, block);
     }
 
@@ -692,6 +776,7 @@ impl Checker {
             info.is_async,
         );
         cx.reference = Some(reference);
+        cx.unit = Unit::Fn(reference);
         for (name, ty) in &info.params {
             cx.declare(
                 name,
@@ -720,6 +805,8 @@ impl Checker {
         if let Some(guard) = &decl.guard {
             self.guard(&mut cx, &row, decl, reference, guard);
         }
+        // Contract clauses run in debug builds only.
+        cx.unit = Unit::Other;
         cx.clause = Clause::Requires;
         for condition in &decl.requires {
             self.expect_type(&mut cx, &row, condition, &Ty::Bool, "`requires`");
@@ -738,6 +825,7 @@ impl Checker {
             self.error_at(span, "a cost budget cannot be negative", "negative");
         }
         cx.clause = Clause::None;
+        cx.unit = Unit::Fn(reference);
         self.block(&mut cx, row, &decl.body);
         if let Some(ret) = &info.ret
             && !returns(&decl.body)

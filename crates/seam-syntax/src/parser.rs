@@ -544,6 +544,27 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// A word of a resource path: an identifier, or a keyword, which a path
+    /// may hold (`minecraft:tick`, `ns:load/init`).
+    fn path_word(&mut self, expected: &str) -> Parsed<Ident> {
+        if let Some(token) = self.peek() {
+            let word = spelling(token);
+            if !matches!(token, Token::Ident(_))
+                && !word.is_empty()
+                && word.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+            {
+                let Some((_, span)) = self.advance() else {
+                    unreachable!("peeked a keyword")
+                };
+                return Ok(Ident {
+                    name: word.to_owned(),
+                    span,
+                });
+            }
+        }
+        self.expect_ident(expected)
+    }
+
     fn expect_int(&mut self, expected: &str) -> Parsed<(i64, Span)> {
         match self.peek() {
             Some(Token::Int(value)) => {
@@ -1382,7 +1403,7 @@ impl<'a> Parser<'a> {
         if !self.adjacent(self.pos) {
             return Err(self.error_here("a path right after `:`"));
         }
-        let head = self.expect_ident("a path after `:`")?;
+        let head = self.path_word("a path after `:`")?;
         let mut path = head.name;
         let mut end = head.span;
         while self.at(&Token::Slash) && self.adjacent(self.pos) {
@@ -1390,7 +1411,7 @@ impl<'a> Parser<'a> {
             if !self.adjacent(self.pos) {
                 return Err(self.error_here("a path segment right after `/`"));
             }
-            let segment = self.expect_ident("a path segment")?;
+            let segment = self.path_word("a path segment")?;
             path.push('/');
             path.push_str(&segment.name);
             end = segment.span;
@@ -2497,6 +2518,16 @@ impl<'a> Parser<'a> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_resource_path_may_hold_a_keyword() {
+        // `tick` and `load` are keywords of the language and words of ids.
+        let module = parse_text(
+            "namespace t\non Player.advancement minecraft:tick { }\non Player.advancement ns:load/in { }\n",
+        )
+        .unwrap_or_else(|_| panic!("parse"));
+        assert_eq!(module.items.len(), 2);
+    }
+
     use super::*;
     use seam_base::diag;
 

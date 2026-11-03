@@ -10,10 +10,19 @@ impl Checker {
     /// Check a block in a new scope; returns the row that holds after it.
     pub(super) fn block(&mut self, cx: &mut FnCtx, row: Row, block: &Block) -> Row {
         cx.push_scope(row.at == At::This, true, false);
+        // The first segment of a coroutine ends at the first statement
+        // that waits on every path, as the lowering leaves the chain only
+        // where a wait runs; inside a statement that may wait, each branch
+        // runs up to its own first wait.
+        let first = cx.first;
         let mut row = row;
         for stmt in &block.stmts {
             row = self.stmt(cx, row, stmt);
+            if cx.first && !self.reach(stmt, cx.owner_class(), &mut Vec::new()).through {
+                cx.first = false;
+            }
         }
+        cx.first = first;
         cx.pop();
         row
     }
@@ -241,6 +250,8 @@ impl Checker {
                 self.command(cx, &row, command, *span);
                 row
             }
+            // Not parsed, so neither its row nor its NBT is read: the way
+            // to keep a vanilla line out of the price tags (spec 3.4).
             Stmt::Unchecked(..) => row,
         }
     }
@@ -416,6 +427,7 @@ impl Checker {
                 if let This::Entity(class) = row.this
                     && let Some(field) = self.symbols.field(class, &ident.name).cloned()
                 {
+                    self.note_field(cx, &field, ident.span);
                     return Some((field.ty, field_location(field.kind)));
                 }
                 if let Some(global) = self.symbols.global_named(&ident.name).cloned() {
@@ -450,7 +462,10 @@ impl Checker {
                     return None;
                 };
                 match self.symbols.field(class, &name.name).cloned() {
-                    Some(field) => Some((field.ty, field_location(field.kind))),
+                    Some(field) => {
+                        self.note_field(cx, &field, name.span);
+                        Some((field.ty, field_location(field.kind)))
+                    }
                     None => {
                         let class_name = self.class_name(class);
                         self.error_at(
@@ -1057,7 +1072,14 @@ impl Checker {
             );
         }
         if let Some(cond) = cond {
+            // The `.poll` of the coroutine tests the condition every tick
+            // while an instance waits (spec 3.4).
+            let unit = cx.unit;
+            if let Some(reference) = cx.reference {
+                cx.unit = Unit::Poll(reference);
+            }
             self.expect_type(cx, &row, cond, &Ty::Bool, "`await until`");
+            cx.unit = unit;
         }
         // The continuation runs `as <owner> at @s`: its position is taken
         // afresh, after any move.
