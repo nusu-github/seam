@@ -2348,3 +2348,76 @@ unchanged.
 Alternatives. A `Grunt.change (hp)` row per class and field: the lines are one
 run in the tick, and their chain is one number. A rounded decimal for `every`:
 `4 / 5` is exact and says the period.
+
+## D44. `when` guards, and a fork's tests in its selector (2026-11-03)
+
+Context. [#93](https://github.com/nusu-github/seam/issues/93). The chain
+measurements of 2026-11-02 (`facts-opt-1.txt`) put a fork's test on the fork line
+or in the selector far below the same test inside the body: 100 entities with 10
+passing cost 241 with the test in the body, 42 on the fork line, 41 in
+`scores={}`. A guard should be written once, on the function, and a fork should
+not pay for the entities it skips.
+
+Decision.
+
+- `when <expr>` sits between the return type and the row of a synchronous method
+  or `as <Class>` function. The guard is what a selector can test of `this`,
+  joined by `&&`: a score field against a constant, a `bool` score field, a tag
+  field, `!` on a tag. An unset score fails every test, as in a selector, so `!`
+  on a score test, `!=` and `||` are errors with an `if` as the help, and the guard
+  means the same in a selector, on the call and on the callee's first line.
+  Tests of one field intersect, and a guard no entity passes is an error.
+- A failed guard skips the body and yields 0. A `float` or `string` result has no
+  0 to yield, so those functions take no guard; nor does an `async fn` (its guard
+  would have to hold at every resume, which waits for v0.4).
+- The callee starts with `execute unless <guard> run return 0`, before the debug
+  entry checks (a function that is not called breaks no contract), so another
+  pack's `function` line meets it. A call whose result is not used also tests it
+  at the call; a call used as a value does not, since the callee's `return 0` is
+  its result and a failed `if` under `execute store` would leave the target as it
+  was.
+- **The hoisting is a rule of the fork, not of `when`.** `execute` applies each
+  subcommand to every source before the next (`BuildContexts.execute`, read off the
+  26.3 jar), so `execute as Q if score @s f matches 1 run X` tests all of Q before
+  X runs for any, as `@e[...,scores={f=1}]` does. `Lowerer::fork` therefore moves
+  the executor's tests that a selector can write from a body of one command into
+  the selector. That covers the guarded call of the design, the `if` of the
+  design, and `attach`'s test, with one rule, and changes the meaning of none:
+  the tests were already made before any body ran. The design restricted the
+  call to side-effect-free arguments; a per-entity argument makes the body a
+  function, and the test stays inside, so the rule needs no list of pure forms.
+  The scan stops at `if function` and raw tests, which may have an effect.
+- A selector with `limit` or `sort` keeps its tests outside, since it picks among
+  the entities that pass them; so do `@p`, `@n`, `@r` and `@s`.
+- `assume count(q) <= k` bounds any selector that narrows `q`: `q`'s arguments
+  with more `tag=` arguments and score tests inside `q`'s
+  (`seam_mc::selector::narrows`). The design asked only for the narrowed fork to
+  keep its base's bound; comparing the selectors instead of recording the base
+  also covers a narrower query the user writes. The cost check, the tick report
+  and the debug recheck use the same lookup.
+- A selector writes each objective once. Vanilla reads `scores={...}` into a
+  `HashMap`, so `scores={hp=5..,hp=..10}` tested only `..10`: tests of one field
+  now intersect, which hoisting needs and which fixes selectors written with two
+  comparisons. Tests that leave no value are an error.
+- `FnDecl`'s `Debug` prints `guard` only when there is one, so the build id of
+  every existing program is unchanged.
+
+Consequences. `seam_check::GuardTest` and `Checked::guards`; `seam-lower`'s
+`guard.rs` (`guard_conds`, `guard_return`, `narrow_fork`);
+`seam_mc::selector::{narrow, narrows, scores_arg}`, `seam_mc::range::{int_range,
+parse_int_range}`, `seam_mir::cost::bound_of`. Output changes where a fork's one
+command tested its executor: `changes.seam` (`scores={pass_on=0}`) and the
+`attach` of `loops.seam`; no example changes, against the design, which expected
+`10_boids.seam` to (its forks assign or call without a guard). Probe
+`tools/programs/when.seam` with `tools/scenarios/when.txt`: on the vanilla server,
+with 100 markers, 10 passing and 2 of those tagged, each form runs the body for
+the entities that pass, a failed guard's value is 0, and under a limit of 100 the
+hoisted fork finishes where the same test inside the body is cut short. Spec 3.5,
+3.7, 3.9; syntax 4, 8; internals 3.4.
+
+Alternatives. A predicate file for the guard: `predicate=` costs 0.5 µs per
+entity more than `scores=` (measured), and inline predicates cannot go in a
+selector. Hoisting only the forms the design listed: the rule over MIR is smaller
+and its condition, one command under the fork, is what makes it exact. Recording
+the base selector of each narrowed fork in `Program`: it serves only the forks
+the compiler narrows.

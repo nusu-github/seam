@@ -149,7 +149,7 @@ extern fn [ "#" ] resource ( ) [ -> "int" ] [ row ] [ "cost" "<=" INT ]
 
 1. **Parameters:** `name: type` (`int`, `bool`, `enum`, `float`, or `string`). Entities are passed via the context row, not as parameters.
 2. **Return type (`-> type`):** Supplied via `return expr`, `return result of <command>`, or `return success of <command>`.
-3. **Call guard (`when <expr>`):** Optional on synchronous methods and `as <Class>` functions ([spec 3.5](spec.md#_3-5-functions-calls-and-forks)). `<expr>` is a boolean combination (`&&`, `!`) of comparisons on `this`'s `score` and `tag` fields. When false, the body is skipped (returning `0` / `false`); on single-call `for` forks, the guard is hoisted into the selector.
+3. **Call guard (`when <expr>`):** Optional on synchronous methods and `as <Class>` functions that return nothing, `int`, `bool` or an enum ([spec 3.5](spec.md#_3-5-functions-calls-and-forks)). `<expr>` joins with `&&` what a selector can test of `this`: a `score` field compared with a constant (`==`, `<`, `<=`, `>`, `>=`), a `bool` score field, a `tag` field or `!` on one. When it fails, the body is skipped and the call yields `0` (`false`, the first variant). A `for b in q { b.f(...) }` with constant arguments moves the guard into `q`'s selector.
 4. **Context requirement row ([spec 3.2](spec.md#_3-2-context-rows)):** Written in this fixed order:
    - `as <Class>` — Required executor class (free functions only; implicit on methods).
    - `at` or `at this` — Required execution position (`at` requires any valid position; `at this` requires the current executor's own position and rotation, and is supported on both synchronous functions and entity `async fn` coroutines).
@@ -426,6 +426,8 @@ declared entity class:
 > **Selector range & origin rules:**
 > - Selector intervals in Minecraft are closed (`a..b` includes both `a` and `b`).
 > - On integer `score` fields, `<` and `>` are adjusted automatically (`hp < 100` compiles to `..99`). `!=` is not supported on score fields because vanilla selectors have no negated score range.
+> - Two tests of one score field intersect into one entry (`hp >= 5, hp <= 10` compiles to `scores={hp=5..10}`), since vanilla keeps only the last entry of an objective; tests that leave no value are a compile error.
+> - A `for b in q { if <cond> { ... } }` without `else` moves the tests of `b`'s `score` and `tag` fields in `<cond>` into `q`'s selector when `q` has no `limit` or `sort` ([spec 3.5](spec.md#_3-5-functions-calls-and-forks)).
 > - On floating-point range keys (`distance`, `x_rotation`, `y_rotation`), strict `<` and `>` are compile errors; use `<=` and `>=`.
 > - Point and box keys (`x`, `y`, `z`, `dx`, `dy`, `dz`) take a single number or compile-time constant expression (`x = X0`). When all three of `x`, `y`, and `z` are specified, the selector measures from that origin and does not require `at` on the enclosing function or block.
 
