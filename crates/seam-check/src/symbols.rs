@@ -91,6 +91,10 @@ pub enum HandlerTarget {
         name: String,
         param: Option<String>,
     },
+    /// `on change <field>`: the `score` field watched.
+    Change {
+        field: String,
+    },
 }
 
 /// A handler, besides its `FnInfo`: what it listens to.
@@ -1082,7 +1086,8 @@ fn handlers(module: &Module, symbols: &mut Symbols, errors: &mut Vec<Diagnostic>
             ));
             continue;
         };
-        if !symbols.classes.is_subclass(class, symbols.player()) {
+        let change = matches!(decl.filter, Some(HandlerFilter::Change(_)));
+        if !change && !symbols.classes.is_subclass(class, symbols.player()) {
             errors.push(
                 error(
                     decl.class.span,
@@ -1093,12 +1098,13 @@ fn handlers(module: &Module, symbols: &mut Symbols, errors: &mut Vec<Diagnostic>
                     "not a player class",
                 )
                 .with_note("the game pushes a player's actions through advancement triggers; a mob's state is polled")
-                .with_help("poll the mob in `tick`, or write the event on the player who acts on it: `on Player.kill of Zombie`"),
+                .with_help("watch a `score` field with `on change <field>` in the class, or write the event on the player who acts on it: `on Player.kill of Zombie`"),
             );
             continue;
         }
         let event = decl.event.name.as_str();
         let (trigger, takes) = if event == "advancement"
+            || change
             || matches!(decl.filter, Some(HandlerFilter::Trigger { .. }))
         {
             (String::new(), None)
@@ -1155,7 +1161,31 @@ fn handlers(module: &Module, symbols: &mut Symbols, errors: &mut Vec<Diagnostic>
                     param: param.as_ref().map(|param| param.name.name.clone()),
                 }
             }
-            (None, _) => unreachable!("the parser gives `advancement` and `trigger` their filters"),
+            (None, Some(HandlerFilter::Change(field))) => {
+                let problem = match symbols.field(class, &field.name) {
+                    Some(info) if info.kind == FieldKind::Score => None,
+                    Some(info) if info.kind == FieldKind::Tag => Some(format!(
+                        "`{}` is a tag; `on change` watches a `score` field",
+                        field.name
+                    )),
+                    Some(_) => Some(format!(
+                        "`{}` is an `nbt` field, which has no shadow score; `on change` watches a `score` field",
+                        field.name
+                    )),
+                    None => Some(format!(
+                        "`{}` has no field `{}`",
+                        decl.class.name, field.name
+                    )),
+                };
+                if let Some(problem) = problem {
+                    errors.push(error(field.span, problem, "watched here"));
+                    continue;
+                }
+                HandlerTarget::Change {
+                    field: field.name.clone(),
+                }
+            }
+            (None, _) => unreachable!("the parser gives these events their filters"),
             (Some(EventTakes::Criterion), Some(HandlerFilter::Criterion(criterion, span))) => {
                 let problem = if NOT_A_STAT.contains(&criterion.as_str()) {
                     Some(format!(
@@ -1230,6 +1260,7 @@ fn handlers(module: &Module, symbols: &mut Symbols, errors: &mut Vec<Diagnostic>
                     Some(HandlerFilter::Advancement { trigger, .. }) => trigger.span,
                     Some(HandlerFilter::Criterion(_, span)) => *span,
                     Some(HandlerFilter::Trigger { name, .. }) => name.span,
+                    Some(HandlerFilter::Change(field)) => field.span,
                     None => decl.event.span,
                 };
                 errors.push(error(span, format!("`{event}` takes {wanted}"), "filter"));
@@ -1238,6 +1269,17 @@ fn handlers(module: &Module, symbols: &mut Symbols, errors: &mut Vec<Diagnostic>
         };
         let name = if let HandlerTarget::Trigger { name, .. } = &target {
             format!("on/trigger_{name}")
+        } else if let HandlerTarget::Change { field } = &target {
+            // A method's path, with no capitals: a field may have them.
+            let base = format!(
+                "{}/change_{}",
+                decl.class.name.to_lowercase(),
+                field.to_lowercase()
+            );
+            let n = counts.entry(base.clone()).or_insert(0);
+            let name = format!("{base}_{n}");
+            *n += 1;
+            name
         } else {
             let n = counts.entry(event.to_owned()).or_insert(0);
             let name = format!("on/{event}_{n}");

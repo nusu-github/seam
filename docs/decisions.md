@@ -2203,3 +2203,56 @@ pack's tick function would see the old health. A sentinel rest value
 (`-2147483648`) so that `set 0` could fire: a new player's `enable` still makes `0`,
 so every player would need a third line per tick to be set to the sentinel, and
 `/trigger <name>` (add 1) would hand the handler a value near the sentinel.
+
+## D41. `on change <score field>`: a poll against a shadow score (2026-11-02)
+
+Context. [#91](https://github.com/nusu-github/seam/issues/91) is the third layer
+of the events. The game pushes nothing for a mob's state, so a change of a `score`
+field is found by comparing with last tick's value. D21 item 5 asks that the poll
+not be hidden.
+
+Decision.
+
+- `on change <field> [at this] [cost <= N] { }` is a member of an `entity`; the
+  field is a `score` field of the class or an ancestor. The row is
+  `{ this: Class, at: this, in: any }`, as for every handler.
+- Per field and watched class, in `<ns>:tick` after `_ev/scan`, one line:
+  `execute as @e[<class>,scores={f=-2147483648..}] unless score @s f = @s <ns>.prev.f at @s run function ...`.
+  An unchanged instance pays one command. What fires first keeps the shadow's value
+  in a register and copies the field into the shadow, then runs the handlers in
+  declaration order: the single handler of a field and class holds these lines
+  itself, and otherwise `_ev/change_<class>_<field>` holds them and calls the
+  handlers, a subclass's behind its tag.
+- **The shadow is settled per instance and first**, not in a copy line after the
+  handlers as the issue had it, which a review found wrong in four ways: the copy
+  absorbs a handler's write to the field, on this instance or another; it does not
+  select a player a handler killed, who then fires again on every respawn; and a
+  chain cut short before it repeats every handler of every instance on every tick,
+  starving the rest of the tick. Settled first, a write is a change on the next
+  tick, and a firing happens once.
+- **An unset field does not fire.** The `scores` key leaves it out: `operation`
+  creates a missing source as 0, which would lose its declared default and silence
+  the debug report of an unset field.
+- `old(<field>)` reads the register, and in this body nothing else: only that field
+  is kept. Not inside `for` or `if let`, where the name means another entity's field,
+  and not when a local hides the field. Edges are written with it
+  (`if hp < old(hp)`), so there is no `R_TRIG` construct.
+- `summon` copies after its block, and `attach` does so only if the shadow is unset,
+  because an instance watched through another class still has a change to report.
+  The block is in a function of its own when there is a shadow, so that leaving it
+  early does not skip the copy.
+- In the compiler the parser makes each `on change` an item after its entity, a
+  handler like the others (`FnRef::Handler`). `EntityDecl` does not change, so a
+  program without the construct keeps its output and its build id.
+
+Consequences. `HandlerFilter::Change`, `HandlerTarget::Change`,
+`Lowerer::change_scan`, `shadow_copies`; `tools/programs/changes.seam` with
+`tools/scenarios/changes.txt`; spec 3.12. Output of every existing program is
+unchanged.
+
+Alternatives. A copy line after the handlers (the issue): see above. Copying in
+each handler: the second handler would see no change. A second shadow that holds
+the value before the scan, to keep a copy line: one more objective and one more
+command per instance per tick for what settling first gets free. An `nbt` field: it
+has no shadow score, and a per-tick read of its storage is what the price tags warn
+about (#96).

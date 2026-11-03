@@ -1192,6 +1192,42 @@ on Player.kill of Boss at this { k = k + 1; particle minecraft:flame ~ ~1 ~ 0 0 
         "`on/trigger_Menu` cannot name a function",
     );
     rejects("fn fooBar() { }\n", "`fooBar` cannot name a function");
+    // `on change` (#91).
+    accepts(
+        "entity G : minecraft:zombie { score hp: int\n fn r() { }\n on change hp at this cost <= 9 { if hp < old(hp) { r() } }\n on change hp { score d = old(this.hp) }\n}\nentity E : G { on change hp { } }\n",
+    );
+    rejects(
+        "entity G : minecraft:zombie { tag t\n on change t { } }\n",
+        "`t` is a tag; `on change` watches a `score` field",
+    );
+    rejects(
+        "entity G : minecraft:zombie { nbt n: int\n on change n { } }\n",
+        "`n` is an `nbt` field",
+    );
+    rejects(
+        "entity G : minecraft:zombie { on change hp { } }\n",
+        "`G` has no field `hp`",
+    );
+    rejects(
+        "entity G : minecraft:zombie { score hp: int\n score mp: int\n on change hp { score d = old(mp) } }\n",
+        "in `on change hp`, `old` reads `hp`",
+    );
+    rejects(
+        "entity G : minecraft:zombie { score hp: int\n on change hp { for g in @e[G] { score d = old(hp) } } }\n",
+        "another entity is the executor here",
+    );
+    rejects(
+        "entity G : minecraft:zombie { score hp: int\n on change hp { score hp = 3\n score d = old(hp) } }\n",
+        "in `on change hp`, `old` reads `hp`",
+    );
+    rejects(
+        "entity G : minecraft:zombie { score hp: int\n on change hp { await 1t } }\n",
+        "await",
+    );
+    rejects(
+        "entity G : minecraft:zombie { score hp: int\n fn f() { score d = old(hp) } }\n",
+        "`old` is only allowed in `ensures` and in `on change`",
+    );
     rejects("on Player.trigger { }\n", "unknown event `Player.trigger`");
     rejects(
         "load { scoreboard objectives add x minecraft.custom:minecraft:jump }\n",

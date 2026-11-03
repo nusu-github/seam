@@ -1,0 +1,193 @@
+# `on change` (#91) on the vanilla server: a change fires once and not the next tick, two handlers and a subclass's see the same old value, a summon and its block are not changes, an instance from before the handler fires once, a player class waits for the respawn, and the cost of 100 instances with 0 and 10 changing per tick.
+# Server: vanilla (`setup`). Pack: `cargo run -p seam-cli -- build tools/programs/changes.seam -o target/seam-ch`, then `--pack target/seam-ch`; run with `--fresh-world`.
+forceload add -32 -32 32 32
+!wait 2
+gamerule spawn_mobs false
+gamerule advance_time false
+time set midnight
+gamerule max_entity_cramming 0
+kill @e[type=!player]
+scoreboard players reset * ch.seam
+# A summon is not a change
+execute positioned 0 -60 0 run function ch:spawn_grunt
+!wait 1
+scoreboard players get #grunt_changes ch.seam
+!expect none is set
+execute as @e[tag=ch.Grunt] run data merge entity @s {NoAI:1b,PersistenceRequired:1b,Silent:1b}
+# A change fires both handlers once, and not the next tick
+scoreboard players set @e[tag=ch.Grunt,limit=1] hp 12
+!wait 1
+scoreboard players get #grunt_changes ch.seam
+!expect has 1
+scoreboard players get #drops ch.seam
+!expect has 1
+scoreboard players get #last_delta ch.seam
+!expect has -8
+!wait 1
+scoreboard players get #grunt_changes ch.seam
+!expect has 1
+# The threshold edge: once on the way down, not on the way further down
+scoreboard players set @e[tag=ch.Grunt,limit=1] hp 5
+!wait 1
+scoreboard players get #enraged ch.seam
+!expect has 1
+scoreboard players set @e[tag=ch.Grunt,limit=1] hp 4
+!wait 1
+scoreboard players get #enraged ch.seam
+!expect has 1
+scoreboard players get #drops ch.seam
+!expect has 3
+# A rise is a change and not a drop
+scoreboard players set @e[tag=ch.Grunt,limit=1] hp 6
+!wait 1
+scoreboard players get #drops ch.seam
+!expect has 3
+scoreboard players get #grunt_changes ch.seam
+!expect has 4
+# Two writes in one tick are one change; a write undone in the tick is none
+function ch:twice
+!wait 1
+scoreboard players get #grunt_changes ch.seam
+!expect has 5
+scoreboard players get #last_delta ch.seam
+!expect has 2
+function ch:undone
+!wait 1
+scoreboard players get #grunt_changes ch.seam
+!expect has 5
+# Another field has its own handler
+scoreboard players set @e[tag=ch.Grunt,limit=1] phase 1
+!wait 1
+scoreboard players get #phase_changes ch.seam
+!expect has 1
+scoreboard players get #grunt_changes ch.seam
+!expect has 5
+# A subclass with a summon block: neither the constructor nor the block is a change; a change fires the handlers of the class and of the subclass
+execute positioned 2 -60 0 run function ch:spawn_elite
+execute as @e[tag=ch.Elite] run data merge entity @s {NoAI:1b,PersistenceRequired:1b,Silent:1b}
+!wait 1
+scoreboard players get #elite_changes ch.seam
+!expect none is set
+scoreboard players get #grunt_changes ch.seam
+!expect has 5
+execute as @e[tag=ch.Elite] run scoreboard players get @s hp
+!expect has 40
+scoreboard players set @e[tag=ch.Elite,limit=1] hp 39
+!wait 1
+scoreboard players get #elite_changes ch.seam
+!expect has 1
+scoreboard players get #grunt_changes ch.seam
+!expect has 6
+scoreboard players get #last_delta ch.seam
+!expect has -1
+# An instance from before the handler. Its field unset, nothing fires and nothing writes it; with the field set and no shadow, it fires once
+summon zombie 4 -60 0 {Tags:["ch.Grunt","ch.Old"],NoAI:1b,PersistenceRequired:1b,Silent:1b}
+!wait 1
+scoreboard players get #grunt_changes ch.seam
+!expect has 6
+scoreboard players get @e[tag=ch.Old,limit=1] hp
+!expect none is set
+scoreboard players set @e[tag=ch.Old,limit=1] hp 3
+!wait 1
+scoreboard players get #grunt_changes ch.seam
+!expect has 7
+!wait 1
+scoreboard players get #grunt_changes ch.seam
+!expect has 7
+kill @e[tag=ch.Old]
+# A handler's write to its own field fires once more, on the next tick, and then stops
+scoreboard players set #clamps ch.seam 0
+scoreboard players set @e[tag=ch.Grunt,tag=!ch.Elite,limit=1] clamped 500
+!wait 1
+scoreboard players get #clamps ch.seam
+!expect has 2
+execute as @e[tag=ch.Grunt,tag=!ch.Elite,limit=1] run scoreboard players get @s clamped
+!expect has 100
+# A handler's write to another instance fires that instance's handler: each of the two fires once
+scoreboard players set #passes ch.seam 0
+scoreboard players set @e[tag=ch.Elite,limit=1] pass_on 1
+!wait 1
+scoreboard players get #passes ch.seam
+!expect has 2
+# Leaving a summon block early: its writes are no change
+scoreboard players set #grunt_changes ch.seam 0
+execute positioned 6 -60 0 run function ch:spawn_and_skip
+!wait 1
+scoreboard players get #grunt_changes ch.seam
+!expect has 0
+kill @e[distance=..1,x=6,y=-60,z=0,type=zombie]
+# Attaching a subclass to a watched instance: the pending change still fires, with its old value
+scoreboard players set #grunt_changes ch.seam 0
+scoreboard players set #elite_changes ch.seam 0
+execute as @e[tag=ch.Grunt,tag=!ch.Elite,limit=1] run function ch:promote
+!wait 1
+scoreboard players get #grunt_changes ch.seam
+!expect has 1
+scoreboard players get #elite_changes ch.seam
+!expect has 1
+scoreboard players get #last_delta ch.seam
+!expect has -3
+# A player class: a change while dead waits for the respawn
+!client Ann join
+!wait 1
+gamemode survival Ann
+execute as Ann run function ch:make_hero
+!wait 1
+scoreboard players get #coin_changes ch.seam
+!expect none is set
+scoreboard players set Ann coins 5
+!wait 1
+scoreboard players get #coin_changes ch.seam
+!expect has 1
+!wait 4
+damage Ann 100 minecraft:generic
+!wait 1
+scoreboard players set Ann coins 6
+!wait 1
+scoreboard players get #coin_changes ch.seam
+!expect has 1
+!client Ann respawn
+!wait 1
+scoreboard players get #coin_changes ch.seam
+!expect has 2
+# A handler that kills its player does not fire again on the respawn
+!wait 4
+scoreboard players set Ann lives 1
+!wait 1
+scoreboard players get #lethal ch.seam
+!expect has 1
+scoreboard players set Ann lives 0
+!wait 1
+scoreboard players get #lethal ch.seam
+!expect has 2
+!client Ann state
+!expect dead
+!client Ann respawn
+!wait 2
+!client Ann state
+!expect alive
+scoreboard players get #lethal ch.seam
+!expect has 2
+!client Ann quit
+# The cost: 100 instances, nothing changing, then ten of them changing every tick
+kill @e[tag=ch.Grunt]
+!wait 2
+execute positioned 0 -60 0 run function ch:spawn_hundred
+!wait 1
+execute if entity @e[tag=ch.Grunt]
+!expect Count: 100
+scoreboard players set #grunt_changes ch.seam 0
+tick sprint 2000
+!wait 3
+tick sprint 2000
+!wait 3
+scoreboard players get #grunt_changes ch.seam
+!expect has 0
+scoreboard players set #churn ch.seam 1
+tick sprint 2000
+!wait 3
+tick sprint 2000
+!wait 3
+scoreboard players set #churn ch.seam 0
+scoreboard players get #grunt_changes ch.seam
+kill @e[tag=ch.Grunt]

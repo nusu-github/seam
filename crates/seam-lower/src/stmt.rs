@@ -754,13 +754,24 @@ impl Lowerer<'_> {
                     Ok(Vec::new())
                 };
                 fx.this = saved_this;
-                commands.extend(lowered?);
-                commands.extend(checks?);
                 let row = Row {
                     this: This::Entity(id),
                     at: At::This,
                     dim: In::Any,
                 };
+                // The block's writes are not a change. In a function of its
+                // own, when there is a shadow, so that leaving the block early
+                // does not skip the copy.
+                let copies = self.shadow_copies(id, false);
+                let lowered = lowered?;
+                if copies.is_empty() || lowered.is_empty() {
+                    commands.extend(lowered);
+                } else {
+                    let block = self.sub(fx, row.clone(), lowered);
+                    commands.push(Command::new(Body::Call(block)));
+                }
+                commands.extend(checks?);
+                commands.extend(copies);
                 wrap(self, fx, vec![Modifier::Summon(vanilla)], commands, row);
                 Ok(())
             }
@@ -808,12 +819,20 @@ impl Lowerer<'_> {
                     Ok(Vec::new())
                 };
                 fx.this = saved_this;
-                commands.extend(lowered?);
-                commands.extend(checks?);
                 let row = Row {
                     this: This::Entity(id),
                     ..self.row_here(fx)
                 };
+                let copies = self.shadow_copies(id, true);
+                let lowered = lowered?;
+                if copies.is_empty() || lowered.is_empty() {
+                    commands.extend(lowered);
+                } else {
+                    let block = self.sub(fx, row.clone(), lowered);
+                    commands.push(Command::new(Body::Call(block)));
+                }
+                commands.extend(checks?);
+                commands.extend(copies);
                 // Only an entity of the vanilla type that is not one yet.
                 let modifiers = vec![
                     Modifier::If(Cond::Entity(format!("@s[type={vanilla}]"))),

@@ -954,16 +954,28 @@ boundaries:
 
 - **Shadow comparison:** `<ns>:load` creates a shadow objective
   `<ns>.prev.<field>`. In `<ns>:tick` (after `_ev/scan`), the compiler runs
-  `execute as @e[...,tag=<ns>.<Class>] at @s unless score @s <field> = @s <ns>.prev.<field> run function ...`
-  for every handler watching `<field>`, and then copies `@s <field>` into
-  `@s <ns>.prev.<field>`.
+  `execute as @e[...,tag=<ns>.<Class>,scores={<field>=-2147483648..}] unless score @s <field> = @s <ns>.prev.<field> at @s run function ...`
+  once per field and watched class. An instance that fired copies the shadow's
+  value into a register, for `old(<field>)`, and `@s <field>` into the shadow, and
+  then runs the handlers, so a handler that kills the player or is cut short by the
+  chain limit does not fire again. Every instance of the class is scanned on every
+  tick: two writes in one tick are one change, and a write undone in the tick is
+  none. Handlers on one field run in declaration order, a class's and its
+  subclass's alike, and all see the same `old(<field>)`.
 - **`old(<field>)` and edge detection:** Inside an `on change <field>` body,
   `old(<field>)` (or `old(this.<field>)`) reads `@s <ns>.prev.<field>`, allowing
   rising-edge (`if x > old(x)`), falling-edge (`if hp < old(hp)`), and threshold
-  (`if hp <= 5 && old(hp) > 5`) checks without manual shadow variables.
-- **Initialization:** `summon` and `attach` initialize `@s <ns>.prev.<field>` to
-  `@s <field>` so newly created or attached entities do not fire a spurious
-  change event on their first tick.
+  (`if hp <= 5 && old(hp) > 5`) checks without manual shadow variables. It reads
+  no other field, and not inside `for` or `if let`, where the name means another
+  entity's field. A write to `<field>` in the body, on this instance or another, is
+  a change on the next tick, so `on change hp { hp = hp + 1 }` fires every tick.
+- **Initialization:** `summon` initializes `@s <ns>.prev.<field>` to `@s <field>`
+  after its block, so a new instance and the block's writes are not changes.
+  `attach` does so only if the shadow is unset: an instance already watched for the
+  field through another class keeps a change it has not reported. An instance whose
+  field is unset does not fire, and the field stays unset; one whose field is set
+  and whose shadow is not, such as an instance from before the handler existed,
+  fires once.
 
 #### 4. Periodic entry points (`every <time>`)
 

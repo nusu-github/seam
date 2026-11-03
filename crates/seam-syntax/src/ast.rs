@@ -98,6 +98,8 @@ pub enum HandlerFilter {
     /// `on trigger menu(choice: int)`: the objective's name and the
     /// parameter that takes its value.
     Trigger { name: Ident, param: Option<Param> },
+    /// `on change hp`, written in `entity Grunt`: the `score` field watched.
+    Change(Ident),
 }
 
 /// `enum Phase { Idle, Charge = 5, Laser }` (syntax 9, design 3.4).
