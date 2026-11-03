@@ -1131,7 +1131,10 @@ impl Lowerer<'_> {
                     return Err(self.error(*span, "`exists` takes one query", "here"));
                 };
                 match self.world(fx, query)? {
-                    World::Selector(selector) => Ok(Test::single(Cond::Entity(selector))),
+                    // One match decides it (#208).
+                    World::Selector(selector) => Ok(Test::single(Cond::Entity(
+                        seam_mc::selector::for_existence(&selector),
+                    ))),
                     World::Relation(chain) => {
                         // `execute on a on b if entity @s` has no direct test form; store it.
                         let temp = fx.temp();

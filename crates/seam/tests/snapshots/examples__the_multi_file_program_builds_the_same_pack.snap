@@ -53,7 +53,7 @@ execute unless score #round multi.seam = #round multi.seam run scoreboard player
 
 ==> data/multi/function/tick.mcfunction <==
 # multi:tick  {}
-execute if score #round multi.seam matches 0 unless entity @e[type=zombie,tag=multi.Grunt] run function multi:waves
+execute if score #round multi.seam matches 0 unless entity @e[type=zombie,tag=multi.Grunt,limit=1] run function multi:waves
 execute as @a at @s run function multi:count_in_arena
 scoreboard players set #grunt.hurt.dmg multi.seam 1
 execute as @e[type=zombie,tag=multi.Grunt,scores={hp=..5}] run function multi:grunt/hurt
@@ -174,7 +174,7 @@ execute unless score #round multi.seam = #round multi.seam run scoreboard player
 
 ==> data/multi/function/tick.mcfunction <==
 # multi:tick  {}
-execute if score #round multi.seam matches 0 unless entity @e[type=zombie,tag=multi.Grunt] run function multi:waves
+execute if score #round multi.seam matches 0 unless entity @e[type=zombie,tag=multi.Grunt,limit=1] run function multi:waves
 execute as @a at @s run function multi:count_in_arena
 scoreboard players set #grunt.hurt.dmg multi.seam 1
 execute as @e[type=zombie,tag=multi.Grunt,scores={hp=..5}] run function multi:grunt/hurt

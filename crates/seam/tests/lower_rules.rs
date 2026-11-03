@@ -2180,6 +2180,34 @@ fn the_tick_report_adds_up_the_entry_points_and_counts_the_scans() {
 }
 
 #[test]
+fn exists_stops_at_the_first_match() {
+    // #208: one match decides `exists`, so an `@e` query takes `limit=1` and
+    // drops its order, and the game walks no further than the first match.
+    let body = "score n: int\nscore b: bool\nfn f() at {\n  if exists(@e[Boss]) { n = 1 }\n  if !exists(@e[Boss, sort = nearest]) { n = 2 }\n  if exists(@e[Boss, limit = 3]) { n = 3 }\n  b = exists(@e[Boss, enraged])\n  if exists(@a[level >= 5]) { n = 4 }\n}\n";
+    insta::assert_snapshot!(function(body, "f").join("\n"), @"
+    execute if entity @e[type=zombie,tag=t.Boss,limit=1] run scoreboard players set #n t.seam 1
+    execute unless entity @e[type=zombie,tag=t.Boss,limit=1] run scoreboard players set #n t.seam 2
+    execute if entity @e[type=zombie,tag=t.Boss,limit=1] run scoreboard players set #n t.seam 3
+    execute store success score #b t.seam if entity @e[type=zombie,tag=t.Boss,tag=enraged,limit=1]
+    execute if entity @a[level=5..] run scoreboard players set #n t.seam 4
+    ");
+    let scans = |body: &str| {
+        let report = tick_report_of(body);
+        report
+            .lines()
+            .find_map(|line| line.trim_start().strip_prefix("scans per tick"))
+            .map(|rest| rest.trim().to_owned())
+            .unwrap_or_else(|| panic!("no scans in {report}"))
+    };
+    assert_eq!(
+        scans(
+            "score n: int\nscore b: bool\ntick {\n  if exists(@e[Boss]) { n = 1 }\n  b = exists(@e[Boss, enraged, limit = 2])\n}\n"
+        ),
+        scans("score n: int\ntick { n = 1 }\n")
+    );
+}
+
+#[test]
 fn a_sweep_indexes_records_and_drops_them_after_grace() {
     // #22, D49: a write to the record of a class whose instance cannot be a
     // player indexes it, once, through the record's key `$ix`; `_rt/sweep`
@@ -2892,9 +2920,9 @@ fn a_const_for_folds_each_copy_into_selectors_splices_and_scores() {
         "score n: int\nfn f() at {\n  const for i in 0..3 {\n    if exists(@e[x = i * 16, y = 64, z = i - 5, distance <= 1]) { n += i }\n  }\n}\n",
         "f"
     ).join("\n"), @"
-    execute if entity @e[x=0,y=64,z=-5,distance=..1] run scoreboard players add #n t.seam 0
-    execute if entity @e[x=16,y=64,z=-4,distance=..1] run scoreboard players add #n t.seam 1
-    execute if entity @e[x=32,y=64,z=-3,distance=..1] run scoreboard players add #n t.seam 2
+    execute if entity @e[x=0,y=64,z=-5,distance=..1,limit=1] run scoreboard players add #n t.seam 0
+    execute if entity @e[x=16,y=64,z=-4,distance=..1,limit=1] run scoreboard players add #n t.seam 1
+    execute if entity @e[x=32,y=64,z=-3,distance=..1,limit=1] run scoreboard players add #n t.seam 2
     ");
     // A string splice of a copy's constant stays a string, not a component.
     insta::assert_snapshot!(function(

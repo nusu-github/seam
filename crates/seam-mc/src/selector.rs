@@ -115,6 +115,43 @@ pub fn scans_world(selector: &str) -> bool {
     true
 }
 
+/// A selector that matches some entity exactly when `selector` does, for a
+/// test of existence: `@e` with `limit=1` and no `sort`, so that the game
+/// stops at the first match instead of walking every loaded entity
+/// ([`scans_world`]). Neither the number of matches nor their order changes
+/// whether there is one. Other variables are returned as they are: `@s`,
+/// `@p`, `@n` and `@r` pick one, and `@a` walks the player list.
+///
+/// ```
+/// use seam_mc::selector::for_existence;
+/// assert_eq!(for_existence("@e[tag=a.B]"), "@e[tag=a.B,limit=1]");
+/// assert_eq!(for_existence("@e"), "@e[limit=1]");
+/// assert_eq!(for_existence("@e[tag=a.B,sort=nearest,limit=3]"), "@e[tag=a.B,limit=1]");
+/// assert_eq!(for_existence("@e[name=\"limit=5\",tag=a]"), "@e[name=\"limit=5\",tag=a,limit=1]");
+/// assert_eq!(for_existence("@a[tag=a.B]"), "@a[tag=a.B]");
+/// assert_eq!(for_existence("@n[tag=a.B]"), "@n[tag=a.B]");
+/// ```
+pub fn for_existence(selector: &str) -> String {
+    let args = match selector.strip_prefix("@e") {
+        Some("") => Vec::new(),
+        Some(rest) => match rest.strip_prefix('[').and_then(|r| r.strip_suffix(']')) {
+            Some(inside) => split_top_level(inside),
+            None => return selector.to_owned(),
+        },
+        None => return selector.to_owned(),
+    };
+    let picks = |arg: &&str| {
+        arg.split_once('=')
+            .is_some_and(|(key, _)| matches!(key.trim(), "limit" | "sort"))
+    };
+    let mut kept: Vec<&str> = args
+        .into_iter()
+        .filter(|arg| !arg.trim().is_empty() && !picks(arg))
+        .collect();
+    kept.push("limit=1");
+    format!("@e[{}]", kept.join(","))
+}
+
 /// Whether a selector tests its entities' NBT with an `nbt=` argument
 /// (spec 3.4, #96): the game serializes each candidate to compare it.
 ///
