@@ -2644,8 +2644,18 @@ Decision.
   run anywhere (`seam build --chain-limit` below a run's cost is allowed, and
   `cost --tick` amortizes the run); `_rt/sweep` starts by putting a leftover
   `$sweep` back unless its id is already in `ids` (`_rt/sweep.heal`), so a cut
-  loses no entry and doubles none. A two-command move doubled the entry at
-  every cut between its commands, every period.
+  of the move loses no entry and doubles none. A two-command move doubled the
+  entry at every cut between its commands, every period. A drop (`_rt/sweep.drop`,
+  `<class>/drop.m0`) removes the fields, then `$ix`, then the entry: a cut
+  before `$ix` leaves both for the next visit, and a cut between the last two
+  leaves an entry without `$ix`, so a write before the next visit appends a
+  second entry for the id. The two stay until the entity is missing for the
+  grace, each a lookup per visit; nothing is deleted that should stay, and
+  nothing is left that the sweep does not reach. The other order would leave
+  `$ix` without an entry, a record the sweep never reaches.
+- Every macro that writes a record has the index line first, `new.m0` and
+  `attach.m0` included, so that a cut after a write leaves no record outside
+  the index.
 - With a sweep, `<class>/drop` removes every `nbt` field the sweep knows, not
   only the class's own, `$ix` and the id's entry
   (`data remove storage <ns>:seam ids[{id:$(id0)}]`). An entity attached to a
@@ -2668,8 +2678,14 @@ Decision.
   build id of every existing program is unchanged.
 - `#<fn>.$active` counts the running instances by generation. `_rt/rebuild`
   sets it to 0 and adds one to `#<fn>.$gen`; the per-entity score
-  `<ns>.co.<fn>` (named like the instance tag, which no local's objective can
-  be) holds the generation the instance was counted in. The start adds one
+  `<ns>.co.<fn>-gen` holds the generation the instance was counted in. A
+  local's objective is `<ns>.co.<fn>.<name>` for some coroutine, and the `-`,
+  allowed in an objective name (`[0-9A-Za-z_.+-]`,
+  `StringReader.isAllowedInUnquotedString`; `ObjectiveArgument` sets no
+  length), is in no identifier or path, so no local can share it. The first
+  name, `<ns>.co.<fn>`, was the objective of a free coroutine's local: `fn
+  boss(watch: int) as Boss` keeps `watch` in `<ns>.co.boss.watch`, the
+  generation of `Boss.watch`. The start adds one
   unless that score equals `#<fn>.$gen`, then copies the generation: a restart
   of a running instance is not a second one, and the restart of an instance
   that a rebuild could not cancel (an offline player, a mob in an unloaded
@@ -2727,10 +2743,11 @@ time; the scenario steps to unload and waits for each step. Spec 3.3, 3.8,
 3.9, 3.10, 3.12; syntax 2, 4, 9, 11; internals 3.1, 3.2, 3.7. Left for later:
 the stale program counter of an unloaded instance after a rebuild (its tag
 survives `cancel_all`, and a later wake of another instance resumes it at the
-old `pc`); `<class>/drop` of a class of the type `minecraft:player` not under
-`Player`, which drops a player's record at a program `kill` (D30's test, kept
-so that no existing output changes); and K or the scan cost under many missing
-ids measured on a large world.
+old `pc`); and K or the scan cost under many missing ids measured on a large
+world. `<class>/drop` now tests the vanilla type, as the sweep does: a class
+of the type `minecraft:player` not under `Player` no longer drops a player's
+record at a program `kill` (D30); no example's or probe program's output
+changes with it.
 
 Alternatives. Re-arming `.wake` with `replace`, as designed: shown above to
 drop the other instances' wakes. A conditional re-arm of `<fn>.every` from

@@ -268,7 +268,8 @@ Relations correspond to Minecraft's `execute on` relations:
   exists).
   - **Eager drop on `kill`:** When the program kills the current executor with a
     whole-statement `kill`, `kill @s`, `kill ${this}`, or `kill ${b}` (where `b`
-    is the executor) and the class has `nbt` fields and is not a player class,
+    is the executor) and the class has `nbt` fields and is not a player class
+    (one whose vanilla type, own or inherited, is `minecraft:player`),
     the compiler drops the entity's `<ns>:seam/e/<id>` storage record before
     executing `kill`. A `kill` under an `execute` prefix, a filtered
     `kill @s[...]`, or a bulk `kill @e[Boss]` does not drop records; write
@@ -304,7 +305,10 @@ Relations correspond to Minecraft's `execute on` relations:
       entry moves to the back of the index through `<ns>:seam $sweep`; a run cut
       short by the chain limit between the moves leaves it there, and the next
       run puts it back unless its id is in the index, so no entry is lost or
-      doubled.
+      doubled. A cut inside a drop, after `$ix` is removed and before the
+      entry is, can let a write append a second entry for the id; both stay
+      until the entity is missing for the grace, each costing a lookup per
+      visit.
     - **Capacity:** a run visits at most 32 ids, so each id is visited once
       every ⌈n/32⌉ periods for `n` indexed ids, and at most 32 records are
       deleted per period. Mobs that die outside `kill` faster than that grow the

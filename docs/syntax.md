@@ -253,7 +253,7 @@ command tree:
 - **Per-tick NBT diagnostics:**
   In per-tick code (`tick`, `every` with a period under `20t`, `on change` and `on Player.stat` handlers, `await until` conditions, and every function they call), a player's entity NBT (`@a[nbt={...}]`, `data get entity @s` as a `Player`, `execute as @a if data entity @s ...`, `execute store ... entity` on a player) is a compile error, and an entity `nbt` field or another entity's NBT is a warning. Code reached only from an `every` of `20t` or more gets a warning for a player too. Each diagnostic names the chain of calls from the per-tick entry ([spec 3.4](spec.md#_3-4-values-and-locations)).
 - **Automatic record cleanup on `kill`:**
-  A whole-statement `kill`, `kill @s`, `kill ${this}`, or `kill ${b}` (where `b` is the executor) on a non-player class with `nbt` fields automatically drops the entity's `<ns>:seam/e/<id>` storage record before running `kill`.
+  A whole-statement `kill`, `kill @s`, `kill ${this}`, or `kill ${b}` (where `b` is the executor) on a class with `nbt` fields whose vanilla type is not `minecraft:player` automatically drops the entity's `<ns>:seam/e/<id>` storage record before running `kill`.
 
 #### Command splices (`${expr}` and `dyn ${expr}`)
 

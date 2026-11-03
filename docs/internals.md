@@ -245,7 +245,7 @@ user-declared names:
 | Primary objective | `<ns>.seam` | Globals, parameters, locals, temporaries, constants, and control flags |
 | Entity ID objective | `<ns>.id` | Per-entity unique integer ID (allocated from `#$id` in `<ns>.seam`) |
 | Coroutine objectives | `<ns>.co.<fn>.pc`, `.wake`, `.<local>` | Per-entity coroutine program counter, wake timestamp, and persistent locals |
-| Poll generation objective | `<ns>.co.<fn>` | Per entity, the generation (`#<fn>.$gen`) in which its instance of a `poll every` coroutine was counted; named like the coroutine tag, which no local's objective can be |
+| Poll generation objective | `<ns>.co.<fn>-gen` | Per entity, the generation (`#<fn>.$gen`) in which its instance of a `poll every` coroutine was counted; the `-` is in no identifier, so no local's objective `<ns>.co.<fn>.<name>` can be it |
 | Event objectives | `<ns>.ev.death`, `.leave`, `.epoch`, `.<criterion with : as + and / as ->` | Scoreboard criteria and world-epoch tracking for player event handlers |
 | Trigger objectives | `<ns>.t.<name>` | `trigger` objectives for `on trigger <name>` handlers |
 | Shadow objectives | `<ns>.prev.<field>` | Previous-tick score snapshots for `on change <field>` handlers |
@@ -319,9 +319,10 @@ which may return early or run out of chain.
     `<ns>:seam/e/$(id0)`. With `sweep every`, on a class whose instance cannot
     be a player, every macro that writes a record (`new.m0`, `attach.m0`, and
     the macro of any statement that assigns an `nbt` field) starts with
-    `$execute unless data storage <ns>:seam/e/$(k) $ix store success storage <ns>:seam/e/$(k) $ix byte 1 run data modify storage <ns>:seam ids append value {id:$(k)}`:
-    the record's `$ix` says its id is in the index, and the sweep and the drop
-    remove it with the fields.
+    `$execute unless data storage <ns>:seam/e/$(k) $ix store success storage <ns>:seam/e/$(k) $ix byte 1 run data modify storage <ns>:seam ids append value {id:$(k)}`,
+    before any write, so that a chain cut after a write leaves no record
+    outside the index: the record's `$ix` says its id is in the index, and the
+    sweep and the drop remove it with the fields, then the entry.
   - `attach Boss { ... }` lowers to
     `execute if entity @s[type=zombie] unless entity @s[tag=<ns>.Boss] run ...`,
     calling `<ns>:boss/attach`, which adds the class tags, initializes only
@@ -565,9 +566,9 @@ An `async fn` compiles to a game-time-driven state machine:
   instances). Both `.wake` and `.poll` read `time query gametime` into `#$now`
   and resume every active instance whose `wake <= #$now`.
 - **`poll every <period>`:** The start adds one to `#<fn>.$active` unless
-  `@s <ns>.co.<fn>` equals `#<fn>.$gen`, then copies the generation into it.
+  `@s <ns>.co.<fn>-gen` equals `#<fn>.$gen`, then copies the generation into it.
   The end of the instance becomes `function <fn>.end`, which removes one when
-  the two are equal, resets `@s <ns>.co.<fn>` and removes the tag. `cancel`
+  the two are equal, resets `@s <ns>.co.<fn>-gen` and removes the tag. `cancel`
   calls `<fn>.end`; a whole-statement `kill` of the executor calls it for
   every `poll every` coroutine whose owner cannot be a player and whose
   vanilla type is the executor class's, or the executor class has none.
