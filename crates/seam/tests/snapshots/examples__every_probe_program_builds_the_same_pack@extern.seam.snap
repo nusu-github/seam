@@ -1,0 +1,285 @@
+---
+source: crates/seam/tests/examples.rs
+expression: packs(path)
+input_file: tools/programs/extern.seam
+---
+######## release
+
+==> data/ex/function/bare.mcfunction <==
+# ex:bare  {}
+function xl:double
+
+==> data/ex/function/bump_all.mcfunction <==
+# ex:bump_all  {}
+execute as @e[type=marker,tag=ex.Probe,tag=!xl.marked,scores={xl.hp=..9}] run function ex:probe/bump
+
+==> data/ex/function/count_marked.mcfunction <==
+# ex:count_marked  {}
+scoreboard players set #counted ex.seam 0
+execute as @e[type=marker,tag=ex.Probe,tag=xl.marked,scores={xl.hp=8..}] run scoreboard players add #counted ex.seam 1
+
+==> data/ex/function/load.mcfunction <==
+# ex:load  {}
+scoreboard objectives add ex.prev.xl.hp dummy
+scoreboard objectives add ex.seam dummy
+scoreboard objectives add xl.calls dummy
+scoreboard objectives add xl.hp dummy
+scoreboard objectives add xl.io dummy
+execute unless score $in xl.io = $in xl.io run scoreboard players set $in xl.io 0
+execute unless score $out xl.io = $out xl.io run scoreboard players set $out xl.io 0
+execute unless score #calls xl.calls = #calls xl.calls run scoreboard players set #calls xl.calls 0
+execute unless score #doubled ex.seam = #doubled ex.seam run scoreboard players set #doubled ex.seam 0
+execute unless score #answer ex.seam = #answer ex.seam run scoreboard players set #answer ex.seam 0
+execute unless score #silent ex.seam = #silent ex.seam run scoreboard players set #silent ex.seam 0
+execute unless score #bumped ex.seam = #bumped ex.seam run scoreboard players set #bumped ex.seam 0
+execute unless score #changes ex.seam = #changes ex.seam run scoreboard players set #changes ex.seam 0
+execute unless score #counted ex.seam = #counted ex.seam run scoreboard players set #counted ex.seam 0
+
+==> data/ex/function/mark_one.mcfunction <==
+# ex:mark_one  {}
+execute as @e[type=marker,tag=ex.Probe,limit=1] at @s run function ex:probe/mark
+
+==> data/ex/function/probe/attach.mcfunction <==
+# ex:probe/attach  { this: Probe }
+tag @s add ex.Probe
+execute unless score @s xl.hp = @s xl.hp run scoreboard players set @s xl.hp 7
+
+==> data/ex/function/probe/bump.mcfunction <==
+# ex:probe/bump  { this: Probe }
+execute unless entity @s[tag=!xl.marked,scores={xl.hp=..9}] run return 0
+scoreboard players add @s xl.hp 1
+scoreboard players add #bumped ex.seam 1
+
+==> data/ex/function/probe/change_hp_0.mcfunction <==
+# ex:probe/change_hp_0  { this: Probe, at: this }
+scoreboard players operation #$old.xl.hp ex.seam = @s ex.prev.xl.hp
+scoreboard players operation @s ex.prev.xl.hp = @s xl.hp
+scoreboard players add #changes ex.seam 1
+
+==> data/ex/function/probe/mark.mcfunction <==
+# ex:probe/mark  { this: Probe, at: this }
+function xl:mark
+
+==> data/ex/function/probe/new.mcfunction <==
+# ex:probe/new  { this: Probe, at: this }
+tag @s add ex.Probe
+scoreboard players set @s xl.hp 7
+
+==> data/ex/function/run_answer.mcfunction <==
+# ex:run_answer  {}
+scoreboard players set #answer ex.seam 0
+execute store result score #answer ex.seam run function xl:answer
+
+==> data/ex/function/run_double.mcfunction <==
+# ex:run_double  {}
+scoreboard players set $in xl.io 21
+function xl:double
+scoreboard players operation #doubled ex.seam = $out xl.io
+
+==> data/ex/function/run_hooks.mcfunction <==
+# ex:run_hooks  {}
+function #xl:hooks
+
+==> data/ex/function/run_silent.mcfunction <==
+# ex:run_silent  {}
+scoreboard players set #silent ex.seam 5
+scoreboard players set #silent ex.seam 0
+execute store result score #silent ex.seam run function xl:silent
+
+==> data/ex/function/spawn.0.mcfunction <==
+# ex:spawn.0  { this: Probe, at: this }
+function ex:probe/new
+scoreboard players operation @s ex.prev.xl.hp = @s xl.hp
+
+==> data/ex/function/spawn.mcfunction <==
+# ex:spawn  { at }
+execute summon marker run function ex:spawn.0
+
+==> data/ex/function/tick.mcfunction <==
+# ex:tick  {}
+execute as @e[type=marker,tag=ex.Probe,scores={xl.hp=-2147483648..}] unless score @s xl.hp = @s ex.prev.xl.hp at @s run function ex:probe/change_hp_0
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "ex:load"
+  ]
+}
+
+==> data/minecraft/tags/function/tick.json <==
+{
+  "values": [
+    "ex:tick"
+  ]
+}
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "ex (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}
+
+######## debug
+
+==> data/ex/function/_dbg/count_marked.arith.mcfunction <==
+# ex:_dbg/count_marked.arith  { this: Probe }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"count_marked: counted + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/ex/function/_dbg/probe.bump.arith.1.mcfunction <==
+# ex:_dbg/probe.bump.arith.1  { this: Probe }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"probe/bump: bumped + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/ex/function/_dbg/probe.bump.arith.mcfunction <==
+# ex:_dbg/probe.bump.arith  { this: Probe }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"probe/bump: hp + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/ex/function/_dbg/probe.change_hp_0.arith.mcfunction <==
+# ex:_dbg/probe.change_hp_0.arith  { this: Probe }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"probe/change_hp_0: changes + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/ex/function/_dbg/probe.unset.mcfunction <==
+# ex:_dbg/probe.unset  { this: Probe }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"Probe: a score field of this entity is unset; `summon Probe` sets them"},{"text":": hp = "},{"score":{"name":"@s","objective":"xl.hp"}}]
+return fail
+
+==> data/ex/function/bare.mcfunction <==
+# ex:bare  {}
+function xl:double
+
+==> data/ex/function/bump_all.mcfunction <==
+# ex:bump_all  {}
+execute as @e[type=marker,tag=ex.Probe,tag=!xl.marked,scores={xl.hp=..9}] run function ex:probe/bump
+
+==> data/ex/function/count_marked.0.mcfunction <==
+# ex:count_marked.0  { this: Probe, at }
+execute store success score #count_marked.$ok ex.seam store result score #counted ex.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#counted"},score:"ex.seam"},1]}
+execute if score #count_marked.$ok ex.seam matches 0 run function ex:_dbg/count_marked.arith
+
+==> data/ex/function/count_marked.mcfunction <==
+# ex:count_marked  {}
+scoreboard players set #counted ex.seam 0
+execute as @e[type=marker,tag=ex.Probe,tag=xl.marked,scores={xl.hp=8..}] run function ex:count_marked.0
+
+==> data/ex/function/load.mcfunction <==
+# ex:load  {}
+scoreboard objectives add ex.prev.xl.hp dummy
+scoreboard objectives add ex.seam dummy
+scoreboard objectives add xl.calls dummy
+scoreboard objectives add xl.hp dummy
+scoreboard objectives add xl.io dummy
+execute unless score $in xl.io = $in xl.io run scoreboard players set $in xl.io 0
+execute unless score $out xl.io = $out xl.io run scoreboard players set $out xl.io 0
+execute unless score #calls xl.calls = #calls xl.calls run scoreboard players set #calls xl.calls 0
+execute unless score #doubled ex.seam = #doubled ex.seam run scoreboard players set #doubled ex.seam 0
+execute unless score #answer ex.seam = #answer ex.seam run scoreboard players set #answer ex.seam 0
+execute unless score #silent ex.seam = #silent ex.seam run scoreboard players set #silent ex.seam 0
+execute unless score #bumped ex.seam = #bumped ex.seam run scoreboard players set #bumped ex.seam 0
+execute unless score #changes ex.seam = #changes ex.seam run scoreboard players set #changes ex.seam 0
+execute unless score #counted ex.seam = #counted ex.seam run scoreboard players set #counted ex.seam 0
+
+==> data/ex/function/mark_one.mcfunction <==
+# ex:mark_one  {}
+execute as @e[type=marker,tag=ex.Probe,limit=1] at @s run function ex:probe/mark
+
+==> data/ex/function/probe/attach.mcfunction <==
+# ex:probe/attach  { this: Probe }
+tag @s add ex.Probe
+execute unless score @s xl.hp = @s xl.hp run scoreboard players set @s xl.hp 7
+
+==> data/ex/function/probe/bump.mcfunction <==
+# ex:probe/bump  { this: Probe }
+execute unless entity @s[tag=!xl.marked,scores={xl.hp=..9}] run return 0
+execute unless score @s xl.hp = @s xl.hp run return run function ex:_dbg/probe.unset
+execute store success score #probe.bump.$ok ex.seam store result score @s xl.hp run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:"this",score:"xl.hp"},1]}
+execute if score #probe.bump.$ok ex.seam matches 0 run function ex:_dbg/probe.bump.arith
+execute store success score #probe.bump.$ok ex.seam store result score #bumped ex.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#bumped"},score:"ex.seam"},1]}
+execute if score #probe.bump.$ok ex.seam matches 0 run function ex:_dbg/probe.bump.arith.1
+
+==> data/ex/function/probe/change_hp_0.mcfunction <==
+# ex:probe/change_hp_0  { this: Probe, at: this }
+scoreboard players operation #$old.xl.hp ex.seam = @s ex.prev.xl.hp
+scoreboard players operation @s ex.prev.xl.hp = @s xl.hp
+execute store success score #probe.change_hp_0.$ok ex.seam store result score #changes ex.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#changes"},score:"ex.seam"},1]}
+execute if score #probe.change_hp_0.$ok ex.seam matches 0 run function ex:_dbg/probe.change_hp_0.arith
+
+==> data/ex/function/probe/mark.mcfunction <==
+# ex:probe/mark  { this: Probe, at: this }
+execute unless score @s xl.hp = @s xl.hp run return run function ex:_dbg/probe.unset
+function xl:mark
+
+==> data/ex/function/probe/new.mcfunction <==
+# ex:probe/new  { this: Probe, at: this }
+tag @s add ex.Probe
+scoreboard players set @s xl.hp 7
+
+==> data/ex/function/run_answer.mcfunction <==
+# ex:run_answer  {}
+scoreboard players set #answer ex.seam 0
+execute store result score #answer ex.seam run function xl:answer
+
+==> data/ex/function/run_double.mcfunction <==
+# ex:run_double  {}
+scoreboard players set $in xl.io 21
+function xl:double
+scoreboard players operation #doubled ex.seam = $out xl.io
+
+==> data/ex/function/run_hooks.mcfunction <==
+# ex:run_hooks  {}
+function #xl:hooks
+
+==> data/ex/function/run_silent.mcfunction <==
+# ex:run_silent  {}
+scoreboard players set #silent ex.seam 5
+scoreboard players set #silent ex.seam 0
+execute store result score #silent ex.seam run function xl:silent
+
+==> data/ex/function/spawn.0.mcfunction <==
+# ex:spawn.0  { this: Probe, at: this }
+function ex:probe/new
+scoreboard players operation @s ex.prev.xl.hp = @s xl.hp
+
+==> data/ex/function/spawn.mcfunction <==
+# ex:spawn  { at }
+execute summon marker run function ex:spawn.0
+
+==> data/ex/function/tick.mcfunction <==
+# ex:tick  {}
+execute as @e[type=marker,tag=ex.Probe,scores={xl.hp=-2147483648..}] unless score @s xl.hp = @s ex.prev.xl.hp at @s run function ex:probe/change_hp_0
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "ex:load"
+  ]
+}
+
+==> data/minecraft/tags/function/tick.json <==
+{
+  "values": [
+    "ex:tick"
+  ]
+}
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "ex (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}
