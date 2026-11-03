@@ -19,10 +19,12 @@ use seam_base::diag::Diagnostic;
 use seam_base::source::Span;
 use seam_base::types::Ty;
 use seam_mc::command::{NbtAccess, NbtTarget};
-use seam_syntax::ast::{FieldKind, SelValue, SelectorArg};
+use seam_syntax::ast::{
+    Block, Expr, FieldKind, Item, Module, Pattern, SelValue, SelectorArg, Stmt,
+};
 
 use crate::symbols::{FieldInfo, HandlerTarget};
-use crate::{Checker, FnCtx, FnRef, Price, PriceSite, Unit};
+use crate::{CallEdge, Checker, FnCtx, FnRef, Price, PriceSite, Unit};
 
 const PLAYER_NOTE: &str = "the game serializes the whole player for every read or write: 9 µs, plus 0.3 µs per unlocked recipe (over 500 µs with every recipe unlocked)";
 const PLAYER_HELP: &str =
@@ -32,6 +34,20 @@ const MAYBE_PLAYER_NOTE: &str =
     "this may be a player, whose NBT costs 9 µs plus 0.3 µs per unlocked recipe";
 const FIELD_NOTE: &str = "each statement that reads or writes an `nbt` field calls a macro on the entity's record: about 2 to 6 µs per entity, more above 8 entities, which miss the game's cache of 8 macro lines";
 const SCORE_HELP: &str = "keep per-tick state in a `score` or `tag` field";
+
+/// The advancement triggers the game tests on every tick of a player, so
+/// that a handler on one of them, which revokes itself, can run on
+/// consecutive ticks: `tick`, the position (`location`), using an item,
+/// standing in a block, sliding down one, levitating, riding in lava.
+const TICKING_TRIGGERS: &[&str] = &[
+    "minecraft:tick",
+    "minecraft:location",
+    "minecraft:using_item",
+    "minecraft:enter_block",
+    "minecraft:slide_down_block",
+    "minecraft:levitation",
+    "minecraft:ride_entity_in_lava",
+];
 
 /// How often a unit runs, as far as the price tags care.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,7 +60,7 @@ enum Heat {
 
 impl Checker {
     /// An access of NBT at `span`, in the current unit.
-    fn price(&mut self, cx: &FnCtx, price: Price, span: Span, field: Option<String>) {
+    fn price(&mut self, cx: &FnCtx, price: Price, span: Span, field: Option<(String, Span)>) {
         if cx.unit == Unit::Other {
             return;
         }
@@ -53,20 +69,32 @@ impl Checker {
             price,
             span,
             field,
+            first: cx.first,
         });
     }
 
     /// A read or write of a field: an `nbt` one has a price.
     pub(crate) fn note_field(&mut self, cx: &FnCtx, field: &FieldInfo, span: Span) {
         if field.kind == FieldKind::Nbt {
-            self.price(cx, Price::Field, span, Some(field.name.clone()));
+            self.price(
+                cx,
+                Price::Field,
+                span,
+                Some((field.name.clone(), field.span)),
+            );
         }
     }
 
-    /// A call that runs the callee as part of the current unit.
-    pub(crate) fn note_call(&mut self, cx: &FnCtx, callee: FnRef) {
+    /// A call that runs the callee as part of the current unit, or, for a
+    /// `start`, the callee's first segment.
+    pub(crate) fn note_call(&mut self, cx: &FnCtx, callee: FnRef, start: bool) {
         if cx.unit != Unit::Other {
-            self.call_edges.push((cx.unit, callee));
+            self.call_edges.push(CallEdge {
+                from: cx.unit,
+                to: callee,
+                first: cx.first,
+                start,
+            });
         }
     }
 
@@ -136,16 +164,29 @@ impl Checker {
                 },
                 NbtTarget::Selector(range) => match spliced(range) {
                     Some(Ty::Entity(class, _)) => self.class_price(class),
-                    Some(_) => Price::Mob { maybe_player: true },
-                    None => match seam_mc::selector::selects_players(&line[range.clone()]) {
-                        Some(true) => Price::Player,
-                        Some(false) => Price::Mob {
-                            maybe_player: false,
-                        },
-                        None => Price::Mob { maybe_player: true },
-                    },
+                    // A constant's text, or the line's own.
+                    _ => {
+                        let text = &line[range.clone()];
+                        if text == "@s" || text.starts_with("@s[") {
+                            match row_this {
+                                This::Entity(class) => self.class_price(class),
+                                This::None => continue,
+                            }
+                        } else {
+                            match seam_mc::selector::selects_players(text) {
+                                Some(true) => Price::Player,
+                                Some(false) => Price::Mob {
+                                    maybe_player: false,
+                                },
+                                None => Price::Mob { maybe_player: true },
+                            }
+                        }
+                    }
                 },
                 NbtTarget::Unknown => Price::Mob { maybe_player: true },
+                NbtTarget::Summoned => Price::Mob {
+                    maybe_player: false,
+                },
             };
             self.price(cx, price, span_of(&access.range), None);
         }
@@ -161,9 +202,20 @@ impl Checker {
         }
         let mut callees: HashMap<Unit, Vec<Unit>> = HashMap::new();
         let mut units: Vec<Unit> = Vec::new();
-        for (from, to) in &edges {
-            callees.entry(*from).or_default().push(Unit::Fn(*to));
-            units.push(*from);
+        for edge in &edges {
+            let to = if edge.start {
+                Unit::Start(edge.to)
+            } else {
+                Unit::Fn(edge.to)
+            };
+            callees.entry(edge.from).or_default().push(to);
+            // What a coroutine calls in its first segment, `start` runs too.
+            if let Unit::Fn(function) = edge.from
+                && edge.first
+            {
+                callees.entry(Unit::Start(function)).or_default().push(to);
+            }
+            units.push(edge.from);
         }
         units.extend(sites.iter().map(|site| site.unit));
         // Each unit once, in the order first seen, so that the paths and
@@ -190,28 +242,45 @@ impl Checker {
                 }
             }
         }
+        // The unit through which a site runs hottest: its own, or, in a
+        // coroutine's first segment, the `start` of it.
+        let via = |site: &PriceSite| -> Option<(Heat, Unit)> {
+            let own = reached.get(&site.unit).map(|(heat, _)| (*heat, site.unit));
+            let started = match site.unit {
+                Unit::Fn(function) if site.first => {
+                    let unit = Unit::Start(function);
+                    reached.get(&unit).map(|(heat, _)| (*heat, unit))
+                }
+                _ => None,
+            };
+            match (own, started) {
+                (Some((Heat::Warm, _)), Some(started @ (Heat::Hot, _))) => Some(started),
+                (Some(own), _) => Some(own),
+                (None, started) => started,
+            }
+        };
         // The accesses of one field in one unit make one diagnostic.
-        let mut groups: Vec<(PriceSite, Vec<Span>)> = Vec::new();
+        let mut groups: Vec<(PriceSite, Heat, Unit, Vec<Span>)> = Vec::new();
         let mut sorted = sites;
         sorted.sort_by_key(|site| (site.span.start, site.span.end));
         for site in sorted {
+            let Some((heat, unit)) = via(&site) else {
+                continue;
+            };
             if let Some(field) = &site.field
-                && let Some((_, more)) = groups.iter_mut().find(|(first, _)| {
-                    first.unit == site.unit && first.field.as_ref() == Some(field)
-                })
+                && let Some((_, _, _, more)) = groups
+                    .iter_mut()
+                    .find(|(first, _, at, _)| *at == unit && first.field.as_ref() == Some(field))
             {
                 if !more.contains(&site.span) {
                     more.push(site.span);
                 }
                 continue;
             }
-            groups.push((site, Vec::new()));
+            groups.push((site, heat, unit, Vec::new()));
         }
-        for (site, more) in groups {
-            let Some((heat, _)) = reached.get(&site.unit).copied() else {
-                continue;
-            };
-            let path = self.path_to(site.unit, &reached);
+        for (site, heat, unit, more) in groups {
+            let path = self.path_to(unit, heat, &reached);
             let mut diagnostic = self.price_diagnostic(&site, heat);
             for span in more {
                 diagnostic = diagnostic.with_label(span, "and here");
@@ -259,7 +328,7 @@ impl Checker {
                 diagnostic.with_help(SCORE_HELP)
             }
             Price::Field => {
-                let name = site.field.as_deref().unwrap_or("");
+                let name = site.field.as_ref().map_or("", |(name, _)| name.as_str());
                 Diagnostic::warning(format!(
                     "the `nbt` field `{name}` is accessed {when} through a macro"
                 ))
@@ -282,25 +351,25 @@ impl Checker {
             // The other scanned events happen once per death, join, leave
             // or `/trigger`.
             Unit::Fn(FnRef::Handler(index)) => {
-                match self
-                    .symbols
-                    .handler_meta
-                    .get(index)
-                    .map(|meta| &meta.target)
-                {
-                    Some(HandlerTarget::Change { .. } | HandlerTarget::Criterion(_)) => {
-                        Some(Heat::Hot)
-                    }
+                let meta = self.symbols.handler_meta.get(index)?;
+                match &meta.target {
+                    HandlerTarget::Change { .. } | HandlerTarget::Criterion(_) => Some(Heat::Hot),
+                    _ if TICKING_TRIGGERS.contains(&meta.trigger.as_str()) => Some(Heat::Hot),
                     _ => None,
                 }
             }
-            Unit::Fn(_) | Unit::Other => None,
+            Unit::Fn(_) | Unit::Start(_) | Unit::Other => None,
         }
     }
 
     /// The note that says how a unit comes to run every tick: the root and
     /// the calls from it.
-    fn path_to(&self, unit: Unit, reached: &HashMap<Unit, (Heat, Option<Unit>)>) -> String {
+    fn path_to(
+        &self,
+        unit: Unit,
+        heat: Heat,
+        reached: &HashMap<Unit, (Heat, Option<Unit>)>,
+    ) -> String {
         let mut chain = vec![unit];
         let mut at = unit;
         while let Some((_, Some(caller))) = reached.get(&at) {
@@ -312,7 +381,6 @@ impl Checker {
         }
         chain.reverse();
         let names: Vec<String> = chain.iter().map(|unit| self.unit_name(*unit)).collect();
-        let heat = reached.get(&unit).map_or(Heat::Hot, |(heat, _)| *heat);
         let when = match heat {
             Heat::Hot => "this runs every tick",
             Heat::Warm => "this runs periodically",
@@ -330,6 +398,7 @@ impl Checker {
                 self.fn_name(reference)
             ),
             Unit::Fn(reference) => format!("`{}`", self.fn_name(reference)),
+            Unit::Start(reference) => format!("`start {}`", self.fn_name(reference)),
             Unit::Other => "`load`".to_owned(),
         }
     }
@@ -341,6 +410,10 @@ impl Checker {
             let class = self.class_name(meta.class);
             return match &meta.target {
                 HandlerTarget::Change { field } => format!("on change {field}` of `{class}"),
+                HandlerTarget::Criterion(criterion) => format!("on {class}.stat {criterion}"),
+                HandlerTarget::Advancement { trigger, .. } => {
+                    format!("on {class}.advancement {trigger}")
+                }
                 _ => format!("on {class}.{}", meta.event),
             };
         }
@@ -349,5 +422,250 @@ impl Checker {
             Some(class) => format!("{}.{}", self.class_name(class), info.name),
             None => info.name.clone(),
         }
+    }
+}
+
+/// How a statement can end, for the first segment of a coroutine: whether
+/// some path reaches the statement after it without a wait, and whether some
+/// path leaves the coroutine by `return` without a wait.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Reach {
+    pub through: bool,
+    pub returns: bool,
+}
+
+impl Reach {
+    const THROUGH: Reach = Reach {
+        through: true,
+        returns: false,
+    };
+    const WAITS: Reach = Reach {
+        through: false,
+        returns: false,
+    };
+
+    fn either(self, other: Reach) -> Reach {
+        Reach {
+            through: self.through || other.through,
+            returns: self.returns || other.returns,
+        }
+    }
+}
+
+impl Checker {
+    /// The body of every coroutine and the class of its owner, by its
+    /// reference.
+    pub(crate) fn collect_coroutines(&mut self, module: &Module) {
+        for (index, item) in module.items.iter().enumerate() {
+            match item {
+                Item::Fn(decl) if decl.is_async => {
+                    if let Some(free) = self.symbols.free_fn_named(&decl.name.name) {
+                        self.coroutines
+                            .insert(FnRef::Free(free), (None, decl.body.clone()));
+                    }
+                }
+                Item::Entity(entity) => {
+                    let Some(class) = self.symbols.class_named(&entity.name.name) else {
+                        continue;
+                    };
+                    for method in entity.methods.iter().filter(|m| m.is_async) {
+                        if let Some(reference) = self.symbols.method(class, &method.name.name)
+                            && self.symbols.function(reference).item == index
+                        {
+                            self.coroutines
+                                .insert(reference, (Some(class), method.body.clone()));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// How a block can end, read as the lowering splits a coroutine
+    /// (`coroutine.rs`): it leaves the chain only where a wait runs. `owner`
+    /// is the class whose methods a bare call names; `path` holds the
+    /// awaited coroutines being read, against a cycle.
+    pub(crate) fn block_reach(
+        &self,
+        block: &Block,
+        owner: Option<ClassId>,
+        path: &mut Vec<FnRef>,
+    ) -> Reach {
+        let mut reach = Reach::THROUGH;
+        for stmt in &block.stmts {
+            if !reach.through {
+                break;
+            }
+            let next = self.reach(stmt, owner, path);
+            reach = Reach {
+                through: next.through,
+                returns: reach.returns || next.returns,
+            };
+        }
+        reach
+    }
+
+    /// How a statement can end (see [`Reach`]).
+    pub(crate) fn reach(
+        &self,
+        stmt: &Stmt,
+        owner: Option<ClassId>,
+        path: &mut Vec<FnRef>,
+    ) -> Reach {
+        match stmt {
+            Stmt::AwaitTime(..) | Stmt::AwaitUntil(_) => Reach::WAITS,
+            Stmt::Return(..) => Reach {
+                through: false,
+                returns: true,
+            },
+            // An awaited coroutine is inlined: its `return` continues the
+            // caller in the same chain.
+            Stmt::AwaitCall(call) => {
+                let Some(reference) = self.awaited(call, owner) else {
+                    return Reach::THROUGH;
+                };
+                let Some((class, body)) = self.coroutines.get(&reference) else {
+                    return Reach::THROUGH;
+                };
+                if path.contains(&reference) {
+                    return Reach::THROUGH;
+                }
+                path.push(reference);
+                let inner = self.block_reach(body, *class, path);
+                path.pop();
+                Reach {
+                    through: inner.through || inner.returns,
+                    returns: false,
+                }
+            }
+            Stmt::If {
+                then, otherwise, ..
+            }
+            | Stmt::IfLet {
+                then, otherwise, ..
+            } => {
+                let then = self.block_reach(then, owner, path);
+                match otherwise {
+                    Some(otherwise) => then.either(self.block_reach(otherwise, owner, path)),
+                    None => then.either(Reach::THROUGH),
+                }
+            }
+            Stmt::Match { arms, .. } => {
+                let mut reach = Reach::WAITS;
+                for arm in arms {
+                    reach = reach.either(self.block_reach(&arm.body, owner, path));
+                }
+                // Without `_`, a value no arm takes goes on.
+                let total = arms.iter().any(|arm| {
+                    arm.patterns
+                        .iter()
+                        .any(|p| matches!(p, Pattern::Wildcard(_)))
+                });
+                if total {
+                    reach
+                } else {
+                    reach.either(Reach::THROUGH)
+                }
+            }
+            // A loop that runs at least once and waits on every path through
+            // its body reaches what follows only after a wait; `while true`
+            // without `break` never does.
+            Stmt::While { cond, body } => {
+                let reach = self.block_reach(body, owner, path);
+                if matches!(cond, Expr::Bool(true, _)) && !contains_break(body) {
+                    Reach {
+                        through: false,
+                        returns: reach.returns,
+                    }
+                } else {
+                    reach.either(Reach::THROUGH)
+                }
+            }
+            Stmt::ForRange { from, to, body, .. } => {
+                let body = self.block_reach(body, owner, path);
+                let runs = match (self.consts.get(&from.span()), self.consts.get(&to.span())) {
+                    (Some(crate::Const::Int(a)), Some(crate::Const::Int(b))) => a < b,
+                    _ => false,
+                };
+                if runs {
+                    body
+                } else {
+                    body.either(Reach::THROUGH)
+                }
+            }
+            Stmt::AtThis(body)
+            | Stmt::Positioned(_, body)
+            | Stmt::In(_, body)
+            | Stmt::Anchored(_, body) => self.block_reach(body, owner, path),
+            // An `attach` body runs only on an entity not yet attached.
+            Stmt::Attach {
+                body: Some(body), ..
+            } => self.block_reach(body, owner, path).either(Reach::THROUGH),
+            _ => Reach::THROUGH,
+        }
+    }
+
+    /// The coroutine an `await f()` names: as the walk resolved the call, or
+    /// by its name when the walk has not reached it.
+    fn awaited(&self, call: &Expr, owner: Option<ClassId>) -> Option<FnRef> {
+        let Expr::Call { callee, span, .. } = call else {
+            return None;
+        };
+        if let Some(crate::CallTarget::Fn(reference)) = self.calls.get(span) {
+            return Some(*reference);
+        }
+        match &**callee {
+            Expr::Name(name) => owner
+                .and_then(|class| self.symbols.method(class, &name.name))
+                .or_else(|| self.symbols.free_fn_named(&name.name).map(FnRef::Free)),
+            // `await this.v()`: a coroutine of the same owner.
+            Expr::Field { base, name } if matches!(&**base, Expr::This(_)) => {
+                owner.and_then(|class| self.symbols.method(class, &name.name))
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Whether a loop body holds a `break` that leaves it (not one of a nested
+/// loop).
+fn contains_break(block: &Block) -> bool {
+    block.stmts.iter().any(|stmt| match stmt {
+        Stmt::Break(..) => true,
+        Stmt::If {
+            then, otherwise, ..
+        }
+        | Stmt::IfLet {
+            then, otherwise, ..
+        } => contains_break(then) || otherwise.as_ref().is_some_and(contains_break),
+        Stmt::Match { arms, .. } => arms.iter().any(|arm| contains_break(&arm.body)),
+        Stmt::AtThis(body)
+        | Stmt::Positioned(_, body)
+        | Stmt::In(_, body)
+        | Stmt::Anchored(_, body) => contains_break(body),
+        Stmt::Attach {
+            body: Some(body), ..
+        }
+        | Stmt::Summon {
+            body: Some(body), ..
+        } => contains_break(body),
+        _ => false,
+    })
+}
+
+impl Checker {
+    /// An `nbt` field named in a selector: it lives in the entity's record,
+    /// not in a score, so no selector argument can test it.
+    pub(crate) fn nbt_in_selector(&mut self, name: &str, span: Span) {
+        self.error(
+            Diagnostic::error(format!(
+                "`{name}` is an `nbt` field, which a selector cannot test"
+            ))
+            .with_label(span, "kept in the entity's record, not in a score")
+            .with_help(format!(
+                "bind the entity and test it in the body: `for e in @e[...] {{ if e.{name} ... }}`"
+            )),
+        );
     }
 }

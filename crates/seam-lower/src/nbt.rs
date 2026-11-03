@@ -293,8 +293,11 @@ impl Lowerer<'_> {
             )));
             return Ok(());
         }
-        if let expr::Value::Nbt(source, Ty::Int | Ty::Bool) = self.value(fx, expr)? {
-            if source != *place {
+        // Lowered once: a value that is not already in NBT goes through a
+        // score, without lowering the expression a second time.
+        let value = self.value(fx, expr)?;
+        if let expr::Value::Nbt(source, Ty::Int | Ty::Bool) = &value {
+            if source != place {
                 fx.emit(Command::raw(format!(
                     "data modify {} set from {}",
                     place.render(),
@@ -303,7 +306,7 @@ impl Lowerer<'_> {
             }
             return Ok(());
         }
-        let score = self.score(fx, expr)?;
+        let score = self.value_score(fx, value, expr.span())?;
         fx.emit(Command::raw(format!(
             "execute store result {} int 1 run scoreboard players get {}",
             place.render(),

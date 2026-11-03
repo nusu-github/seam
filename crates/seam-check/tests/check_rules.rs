@@ -1506,8 +1506,9 @@ fn nbt_outside_per_tick_code_has_no_price_tag() {
         "fn f() as Player { data get entity @s SelectedItem }\n",
         "tick { for p in @a { `data get entity @s SelectedItem` } }\n",
         "tick { nbt x: float = 1.0\n x = x * 2.0 }\n",
-        "entity Hero : Player { async fn g() { data get entity @s SelectedItem\n await 1t } }\ntick { for h in @a[Hero] { start h.g() } }\n",
+        "entity Hero : Player { async fn g() { await 1t\n data get entity @s SelectedItem } }\ntick { for h in @a[Hero] { start h.g() } }\n",
         "on Player.death { data get entity @s SelectedItem }\n",
+        "tick { execute if entity @a[name='a,nbt=1'] run say x }\n",
     ];
     for body in quiet {
         assert_eq!(diagnosed(body), "", "{body}");
@@ -1690,4 +1691,400 @@ const r = 2.5
 ",
         "is not a limit: a whole number from 1 to 2147483647",
     );
+}
+
+/// The warnings of a program that checks.
+fn extern_warnings(body: &str) -> Vec<String> {
+    let source = format!("{BOSS}{body}");
+    let file = SourceFile::new("t.seam", source);
+    let module = parse(&file).unwrap_or_else(|d| panic!("parse: {}", diag::render(&file, &d)));
+    let checked = check(&module).unwrap_or_else(|d| panic!("{}", diag::render(&file, &d)));
+    checked
+        .warnings
+        .iter()
+        .map(|w| diag::render(&file, std::slice::from_ref(w)))
+        .collect()
+}
+
+#[test]
+fn an_extern_is_called_with_its_declared_row() {
+    // Issue #35: the call check of 3.2 against the declared row.
+    accepts(
+        "extern fn ns:other() at this cost <= 12\nfn f() as Boss at this cost <= 20 { ns:other() }\n",
+    );
+    let output = rendered("extern fn ns:other() at this cost <= 12\ntick { ns:other() }\n");
+    assert!(
+        output.contains(
+            "error: `ns:other` requires the executor's own position, but `tick` has none"
+        ),
+        "{output}"
+    );
+    assert!(output.contains("declared here by `extern fn`"), "{output}");
+    assert!(
+        output.contains("note: `ns:other` declares `at this`"),
+        "{output}"
+    );
+    rejects(
+        "extern fn #bs.x:y() as Boss\nfn f() { #bs.x:y() }\n",
+        "`#bs.x:y` requires an executor of class `Boss`, but `f` has none",
+    );
+    accepts("extern fn #bs.x:y() as Boss\nfn f() { for b in @e[Boss] { #bs.x:y() } }\n");
+    // A tag and a function of the same id are two declarations.
+    accepts("extern fn ns:x()\nextern fn #ns:x()\nfn f() { ns:x()\n #ns:x() }\n");
+    // `-> int` gives a value; without it the call is a statement.
+    accepts("extern fn other:compute() -> int\nfn f() { score r = other:compute() + 1 }\n");
+    rejects(
+        "extern fn other:compute()\nfn f() { score r = other:compute() }\n",
+        "`nothing` cannot live in a `score`",
+    );
+}
+
+#[test]
+fn an_extern_is_declared_once_outside_the_program() {
+    let output = rendered("fn f() { ns:x() }\n");
+    assert!(output.contains("error: `ns:x` is not declared"), "{output}");
+    assert!(
+        output.contains("help: declare it, `extern fn ns:x() [row] [cost <= N]`, or call it unchecked with `function ns:x`"),
+        "{output}"
+    );
+    rejects("extern fn t:f()\n", "`t:f` is in this program's namespace");
+    rejects(
+        "extern fn ns:x()\nextern fn ns:x() cost <= 3\n",
+        "`ns:x` is already declared",
+    );
+    rejects(
+        "extern fn ns:x() -> bool\n",
+        "an `extern fn` returns `int` or nothing",
+    );
+    rejects(
+        "extern fn ns:x() as Nobody\n",
+        "unknown class `Nobody` after `as`",
+    );
+    rejects(
+        "extern fn ns:x()\nasync fn f() { start ns:x() }\n",
+        "`ns:x` is an `extern fn`, which is never async",
+    );
+    rejects(
+        "extern fn ns:x()\nasync fn f() { await ns:x() }\n",
+        "`ns:x` is an `extern fn`, which is never async",
+    );
+}
+
+#[test]
+fn a_bare_function_line_naming_a_declared_extern_warns() {
+    let warnings = extern_warnings(
+        "extern fn ns:other() at this cost <= 12\nfn f() at {\nfunction ns:other\nexecute as @a run function ns:other\n}\n",
+    );
+    // Only the line that is `function <id>` alone: `ns:other()` is that
+    // line, checked.
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(
+        warnings[0].contains(
+            "warning: `function ns:other` calls a declared `extern fn` without its checks"
+        ),
+        "{}",
+        warnings[0]
+    );
+    assert!(warnings[0].contains("declared here by `extern fn`"));
+    assert!(warnings[0].contains("help: call it as `ns:other()`"));
+    // A tag.
+    let warnings = extern_warnings("extern fn #bs.math:sin()\nfn f() { function #bs.math:sin }\n");
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].contains("call it as `#bs.math:sin()`"));
+    // A line that would mean something else as `<id>()`: a prefix, a
+    // condition, `result of`, macro arguments, a detached call; and an
+    // undeclared function, which behaves as before.
+    assert!(
+        extern_warnings(
+            "extern fn #bs.raycast:run()\nfn f() at {\nexecute if function #bs.raycast:run run say hi\nscore r = result of function #bs.raycast:run\nfunction #bs.raycast:run {with:{max_distance:10}}\nfunction #bs.raycast:run with storage t:x y\nschedule function #bs.raycast:run 1t\nfunction other:undeclared\n}\n"
+        )
+        .is_empty()
+    );
+}
+
+#[test]
+fn physical_names_are_checked() {
+    accepts(
+        "score sin_x: int in \"$sin.x bs.in\"\nscore g in \"bs.out\"\nentity Mob : minecraft:husk { score hp in \"mob_hp\"\n tag hit in \"mob.hit\" }\nfn f() { sin_x = g }\n",
+    );
+    // Two classes may share a physical name: the entity tells them apart.
+    accepts(
+        "entity A : minecraft:husk { score x in \"shared\" }\nentity B : minecraft:husk { score y in \"shared\" }\n",
+    );
+    rejects(
+        "entity Mob : minecraft:husk { score hp in \"bad name\" }\n",
+        "`bad name` is not an objective name",
+    );
+    rejects(
+        "entity Mob : minecraft:husk { tag t in \"a,b\" }\n",
+        "`a,b` is not an entity tag name",
+    );
+    rejects(
+        "entity Mob : minecraft:husk { score hp in \"t.seam\" }\n",
+        "`t.seam` belongs to the compiler",
+    );
+    rejects(
+        "entity Mob : minecraft:husk { tag t in \"t.Boss\" }\n",
+        "`t.Boss` belongs to the compiler",
+    );
+    rejects("score g in \"#g t.id\"\n", "`t.id` belongs to the compiler");
+    rejects(
+        "score g in \"@s x\"\n",
+        "`@s` is not a score holder of one score",
+    );
+    rejects(
+        "score g in \"* x\"\n",
+        "`*` is not a score holder of one score",
+    );
+    rejects("score g in \"a b c\"\n", "`a b c` is not a score");
+    // The holder is written unescaped into SNBT.
+    rejects("score g in \"a\\\"b x\"\n", "holds a quote or a backslash");
+    rejects("score g in \"a\\\\b x\"\n", "holds a quote or a backslash");
+    // A subclass's redeclaration is the parent's field: same kind, type
+    // and objective.
+    rejects(
+        "entity A : minecraft:zombie { score hp: int in \"x\" }\nentity B : A { score hp: int = 5 }\n",
+        "`hp` redeclares an inherited field with another objective or tag",
+    );
+    rejects(
+        "entity A : minecraft:zombie { score a: int in \"x\" }\nentity B : A { score a: int in \"y\" }\n",
+        "`a` redeclares an inherited field with another objective or tag",
+    );
+    rejects(
+        "entity Elite : Boss { score hp: bool }\n",
+        "`hp` redeclares an inherited field with another type",
+    );
+    rejects(
+        "entity Elite : Boss { tag hp }\n",
+        "`hp` redeclares an inherited field with another kind of field",
+    );
+    accepts("entity Elite : Boss { score hp: int = 5 }\n");
+    accepts(
+        "entity A : minecraft:zombie { score hp: int in \"x\" }\nentity B : A { score hp: int in \"x\" = 5 }\n",
+    );
+    // One class chain, one value per name.
+    rejects(
+        "entity Elite : Boss { score power in \"hp\" }\n",
+        "`hp` and `power` both live in `hp`",
+    );
+    rejects(
+        "score a in \"#x ext\"\nscore b in \"#x ext\"\n",
+        "`a` and `b` both live in `#x ext`",
+    );
+    // The objective alone keeps the holder `#<name>`.
+    accepts("score a in \"ext\"\nscore b in \"ext\"\n");
+}
+
+#[test]
+fn a_started_coroutine_pays_for_its_first_segment_in_the_caller() {
+    // `start` runs the coroutine up to its first wait in the caller's chain.
+    insta::assert_snapshot!(diagnosed(
+        "entity Hero : Player { async fn g() { data get entity @s SelectedItem\n await 1t\n data get entity @s Inventory } }\ntick { for h in @a[Hero] { start h.g() } }\n"
+    ), @"
+    error: a player's NBT is serialized every tick here
+      --> t.seam:9:55
+      |
+    9 | entity Hero : Player { async fn g() { data get entity @s SelectedItem
+      |                                                       ^^ serializes the player
+      |
+      = note: the game serializes the whole player for every read or write: 9 µs, plus 0.3 µs per unlocked recipe (over 500 µs with every recipe unlocked)
+      = note: this runs every tick: `tick` → `start Hero.g`
+      = help: keep the value in a `score` or `tag` field, or test items with `execute if items`
+    ");
+}
+
+#[test]
+fn a_start_runs_only_what_comes_before_each_branch_awaits() {
+    // As the lowering splits a coroutine: after an `await` of any kind, in a
+    // loop or a branch, and inside an awaited coroutine after its own wait.
+    for body in [
+        "entity Hero : Player { async fn g() { while true { await 20t\n data get entity @s SelectedItem } } }\ntick { for h in @a[Hero] { start h.g() } }\n",
+        "entity Hero : Player { score c: int\n async fn g() { if c > 0 { await 20t } else { await 40t }\n data get entity @s SelectedItem } }\ntick { for h in @a[Hero] { start h.g() } }\n",
+        "entity Hero : Player { async fn g() { await until true\n data get entity @s SelectedItem } }\ntick { for h in @a[Hero] { start h.g() } }\n",
+        "entity Hero : Player { async fn g() { await 0t\n data get entity @s SelectedItem } }\ntick { for h in @a[Hero] { start h.g() } }\n",
+        "entity Hero : Player { async fn w() { await 5t\n data get entity @s Inventory }\n async fn g() { await w() } }\ntick { for h in @a[Hero] { start h.g() } }\n",
+    ] {
+        assert_eq!(diagnosed(body), "", "{body}");
+    }
+    // Before the wait, in the first iteration or in the awaited coroutine,
+    // the read runs in the caller's chain.
+    for body in [
+        "entity Hero : Player { async fn g() { while true { data get entity @s SelectedItem\n await 1t } } }\ntick { for h in @a[Hero] { start h.g() } }\n",
+        "entity Hero : Player { score c: int\n async fn g() { if c > 0 { data get entity @s SelectedItem\n await 20t } } }\ntick { for h in @a[Hero] { start h.g() } }\n",
+        "entity Hero : Player { async fn w() { data get entity @s Inventory\n await 5t }\n async fn g() { await w() } }\ntick { for h in @a[Hero] { start h.g() } }\n",
+        "entity Hero : Player { score c: int\n async fn g() { if c > 0 { await 20t }\n data get entity @s SelectedItem } }\ntick { for h in @a[Hero] { start h.g() } }\n",
+        "entity Hero : Player { score c: int\n async fn g() { while c > 0 { await 20t }\n data get entity @s SelectedItem } }\ntick { for h in @a[Hero] { start h.g() } }\n",
+        "entity Hero : Player { score c: int\n async fn g() { for i in 0..c { await 1t }\n data get entity @s SelectedItem } }\ntick { for h in @a[Hero] { start h.g() } }\n",
+        "entity Hero : Player { score c: int\n async fn w() { if c > 0 { await 5t } }\n async fn g() { await w()\n data get entity @s SelectedItem } }\ntick { for h in @a[Hero] { start h.g() } }\n",
+        "entity Hero : Player { score c: int\n async fn g() { if c > 0 { await 5t } else { score x: int = 1 }\n data get entity @s SelectedItem } }\ntick { for h in @a[Hero] { start h.g() } }\n",
+    ] {
+        assert!(
+            diagnosed(body).starts_with("error: a player's NBT is serialized every tick here"),
+            "{body}"
+        );
+    }
+}
+
+#[test]
+fn the_forms_that_serialize_a_player_in_per_tick_code() {
+    let error = "error: a player's NBT is serialized every tick here";
+    for body in [
+        "entity Hero : Player { fn f() { execute if entity @s run return run data get entity @s SelectedItem } }\ntick { for h in @a[Hero] { h.f() } }\n",
+        "fn show() { say hi }\nentity Hero : Player { fn f() { function t:show with entity @s SelectedItem } }\ntick { for h in @a[Hero] { h.f() } }\n",
+        "const N: int = 3\ntick { execute as @a[nbt={foodLevel:${N}}] run say hi }\n",
+        "tick { execute if entity @a[name='{',nbt={a:1b}] run say x }\n",
+        "fn look() as Player { data get entity @s SelectedItem }\non Player.advancement minecraft:using_item { look() }\n",
+        "on Player.advancement minecraft:tick { data get entity @s SelectedItem }\n",
+    ] {
+        assert!(
+            diagnosed(body).starts_with(error),
+            "{body}\n{}",
+            diagnosed(body)
+        );
+    }
+    // A summoned entity is never a player.
+    let summoned = diagnosed(
+        "tick { execute positioned 0 64 0 summon minecraft:zombie run data merge entity @s {NoAI:1b} }\n",
+    );
+    assert!(
+        summoned.starts_with("warning: an entity's NBT") && !summoned.contains("may be a player"),
+        "{summoned}"
+    );
+}
+
+#[test]
+fn an_nbt_field_cannot_be_tested_by_a_selector() {
+    rejects(
+        "entity Mage : minecraft:evoker { nbt mana: int }\ntick { for m in @e[Mage, mana > 1] { say hi } }\n",
+        "`mana` is an `nbt` field, which a selector cannot test",
+    );
+}
+
+#[test]
+fn a_spliced_selector_with_arguments_is_the_spliced_entity() {
+    // `${b}[...]` names `b`, not the executor whose placeholder is `@s` too.
+    let mob = diagnosed(
+        "entity Hero : Player { score xp: int }\ntick { for b in @e[Boss] { for h in @a[Hero] { execute if entity ${b}[nbt={a:1b}] } } }\n",
+    );
+    assert!(mob.starts_with("warning: an entity's NBT"), "{mob}");
+    let player = diagnosed(
+        "entity Hero : Player { score xp: int }\ntick { for h in @a[Hero] { for b in @e[Boss] { data get entity ${h}[tag=x] SelectedItem } } }\n",
+    );
+    assert!(player.starts_with("error: a player's NBT"), "{player}");
+}
+
+#[test]
+fn what_waits_on_every_path_ends_the_first_segment_and_nothing_else() {
+    // A `function` line that runs a coroutine runs its first segment only,
+    // as `start` does; an `await f()` of a coroutine that always waits ends
+    // the caller's first segment.
+    for body in [
+        "entity Hero : Player { async fn g() { await 20t\n data get entity @s SelectedItem } }\ntick { for h in @a[Hero] { function t:hero/g } }\n",
+        "entity Hero : Player { async fn w() { await 5t }\n async fn g() { await w()\n data get entity @s SelectedItem } }\ntick { for h in @a[Hero] { start h.g() } }\n",
+    ] {
+        assert_eq!(diagnosed(body), "", "{body}");
+    }
+}
+
+#[test]
+fn constants_and_messages_are_read_for_nbt_as_written() {
+    let error = "error: a player's NBT is serialized every tick here";
+    for body in [
+        "const V = \"@a\"\ntick { execute if entity ${V}[nbt={a:1b}] run say x }\n",
+        "const S = \"@a[nbt={a:1b}]\"\ntick { execute if entity ${S} run say x }\n",
+        "tick { say @a[nbt={a:1b}] }\n",
+        "tick { tellraw @a {\"selector\":\"@a[nbt={a:1b}]\"} }\n",
+    ] {
+        let output = diagnosed(body);
+        assert!(output.starts_with(error), "{body}\n{output}");
+    }
+    rejects(
+        "entity Mage : minecraft:evoker { nbt mana: int }\nload { for m in @e[Mage, mana] { } }\n",
+        "`mana` is an `nbt` field, which a selector cannot test",
+    );
+}
+
+#[test]
+fn the_first_segment_follows_returns_loops_and_awaited_coroutines() {
+    let start = "\ntick { for h in @a[Hero] { start h.g() } }\n";
+    // No read here runs in the chain that `start` runs.
+    for hero in [
+        // A branch that returns and one that waits.
+        "entity Hero : Player { score c: int\n async fn g() { if c > 0 { return } else { await 5t }\n data get entity @s SelectedItem } }",
+        // An awaited coroutine declared after the one that awaits it.
+        "entity Hero : Player { async fn g() { await w()\n data get entity @s SelectedItem }\n async fn w() { await v() }\n async fn v() { await 5t } }",
+        // The same coroutine awaited in both branches.
+        "entity Hero : Player { score c: int\n async fn w() { await 5t }\n async fn g() { if c > 0 { await w() } else { await w() }\n data get entity @s SelectedItem } }",
+        // A loop that runs at least once and always waits.
+        "entity Hero : Player { async fn g() { for i in 0..3 { await 1t }\n data get entity @s SelectedItem } }",
+        "entity Hero : Player { async fn g() { while true { await 1t }\n data get entity @s SelectedItem } }",
+    ] {
+        let body = format!("{hero}{start}");
+        assert_eq!(diagnosed(&body), "", "{body}");
+    }
+    // An awaited coroutine that can return before its wait continues the
+    // caller in the same chain.
+    let body = format!(
+        "entity Hero : Player {{ score c: int\n async fn w() {{ if c > 0 {{ return }}\n await 5t }}\n async fn g() {{ await w()\n data get entity @s SelectedItem }} }}{start}"
+    );
+    assert!(
+        diagnosed(&body).starts_with("error: a player's NBT is serialized every tick here"),
+        "{body}"
+    );
+}
+
+#[test]
+fn only_text_components_and_messages_have_selectors_to_read() {
+    // NBT data that holds a component is not one the game resolves.
+    for body in [
+        "tick { data modify storage t:s msg set value {\"selector\":\"@a[nbt={OnGround:1b}]\"} }\n",
+        "tick { function t:f {name:\"@a[nbt={OnGround:1b}]\"} }\nfn f() { }\n",
+    ] {
+        assert_eq!(diagnosed(body), "", "{body}");
+    }
+    // Each `@` of a message.
+    let output = diagnosed("tick { say mail me@home@a[nbt={OnGround:1b}] }\n");
+    assert!(
+        output.starts_with("error: a player's NBT is serialized every tick here"),
+        "{output}"
+    );
+}
+
+#[test]
+fn nbt_loaded_into_a_block_or_an_entity_resolves_its_components() {
+    let error = "error: a player's NBT is serialized every tick here";
+    for body in [
+        "tick { summon minecraft:text_display 0 64 0 {text:{\"selector\":\"@a[nbt={OnGround:1b}]\"}} }\n",
+        "tick { data merge block 0 64 0 {front_text:{messages:[{\"selector\":\"@a[nbt={OnGround:1b}]\"},\"\",\"\",\"\"]}} }\n",
+        "tick { say @a[name=\"a]b\",nbt={OnGround:1b}] }\n",
+    ] {
+        let output = diagnosed(body);
+        assert!(output.starts_with(error), "{body}\n{output}");
+    }
+}
+
+#[test]
+fn awaits_of_this_and_exits_from_attach_and_summon_are_followed() {
+    let start = "\ntick { for h in @a[Hero] { start h.g() } }\n";
+    // `await this.v()` of a coroutine declared later waits.
+    let body = format!(
+        "entity Hero : Player {{\n async fn g() {{ await w()\n data get entity @s SelectedItem }}\n async fn w() {{ await this.v() }}\n async fn v() {{ await 5t }} }}{start}"
+    );
+    assert_eq!(diagnosed(&body), "", "{body}");
+    // A `return` in an `attach` body of an awaited coroutine, and a `break`
+    // in a `summon` body, reach the read in the starting chain.
+    for body in [
+        format!(
+            "entity Elite : Player {{ score lvl: int }}\nentity Hero : Player {{\n async fn w() {{ attach Elite {{ return }}\n await 5t }}\n async fn g() {{ await w()\n data get entity @s SelectedItem }} }}{start}"
+        ),
+        format!(
+            "entity Hero : Player {{ score c: int\n async fn g() {{ while true {{ at this {{ summon Boss {{ break }} }} }}\n data get entity @s SelectedItem\n await 5t }} }}{start}"
+        ),
+    ] {
+        assert!(
+            diagnosed(&body).starts_with("error: a player's NBT is serialized every tick here"),
+            "{body}\n{}",
+            diagnosed(&body)
+        );
+    }
 }

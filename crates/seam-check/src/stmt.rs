@@ -10,10 +10,19 @@ impl Checker {
     /// Check a block in a new scope; returns the row that holds after it.
     pub(super) fn block(&mut self, cx: &mut FnCtx, row: Row, block: &Block) -> Row {
         cx.push_scope(row.at == At::This, true, false);
+        // The first segment of a coroutine ends at the first statement
+        // that waits on every path, as the lowering leaves the chain only
+        // where a wait runs; inside a statement that may wait, each branch
+        // runs up to its own first wait.
+        let first = cx.first;
         let mut row = row;
         for stmt in &block.stmts {
             row = self.stmt(cx, row, stmt);
+            if cx.first && !self.reach(stmt, cx.owner_class(), &mut Vec::new()).through {
+                cx.first = false;
+            }
         }
+        cx.first = first;
         cx.pop();
         row
     }
@@ -254,6 +263,7 @@ impl Checker {
             }
             Stmt::Command(command, span) => {
                 self.command(cx, &row, command, *span);
+                self.bare_extern_line(command, *span);
                 row
             }
             // Not parsed, so neither its row nor its NBT is read: the way

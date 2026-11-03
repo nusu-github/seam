@@ -1,0 +1,160 @@
+// Probe: `extern fn` (#35) and physical names `in "..."` (#85, D47) next
+// to a hand-written pack, `tools/packs/seam-extlib` (namespace `xl`). A
+// plain function, a function tag, a function that returns a value, one
+// that does not (its result is the 0 written before the call), one that
+// reads the register its result is assigned to, and one whose declared row
+// needs an executor and a position; a register, a counter, an objective
+// and a tag of the other pack under Seam names, read and written by
+// expressions, a selector, a `when` guard, the constructor and `on
+// change`. `bare` calls a declared extern through its vanilla line, which
+// passes with a warning. Scenario: tools/scenarios/extern.txt.
+namespace ex
+
+// The registers of the other pack: `$in` and `$out` in `xl.io`, and the
+// holder `#calls` in `xl.calls` (`in "<objective>"` keeps `#<name>`).
+score lib_in: int in "$in xl.io"
+score lib_out: int in "$out xl.io"
+score calls: int in "xl.calls"
+// A register the other pack's `xl:inc` reads and returns, plus one.
+score acc: int in "$acc xl.io"
+// An objective the other pack creates with the criterion `trigger`.
+score trig: int in "xl.trig"
+
+// What the scenario reads back.
+nbt stored: int = 0
+score left: int
+score co_out: int
+score doubled: int
+score answer: int
+score silent: int
+score bumped: int
+score changes: int
+score counted: int
+
+extern fn xl:double() cost <= 2
+extern fn #xl:hooks() cost <= 4
+extern fn xl:answer() -> int cost <= 1
+extern fn xl:silent() -> int
+extern fn xl:inc() -> int cost <= 2
+extern fn xl:mark() as Probe at this cost <= 3
+
+entity Probe : minecraft:marker {
+    // The other pack's objective and tag, under Seam names.
+    score hp: int in "xl.hp" = 7
+    tag marked in "xl.marked"
+
+    fn mark() at this cost <= 8 {
+        xl:mark()
+    }
+
+    fn bump() when hp < 10 && !marked {
+        hp += 1
+        bumped += 1
+    }
+
+    // `k` lives on the instance across the waits; `xl:inc` returns 6
+    // from 5, and `k` is 2 before the assignment.
+    async fn co_run() {
+        score k = 2
+        await 1t
+        k = xl:inc() - k
+        await 1t
+        co_out = k
+    }
+
+    on change hp {
+        changes += 1
+    }
+}
+
+fn spawn() at {
+    summon Probe
+}
+
+fn run_double() cost <= 10 {
+    lib_in = 21
+    xl:double()
+    doubled = lib_out
+}
+
+fn run_hooks() cost <= 8 {
+    #xl:hooks()
+}
+
+fn run_answer() cost <= 8 {
+    answer = xl:answer()
+}
+
+fn run_silent() {
+    silent = 5
+    silent = xl:silent()
+}
+
+// The result reaches `acc` after the call, so `xl:inc` reads the value
+// `acc` had, and the second call of a product reads the first's write.
+fn run_inc() {
+    acc = xl:inc()
+}
+
+fn run_inc_twice() {
+    acc = xl:inc() * xl:inc()
+}
+
+// One call, its result into storage.
+fn run_store() {
+    stored = xl:inc()
+}
+
+// A function of this program that calls the other pack's: `acc` is written
+// after it, as after `xl:inc()` itself.
+fn inc_of_lib() -> int {
+    return xl:inc()
+}
+
+fn run_wrapped() {
+    acc = 1 + inc_of_lib()
+}
+
+// The vanilla line, likewise.
+fn run_result() {
+    acc = result of function xl:inc
+}
+
+// An unbound global on both sides, around a call.
+fn four() -> int {
+    return 4
+}
+
+fn run_sub() {
+    left = four() - left
+}
+
+fn run_co() {
+    for p in @e[Probe, marked] {
+        start p.co_run()
+    }
+}
+
+fn mark_one() {
+    if let p = @e[Probe, limit = 1] at p {
+        p.mark()
+    }
+}
+
+fn bump_all() {
+    for p in @e[Probe] {
+        p.bump()
+    }
+}
+
+fn count_marked() {
+    counted = 0
+    for p in @e[Probe, marked, hp >= 8] {
+        counted += 1
+    }
+}
+
+// A declared extern through its vanilla line: no row check, cost `+ ?`.
+fn bare() {
+    function xl:double
+}

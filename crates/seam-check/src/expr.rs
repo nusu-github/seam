@@ -135,6 +135,15 @@ impl Checker {
             Expr::Bool(..) => Some(Ty::Bool),
             Expr::Str(..) => Some(Ty::Str),
             Expr::This(span) => self.this_type(cx, row, *span),
+            Expr::Extern { tag, id, span } => {
+                let shown = if *tag { format!("#{id}") } else { id.clone() };
+                self.error_at(
+                    *span,
+                    format!("`{shown}` is a function of another pack, not a value"),
+                    "not called",
+                );
+                None
+            }
             Expr::Name(ident) => self.name(cx, row, ident),
             Expr::Selector { var, args, span } => self.selector(cx, row, *var, args, *span),
             Expr::Field { base, name } => self.field(cx, row, base, name),
@@ -574,6 +583,9 @@ impl Checker {
             }
             return self.builtin(cx, row, &ident.name, args, span);
         }
+        if let Expr::Extern { tag, id, .. } = callee {
+            return self.extern_call(cx, row, *tag, id, args, span, mode);
+        }
         // Whether the callee runs as the executor itself: a plain name, or
         // a method of the bound name that is the executor.
         let mut on_executor = true;
@@ -638,10 +650,12 @@ impl Checker {
             }
         };
         self.calls.insert(span, CallTarget::Fn(reference));
-        // A started coroutine runs on later ticks, in its own chains; its
-        // `await until` conditions are units of their own.
-        if matches!(mode, CallMode::Plain | CallMode::Await) {
-            self.note_call(cx, reference);
+        // `start` and `await` run the coroutine up to its first wait in
+        // this chain; `cancel` runs none of it.
+        match mode {
+            CallMode::Plain => self.note_call(cx, reference, false),
+            CallMode::Start | CallMode::Await => self.note_call(cx, reference, true),
+            CallMode::Cancel => {}
         }
         let info = self.symbols.function(reference).clone();
         match mode {
@@ -727,7 +741,7 @@ impl Checker {
             need.at = At::None;
         }
         let mismatches = check_call(&self.symbols.classes, &effective_row, &need);
-        self.report_mismatches(&info, &mismatches, span, &cx.name, receiver_name);
+        self.report_mismatches(&info.name, None, &mismatches, span, &cx.name, receiver_name);
         if need.at != At::None && mismatches.is_empty() {
             self.stale_position(
                 cx,
@@ -741,15 +755,72 @@ impl Checker {
         Some(info.ret.clone().unwrap_or(Ty::Unit))
     }
 
+    /// A call of an `extern fn` (spec 3.11, D47): checked against its
+    /// declared row as a call of a Seam function is; never async.
+    #[allow(clippy::too_many_arguments)]
+    fn extern_call(
+        &mut self,
+        cx: &mut FnCtx,
+        row: &Row,
+        tag: bool,
+        id: &str,
+        args: &[Expr],
+        span: Span,
+        mode: CallMode,
+    ) -> Option<Ty> {
+        let id = if tag { format!("#{id}") } else { id.to_owned() };
+        for arg in args {
+            self.expr(cx, row, arg);
+        }
+        let Some(index) = self.symbols.extern_named(&id) else {
+            self.error(
+                Diagnostic::error(format!("`{id}` is not declared"))
+                    .with_label(span, "unknown function")
+                    .with_note("a function of another pack is called by name only after an `extern fn` declares its row")
+                    .with_help(format!(
+                        "declare it, `extern fn {id}() [row] [cost <= N]`, or call it unchecked with `function {id}`"
+                    )),
+            );
+            return None;
+        };
+        self.calls.insert(span, CallTarget::Extern(index));
+        let info = self.symbols.externs[index].clone();
+        if mode != CallMode::Plain {
+            self.error(
+                Diagnostic::error(format!(
+                    "`{id}` is an `extern fn`, which is never async"
+                ))
+                .with_label(span, "call")
+                .with_label(info.span, "declared here by `extern fn`")
+                .with_note("a `schedule` inside another pack's function is invisible to the coroutines of spec 3.8"),
+            );
+        }
+        if !args.is_empty() {
+            self.error_at(span, format!("`{id}` takes no arguments"), "call");
+        }
+        let mismatches = check_call(&self.symbols.classes, row, &info.row);
+        self.report_mismatches(&id, Some(info.span), &mismatches, span, &cx.name, None);
+        if info.row.at != At::None && mismatches.is_empty() {
+            self.stale_position(
+                cx,
+                span,
+                &format!("`{id}` runs at the position taken when `at this` was entered"),
+            );
+        }
+        Some(info.ret.unwrap_or(Ty::Unit))
+    }
+
+    /// The errors of a call whose row is not provided. `declared` is the
+    /// span of the `extern fn` that asserts the callee's row, if it is one.
     fn report_mismatches(
         &mut self,
-        callee: &FnInfo,
+        name: &str,
+        declared: Option<Span>,
         mismatches: &[Mismatch],
         span: Span,
         site: &str,
         receiver: Option<Multiplicity>,
     ) {
-        let name = &callee.name;
         for mismatch in mismatches {
             let diagnostic = match mismatch {
                 Mismatch::This { needed, had } => {
@@ -789,6 +860,10 @@ impl Checker {
                 Mismatch::In { .. } => {
                     Diagnostic::error(format!("`{name}` {}", mismatch.describe(&self.symbols.classes))).with_label(span, "called here")
                 }
+            };
+            let diagnostic = match declared {
+                Some(declared) => diagnostic.with_label(declared, "declared here by `extern fn`"),
+                None => diagnostic,
             };
             self.error(diagnostic);
         }
@@ -1037,6 +1112,9 @@ impl Checker {
                     }
                     match self.symbols.field(class, &ident.name).cloned() {
                         Some(field) if field.kind == FieldKind::Tag => {}
+                        Some(field) if field.kind == FieldKind::Nbt => {
+                            self.nbt_in_selector(&ident.name, ident.span);
+                        }
                         Some(_) => {
                             self.error_at(
                                 ident.span,
@@ -1356,6 +1434,10 @@ impl Checker {
                 );
                 return;
             }
+            if field.kind == FieldKind::Nbt {
+                self.nbt_in_selector(name, key.span);
+                return;
+            }
             if op == Some(BinaryOp::Ne) {
                 self.error_at(
                     key.span,
@@ -1527,7 +1609,16 @@ impl Checker {
             Ok(parsed) => {
                 let spliced: Vec<std::ops::Range<usize>> =
                     placed.iter().map(|(new, _)| new.clone()).collect();
-                let needs = seam_mc::command::needs_in(&text, &parsed, &spliced);
+                // The splices that stand for entities: the NBT scan reads a
+                // constant's text as it reads the line's own.
+                let entities: Vec<std::ops::Range<usize>> = placed
+                    .iter()
+                    .zip(types)
+                    .filter(|(_, ty)| matches!(ty, Some(Ty::Entity(..))))
+                    .map(|((new, _), _)| new.clone())
+                    .collect();
+                let needs =
+                    seam_mc::command::needs_with_entities(&text, &parsed, &spliced, &entities);
                 let span_of = |range: &std::ops::Range<usize>| {
                     let range = source_range(&placed, range.clone());
                     Span::new(text_start + range.start, text_start + range.end)
@@ -1557,7 +1648,7 @@ impl Checker {
                 let spliced_type = |range: &std::ops::Range<usize>| {
                     placed
                         .iter()
-                        .position(|(new, _)| new.start <= range.start && range.end <= new.end)
+                        .position(|(new, _)| new.start <= range.start && range.start < new.end)
                         .and_then(|index| types[index].clone())
                 };
                 self.command_nbt(cx, row.this, &text, &needs.nbt, spliced_type, span_of);
@@ -1728,6 +1819,40 @@ impl Checker {
         }
     }
 
+    /// A statement that is the vanilla line `function <id>` alone, where
+    /// `<id>` is a declared `extern fn`: it runs the same function with no
+    /// row check and an unknown cost, so it warns (spec 3.11, D47). `<id>()`
+    /// is that line with the checks; any other line that names `<id>` (an
+    /// `execute` prefix, macro arguments, `schedule`, `result of`) would
+    /// mean something else written as a call, and does not warn.
+    pub(super) fn bare_extern_line(&mut self, command: &CommandText, span: Span) {
+        if !command.splices.is_empty() {
+            return;
+        }
+        let words: Vec<&str> = command.text.split_whitespace().collect();
+        let ["function", id] = words.as_slice() else {
+            return;
+        };
+        let Some(index) = self.symbols.extern_named(id) else {
+            return;
+        };
+        let declared = self.symbols.externs[index].span;
+        let text_start = (span.end as usize).saturating_sub(command.text.len());
+        let offset = command.text.rfind(*id).unwrap_or(0);
+        let id_span = Span::new(text_start + offset, text_start + offset + id.len());
+        self.warn(
+            Diagnostic::warning(format!(
+                "`function {id}` calls a declared `extern fn` without its checks"
+            ))
+            .with_label(id_span, "unchecked call")
+            .with_label(declared, "declared here by `extern fn`")
+            .with_note("the line runs the function, but the declared row is not checked here and the line's cost is unknown (`+ ?`)")
+            .with_help(format!(
+                "call it as `{id}()`: the same command, checked against the row and counted with the declared cost"
+            )),
+        );
+    }
+
     /// The `function` arguments of a vanilla command that name a function
     /// of this program (design 3.11): each must be declared, since the
     /// compiler owns the program's function directory, and its row must be
@@ -1769,7 +1894,9 @@ impl Checker {
                 self.error(diagnostic);
                 continue;
             };
-            self.note_call(cx, reference);
+            // A coroutine's start function runs its first segment only.
+            let is_async = self.symbols.function(reference).is_async;
+            self.note_call(cx, reference, is_async);
             let callee = self.symbols.function(reference);
             let callee_row = callee.row.clone();
             let shown = match callee.class {
@@ -1931,7 +2058,7 @@ impl Checker {
             Expr::Call { callee, args, span } => {
                 let builtin = match self.calls.get(span) {
                     Some(CallTarget::Builtin(name)) => Some(*name),
-                    Some(CallTarget::Fn(_)) => None,
+                    Some(CallTarget::Fn(_) | CallTarget::Extern(_)) => None,
                     // Not typed yet: a plain name of a built-in.
                     None => match &**callee {
                         Expr::Name(name) if cx.lookup(&name.name).is_none() => {

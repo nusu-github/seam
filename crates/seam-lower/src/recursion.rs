@@ -252,7 +252,8 @@ impl Lowerer<'_> {
             | Expr::Bool(..)
             | Expr::Str(..)
             | Expr::Name(_)
-            | Expr::This(_) => {}
+            | Expr::This(_)
+            | Expr::Extern { .. } => {}
         }
     }
 }

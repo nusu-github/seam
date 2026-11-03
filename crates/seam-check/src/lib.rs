@@ -29,8 +29,8 @@ pub use guard::GuardTest;
 pub use stmt::MAX_COPIES;
 pub use symbols::{BUILTIN_FUNCTIONS, RELATIONS};
 pub use symbols::{
-    ClassInfo, EVENTS, EventTakes, FieldInfo, FnInfo, FnRef, HandlerMeta, HandlerTarget, Symbols,
-    VarInfo,
+    ClassInfo, EVENTS, EventTakes, ExternInfo, FieldInfo, FnInfo, FnRef, HandlerMeta,
+    HandlerTarget, Symbols, VarInfo,
 };
 
 /// What a call expression resolved to. The lowering reads it instead of
@@ -42,6 +42,8 @@ pub enum CallTarget {
     Builtin(&'static str),
     /// A declared function or method.
     Fn(FnRef),
+    /// An `extern fn`, by its index in `Symbols::externs` (D47).
+    Extern(usize),
 }
 
 /// Where a `${...}` splice of a vanilla command stands inside a text
@@ -183,22 +185,32 @@ impl Checked {
             _ => None,
         }
     }
+
+    /// The `extern fn` called at `span`, if the call is one of those.
+    pub fn extern_at(&self, span: Span) -> Option<&ExternInfo> {
+        match self.call_target(span) {
+            Some(CallTarget::Extern(index)) => self.symbols.externs.get(index),
+            _ => None,
+        }
+    }
 }
 
 /// Check a parsed module. Every error is reported; the result is returned
 /// only when there was none.
 pub fn check(module: &Module) -> Result<Checked, Vec<Diagnostic>> {
-    let (symbols, mut errors) = symbols::collect(module);
+    let mut missing = None;
     let namespace = match &module.namespace {
         Some(namespace) => namespace.name.clone(),
         None => {
-            errors.push(
+            missing = Some(
                 Diagnostic::error("the program declares no `namespace`")
                     .with_note("the root file starts with `namespace <name>`; only a file read through `import` may leave it out (spec 3.10)"),
             );
             String::new()
         }
     };
+    let (symbols, mut errors) = symbols::collect(module, &namespace);
+    errors.extend(missing);
     let mut checker = Checker {
         symbols,
         namespace,
@@ -213,7 +225,9 @@ pub fn check(module: &Module) -> Result<Checked, Vec<Diagnostic>> {
         await_edges: Vec::new(),
         price_sites: Vec::new(),
         call_edges: Vec::new(),
+        coroutines: HashMap::new(),
     };
+    checker.collect_coroutines(module);
     checker.module(module);
     checker.async_cycles();
     checker.per_tick_nbt();
@@ -254,8 +268,23 @@ struct Checker {
     /// Every read or write of NBT that has a price per tick (spec 3.4).
     price_sites: Vec<PriceSite>,
     /// Every call that runs the callee in the caller's tick: a call, an
-    /// `await f()`, a `function` line.
-    call_edges: Vec<(Unit, FnRef)>,
+    /// `await f()`, a `function` line, and a `start`, which runs the
+    /// coroutine's first segment.
+    call_edges: Vec<CallEdge>,
+    /// The body of every coroutine and its owner's class, for whether an
+    /// `await f()` waits.
+    coroutines: HashMap<FnRef, (Option<ClassId>, Block)>,
+}
+
+/// A call, for the price tags: from a unit, to a function, whether it is
+/// in the first segment of a coroutine, and whether it runs only the
+/// callee's first segment (`start f()`, `await f()`).
+#[derive(Clone, Copy, Debug)]
+struct CallEdge {
+    from: Unit,
+    to: FnRef,
+    first: bool,
+    start: bool,
 }
 
 /// What a statement runs as part of, for the price tags of NBT in per-tick
@@ -269,6 +298,9 @@ enum Unit {
     /// The condition of an `await until` in a coroutine, which its `.poll`
     /// evaluates every tick while an instance waits.
     Poll(FnRef),
+    /// The first segment of a coroutine, which `start` runs in its own
+    /// chain: what comes before the coroutine's first wait.
+    Start(FnRef),
     /// `load`, a contract clause, an initializer: never per tick.
     Other,
 }
@@ -291,7 +323,10 @@ struct PriceSite {
     unit: Unit,
     price: Price,
     span: Span,
-    field: Option<String>,
+    /// A field's name and the span of its declaration.
+    field: Option<(String, Span)>,
+    /// Whether it is in the first segment of a coroutine.
+    first: bool,
 }
 
 /// What a name in scope refers to.
@@ -386,6 +421,9 @@ struct FnCtx {
     clause: Clause,
     /// What the statements run as part of, for the per-tick price tags.
     unit: Unit,
+    /// Whether the statement is in the first segment of the coroutine,
+    /// which `start` runs in the caller's chain: no `await` comes before it.
+    first: bool,
 }
 
 /// A loop around the current statement, for `break` and `continue`.
@@ -416,6 +454,7 @@ impl FnCtx {
             loops: Vec::new(),
             clause: Clause::None,
             unit: Unit::Other,
+            first: true,
         }
     }
 
@@ -470,6 +509,14 @@ impl FnCtx {
             if moved.is_none() || scope.moved == moved {
                 scope.moved = None;
             }
+        }
+    }
+
+    /// The class of the coroutine's owner, whose methods a bare call names.
+    fn owner_class(&self) -> Option<ClassId> {
+        match self.owner {
+            This::Entity(class) => Some(class),
+            This::None => None,
         }
     }
 
@@ -591,7 +638,7 @@ impl Checker {
                     }
                 }
                 Item::Global(decl) => self.global(decl),
-                Item::Const(_) | Item::Enum(_) => {}
+                Item::Const(_) | Item::Enum(_) | Item::Extern(_) => {}
                 Item::Tick(block) => self.entry("tick", Unit::Tick, block),
                 Item::Load(block) => self.entry("load", Unit::Other, block),
                 Item::Every(ticks, span, block) => {

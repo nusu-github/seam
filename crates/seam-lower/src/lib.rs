@@ -629,6 +629,11 @@ impl<'a> Lowerer<'a> {
                 format!("`{name}` is a built-in, not a declared function"),
                 "here",
             )),
+            Some(CallTarget::Extern(_)) => Err(self.error(
+                span,
+                "an `extern fn` is a function of another pack, not of this program",
+                "here",
+            )),
             None => Err(self.error(span, "the checker did not resolve this call", "here")),
         }
     }
@@ -730,8 +735,15 @@ impl<'a> Lowerer<'a> {
             }
             for field in &info.fields {
                 if field.kind == FieldKind::Score {
-                    self.objectives.insert(field.name.clone());
+                    self.objectives.insert(field.physical.clone());
                 }
+            }
+        }
+        // A global bound to another pack's objective: `load` creates it
+        // too, which does nothing when the other pack already has (D47).
+        for global in &symbols.globals {
+            if let Some((_, objective)) = &global.physical {
+                self.objectives.insert(objective.clone());
             }
         }
         for (index, info) in symbols.functions.iter().enumerate() {
@@ -941,11 +953,11 @@ impl<'a> Lowerer<'a> {
                     };
                     commands.push(Command::raw(format!(
                         "scoreboard players set @s {} {value}",
-                        field.name
+                        field.physical
                     )));
                     attach_commands.push(Command::raw(format!(
                         "execute unless score @s {0} = @s {0} run scoreboard players set @s {0} {value}",
-                        field.name
+                        field.physical
                     )));
                 }
             }
@@ -1116,7 +1128,7 @@ impl<'a> Lowerer<'a> {
             .collect();
         let mut fx = FnLower::new("load", None, &self.objective, &self.storage);
         for (name, init, ty) in globals {
-            let target = fx.register(format!("#{name}"));
+            let target = self.global_score(&fx, &name);
             match init {
                 // Only when unset, so that the state survives `/reload`.
                 None => fx.emit(Command::raw(format!(
