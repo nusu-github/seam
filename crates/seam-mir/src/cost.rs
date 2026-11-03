@@ -158,8 +158,9 @@ impl Cost {
     }
 }
 
-impl fmt::Display for Cost {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Cost {
+    /// The formula alone, without the `(declared: ...)` marker.
+    pub fn formula(&self) -> String {
         let mut parts = Vec::new();
         if self.constant > 0 || self.terms.is_empty() {
             parts.push(self.constant.to_string());
@@ -179,12 +180,27 @@ impl fmt::Display for Cost {
         if self.unknown > 0 {
             parts.push("?".to_owned());
         }
-        write!(f, "{}", parts.join(" + "))?;
-        if !self.declared.is_empty() {
-            let ids: Vec<&str> = self.declared.iter().map(String::as_str).collect();
-            write!(f, " (declared: {})", ids.join(", "))?;
-        }
-        Ok(())
+        parts.join(" + ")
+    }
+}
+
+/// ` (declared: a, b)`, or nothing for no id: what follows a formula that
+/// counts the asserted bounds of these `extern fn`s (D47).
+pub fn declared_marker<'a>(ids: impl IntoIterator<Item = &'a String>) -> String {
+    let ids: BTreeSet<&str> = ids.into_iter().map(String::as_str).collect();
+    if ids.is_empty() {
+        String::new()
+    } else {
+        format!(
+            " (declared: {})",
+            ids.into_iter().collect::<Vec<_>>().join(", ")
+        )
+    }
+}
+
+impl fmt::Display for Cost {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}{}", self.formula(), declared_marker(&self.declared))
     }
 }
 

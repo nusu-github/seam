@@ -2621,6 +2621,27 @@ fn a_declared_extern_cost_counts_its_bound() {
 }
 
 #[test]
+fn the_tick_report_names_declared_bounds_once_at_the_end() {
+    let body = "extern fn o:x() cost <= 5\nextern fn o:z() cost <= 7\ntick { o:x() }\nevery 20t { o:z() }\n";
+    let source = format!("{HEADER}{body}");
+    let file = SourceFile::new("t.seam", source);
+    let module = parse(&file).unwrap_or_else(|d| panic!("{}", diag::render(&file, &d)));
+    let checked = check(&module).unwrap_or_else(|d| panic!("{}", diag::render(&file, &d)));
+    let program = lower(&module, &checked, Profile::Release)
+        .unwrap_or_else(|d| panic!("{}", diag::render(&file, &d)));
+    insta::assert_snapshot!(seam::tick::tick_report(&program), @"
+    per tick
+      tick              7 (declared: o:x)
+      boss/phase2.wake  5 + 4*|@e[type=zombie,tag=t.Boss,tag=t.co.boss.phase2]|   (coroutine, when a wake is due)
+      boss/phase2.poll  5 + 4*|@e[type=zombie,tag=t.Boss,tag=t.co.boss.phase2]|   (coroutine, while one waits on a condition)
+      every/0 (20t)     10 / 20 (declared: o:z)
+      total             17 + 8*|@e[type=zombie,tag=t.Boss,tag=t.co.boss.phase2]| + 10 / 20 (declared: o:x, o:z)
+      scans per tick    2 + ? + (0 + ?) / 20
+      chain limit       65536 (the default)
+    ");
+}
+
+#[test]
 fn bound_fields_and_globals_use_their_physical_names() {
     let header = "score sin_x: int in \"$sin.x bs.in\"\nscore sin: int in \"bs.out\"\nentity Mob : minecraft:husk {\n  score hp: int in \"mob_hp\" = 500\n  tag angry in \"mob.angry\"\n  fn hurt() {\n    hp -= 5\n    hp = 10 - hp\n    angry = hp < 50\n    tellraw @a [\"HP: ${hp}\"]\n  }\n}\n";
     insta::assert_snapshot!(function(header, "mob/hurt").join("\n"), @r#"
