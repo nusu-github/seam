@@ -31,7 +31,16 @@
         id in <server-dir>/mcserver.pid, and no other Java process.
 
 Scenario lines: a command; `# text` (kept as a heading); `!wait <seconds>`;
-`!expect <text>`; `!client <name> <verb>` (a real player, see mcclient.py).
+`!expect <text>`; `!client <name> <verb>` (a real player, see mcclient.py);
+`!sprint-timeout <seconds>` (for the sprints after it, default SPRINT_TIMEOUT).
+
+A `tick sprint <time>` that has not reported "Sprint completed" when the
+next command, `!client` or `!expect` comes (or the scenario ends) is
+waited for, and its report goes under it; the next command would cut it
+short and its ms per tick would average in whatever ran after it. One
+that does not finish within the timeout is stopped and counts as a FAIL.
+`tick sprint stop` is sent without waiting. A sprint started by a
+function is not seen.
 
 Output goes to the step that collects it. A command or `!client` line
 collects the console lines from when it is sent until none arrives for
@@ -46,6 +55,7 @@ import hashlib
 import os
 import pathlib
 import queue
+import re
 import shutil
 import subprocess
 import sys
@@ -60,6 +70,11 @@ PORT = 25599
 # `run` installs only packs whose directory has this prefix, and removes
 # every such pack of an earlier run first.
 PACK_PREFIX = "seam-"
+# A `tick sprint` reports its ms per tick only when it finishes; `run`
+# waits this long for that before the next step, then stops it as a FAIL.
+SPRINT_START = "The game is sprinting"
+SPRINT_DONE = "Sprint completed"
+SPRINT_TIMEOUT = 600.0
 # The process id of the server JVM while `run` drives it.
 PID_FILE = "mcserver.pid"
 PLAYERS = 2
@@ -291,7 +306,10 @@ class Server:
             self.log.append(line)
         return out
 
-    def wait_for(self, text: str, timeout: float) -> str:
+    def until(self, text: str, timeout: float) -> tuple[list[str], bool]:
+        """Lines up to the first that contains `text`, and whether it came
+        within `timeout` seconds."""
+        out: list[str] = []
         deadline = time.time() + timeout
         while time.time() < deadline:
             try:
@@ -301,9 +319,16 @@ class Server:
             if line is None:
                 raise RuntimeError("the server exited")
             self.log.append(line)
+            out.append(line)
             if text in line:
-                return line
-        raise TimeoutError(f"no {text!r} within {timeout}s")
+                return out, True
+        return out, False
+
+    def wait_for(self, text: str, timeout: float) -> str:
+        out, found = self.until(text, timeout)
+        if not found:
+            raise TimeoutError(f"no {text!r} within {timeout}s")
+        return out[-1]
 
     def send(self, command: str) -> None:
         assert self.proc.stdin is not None
@@ -424,6 +449,36 @@ def run(
         srv.drain(settle=0.3, limit=2)
         last: list[str] = []
         clients: dict[str, mcclient.Client] = {}
+        # The command and output block of a `tick sprint` that has not
+        # reported yet.
+        sprint: tuple[str, list[str]] | None = None
+        sprint_timeout = SPRINT_TIMEOUT
+
+        def collected(block: list[str]) -> None:
+            nonlocal sprint
+            if sprint is not None and any(SPRINT_DONE in output for output in block):
+                sprint = None
+
+        def finish_sprint() -> None:
+            nonlocal sprint, failures
+            if sprint is None:
+                return
+            command, block = sprint
+            sprint = None
+            started = time.time()
+            got, done = srv.until(SPRINT_DONE, sprint_timeout)
+            if done:
+                block.append(
+                    f"(the runner waited {time.time() - started:.0f}s for the sprint to finish)"
+                )
+                block.extend(strip_prefix(output) for output in got)
+                return
+            block.extend(strip_prefix(output) for output in got)
+            srv.send("tick sprint stop")
+            block.extend(strip_prefix(output) for output in srv.drain())
+            failures += 1
+            results.append(("sprint", command, sprint_timeout))
+
         for raw in scenario.read_text(encoding="utf-8").splitlines():
             line = raw.strip()
             if not line:
@@ -434,20 +489,37 @@ def run(
                 seconds = float(line.split()[1])
                 time.sleep(seconds)
                 last = [strip_prefix(output) for output in srv.drain(settle=0.2)]
+                collected(last)
                 results.append(("wait", seconds, last))
+            elif line.startswith("!sprint-timeout"):
+                sprint_timeout = float(line.split()[1])
             elif line.startswith("!expect"):
+                finish_sprint()
                 text = line[len("!expect") :].strip()
                 ok = any(text in output for output in last)
                 failures += not ok
                 results.append(("expect", text, ok))
             elif line.startswith("!client"):
+                finish_sprint()
                 said = mcclient.scenario_line(clients, server_port(server), line)
                 last = said + [strip_prefix(output) for output in srv.drain()]
+                collected(last)
                 results.append(("cmd", line, last))
             else:
+                if line.startswith("tick sprint stop"):
+                    sprint = None
+                else:
+                    finish_sprint()
                 srv.send(line)
                 last = [strip_prefix(output) for output in srv.drain()]
+                collected(last)
                 results.append(("cmd", line, last))
+                if re.match(r"tick sprint \d", line) and any(
+                    SPRINT_START in output for output in last
+                ):
+                    sprint = (line, last)
+                    collected(last)
+        finish_sprint()
     except (RuntimeError, TimeoutError, OSError, ValueError, IndexError) as error:
         results.append(("#", f"ABORTED: {error!r}"))
         failures += 1
@@ -466,6 +538,12 @@ def run(
             lines += [""]
         elif item[0] == "expect":
             lines += [f"{'PASS' if item[2] else 'FAIL'}: expected `{item[1]}`", ""]
+        elif item[0] == "sprint":
+            lines += [
+                f"FAIL: `{item[1]}` did not finish within {item[2]:.0f}s and was"
+                " stopped; its ms per tick is invalid",
+                "",
+            ]
         else:
             lines += [f"> {item[1]}"]
             lines += [f"    {output}" for output in item[2]] or ["    (no output)"]
@@ -493,6 +571,8 @@ def run(
     for item in results:
         if item[0] == "expect" and not item[2]:
             print(f"FAIL: {item[1]}")
+        elif item[0] == "sprint":
+            print(f"FAIL: `{item[1]}` did not finish within {item[2]:.0f}s")
     return 1 if failures else 0
 
 
