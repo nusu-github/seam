@@ -47,13 +47,15 @@ This document outlines Seam's release history, current development focus, and pl
 
 ## Planned Milestones
 
-### v0.4.0 — Entity Identity, Union Classes & Schema Migration
+### v0.4.0 — Entity Identity, Union Classes, Schema Migration & Framework Dogfood
 
 - **Entity IDs & explicit lookup**: Reading an entity's runtime identity (`e.id`) as an `int` and resolving an entity by ID via `@e[Class, id == expr]` (`Class?`), keeping selector scans and missing-entity handling explicit in types and `seam cost`.
 - **Owned sub-entities**: Lifecycle-bound child entities (hitboxes, displays, interaction entities) and mob disappearance handlers (`on death`).
 - **Multi-type entity classes**: Classes spanning multiple vanilla entity types (`entity Enemy : minecraft:zombie | minecraft:skeleton`) backed by generated `#<ns>:class.<Name>` entity type tags.
 - **Persistent world migration (`seam build --from`)**: Layout hashing and generated `_rt/migrate` functions so in-place world upgrades preserve state when fields are renamed or retyped.
 - **Ergonomics**: Positional `summon Class ~ ~1 ~` syntax, contextual `enum` variant inference in comparisons and assignments, and `for x in q { ... } else { ... }` empty-query branches.
+- **Random providers**: `rand` and `chance` as intrinsics over the game's random number providers, with `fixed`, `lerp`, and `clamp` written as Seam modules ([#101](https://github.com/nusu-github/seam/issues/101)).
+- **Framework modules (dogfood)**: Zones, dialogs over `/trigger`, items over advancement triggers, and Bookshelf wrappers written as ordinary Seam modules plus `--merge` JSON, with no compiler change, and one minigame built on them; the first proof that these are frameworks, not syntax (D35, [#100](https://github.com/nusu-github/seam/issues/100)).
 
 ### v0.5.0 — Language Server, Testing & Inspection
 
@@ -75,7 +77,7 @@ This document outlines Seam's release history, current development focus, and pl
 
 ### v0.8.0 — Production Dogfooding & Framework Modules
 
-- **Reusable Seam modules**: Production-tested library modules (spatial regions, dialog triggers, custom item state machines) written in pure Seam on top of `import`, `on`, `trigger`, and `in "..."`.
+- **Production framework modules**: The v0.4.0 framework modules (spatial regions, dialog triggers, custom item state machines), hardened and published with the map that stands on them, still written in pure Seam on top of `import`, `on`, `trigger`, and `in "..."`.
 - **Full-scale game map**: Shipping a complete adventure/minigame map written entirely in Seam to validate language ergonomics before freezing the specification.
 
 ### v1.0.0 — Specification Freeze & Stability
