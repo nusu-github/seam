@@ -287,6 +287,13 @@ scores, and wakes sleeping entities using `/schedule` and game-time timestamps
 so coroutines survive chunk unloads and cancel cleanly if the program changes on
 `/reload`.
 
+A coroutine has no stack (it is a stackless state machine, like a
+Protothreads one): its program counter and the values that live across an
+`await` are scores of the entity. That is why only `score` values may be live
+across an `await`, why `await f()` inlines `f` into the caller and cannot
+recurse or wait on another entity's coroutine, and why each entity runs at most
+one instance of a coroutine ([Language Specification](spec.md#_3-8-multi-tick-control-flow-flat-async)).
+
 ## 5. Contracts and `--debug` builds
 
 Seam supports preconditions (`requires`), postconditions (`ensures`), and class

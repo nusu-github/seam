@@ -749,6 +749,21 @@ unknown external call (`+ ?`), or a total exceeding `N`, is a compile error.
   `start` while an instance is already running is a contract violation in
   `--debug` builds and restarts the coroutine from the beginning in release
   builds.
+- **Stackless model.** A coroutine has no stack: it is a stackless state
+  machine in the style of Protothreads (Dunkels et al., 2006). Its program
+  counter, wake time and live locals are scores of the owner
+  (`<ns>.co.<fn>.pc`, `.wake`, `.<local>`), and each resume dispatches on the
+  program counter
+  ([Compiler Internals & Game Model](internals.md#_3-7-coroutine-state-machines)).
+  The rules above follow from this. A value is live across an `await` only in
+  a per-owner score, since an `nbt` location is shared storage. `await f()`
+  inlines `f` into the caller's state machine, as `PT_SPAWN` runs a child
+  protothread inside its parent, so a recursive `await` chain has no finite
+  expansion, and a coroutine of another entity keeps its program counter on
+  that entity. One program counter per owner holds one instance. A stackful
+  coroutine with frames on an NBT stack was rejected (D6): a frame outlives
+  its entity as an entity record does, and every resume would search storage
+  for the owner's frame.
 - **Entity death, unloading, `poll every`, and `/reload`.**
   - If an entity dies or is discarded while waiting, its coroutine is cancelled
     silently. (A player's scores and tags survive death, so a player coroutine
