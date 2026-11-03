@@ -2531,10 +2531,12 @@ Decision.
   `await f()` and a `function` line (with `schedule function`) are edges. A
   `start f()` and `await f()` are edges to the coroutine's first segment,
   which runs in the caller's chain, and so is a `function` line naming a
-  coroutine: every statement reachable without a wait, up to the first
-  statement that waits on every path (an `await` of a time or a condition, an
-  `if` whose branches both wait, an `await f()` of a coroutine that always
-  waits), since `coroutine.rs` leaves the chain only where a wait runs. `every`
+  coroutine: every statement reachable without a wait, since `coroutine.rs`
+  leaves the chain only where a wait runs. The checker reads each statement
+  for whether some path reaches the next one without a wait and whether some
+  path returns without one; a `return` in an awaited coroutine continues the
+  caller, a `for` over constant bounds runs at least once, and a callee the
+  walk has not reached yet is found by its name. `every`
   of `20t` or more is a root
   of its own, which runs at most once a second.
 - An access is a selector with `nbt = ...`, the entity target of `data

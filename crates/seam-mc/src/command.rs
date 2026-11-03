@@ -582,17 +582,20 @@ impl Scan<'_> {
             let start = arg.range.start;
             let text = &self.line[arg.range.clone()];
             let pieces: Vec<(usize, &str)> = match arg.parser.as_str() {
-                "minecraft:message" => words(text)
+                // Every `@` of a message starts a selector when one parses
+                // there, as `MessageArgument` reads it.
+                "minecraft:message" => crate::selector::selectors_in(text)
                     .into_iter()
-                    .filter_map(|word| {
-                        word.text
-                            .find('@')
-                            .map(|at| (word.start + at, &word.text[at..]))
+                    .filter(|piece| {
+                        matches!(
+                            piece.as_bytes().get(1),
+                            Some(b'a' | b'e' | b'p' | b'r' | b's' | b'n')
+                        )
                     })
+                    .map(|piece| (piece.as_ptr() as usize - text.as_ptr() as usize, piece))
                     .collect(),
-                "minecraft:component" | "minecraft:nbt_compound_tag" | "minecraft:nbt_tag" => {
-                    visible(text, true)
-                }
+                // A text component: not NBT data that only holds one.
+                "minecraft:component" => visible(text, true),
                 _ => Vec::new(),
             };
             for (offset, piece) in pieces {

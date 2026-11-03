@@ -1642,3 +1642,49 @@ fn constants_and_messages_are_read_for_nbt_as_written() {
         "`mana` is an `nbt` field, which a selector cannot test",
     );
 }
+
+#[test]
+fn the_first_segment_follows_returns_loops_and_awaited_coroutines() {
+    let start = "\ntick { for h in @a[Hero] { start h.g() } }\n";
+    // No read here runs in the chain that `start` runs.
+    for hero in [
+        // A branch that returns and one that waits.
+        "entity Hero : Player { score c: int\n async fn g() { if c > 0 { return } else { await 5t }\n data get entity @s SelectedItem } }",
+        // An awaited coroutine declared after the one that awaits it.
+        "entity Hero : Player { async fn g() { await w()\n data get entity @s SelectedItem }\n async fn w() { await v() }\n async fn v() { await 5t } }",
+        // The same coroutine awaited in both branches.
+        "entity Hero : Player { score c: int\n async fn w() { await 5t }\n async fn g() { if c > 0 { await w() } else { await w() }\n data get entity @s SelectedItem } }",
+        // A loop that runs at least once and always waits.
+        "entity Hero : Player { async fn g() { for i in 0..3 { await 1t }\n data get entity @s SelectedItem } }",
+        "entity Hero : Player { async fn g() { while true { await 1t }\n data get entity @s SelectedItem } }",
+    ] {
+        let body = format!("{hero}{start}");
+        assert_eq!(diagnosed(&body), "", "{body}");
+    }
+    // An awaited coroutine that can return before its wait continues the
+    // caller in the same chain.
+    let body = format!(
+        "entity Hero : Player {{ score c: int\n async fn w() {{ if c > 0 {{ return }}\n await 5t }}\n async fn g() {{ await w()\n data get entity @s SelectedItem }} }}{start}"
+    );
+    assert!(
+        diagnosed(&body).starts_with("error: a player's NBT is serialized every tick here"),
+        "{body}"
+    );
+}
+
+#[test]
+fn only_text_components_and_messages_have_selectors_to_read() {
+    // NBT data that holds a component is not one the game resolves.
+    for body in [
+        "tick { data modify storage t:s msg set value {\"selector\":\"@a[nbt={OnGround:1b}]\"} }\n",
+        "tick { summon minecraft:armor_stand 0 64 0 {CustomName:{\"selector\":\"@a[nbt={OnGround:1b}]\"}} }\n",
+    ] {
+        assert_eq!(diagnosed(body), "", "{body}");
+    }
+    // Each `@` of a message.
+    let output = diagnosed("tick { say mail me@home@a[nbt={OnGround:1b}] }\n");
+    assert!(
+        output.starts_with("error: a player's NBT is serialized every tick here"),
+        "{output}"
+    );
+}

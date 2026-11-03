@@ -262,8 +262,9 @@ struct Checker {
     /// `await f()`, a `function` line, and a `start`, which runs the
     /// coroutine's first segment.
     call_edges: Vec<CallEdge>,
-    /// The body of every coroutine, for whether an `await f()` waits.
-    coroutines: HashMap<FnRef, Block>,
+    /// The body of every coroutine and its owner's class, for whether an
+    /// `await f()` waits.
+    coroutines: HashMap<FnRef, (Option<ClassId>, Block)>,
 }
 
 /// A call, for the price tags: from a unit, to a function, whether it is
@@ -497,6 +498,14 @@ impl FnCtx {
             if moved.is_none() || scope.moved == moved {
                 scope.moved = None;
             }
+        }
+    }
+
+    /// The class of the coroutine's owner, whose methods a bare call names.
+    fn owner_class(&self) -> Option<ClassId> {
+        match self.owner {
+            This::Entity(class) => Some(class),
+            This::None => None,
         }
     }
 

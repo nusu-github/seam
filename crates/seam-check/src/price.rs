@@ -12,14 +12,16 @@
 //! An `every` of 20 ticks or more runs at most once a second, and what it
 //! reaches gets a warning even for a player.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 
 use seam_base::ctx::{ClassId, This};
 use seam_base::diag::Diagnostic;
 use seam_base::source::Span;
 use seam_base::types::Ty;
 use seam_mc::command::{NbtAccess, NbtTarget};
-use seam_syntax::ast::{Expr, FieldKind, Item, Module, SelValue, SelectorArg, Stmt};
+use seam_syntax::ast::{
+    Block, Expr, FieldKind, Item, Module, Pattern, SelValue, SelectorArg, Stmt,
+};
 
 use crate::symbols::{FieldInfo, HandlerTarget};
 use crate::{CallEdge, Checker, FnCtx, FnRef, Price, PriceSite, Unit};
@@ -423,14 +425,43 @@ impl Checker {
     }
 }
 
+/// How a statement can end, for the first segment of a coroutine: whether
+/// some path reaches the statement after it without a wait, and whether some
+/// path leaves the coroutine by `return` without a wait.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Reach {
+    pub through: bool,
+    pub returns: bool,
+}
+
+impl Reach {
+    const THROUGH: Reach = Reach {
+        through: true,
+        returns: false,
+    };
+    const WAITS: Reach = Reach {
+        through: false,
+        returns: false,
+    };
+
+    fn either(self, other: Reach) -> Reach {
+        Reach {
+            through: self.through || other.through,
+            returns: self.returns || other.returns,
+        }
+    }
+}
+
 impl Checker {
-    /// The body of every coroutine, by its reference.
+    /// The body of every coroutine and the class of its owner, by its
+    /// reference.
     pub(crate) fn collect_coroutines(&mut self, module: &Module) {
         for (index, item) in module.items.iter().enumerate() {
             match item {
                 Item::Fn(decl) if decl.is_async => {
                     if let Some(free) = self.symbols.free_fn_named(&decl.name.name) {
-                        self.coroutines.insert(FnRef::Free(free), decl.body.clone());
+                        self.coroutines
+                            .insert(FnRef::Free(free), (None, decl.body.clone()));
                     }
                 }
                 Item::Entity(entity) => {
@@ -441,7 +472,8 @@ impl Checker {
                         if let Some(reference) = self.symbols.method(class, &method.name.name)
                             && self.symbols.function(reference).item == index
                         {
-                            self.coroutines.insert(reference, method.body.clone());
+                            self.coroutines
+                                .insert(reference, (Some(class), method.body.clone()));
                         }
                     }
                 }
@@ -450,52 +482,162 @@ impl Checker {
         }
     }
 
-    /// Whether a statement waits on every path through it, so that what
-    /// follows is never in the chain that ran what precedes: an `await` of
-    /// a time or a condition, an `if` whose branches both wait, and an
-    /// `await f()` of a coroutine whose body waits on every path. A loop may
-    /// run no time, and a `match` is not followed.
-    pub(crate) fn must_wait(&self, stmt: &Stmt, seen: &mut HashSet<FnRef>) -> bool {
+    /// How a block can end, read as the lowering splits a coroutine
+    /// (`coroutine.rs`): it leaves the chain only where a wait runs. `owner`
+    /// is the class whose methods a bare call names; `path` holds the
+    /// awaited coroutines being read, against a cycle.
+    pub(crate) fn block_reach(
+        &self,
+        block: &Block,
+        owner: Option<ClassId>,
+        path: &mut Vec<FnRef>,
+    ) -> Reach {
+        let mut reach = Reach::THROUGH;
+        for stmt in &block.stmts {
+            if !reach.through {
+                break;
+            }
+            let next = self.reach(stmt, owner, path);
+            reach = Reach {
+                through: next.through,
+                returns: reach.returns || next.returns,
+            };
+        }
+        reach
+    }
+
+    /// How a statement can end (see [`Reach`]).
+    pub(crate) fn reach(
+        &self,
+        stmt: &Stmt,
+        owner: Option<ClassId>,
+        path: &mut Vec<FnRef>,
+    ) -> Reach {
         match stmt {
-            Stmt::AwaitTime(..) | Stmt::AwaitUntil(_) => true,
+            Stmt::AwaitTime(..) | Stmt::AwaitUntil(_) => Reach::WAITS,
+            Stmt::Return(..) => Reach {
+                through: false,
+                returns: true,
+            },
+            // An awaited coroutine is inlined: its `return` continues the
+            // caller in the same chain.
             Stmt::AwaitCall(call) => {
-                let Some(reference) = self.awaited(call) else {
-                    return false;
+                let Some(reference) = self.awaited(call, owner) else {
+                    return Reach::THROUGH;
                 };
-                if !seen.insert(reference) {
-                    return false;
+                let Some((class, body)) = self.coroutines.get(&reference) else {
+                    return Reach::THROUGH;
+                };
+                if path.contains(&reference) {
+                    return Reach::THROUGH;
                 }
-                self.coroutines
-                    .get(&reference)
-                    .is_some_and(|body| body.stmts.iter().any(|s| self.must_wait(s, seen)))
+                path.push(reference);
+                let inner = self.block_reach(body, *class, path);
+                path.pop();
+                Reach {
+                    through: inner.through || inner.returns,
+                    returns: false,
+                }
             }
             Stmt::If {
-                then,
-                otherwise: Some(otherwise),
-                ..
+                then, otherwise, ..
             }
             | Stmt::IfLet {
-                then,
-                otherwise: Some(otherwise),
-                ..
+                then, otherwise, ..
             } => {
-                then.stmts.iter().any(|s| self.must_wait(s, seen))
-                    && otherwise.stmts.iter().any(|s| self.must_wait(s, seen))
+                let then = self.block_reach(then, owner, path);
+                match otherwise {
+                    Some(otherwise) => then.either(self.block_reach(otherwise, owner, path)),
+                    None => then.either(Reach::THROUGH),
+                }
             }
-            _ => false,
+            Stmt::Match { arms, .. } => {
+                let mut reach = Reach::WAITS;
+                for arm in arms {
+                    reach = reach.either(self.block_reach(&arm.body, owner, path));
+                }
+                // Without `_`, a value no arm takes goes on.
+                let total = arms.iter().any(|arm| {
+                    arm.patterns
+                        .iter()
+                        .any(|p| matches!(p, Pattern::Wildcard(_)))
+                });
+                if total {
+                    reach
+                } else {
+                    reach.either(Reach::THROUGH)
+                }
+            }
+            // A loop that runs at least once and waits on every path through
+            // its body reaches what follows only after a wait; `while true`
+            // without `break` never does.
+            Stmt::While { cond, body } => {
+                let reach = self.block_reach(body, owner, path);
+                if matches!(cond, Expr::Bool(true, _)) && !contains_break(body) {
+                    Reach {
+                        through: false,
+                        returns: reach.returns,
+                    }
+                } else {
+                    reach.either(Reach::THROUGH)
+                }
+            }
+            Stmt::ForRange { from, to, body, .. } => {
+                let body = self.block_reach(body, owner, path);
+                let runs = match (self.consts.get(&from.span()), self.consts.get(&to.span())) {
+                    (Some(crate::Const::Int(a)), Some(crate::Const::Int(b))) => a < b,
+                    _ => false,
+                };
+                if runs {
+                    body
+                } else {
+                    body.either(Reach::THROUGH)
+                }
+            }
+            Stmt::AtThis(body)
+            | Stmt::Positioned(_, body)
+            | Stmt::In(_, body)
+            | Stmt::Anchored(_, body) => self.block_reach(body, owner, path),
+            _ => Reach::THROUGH,
         }
     }
 
-    /// The coroutine an `await f()` names, as the walk resolved the call.
-    fn awaited(&self, call: &Expr) -> Option<FnRef> {
-        match call {
-            Expr::Call { span, .. } => match self.calls.get(span) {
-                Some(crate::CallTarget::Fn(reference)) => Some(*reference),
-                _ => None,
-            },
-            _ => None,
+    /// The coroutine an `await f()` names: as the walk resolved the call, or
+    /// by its name when the walk has not reached it.
+    fn awaited(&self, call: &Expr, owner: Option<ClassId>) -> Option<FnRef> {
+        let Expr::Call { callee, span, .. } = call else {
+            return None;
+        };
+        if let Some(crate::CallTarget::Fn(reference)) = self.calls.get(span) {
+            return Some(*reference);
         }
+        let Expr::Name(name) = &**callee else {
+            return None;
+        };
+        owner
+            .and_then(|class| self.symbols.method(class, &name.name))
+            .or_else(|| self.symbols.free_fn_named(&name.name).map(FnRef::Free))
     }
+}
+
+/// Whether a loop body holds a `break` that leaves it (not one of a nested
+/// loop).
+fn contains_break(block: &Block) -> bool {
+    block.stmts.iter().any(|stmt| match stmt {
+        Stmt::Break(..) => true,
+        Stmt::If {
+            then, otherwise, ..
+        }
+        | Stmt::IfLet {
+            then, otherwise, ..
+        } => contains_break(then) || otherwise.as_ref().is_some_and(contains_break),
+        Stmt::Match { arms, .. } => arms.iter().any(|arm| contains_break(&arm.body)),
+        Stmt::AtThis(body)
+        | Stmt::Positioned(_, body)
+        | Stmt::In(_, body)
+        | Stmt::Anchored(_, body) => contains_break(body),
+        _ => false,
+    })
 }
 
 impl Checker {

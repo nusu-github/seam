@@ -127,6 +127,7 @@ pub fn scans_world(selector: &str) -> bool {
 /// assert!(has_nbt("@a[name='{',nbt={a:1b}]"));
 /// assert!(!seam_mc::selector::scans_world("@e[name=\\'x\\',limit=1]"));
 /// assert!(!seam_mc::selector::scans_world("@e[name=\\\"Bo'b\\\",limit=1]"));
+/// assert!(!seam_mc::selector::scans_world("@e[name=\\\"a\\\\\\\"b\\\",limit=1]"));
 /// assert!(!has_nbt("@a"));
 /// ```
 pub fn has_nbt(selector: &str) -> bool {
@@ -455,17 +456,27 @@ fn split_top_level(text: &str) -> Vec<&str> {
     let mut i = 0;
     while i < bytes.len() {
         let quoted = quote.is_some();
-        let next = bytes.get(i + 1).copied();
         match bytes[i] {
-            b'\\' if quote == next.map(|q| (q, true)) => {
-                quote = None;
-                i += 1;
+            // A run of backslashes: one before a quote is the escaping of
+            // the text that holds the selector, three are a quote escaped
+            // inside the selector's own escaped string.
+            b'\\' => {
+                let run = bytes[i..].iter().take_while(|b| **b == b'\\').count();
+                let after = bytes.get(i + run).copied();
+                match quote {
+                    Some((_, false)) => i += 1,
+                    Some((q, true)) if run == 1 && after == Some(q) => {
+                        quote = None;
+                        i += 1;
+                    }
+                    None if run == 1 && matches!(after, Some(b'"' | b'\'')) => {
+                        quote = after.map(|q| (q, true));
+                        i += 1;
+                    }
+                    // Skip the run, and the character an odd run escapes.
+                    _ => i += run - 1 + run % 2,
+                }
             }
-            b'\\' if !quoted && matches!(next, Some(b'"' | b'\'')) => {
-                quote = next.map(|q| (q, true));
-                i += 1;
-            }
-            b'\\' => i += 1,
             b'"' | b'\'' if quote == Some((bytes[i], false)) => quote = None,
             b'"' | b'\'' if !quoted => quote = Some((bytes[i], false)),
             b'{' | b'[' if !quoted => depth += 1,

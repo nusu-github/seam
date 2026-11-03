@@ -18,7 +18,7 @@ impl Checker {
         let mut row = row;
         for stmt in &block.stmts {
             row = self.stmt(cx, row, stmt);
-            if cx.first && self.must_wait(stmt, &mut HashSet::new()) {
+            if cx.first && !self.reach(stmt, cx.owner_class(), &mut Vec::new()).through {
                 cx.first = false;
             }
         }
