@@ -278,14 +278,14 @@ iteration, where `#i` = 1.
 
 ## Unverified details
 
-Sources checked on 2026-10-31. Where `report` can detect a problem, the row says how. The run of 2026-10-31 (`results.md`) and the external review recorded in `docs/internals.md` section 2 and section 6 settled the rows marked *Settled*.
+Sources checked on 2026-10-31. Where `report` can detect a problem, the row says how. The run of 2026-10-31 (`results.md`) and the external review recorded in `docs/internals.md` section 2 settled the rows marked *Settled*.
 
 | Detail | Status | Affects | How a problem shows |
 |---|---|---|---|
 | `/debug stop` writes `profile-results-*.txt` with `function` lines | *Settled*: on 26.3 `/debug stop` prints a summary and writes no file (`results.md`). | Procedure A | No file or no lines. Use B. |
-| Inline provider as SNBT in `/compute` | *Settled* by server verification (`docs/internals.md` section 6) and the smoke test. | `int_compute_inline` | 0 iterations, and a log error. |
-| `int_value_check` JSON shape | *Settled* by server verification (`docs/internals.md` section 6) and the smoke test. | `cond_pred` | Iterations or result 0, and a log error. |
-| `fixed` score target with a fake player name such as `#a` | *Settled* by server verification (`docs/internals.md` section 6) and the smoke test. | `int_compute_*`, `cond_pred`, `float_*` | Wrong results: leaves fall back to 0, so `int_compute_id` shows 0. |
+| Inline provider as SNBT in `/compute` | *Settled* by server verification (`docs/internals.md` section 2) and the smoke test. | `int_compute_inline` | 0 iterations, and a log error. |
+| `int_value_check` JSON shape | *Settled* by server verification (`docs/internals.md` section 2) and the smoke test. | `cond_pred` | Iterations or result 0, and a log error. |
+| `fixed` score target with a fake player name such as `#a` | *Settled* by server verification (`docs/internals.md` section 2) and the smoke test. | `int_compute_*`, `cond_pred`, `float_*` | Wrong results: leaves fall back to 0, so `int_compute_id` shows 0. |
 | `UUID` set at `/summon`, and the marker `data` field | Neither is on the wiki's Marker page. Recalled from earlier versions. | Fixture, `write_entity`, `fork_*` | Red message from `setup`, or a wrong `write_entity` result. |
 | `data modify` skips an unchanged write | Recalled, not confirmed. The bodies avoid relying on it. | Interpretation of cases 3, 5, 6 | Not detected; the pack gives the same results either way. |
 | `/tick sprint` output wording | The wiki says it shows performance data. "ms per tick" is recalled. | Procedure B | Read whichever figure it prints. |
