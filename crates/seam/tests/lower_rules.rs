@@ -2980,6 +2980,17 @@ fn a_string_constant_in_a_quoted_string_is_escaped_for_it() {
 }
 
 #[test]
+fn a_string_constant_with_a_space_is_a_component_in_component_position() {
+    // #129: the checker reads it quoted there, as the lowering writes it.
+    let body =
+        "const S = \"hello world\"\nfn f() {\n  tellraw @a ${S}\n  tellraw @a [\"\",${S}]\n}\n";
+    insta::assert_snapshot!(function(body, "f").join("\n"), @r#"
+    tellraw @a {"text":"hello world"}
+    tellraw @a ["",{"text":"hello world"}]
+    "#);
+}
+
+#[test]
 fn a_const_for_folds_each_copy_into_selectors_splices_and_scores() {
     insta::assert_snapshot!(function(
         "score n: int\nfn f() at {\n  const for i in 0..3 {\n    if exists(@e[x = i * 16, y = 64, z = i - 5, distance <= 1]) { n += i }\n  }\n}\n",

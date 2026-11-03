@@ -1587,44 +1587,36 @@ impl Checker {
         types: &[Option<Ty>],
         span: Span,
     ) {
-        let mut text = String::new();
-        let mut placed: Vec<(std::ops::Range<usize>, std::ops::Range<usize>)> = Vec::new();
-        let mut unchecked = Vec::new();
-        // The placeholders of constants known only per copy of a `const
-        // for` (#18).
-        let mut per_copy = Vec::new();
-        let mut from = 0;
-        for (splice, ty) in command.splices.iter().zip(types) {
-            text.push_str(&command.text[from..splice.start]);
-            let start = text.len();
-            let (mut placeholder, checked) = self.placeholder(cx, row, splice, ty.as_ref());
-            // A string constant inside a quoted string is escaped for it,
-            // as the lowering writes it (#128).
-            if matches!(self.consts.get(&splice.expr.span()), Some(Const::Str(_)))
-                && !splice.dynamic
+        let mut built = self.placed_text(cx, row, command, types, false);
+        let mut result = seam_mc::parse::parse(&built.text, &built.unchecked);
+        // A string constant in component position is a string there (#129):
+        // `tellraw @a ${S}` with a space in `S`. The line is read again with
+        // such constants quoted, and that reading stands when they all lie
+        // in a component argument, where the lowering writes a component.
+        if result.is_err() {
+            let quoted = self.placed_text(cx, row, command, types, true);
+            if !quoted.quoted.is_empty()
+                && let Ok(parsed) = seam_mc::parse::parse(&quoted.text, &quoted.unchecked)
+                && quoted.quoted.iter().all(|range| {
+                    parsed.args().any(|arg| {
+                        arg.parser == "minecraft:component"
+                            && arg.range.start <= range.start
+                            && range.end <= arg.range.end
+                    })
+                })
             {
-                let skip: Vec<_> = placed.iter().map(|(new, _)| new.clone()).collect();
-                if let Some((quote, _)) = seam_mc::snbt::quote_at(&text, start, &skip) {
-                    placeholder = seam_mc::snbt::escape(&placeholder, quote);
-                }
+                built = quoted;
+                result = Ok(parsed);
             }
-            text.push_str(&placeholder);
-            if !checked {
-                unchecked.push(start..text.len());
-            }
-            if !splice.dynamic
-                && !matches!(ty, Some(Ty::Entity(..) | Ty::Unit) | None)
-                && !self.consts.contains_key(&splice.expr.span())
-                && self.is_constant(cx, &splice.expr)
-            {
-                per_copy.push(start..text.len());
-            }
-            placed.push((start..text.len(), splice.start..splice.end));
-            from = splice.end;
         }
-        text.push_str(&command.text[from..]);
+        let PlacedText {
+            text,
+            placed,
+            per_copy,
+            ..
+        } = built;
         let text_start = (span.end as usize).saturating_sub(command.text.len());
-        let error = match seam_mc::parse::parse(&text, &unchecked) {
+        let error = match result {
             Ok(parsed) => {
                 let spliced: Vec<std::ops::Range<usize>> =
                     placed.iter().map(|(new, _)| new.clone()).collect();
@@ -1710,6 +1702,69 @@ impl Checker {
             diagnostic = diagnostic.with_help(help);
         }
         self.error(diagnostic);
+    }
+
+    /// The text the tree reads for a command line, each splice replaced by
+    /// its placeholder (see `command_syntax`); with `quote_strings`, a
+    /// string constant outside quotes is a quoted string.
+    fn placed_text(
+        &self,
+        cx: &FnCtx,
+        row: &Row,
+        command: &CommandText,
+        types: &[Option<Ty>],
+        quote_strings: bool,
+    ) -> PlacedText {
+        let mut text = String::new();
+        let mut placed: Vec<(std::ops::Range<usize>, std::ops::Range<usize>)> = Vec::new();
+        let mut unchecked = Vec::new();
+        let mut quoted = Vec::new();
+        // The placeholders of constants known only per copy of a `const
+        // for` (#18).
+        let mut per_copy = Vec::new();
+        let mut from = 0;
+        for (splice, ty) in command.splices.iter().zip(types) {
+            text.push_str(&command.text[from..splice.start]);
+            let start = text.len();
+            let (mut placeholder, checked) = self.placeholder(cx, row, splice, ty.as_ref());
+            // A string constant inside a quoted string is escaped for it,
+            // as the lowering writes it (#128); outside one, it is quoted
+            // when `quote_strings` asks.
+            if matches!(self.consts.get(&splice.expr.span()), Some(Const::Str(_)))
+                && !splice.dynamic
+            {
+                let skip: Vec<_> = placed.iter().map(|(new, _)| new.clone()).collect();
+                match seam_mc::snbt::quote_at(&text, start, &skip) {
+                    Some((quote, _)) => placeholder = seam_mc::snbt::escape(&placeholder, quote),
+                    None if quote_strings => {
+                        placeholder = seam_mc::snbt::string(&placeholder);
+                        quoted.push(start..start + placeholder.len());
+                    }
+                    None => {}
+                }
+            }
+            text.push_str(&placeholder);
+            if !checked {
+                unchecked.push(start..text.len());
+            }
+            if !splice.dynamic
+                && !matches!(ty, Some(Ty::Entity(..) | Ty::Unit) | None)
+                && !self.consts.contains_key(&splice.expr.span())
+                && self.is_constant(cx, &splice.expr)
+            {
+                per_copy.push(start..text.len());
+            }
+            placed.push((start..text.len(), splice.start..splice.end));
+            from = splice.end;
+        }
+        text.push_str(&command.text[from..]);
+        PlacedText {
+            text,
+            placed,
+            unchecked,
+            per_copy,
+            quoted,
+        }
     }
 
     /// What a splice stands for in the text the tree reads, and whether that
@@ -2147,6 +2202,20 @@ fn source_range(
         shifted.max(0) as usize
     };
     shift(range.start)..shift(range.end)
+}
+
+/// A command line as the tree reads it, from `Checker::placed_text`.
+struct PlacedText {
+    text: String,
+    /// Each placeholder's range in `text`, with its splice's range in the
+    /// command.
+    placed: Vec<(std::ops::Range<usize>, std::ops::Range<usize>)>,
+    /// The placeholders whose text is not read.
+    unchecked: Vec<std::ops::Range<usize>>,
+    /// The placeholders of constants known only per copy of a `const for`.
+    per_copy: Vec<std::ops::Range<usize>>,
+    /// The string constants quoted by `quote_strings`.
+    quoted: Vec<std::ops::Range<usize>>,
 }
 
 /// The index of the double quote that closes the string open at `from`,

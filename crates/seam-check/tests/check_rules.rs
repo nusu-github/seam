@@ -344,6 +344,17 @@ fn declarations_are_checked_once() {
 }
 
 #[test]
+fn a_string_constant_with_a_space_is_one_component_only_in_component_position() {
+    // #129: a component argument reads it as a string; another argument
+    // reads its words as they stand.
+    accepts("const S = \"hello world\"\nfn f() { tellraw @a ${S} }\n");
+    rejects(
+        "const S = \"hello world\"\nfn f() { data modify storage t:x a set value ${S} }\n",
+        "`world` is left over",
+    );
+}
+
+#[test]
 fn cancel_names_the_coroutine_and_needs_no_arguments() {
     // #138: an owner has at most one instance, so the name is enough.
     let program = "entity Elite : Boss {\n  async fn rage(n: int) { await 1t }\n}\n";
