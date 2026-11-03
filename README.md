@@ -123,7 +123,8 @@ execute on attacker at @s run particle minecraft:angry_villager ~ ~2 ~ 0 0 0 0 5
 Each release on the [releases page](https://github.com/nusu-github/seam/releases)
 provides archives for Windows x64, Linux x64, and macOS (Apple Silicon and
 Intel), along with `sha256sums.txt`. Unpack the archive and place `seam` on your
-`PATH`.
+`PATH`. Windows may show a SmartScreen warning the first time you run it,
+because the binary is not signed.
 
 With Rust 1.88 or later installed, you can also install via Cargo:
 
@@ -154,6 +155,28 @@ code --install-extension seam-language-<version>.vsix
 | `seam build <file.seam> -o <dir>` | Writes the compiled data pack to `<dir>` and prints function costs.<br>• `--debug`: Emits runtime checks for `requires`, `ensures`, `invariant`, `assume`, and watched arithmetic.<br>• `--merge <pack-dir>` (repeatable): Merges a hand-written data pack directory into `<dir>`, combining shared function tag JSON files.<br>• `--chain-limit <N>`: Emits `gamerule max_command_sequence_length <N>` at the start of `<ns>:load`. |
 | `seam cost <file.seam>` | Prints the symbolic worst-case `chain` cost of every function (`--tick` aggregates per-tick entry points and selector scans; `--debug` inspects the debug build). |
 
+### Reading `seam cost`
+
+Each line is the worst-case number of commands the game counts against
+`max_command_sequence_length` when the function runs, as measured on a 26.3
+server:
+
+```text
+cost demo:legacy = 2 + ?
+cost demo:tick = 5 + |@a| + ?
+cost demo:load = 2
+```
+
+- **`|@a|`** is the number of entities the selector matches at run time,
+  forks of a vanilla `execute as @a ...` included.
+- **`+ ?`** marks a cost the compiler cannot count: here `legacy` runs
+  `function other:legacy`, a function of another pack whose lines it does not
+  see, so the cost of every caller is open as well. A `cost <= N` clause over
+  such a function is an error.
+
+The [syntax reference](docs/syntax.md#reading-seam-cost-and-seam-cost---tick-output)
+explains the per-tick table of `seam cost --tick`.
+
 > [!WARNING]
 > **Note on output directories:** `seam build` owns `<dir>/data/<ns>/function/` and `<dir>/data/<ns>/advancement/on/`, clearing them before writing so renamed functions or handlers leave no stale files behind. Keep hand-written data pack files in a separate directory and pass `--merge <pack-dir>`.
 
@@ -183,6 +206,36 @@ The full documentation is published at **[https://nusu-github.github.io/seam/](h
 - **[Examples (`examples/`)](examples/README.md):** Self-contained programs
   ordered from a 20-line gaze particle effect (`01_gaze.seam`) to a 32-bit float
   ray tracer (`09_raytrace.seam`) and boids simulation (`10_boids.seam`).
+
+### Skip Seam when
+
+Seam is one tool among several, and the wrong one in these cases:
+
+- **Your pack is small and an editor's checks are enough.** Spyglass catches
+  typos and malformed arguments in plain `.mcfunction`, with no build step.
+- **You want ready-made helpers:** raycasts, schedulers, GUIs, a math library.
+  Bookshelf is a library of those for vanilla data packs. Seam ships none, but
+  a Seam pack can install next to Bookshelf and call it
+  ([`tools/programs/bookshelf.seam`](tools/programs/bookshelf.seam)).
+- **Your world runs a version before 26.3.** The compiler targets one release
+  and relies on `/compute` and the number providers that arrived with it.
+- **Your server can run mods.** A mod reaches anything in the game; a data
+  pack, and so Seam, reaches only what commands reach.
+- **Build-time generation is the main thing you need:** loops unrolled into
+  commands, tables computed when the pack is built, many files from one
+  template. bolt and mc-build are built for that; Seam generates what its
+  constructs need and no more.
+- **You want to step through commands as they run.** Sniffer and
+  CommandCrafter debug a running pack; Seam's debug build reports contract
+  violations to chat and stops there.
+
+Seam is for the rest: packs with entity-heavy `tick` work, where the context of
+each command, the chain cost of each function and the state on each entity are
+worth checking before the game runs.
+
+Questions and ideas are welcome in
+[Discussions](https://github.com/nusu-github/seam/discussions); bugs go to
+[Issues](https://github.com/nusu-github/seam/issues).
 
 ---
 
