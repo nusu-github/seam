@@ -2591,7 +2591,9 @@ Decision.
   is read as one run of adjacent tokens from the source text, as a criterion
   is, and checked with `seam_mc::parse::resource_syntax` with a `:` required,
   so namespaces with dots and hyphens and paths with keywords read; a call is
-  `ns:path(` or `#ns:path(` at the start of a statement or a primary.
+  `ns:path(` or `#ns:path(` at the start of a statement or a primary. A `/`
+  or `..` before the `:` cannot be in a namespace and ends the run there
+  (`a/ns:f()`, `0..ns:f()`); a `-` can, so `a-ns:f()` is the id `a-ns:f`.
   `extern` becomes a reserved keyword.
 - The checker rejects an id in the program's namespace, a second declaration
   of an id, `-> T` other than `int`, and a call of an undeclared id (with the
@@ -2599,28 +2601,37 @@ Decision.
   declared row by `check_call`, as a Seam callee is; each error gets a second
   label at the declaration. `start`, `cancel` and `await` of an extern are
   errors: it is never async, and a `schedule` inside it is invisible to 3.8.
-- A call lowers to `function <id>` (`Body::Foreign`). A value zeroes the
-  target and stores the result, the rule of `result of` (3.11), since a
-  function that does not `return` leaves the store untouched (confirmed by the
-  scenario). With `cost <= N` the line costs `1 + N` and `Cost::declared`
-  holds the id, printed `(declared: <id>, ...)` after the formula; without it
+- A call lowers to `function <id>` (`Body::Foreign`). A value is stored in a
+  register zeroed first, since a function that does not `return` leaves the
+  store untouched (confirmed by the scenario). The register is the
+  destination only when the destination is a local or a temporary of the
+  calling function; a field or a global, which the other pack's function may
+  read, is written from a temporary after the call, one command more, and an
+  expression does not write its destination before an extern call on its
+  right (`Lowerer::reads`). With `cost <= N` the line costs `1 + N` and
+  `Cost::declared` holds the id, printed once as `(declared: <id>, ...)` after
+  the formula, in `seam cost` and in every row and total of `--tick`; without it
   the line costs `1` and `?`, and the error of a budget over it names the call
   and asks for `cost <= N` on the declaration. The scans of a foreign call are
   unknown either way. Nothing measures the bound: asserted like a C prototype.
 - A vanilla `function <id>` line that names a declared extern still passes
-  unchecked with `+ ?`, and warns when it runs the function in place with
-  nothing after the id; a line with macro arguments (`{...}`, `with ...`) or a
-  `schedule function` has no `ns:x()` to write instead and does not warn.
+  unchecked with `+ ?`. Only the statement `function <id>` alone warns, since
+  `<id>()` is that command with the checks; under `execute`, as `if
+  function`, in `result of`, with macro arguments or under `schedule`, the
+  call would mean something else and no line warns.
 - `score f: T in "<obj>"`, `tag t in "<tag>"`, and on globals
   `score g: T in "<holder> <obj>"` or `in "<obj>"` (holder `#g`) bind the
   physical name; `nbt` takes none. The name must be one the game takes
   (letters, digits, `_ . + -`), not `<ns>.`-prefixed (the compiler's space,
   including `<ns>.seam` and `<ns>.id`); the holder of a global is not a
-  selector or `*`; two fields of one class chain, or two globals, cannot share
-  a name. Every lowering site that turns a field or a global into an
+  selector or `*` and holds no `"` or `\`, which the SNBT of a `compute`
+  provider would need escaped; two fields of one class chain, or two globals,
+  cannot share a name, and a field redeclared in a subclass keeps the kind,
+  the type and the physical name of the inherited one. Every lowering site that turns a field or a global into an
   objective, holder or tag reads `FieldInfo::physical` or `VarInfo::physical`;
   diagnostics keep the Seam name. `load` creates a bound objective as any
-  other.
+  other, as `dummy`; an objective another pack creates with a criterion must
+  come from a pack ordered first, or it stays `dummy`.
 - `on change` keys its scan, its shadow `<ns>.prev.<obj>` and `#$old.<obj>` by
   the objective, not the field name, so two classes with a field `hp` in
   different objectives are scanned apart.
@@ -2640,8 +2651,10 @@ Probe `tools/programs/extern.seam` with the hand-written pack
 through bound registers, a function tag, a returned value, a function without
 `return` read as 0, a function that needs `@s` and `~` called from a method
 `at this`, the other pack's objective and tag through the constructor, a
-guard, a selector and `on change` (also fired by a vanilla write), and the bare
-line; 21 of 21 expectations pass on the vanilla 26.3 server. Spec 3.3, 3.4,
+guard, a selector and `on change` (also fired by a vanilla write), a function
+that reads the register its result is assigned to (alone and twice in a
+product), and the bare line; 23 of 23 expectations pass on the vanilla 26.3
+server. Spec 3.3, 3.4,
 3.9, 3.10, 3.11, 3.12; syntax 1, 2, 3, 4, 5, 6, 11, 12; internals 3.1, 3.4,
 3.5; migration 4. Left for later: macro arguments and output bindings for an
 extern (#35's comment on Bookshelf), `extern score`/`extern tag` and

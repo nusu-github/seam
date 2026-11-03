@@ -117,8 +117,9 @@ fn boss_died() as Boss at this cost <= 35 {
   as above.
 - **Undeclared external calls (`function other_ns:path`):**
   Accepted as-is in vanilla command statements with unknown cost (`+ ?`). The
-  same line for a declared `extern fn` still runs, with a warning that points
-  at the declaration and suggests `other_ns:path()`.
+  statement `function other_ns:path` alone, for a declared `extern fn`, still
+  runs, with a warning that points at the declaration and suggests
+  `other_ns:path()`, the same call with the row check and the declared cost.
 - **Entry points with macro arguments:** an `extern fn` has no parameters, so a
   function or tag that takes macro arguments, such as Bookshelf's
   `function #bs.raycast:run {with:{max_distance:10}}`, is called with the
@@ -126,9 +127,14 @@ fn boss_died() as Boss at this cost <= 35 {
   its outputs are read with `result of scoreboard players get ...`.
 - **Load order:** `load` runs in data pack order, so it should not call another
   pack's functions; `tick`, `every` and ordinary functions may. `load` does
-  create the objectives that `in "..."` binds; when it runs first, the other
-  pack's own `scoreboard objectives add` fails and changes nothing (the
-  objective keeps Seam's display name, its own name).
+  create the objectives that `in "..."` binds, as `dummy`; when it runs first,
+  the other pack's own `scoreboard objectives add` fails. For a `dummy`
+  objective that loses only the other pack's display name. For an objective
+  the other pack creates with a criterion (`deathCount`, a statistic), it stays
+  `dummy` for good and never counts: order that pack before the Seam pack
+  (`/datapack enable "file/<pack>" before "file/<seam pack>"`), and in a world
+  where it is already `dummy`, `scoreboard objectives remove <obj>` and
+  `/reload`.
 
 ## 5. Lifting functions one at a time
 

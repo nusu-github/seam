@@ -13,7 +13,7 @@ rules, see [Language Specification](spec.md).
 | **Comments** | Line comments start with `//` (including at the end of a vanilla command when preceded by whitespace outside quotes and brackets). Block comments use `/* ... */` (non-nesting). `#` is **not** a comment character—it prefixes score holders, function tags, and registry tags. | `// single-line comment` |
 | **Identifiers** | `[A-Za-z_][A-Za-z0-9_]*`. Convention: `UpperCamelCase` for entity classes and enums, `lower_snake_case` for functions, fields, and variables, `UPPER_SNAKE_CASE` for constants. | `Boss`, `hit_count`, `MAX_HP` |
 | **Resource locations** | `ident [ ":" path ]` where `path` is `/`-separated identifiers (no spaces). Omitting `<ns>:` defaults to `minecraft:`. Prefixing `#` names a tag. | `minecraft:zombie`, `#minecraft:logs` |
-| **Function ids** | In `extern fn` and in a call of one: `[#]namespace:path` written without spaces, read as one run of characters and checked as a resource location (lower case; `.` and `-` allowed in the namespace; keywords allowed in the path). | `ns:load`, `#bs.raycast:run`, `my-pack:fx/burst` |
+| **Function ids** | In `extern fn` and in a call of one: `[#]namespace:path` written without spaces, read as one run of characters and checked as a resource location (lower case; `.` and `-` allowed in the namespace; keywords allowed in the path). A `/` or `..` before the `:` ends what comes before (`a/ns:f()`, `0..ns:f()`); a `-` does not, so `a - ns:f()` needs its spaces. | `ns:load`, `#bs.raycast:run`, `my-pack:fx/burst` |
 | **Integers (`int`)** | Decimal digits (32-bit signed two's complement, `-2147483648` to `2147483647`). `-` is the unary negation operator. | `0`, `42`, `-10` |
 | **Floats (`float`)** | Decimal digits with a decimal point (32-bit IEEE 754 float). | `0.0`, `1.5`, `-3.14` |
 | **Strings (`string`)** | Double-quoted text supporting `\"`, `\\`, and `\n` escapes. | `"The boss is enraged"` |
@@ -123,7 +123,8 @@ Every field explicitly declares its storage location ([spec 3.3](spec.md#_3-3-en
 the compiler writes for it; the source and the diagnostics keep the field's
 name. The name takes letters, digits, `_`, `.`, `+` and `-`, cannot start
 with `<ns>.` (the compiler's names), and is not shared by two fields of one
-class and its ancestors. An `nbt` field takes no `in`
+class and its ancestors. A field redeclared in a subclass keeps the kind, the
+type and the physical name of the inherited one. An `nbt` field takes no `in`
 ([spec 3.3](spec.md#_3-3-entities-classes-and-multiplicity)).
 
 ### Methods, invariants, and `on change`
@@ -153,7 +154,7 @@ extern fn other:compute() -> int
 
 ```ebnf
 [ async ] fn name ( [ param, ... ] ) [ -> type ] [ when expr ] [ row ] [ poll every TIME ] { clause } block
-extern fn [ "#" ] resource ( ) [ -> "int" ] [ row ] [ "cost" "<=" INT ]
+extern fn FUNCTION_ID ( ) [ -> "int" ] [ row ] [ "cost" "<=" INT ]
 ```
 
 1. **Parameters:** `name: type` (`int`, `bool`, `enum`, `float`, or `string`). Entities are passed via the context row, not as parameters.
@@ -194,7 +195,7 @@ enum Phase {
 }
 ```
 
-- **Global variables (`score` / `nbt`):** Declared at the top level. By default, a `score` global lives in holder `#<name>` of `<ns>.seam`; adding `in "<holder> <obj>"` (or `in "<obj>"`, which uses holder `#<name>` in `<obj>`) binds it to that exact scoreboard holder and objective. The holder is one score holder (not a selector or `*`), the objective follows the rules of a field's `in`, and two globals cannot bind the same score. An `nbt` global takes no `in`. An `nbt` global lives in storage `<ns>:seam` at `g.<name>`. Initializers run in `<ns>:load`; uninitialized globals are set to their zero default only if unset, preserving their value across `/reload`.
+- **Global variables (`score` / `nbt`):** Declared at the top level. By default, a `score` global lives in holder `#<name>` of `<ns>.seam`; adding `in "<holder> <obj>"` (or `in "<obj>"`, which uses holder `#<name>` in `<obj>`) binds it to that exact scoreboard holder and objective. The holder is one score holder (not a selector or `*`, and without `"` or `\`), the objective follows the rules of a field's `in`, and two globals cannot bind the same score. An `nbt` global takes no `in`. An `nbt` global lives in storage `<ns>:seam` at `g.<name>`. Initializers run in `<ns>:load`; uninitialized globals are set to their zero default only if unset, preserving their value across `/reload`.
 - **Constants (`const`):** Evaluated at compile time (including `float` math built-ins and cross-file `const` references). The type annotation `: <type>` is optional and inferred from the initializer.
 - **Enumerations (`enum`):** Backed by `int`. Variants default to `0` for the first variant and increment by `1` unless assigned `= <int>` (which may be negative). All variant values in an enum must be distinct.
 
@@ -468,7 +469,7 @@ All `on` handlers execute with context row `{ this: <Class>, at: this, in: any }
 | ``on <PlayerClass>.advancement <trigger> [`<json>`] { ... }`` | Top-level | Hidden advancement for any 26.3 trigger with raw `conditions` JSON (`per event`). |
 | `on <PlayerClass>.death { ... }`<br>`on <PlayerClass>.join { ... }`<br>`on <PlayerClass>.leave { ... }`<br>`on <PlayerClass>.stat <criterion> { ... }` | Top-level | Scoreboard criteria & world-epoch scan over `@a` in `<ns>:_ev/scan` (`per tick`). `<criterion>` is checked against the release, as in `minecraft.custom:minecraft.jump`. |
 | `on trigger <name>[(v: int)] { ... }` | Top-level | `trigger` objective `<ns>.t.<name>` scanned and re-enabled over `@a` in `<ns>:_ev/scan` (`per tick`); one handler per name; `0` is the value at rest and fires nothing. |
-| `on change <field> { ... }` | Inside `entity <Class>` | Compares `score` field `<field>` against shadow `<ns>.prev.<field>` in `<ns>:tick`; provides `old(<field>)` (`per tick`). |
+| `on change <field> { ... }` | Inside `entity <Class>` | Compares `score` field `<field>` against shadow `<ns>.prev.<obj>` (`<obj>` is the field's objective: its name, or its `in "..."` name) in `<ns>:tick`; provides `old(<field>)` (`per tick`). |
 | `every <time> { ... }` | Top-level | Self-rescheduling `/schedule` function `<ns>:every/<n>` with staggered start phase in `load` (`per tick`: `(1 + body) / period`). |
 
 ---
@@ -606,7 +607,7 @@ coord       = REL | LOCAL | [ "-" ] ( INT | FLOAT ) ;
 
 | Command | Flags | Behavior |
 |---|---|---|
-| `seam check <file.seam>` | None | Parses, type-checks, and lowers the program rooted at `<file.seam>` (resolving `import` declarations relative to each file) in memory, verifying all `cost <= N` budgets and printing any errors or warnings (such as a vanilla `function <id>` line naming a declared `extern fn`). Exits `0` on success, non-zero on error. |
+| `seam check <file.seam>` | None | Parses, type-checks, and lowers the program rooted at `<file.seam>` (resolving `import` declarations relative to each file) in memory, verifying all `cost <= N` budgets and printing any errors or warnings (such as a statement `function <id>` alone naming a declared `extern fn`). Exits `0` on success, non-zero on error. |
 | `seam build <file.seam> -o <out-dir>` | `-o <dir>` (required)<br>`--debug`<br>`--merge <pack-dir>` (repeatable)<br>`--chain-limit <N>` | Compiles `<file.seam>` into a Java Edition 26.3 data pack at `<out-dir>` and prints function costs.<br>• `--debug`: Emits runtime contract checks (`requires`, `ensures`, `invariant`, `assume`) and watched arithmetic overflow / non-finite float diagnostics.<br>• `--merge <dir>`: Copies a hand-written data pack directory into `<out-dir>`, merging shared function tag JSON files ([Migrating a Data Pack](migration.md)).<br>• `--chain-limit <N>`: Sets `gamerule max_command_sequence_length <N>` at the start of `<ns>:load`. |
 | `seam cost <file.seam>` | `--debug`<br>`--tick` | Prints the symbolic worst-case `chain` cost of every function (`--debug` for the debug build), or with `--tick`, prints the aggregated `per tick` and `per event` entry-point cost table. |
 

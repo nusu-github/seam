@@ -272,7 +272,10 @@ Relations correspond to Minecraft's `execute on` relations:
   the compiler's space (`<ns>.seam`, `<ns>.id`, or any other name starting
   with `<ns>.`, [3.10](#_3-10-entry-points-and-pack-boundaries)), and two
   fields of one class and its ancestors cannot share an objective or a tag.
-  Fields of unrelated classes may.
+  Fields of unrelated classes may. A subclass that redeclares an inherited
+  field must give it the same kind, type and physical name: an instance of the
+  subclass is an instance of its parent, whose methods, selectors and handlers
+  use the same field.
 - **Entity lifetime, `kill` record drop, and `sweep every`.**
   Entities die, despawn, and unload in the game outside the program's control;
   there are no general destructors, and a `for` loop body may run on an entity
@@ -316,7 +319,9 @@ Every computation-side variable or field declares where it lives:
   with `score name: type in "<holder> <objective>"` (or `in "<objective>"`,
   which uses holder `#<name>` in `<objective>`), allowing direct register-level
   interoperability with external data packs ([3.11](#_3-11-vanilla-commands-in-source)).
-  The holder is one score holder (not a selector and not `*`), the objective
+  The holder is one score holder (not a selector and not `*`) without `"` or
+  `\` (the game takes any holder without a space, but the compiler writes the
+  holder unescaped into the SNBT of a `compute` provider), the objective
   follows the rules of a bound field (3.3), and two globals cannot bind the
   same holder and objective. `load` initializes a bound global as any other
   (only when unset, without an initializer).
@@ -765,8 +770,15 @@ the error names the call and asks for `cost <= N` on the declaration.
     the explicit name given by `in "<name>"`, so vanilla commands and external
     packs share them directly. A bound name is the public name: `load` creates
     a bound objective with `scoreboard objectives add <obj> dummy`, which
-    changes nothing when another pack created it first (and the other pack's
-    own `add` fails harmlessly when the Seam pack loads first).
+    changes nothing when another pack created it first. When the Seam pack
+    loads first, the other pack's own `scoreboard objectives add` fails: the
+    objective stays `dummy`, saved with the world, whatever criterion the
+    other pack gives it (a criterion cannot be changed afterwards). An
+    objective the other pack counts with a criterion (`deathCount`, a
+    statistic) therefore needs that pack ordered before the Seam pack
+    (`/datapack enable "file/<pack>" before "file/<seam pack>"`); in a world
+    where Seam created it first, `scoreboard objectives remove <obj>` and
+    `/reload` let the owner create it again.
   - Global `score` with `in "<holder> <obj>"` → `<holder>` in `<obj>`; with
     `in "<obj>"` → `#<name>` in `<obj>`.
   - Event handlers (`<ns>:on/<event>_<n>`, `<ns>:on/trigger_<name>`), periodic functions
@@ -862,10 +874,19 @@ an assignment operator or `(`, `.`, `[`) is a vanilla command
       checked against the declared row (`as`, `at`, `at this`, `in`) by the
       rules of [3.2](#_3-2-context-rows), and the error points at the
       declaration as well as the call. It lowers to `function <id>`; a value
-      is read as `result of` reads a command, the target zeroed first, because
-      a function that does not `return` leaves the store untouched:
-      `scoreboard players set <t> 0`, then
-      `execute store result score <t> run function <id>`.
+      is stored in a register of the calling function zeroed first, because a
+      function that does not `return` leaves the store untouched:
+      `scoreboard players set <r> 0`, then
+      `execute store result score <r> run function <id>`. `<r>` is the
+      destination itself when that is a `score` local or a temporary of the
+      function, names no other pack reads; when it is a field or a global,
+      bound or not, `<r>` is a temporary and the destination is written after
+      the call (`scoreboard players operation <dest> = <r>`, one command more),
+      so the other pack's function reads the destination's value from before
+      the assignment, as the right side of any assignment does. In an
+      expression, a field or global that the destination names is likewise not
+      written before a call of an `extern fn` on the right: `acc = 1 + ns:f()`
+      and `acc = ns:f() * ns:f()` compute into temporaries first.
     - An `extern fn` is never `async`: `start`, `cancel` and `await` of one are
       errors, and a `schedule` inside the other pack's function is invisible to
       the coroutines of [3.8](#_3-8-multi-tick-control-flow-flat-async).
@@ -876,12 +897,19 @@ an assignment operator or `(`, `.`, `[`) is a vanilla command
       `--debug` included, measures it, and a wrong bound is a wrong budget at
       run time.
     - A vanilla `function <id>` line keeps its meaning whether or not `<id>` is
-      declared: it passes through unchecked, with an unknown cost. When `<id>`
-      is a declared `extern fn` and the line runs it in place with nothing after
-      the id (no macro arguments `{...}` or `with ...`, not `schedule function`),
-      the compiler warns, points at the declaration, and suggests `<id>()`.
-      Entry points that take macro arguments (Bookshelf's
+      declared: it passes through unchecked, with an unknown cost. When the
+      statement is `function <id>` alone and `<id>` is a declared `extern fn`,
+      the compiler warns, points at the declaration, and suggests `<id>()`,
+      which runs the same command and adds the row check and the declared
+      cost. No other line warns: under an `execute` prefix, as a condition
+      (`execute if function`), in `result of`, with macro arguments (`{...}`,
+      `with ...`) or detached (`schedule function`), `<id>()` would mean
+      something else. Entry points that take macro arguments (Bookshelf's
       `#bs.raycast:run {with:{...}}`) are still called with the vanilla line.
+    - An id is read up to `(` as one run of characters without spaces; a `/`
+      or `..` before its `:` is an operator, so `a/ns:f()` divides and
+      `0..ns:f()` is a range. A `-` is not: `a-ns:f()` reads the id
+      `a-ns:f`, so a subtraction is written with spaces, `a - ns:f()`.
 - **Splices (`${...}`).**
   An expression spliced into a command argument stands in for the grammatical
   shape of what it lowers to:
@@ -1078,7 +1106,9 @@ boundaries:
   or a vanilla command is a change, and two classes whose fields share a name
   but not an objective are scanned apart.
 - **`old(<field>)` and edge detection:** Inside an `on change <field>` body,
-  `old(<field>)` (or `old(this.<field>)`) reads `@s <ns>.prev.<field>`, allowing
+  `old(<field>)` (or `old(this.<field>)`) reads the register
+  `#$old.<field> <ns>.seam` that the instance copied from its shadow before
+  the shadow took the new value, allowing
   rising-edge (`if x > old(x)`), falling-edge (`if hp < old(hp)`), and threshold
   (`if hp <= 5 && old(hp) > 5`) checks without manual shadow variables. It reads
   no other field, and not inside `for` or `if let`, where the name means another

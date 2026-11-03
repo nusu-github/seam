@@ -288,8 +288,9 @@ segment (which cannot appear in a Seam identifier):
 
 `<ns>:load` sets `gamerule max_command_sequence_length <N>` (when built with
 `--chain-limit <N>`), creates all objectives (including those bound with
-`in "..."`; a pack that created one first keeps it, and its own `add` fails
-when the Seam pack loads first), initializes `#$c<val>` constants,
+`in "..."`, as `dummy`; a pack that created one first keeps it with its
+criterion, and its own `add` fails when the Seam pack loads first, leaving
+the objective `dummy`), initializes `#$c<val>` constants,
 advances `#$epoch` (`scoreboard players add #$epoch <ns>.seam 0` followed by
 `execute unless entity @a run scoreboard players add #$epoch <ns>.seam 1`),
 clears `<ns>:seam/stack frames` if the program has recursive cycles, initializes
@@ -319,7 +320,7 @@ entry points with staggered phases (`1 + (k mod period)` ticks).
     calling `<ns>:boss/attach`, which adds the class tags, initializes only
     unset fields (`execute unless score @s f = @s f run scoreboard players set @s f <default>`)
     and initializes unset `nbt` fields in `<ns>:boss/attach.m0`. The statement copies
-    each watched field to `<ns>.prev.<field>` after `new` and any block (only when the
+    each watched field to its shadow `<ns>.prev.<obj>` (`<obj>` the field's objective) after `new` and any block (only when the
     shadow is unset, for `attach`), with the block in its own function so that leaving
     it early does not skip the copy.
   - `detach Boss` removes `<ns>.Boss` and the tags of any declared subclasses
@@ -401,9 +402,13 @@ entry points with staggered phases (`1 + (k mod period)` ticks).
 - **`extern fn` calls (spec 3.11, D47):**
   - `ns:path()` and `#ns:path()` lower to `function <id>` (MIR
     `Body::Foreign { id, declared }`), with no parameter registers and no
-    guard. A call used as a value is
-    `scoreboard players set <dest> 0` and then
-    `execute store result score <dest> run function <id>`.
+    guard. A call used as a value is `scoreboard players set <r> 0` and
+    `execute store result score <r> run function <id>`, where `<r>` is the
+    destination when it is a register of the function (`#<fn>.<local>`,
+    `#<fn>.$t<n>`, `Lowerer::own_register`) and otherwise a temporary copied
+    into the destination after the call. `Lowerer::reads` counts an extern
+    call as reading every score but those registers, so an expression does not
+    write its destination before such a call.
   - `seam_mir::cost` counts the line `1 + N` when the declaration has
     `cost <= N` and adds the id to `Cost::declared`, which `Display` prints as
     `(declared: <id>, ...)`; without a bound it counts `1` and `unknown`. The
