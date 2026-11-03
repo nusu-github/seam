@@ -1596,7 +1596,9 @@ fn a_bare_function_line_naming_a_declared_extern_warns() {
     let warnings = extern_warnings(
         "extern fn ns:other() at this cost <= 12\nfn f() at {\nfunction ns:other\nexecute as @a run function ns:other\n}\n",
     );
-    assert_eq!(warnings.len(), 2, "{warnings:?}");
+    // Only the line that is `function <id>` alone: `ns:other()` is that
+    // line, checked.
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
     assert!(
         warnings[0].contains(
             "warning: `function ns:other` calls a declared `extern fn` without its checks"
@@ -1606,17 +1608,16 @@ fn a_bare_function_line_naming_a_declared_extern_warns() {
     );
     assert!(warnings[0].contains("declared here by `extern fn`"));
     assert!(warnings[0].contains("help: call it as `ns:other()`"));
-    // A tag, through `result of`.
-    let warnings = extern_warnings(
-        "extern fn #bs.math:sin() -> int\nfn f() { score r = result of function #bs.math:sin }\n",
-    );
+    // A tag.
+    let warnings = extern_warnings("extern fn #bs.math:sin()\nfn f() { function #bs.math:sin }\n");
     assert_eq!(warnings.len(), 1, "{warnings:?}");
     assert!(warnings[0].contains("call it as `#bs.math:sin()`"));
-    // Macro arguments and a detached call have no `ns:x()` to write
-    // instead; an undeclared function behaves as before.
+    // A line that would mean something else as `<id>()`: a prefix, a
+    // condition, `result of`, macro arguments, a detached call; and an
+    // undeclared function, which behaves as before.
     assert!(
         extern_warnings(
-            "extern fn #bs.raycast:run()\nfn f() at {\nfunction #bs.raycast:run {with:{max_distance:10}}\nfunction #bs.raycast:run with storage t:x y\nschedule function #bs.raycast:run 1t\nfunction other:undeclared\n}\n"
+            "extern fn #bs.raycast:run()\nfn f() at {\nexecute if function #bs.raycast:run run say hi\nscore r = result of function #bs.raycast:run\nfunction #bs.raycast:run {with:{max_distance:10}}\nfunction #bs.raycast:run with storage t:x y\nschedule function #bs.raycast:run 1t\nfunction other:undeclared\n}\n"
         )
         .is_empty()
     );
@@ -1657,6 +1658,31 @@ fn physical_names_are_checked() {
         "`*` is not a score holder of one score",
     );
     rejects("score g in \"a b c\"\n", "`a b c` is not a score");
+    // The holder is written unescaped into SNBT.
+    rejects("score g in \"a\\\"b x\"\n", "holds a quote or a backslash");
+    rejects("score g in \"a\\\\b x\"\n", "holds a quote or a backslash");
+    // A subclass's redeclaration is the parent's field: same kind, type
+    // and objective.
+    rejects(
+        "entity A : minecraft:zombie { score hp: int in \"x\" }\nentity B : A { score hp: int = 5 }\n",
+        "`hp` redeclares an inherited field with another objective or tag",
+    );
+    rejects(
+        "entity A : minecraft:zombie { score a: int in \"x\" }\nentity B : A { score a: int in \"y\" }\n",
+        "`a` redeclares an inherited field with another objective or tag",
+    );
+    rejects(
+        "entity Elite : Boss { score hp: bool }\n",
+        "`hp` redeclares an inherited field with another type",
+    );
+    rejects(
+        "entity Elite : Boss { tag hp }\n",
+        "`hp` redeclares an inherited field with another kind of field",
+    );
+    accepts("entity Elite : Boss { score hp: int = 5 }\n");
+    accepts(
+        "entity A : minecraft:zombie { score hp: int in \"x\" }\nentity B : A { score hp: int in \"x\" = 5 }\n",
+    );
     // One class chain, one value per name.
     rejects(
         "entity Elite : Boss { score power in \"hp\" }\n",

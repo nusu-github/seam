@@ -522,6 +522,17 @@ fn global_binding(
             return None;
         }
     };
+    if holder.contains(['"', '\\']) {
+        errors.push(
+            error(
+                *span,
+                format!("`{holder}` holds a quote or a backslash"),
+                "binding",
+            )
+            .with_note("the game takes any holder without a space, but the compiler writes it unescaped into the SNBT of a `compute` provider"),
+        );
+        return None;
+    }
     if holder.starts_with('@') || holder == "*" {
         errors.push(
             error(
@@ -1123,20 +1134,49 @@ pub fn collect(module: &Module, namespace: &str) -> (Symbols, Vec<Diagnostic>) {
         }
         symbols.info[id.0].fields = fields;
     }
-    // Two fields of one class and its parents in one objective or tag
-    // would be one value under two names (D47).
+    // Along one class chain, a field name is one value in one place: a
+    // subclass that redeclares a field keeps its kind, its type and its
+    // objective or tag, and two names never share an objective or a tag
+    // (D47).
     for (id, _) in &declared {
         let mut seen: Vec<&FieldInfo> = Vec::new();
         let mut current = Some(*id);
         while let Some(class) = current {
             for field in &symbols.info[class.0].fields {
-                if field.kind == FieldKind::Nbt {
+                // `seen` holds the fields of subclasses: `field` is the
+                // ancestor's.
+                if let Some(redeclared) = seen.iter().find(|f| f.name == field.name) {
+                    let what = if redeclared.kind != field.kind {
+                        Some("another kind of field")
+                    } else if redeclared.ty != field.ty {
+                        Some("another type")
+                    } else if field.kind != FieldKind::Nbt && redeclared.physical != field.physical
+                    {
+                        Some("another objective or tag")
+                    } else {
+                        None
+                    };
+                    if let Some(what) = what {
+                        let message =
+                            format!("`{}` redeclares an inherited field with {what}", field.name);
+                        if !errors.iter().any(|e| {
+                            e.message == message
+                                && e.labels.first().map(|l| l.span) == Some(redeclared.span)
+                        }) {
+                            errors.push(
+                                error(redeclared.span, message, "redeclared here")
+                                    .with_label(field.span, "inherited field")
+                                    .with_note("an instance of the subclass is an instance of its parent: the parent's methods, selectors and handlers read the same field")
+                                    .with_help("remove the redeclaration, or give the field another name"),
+                            );
+                        }
+                    }
                     continue;
                 }
-                if let Some(other) = seen
-                    .iter()
-                    .find(|f| f.kind == field.kind && f.physical == field.physical)
-                    && other.name != field.name
+                if field.kind != FieldKind::Nbt
+                    && let Some(other) = seen
+                        .iter()
+                        .find(|f| f.kind == field.kind && f.physical == field.physical)
                 {
                     let (first, second) = if other.span.start < field.span.start {
                         (*other, field)

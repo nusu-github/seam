@@ -1674,34 +1674,37 @@ impl Checker {
         }
     }
 
-    /// A `function` argument that names a declared `extern fn` and runs it
-    /// in place with no macro arguments: it passes, with no row check and
-    /// an unknown cost, so it warns (spec 3.11, D47). A line that passes
-    /// macro arguments (`{...}`, `with ...`) or detaches the call
-    /// (`schedule function`) has no `ns:x()` to write instead.
-    fn bare_extern_call(
-        &mut self,
-        text: &str,
-        call: &seam_mc::command::Call,
-        span_of: &impl Fn(&std::ops::Range<usize>) -> Span,
-    ) {
-        let id = &text[call.range.clone()];
-        let rest = text[call.range.end..].trim_start();
-        if call.detached || rest.starts_with('{') || rest.starts_with("with ") {
+    /// A statement that is the vanilla line `function <id>` alone, where
+    /// `<id>` is a declared `extern fn`: it runs the same function with no
+    /// row check and an unknown cost, so it warns (spec 3.11, D47). `<id>()`
+    /// is that line with the checks; any other line that names `<id>` (an
+    /// `execute` prefix, macro arguments, `schedule`, `result of`) would
+    /// mean something else written as a call, and does not warn.
+    pub(super) fn bare_extern_line(&mut self, command: &CommandText, span: Span) {
+        if !command.splices.is_empty() {
             return;
         }
+        let words: Vec<&str> = command.text.split_whitespace().collect();
+        let ["function", id] = words.as_slice() else {
+            return;
+        };
         let Some(index) = self.symbols.extern_named(id) else {
             return;
         };
         let declared = self.symbols.externs[index].span;
+        let text_start = (span.end as usize).saturating_sub(command.text.len());
+        let offset = command.text.rfind(*id).unwrap_or(0);
+        let id_span = Span::new(text_start + offset, text_start + offset + id.len());
         self.warn(
             Diagnostic::warning(format!(
                 "`function {id}` calls a declared `extern fn` without its checks"
             ))
-            .with_label(span_of(&call.range), "unchecked call")
+            .with_label(id_span, "unchecked call")
             .with_label(declared, "declared here by `extern fn`")
-            .with_note("the row is not checked here, and the cost of the line is unknown")
-            .with_help(format!("call it as `{id}()`")),
+            .with_note("the line runs the function, but the declared row is not checked here and the line's cost is unknown (`+ ?`)")
+            .with_help(format!(
+                "call it as `{id}()`: the same command, checked against the row and counted with the declared cost"
+            )),
         );
     }
 
@@ -1725,7 +1728,6 @@ impl Checker {
                 .strip_prefix(self.namespace.as_str())
                 .and_then(|rest| rest.strip_prefix(':'))
             else {
-                self.bare_extern_call(text, call, &span_of);
                 continue;
             };
             let span = span_of(&call.range);
