@@ -83,6 +83,14 @@ impl Checker {
         }
     }
 
+    /// A selector argument or a splice that is a constant: folded by
+    /// `const_eval` unless the general folding already has its value.
+    pub(super) fn fold_constant(&mut self, cx: &FnCtx, expr: &Expr) {
+        if !self.consts.contains_key(&expr.span()) && self.is_constant(cx, expr) {
+            self.const_eval(cx, expr);
+        }
+    }
+
     /// The value of `Enum.Variant`, when `prefix` names an enum that no
     /// binding in scope shadows and `variant` is one of its variants.
     pub(super) fn variant_value(&self, cx: &FnCtx, prefix: &str, variant: &str) -> Option<Const> {
@@ -1077,10 +1085,12 @@ impl Checker {
                         );
                     }
                     let value_ty = self.expr(cx, row, value);
+                    self.fold_constant(cx, value);
                     self.point_key(cx, key, value, value_ty, &mut spatial, &mut origin);
                 }
                 SelectorArg::Compare { key, op, value } => {
                     let value_ty = self.selector_value(cx, row, class, key, value);
+                    self.fold_constant(cx, value);
                     self.selector_key(class, key, Some(*op), &[value_ty], &mut spatial);
                 }
                 SelectorArg::Between {
@@ -1092,6 +1102,8 @@ impl Checker {
                 } => {
                     let low_ty = self.expr(cx, row, low);
                     let high_ty = self.expr(cx, row, high);
+                    self.fold_constant(cx, low);
+                    self.fold_constant(cx, high);
                     if !matches!(low_op, BinaryOp::Lt | BinaryOp::Le)
                         || !matches!(high_op, BinaryOp::Lt | BinaryOp::Le)
                     {
@@ -1408,12 +1420,8 @@ impl Checker {
             let ty = self.expr(cx, row, &splice.expr);
             types.push(ty.clone());
             // A constant splice is its value's text (#18).
-            if !splice.dynamic
-                && !matches!(ty, Some(Ty::Entity(..) | Ty::Unit) | None)
-                && !self.consts.contains_key(&splice.expr.span())
-                && self.is_constant(cx, &splice.expr)
-            {
-                self.const_eval(cx, &splice.expr);
+            if !splice.dynamic && !matches!(ty, Some(Ty::Entity(..) | Ty::Unit) | None) {
+                self.fold_constant(cx, &splice.expr);
             }
             match ty {
                 Some(Ty::Unit) => self.error_at(

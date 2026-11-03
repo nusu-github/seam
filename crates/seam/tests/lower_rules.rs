@@ -2689,3 +2689,14 @@ fn a_score_local_of_an_unrolled_body_after_an_await_lives_per_entity() {
     tag @s remove t.co.mage.cast
     "#);
 }
+
+#[test]
+fn a_selector_argument_folds_built_ins_outside_a_const_for() {
+    insta::assert_snapshot!(function(
+        "const R = 2.0\nscore n: int\nfn f() at {\n  n = count(@e[x = R * 2.0, y = 0, z = 0, distance <= sqrt(R) * 1.5])\n}\n",
+        "f"
+    ).join("\n"), @"
+    execute store result score #f.$t0 t.seam if entity @e[x=4,y=0,z=0,distance=..2.1213202476501465]
+    scoreboard players operation #n t.seam = #f.$t0 t.seam
+    ");
+}
