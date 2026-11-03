@@ -43,8 +43,8 @@ scoreboard objectives add xl.calls dummy
 scoreboard objectives add xl.hp dummy
 scoreboard objectives add xl.io dummy
 scoreboard objectives add xl.trig dummy
-execute unless data storage ex:seam {"$build":"5802beb2cc296eeb"} run function ex:_rt/rebuild
-data modify storage ex:seam $build set value "5802beb2cc296eeb"
+execute unless data storage ex:seam {"$build":"68cf377b3bb3ce70"} run function ex:_rt/rebuild
+data modify storage ex:seam $build set value "68cf377b3bb3ce70"
 execute unless score $in xl.io = $in xl.io run scoreboard players set $in xl.io 0
 execute unless score $out xl.io = $out xl.io run scoreboard players set $out xl.io 0
 execute unless score #calls xl.calls = #calls xl.calls run scoreboard players set #calls xl.calls 0
@@ -321,8 +321,8 @@ scoreboard objectives add xl.calls dummy
 scoreboard objectives add xl.hp dummy
 scoreboard objectives add xl.io dummy
 scoreboard objectives add xl.trig dummy
-execute unless data storage ex:seam {"$build":"5802beb2cc296eeb"} run function ex:_rt/rebuild
-data modify storage ex:seam $build set value "5802beb2cc296eeb"
+execute unless data storage ex:seam {"$build":"68cf377b3bb3ce70"} run function ex:_rt/rebuild
+data modify storage ex:seam $build set value "68cf377b3bb3ce70"
 execute unless score $in xl.io = $in xl.io run scoreboard players set $in xl.io 0
 execute unless score $out xl.io = $out xl.io run scoreboard players set $out xl.io 0
 execute unless score #calls xl.calls = #calls xl.calls run scoreboard players set #calls xl.calls 0
