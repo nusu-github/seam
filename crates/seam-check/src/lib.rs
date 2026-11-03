@@ -220,6 +220,7 @@ pub fn check(module: &Module) -> Result<Checked, Vec<Diagnostic>> {
         call_edges: Vec::new(),
     };
     checker.module(module);
+    checker.awaited_polls();
     checker.async_cycles();
     checker.per_tick_nbt();
     let mut errors = checker.errors;
@@ -629,6 +630,7 @@ impl Checker {
     /// `sweep every <time> [grace <time>]` (spec 3.3, D49): once per
     /// program, each time a `schedule` time.
     fn sweep(&mut self, decl: &SweepDecl, seen: &mut usize) {
+        const MAX_GRACE: u64 = i32::MAX as u64 - 1;
         *seen += 1;
         if *seen > 1 {
             self.error_at(
@@ -645,12 +647,14 @@ impl Checker {
                 "period",
             );
         }
+        // The game time wraps at 2147483647, so a stamp is at most
+        // 2147483646 ticks old (D49).
         if let Some((grace, span)) = decl.grace
-            && (grace == 0 || grace > i32::MAX as u64)
+            && (grace == 0 || grace > MAX_GRACE)
         {
             self.error_at(
                 span,
-                "the grace of `sweep every` is at least `1t` and fits a game time",
+                "the grace of `sweep every` is `1t` to `2147483646t`",
                 "grace",
             );
         }
@@ -842,6 +846,27 @@ impl Checker {
     /// caller, so a chain of `await f()` that comes back to its start
     /// would inline a function into itself. Reported once per function,
     /// at the `await` that closes the cycle.
+    /// `await f()` inlines `f` into the caller's instance (3.8), so the
+    /// `poll every` of `f` does not apply to it; the caller's does (D49).
+    fn awaited_polls(&mut self) {
+        let edges = self.await_edges.clone();
+        for (from, to, span) in edges {
+            let callee = self.symbols.function(to);
+            let caller = self.symbols.function(from);
+            if callee.poll.is_some() && caller.poll.is_none() {
+                let (callee, caller) = (callee.name.clone(), caller.name.clone());
+                self.warn(
+                    Diagnostic::warning(format!(
+                        "`{callee}` declares `poll every`, but `await {callee}()` runs it inside `{caller}`, which does not"
+                    ))
+                    .with_label(span, "inlined here")
+                    .with_note("an awaited coroutine is part of its caller's instance; only a started one has its own poll")
+                    .with_help(format!("declare `poll every` on `{caller}` too")),
+                );
+            }
+        }
+    }
+
     fn async_cycles(&mut self) {
         let edges = std::mem::take(&mut self.await_edges);
         // The graph of `await`s: a node per coroutine, an edge per `await f()`.

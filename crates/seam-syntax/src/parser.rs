@@ -1261,16 +1261,7 @@ impl<'a> Parser<'a> {
         if self.eat(&Token::In).is_some() {
             row.dim = Some(self.resource("a dimension")?);
         }
-        // `poll every <time>`: words, not keywords.
-        let poll = match (self.peek(), self.peek_at(1)) {
-            (Some(Token::Ident(first)), Some(Token::Ident(second)))
-                if first == "poll" && second == "every" =>
-            {
-                self.pos += 2;
-                Some(self.expect_time("the period of the poll, as `20t`, `5s` or `1d`")?)
-            }
-            _ => None,
-        };
+        let mut poll = None;
         let mut requires = Vec::new();
         let mut ensures = Vec::new();
         let mut assumes = Vec::new();
@@ -1293,6 +1284,24 @@ impl<'a> Parser<'a> {
                     self.pos += 1;
                     self.expect(&Token::Le, "`<=` after `cost`")?;
                     cost = Some(self.expect_int("the command budget")?);
+                }
+                // `poll every <time>`: words, not keywords, among the clauses.
+                Some(Token::Ident(first))
+                    if first == "poll"
+                        && matches!(self.peek_at(1), Some(Token::Ident(second)) if second == "every") =>
+                {
+                    let span = self.span();
+                    self.pos += 2;
+                    let time =
+                        self.expect_time("the period of the poll, as `20t`, `5s` or `1d`")?;
+                    if poll.is_some() {
+                        return Err(self.error(
+                            span,
+                            "`poll every` is written once",
+                            "a second one",
+                        ));
+                    }
+                    poll = Some(time);
                 }
                 _ => break,
             }
