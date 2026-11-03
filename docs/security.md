@@ -23,8 +23,9 @@ check: it is emitted as written, its cost is counted as one line, and a
 
 ## Player input
 
-- **`/trigger` is input.** Any player may run `/trigger <ns>.t.<name> set
-  <v>`; the handler sees whatever value they chose. Treat `v` as untrusted:
+- **`/trigger` is input.** Any player may run
+  `/trigger <ns>.t.<name> set <v>`; the handler sees whatever value they
+  chose. Treat `v` as untrusted:
   range-check it before it indexes anything, and count choices from 1, since
   `0` is the value at rest and runs nothing
   ([Events and Periodic Entries](language/events.md#rules): `trigger`).
