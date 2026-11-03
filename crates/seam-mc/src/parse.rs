@@ -986,8 +986,9 @@ fn selector(
             let value_range = key_range.end + 1..key_range.end + 1 + value.len();
             match key {
                 // `StringReader.readInt`: a 32-bit int.
+                // `StringReader.readInt` takes digits, `.` and `-`: not `+`.
                 "limit" => match value.parse::<i32>() {
-                    Ok(n) if n >= 1 => limit_one = n == 1,
+                    Ok(n) if n >= 1 && !value.starts_with('+') => limit_one = n == 1,
                     _ => {
                         return Err(Error::new(
                             value_range,

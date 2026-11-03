@@ -1687,6 +1687,11 @@ const r = 2.5
         "`limit` is at most 2147483647",
     );
     rejects(
+        "fn a() { kill @e[limit=+1] }
+",
+        "is not a limit: a whole number from 1 to 2147483647",
+    );
+    rejects(
         "fn a() { kill @e[limit=3000000000] }
 ",
         "is not a limit: a whole number from 1 to 2147483647",
