@@ -2561,3 +2561,243 @@ fn a_score_test_beyond_32_bits_is_constant() {
     execute unless score #f.$t1 t.seam matches 1 run say always
     ");
 }
+
+#[test]
+fn an_extern_call_runs_the_other_packs_function() {
+    let externs = "extern fn ns:other() at this cost <= 12\nextern fn #bs.math:sin() cost <= 18\nextern fn other:compute() -> int\n";
+    insta::assert_snapshot!(
+        function(
+            &format!("{externs}fn f() as Boss at this {{\n#bs.math:sin()\nns:other()\nscore r = other:compute()\nr += other:compute() * 2\n}}\n"),
+            "f"
+        )
+        .join("\n"),
+        @"
+    function #bs.math:sin
+    function ns:other
+    scoreboard players set #f.r t.seam 0
+    execute store result score #f.r t.seam run function other:compute
+    scoreboard players set #f.$t0 t.seam 0
+    execute store result score #f.$t0 t.seam run function other:compute
+    scoreboard players operation #f.$t0 t.seam *= #$c2 t.seam
+    scoreboard players operation #f.r t.seam += #f.$t0 t.seam
+    "
+    );
+}
+
+#[test]
+fn a_declared_extern_cost_counts_its_bound() {
+    // Issue #35: one plus the declared bound, marked.
+    let externs = "extern fn ns:other() at this cost <= 12\nextern fn ns:free()\n";
+    assert_eq!(
+        cost_of(
+            &format!("{externs}fn f() as Boss at this cost <= 20 {{ ns:other() }}\n"),
+            "f"
+        ),
+        "14 (declared: ns:other)"
+    );
+    assert_eq!(
+        cost_of(&format!("{externs}fn g() {{ ns:free() }}\n"), "g"),
+        "2 + ?"
+    );
+    assert!(
+        lowering_errors(&format!(
+            "{externs}fn f() as Boss at this cost <= 20 {{ ns:other() }}\n"
+        ))
+        .is_empty()
+    );
+    assert_eq!(
+        lowering_errors(&format!(
+            "{externs}fn f() as Boss at this cost <= 13 {{ ns:other() }}\n"
+        )),
+        ["`f` costs up to 14 commands per chain, more than its budget of 13"]
+    );
+    // Without a bound the budget names the call.
+    assert_eq!(
+        lowering_errors(&format!(
+            "{externs}fn g() cost <= 50 {{ score x = 1\n if x > 0 {{ ns:free() }} }}\n"
+        )),
+        ["the cost of `g` is unknown: `ns:free` is declared without `cost <= N`"]
+    );
+}
+
+#[test]
+fn an_extern_result_reaches_a_field_or_a_global_after_the_call() {
+    // The other pack may read the place: it is written after the call, from
+    // a register zeroed before it; a local is that register itself.
+    let header =
+        "score acc: int in \"$acc xl.io\"\nscore g: int\nextern fn xl:inc() -> int cost <= 2\n";
+    insta::assert_snapshot!(
+        function(
+            &format!("{header}fn f() {{\n acc = xl:inc()\n g = xl:inc()\n score r = xl:inc()\n acc = xl:inc() * xl:inc()\n acc = 1 + xl:inc()\n}}\n"),
+            "f"
+        )
+        .join("\n"),
+        @"
+    scoreboard players set #f.$t0 t.seam 0
+    execute store result score #f.$t0 t.seam run function xl:inc
+    scoreboard players operation $acc xl.io = #f.$t0 t.seam
+    scoreboard players set #f.$t1 t.seam 0
+    execute store result score #f.$t1 t.seam run function xl:inc
+    scoreboard players operation #g t.seam = #f.$t1 t.seam
+    scoreboard players set #f.r t.seam 0
+    execute store result score #f.r t.seam run function xl:inc
+    scoreboard players set #f.$t2 t.seam 0
+    execute store result score #f.$t2 t.seam run function xl:inc
+    scoreboard players set #f.$t3 t.seam 0
+    execute store result score #f.$t3 t.seam run function xl:inc
+    scoreboard players operation #f.$t2 t.seam *= #f.$t3 t.seam
+    scoreboard players operation $acc xl.io = #f.$t2 t.seam
+    scoreboard players set #f.$t4 t.seam 1
+    scoreboard players set #f.$t5 t.seam 0
+    execute store result score #f.$t5 t.seam run function xl:inc
+    scoreboard players operation #f.$t4 t.seam += #f.$t5 t.seam
+    scoreboard players operation $acc xl.io = #f.$t4 t.seam
+    "
+    );
+}
+
+#[test]
+fn the_tick_report_names_declared_bounds_once_at_the_end() {
+    let body = "extern fn o:x() cost <= 5\nextern fn o:z() cost <= 7\ntick { o:x() }\nevery 20t { o:z() }\n";
+    let source = format!("{HEADER}{body}");
+    let file = SourceFile::new("t.seam", source);
+    let module = parse(&file).unwrap_or_else(|d| panic!("{}", diag::render(&file, &d)));
+    let checked = check(&module).unwrap_or_else(|d| panic!("{}", diag::render(&file, &d)));
+    let program = lower(&module, &checked, Profile::Release)
+        .unwrap_or_else(|d| panic!("{}", diag::render(&file, &d)));
+    insta::assert_snapshot!(seam::tick::tick_report(&program), @"
+    per tick
+      tick              7 (declared: o:x)
+      boss/phase2.wake  5 + 4*|@e[type=zombie,tag=t.Boss,tag=t.co.boss.phase2]|   (coroutine, when a wake is due)
+      boss/phase2.poll  5 + 4*|@e[type=zombie,tag=t.Boss,tag=t.co.boss.phase2]|   (coroutine, while one waits on a condition)
+      every/0 (20t)     10 / 20 (declared: o:z)
+      total             17 + 8*|@e[type=zombie,tag=t.Boss,tag=t.co.boss.phase2]| + 10 / 20 (declared: o:x, o:z)
+      scans per tick    2 + ? + (0 + ?) / 20
+      chain limit       65536 (the default)
+    ");
+}
+
+#[test]
+fn a_budget_names_an_extern_in_a_splice() {
+    let externs = "extern fn o:u() -> int\n";
+    assert_eq!(
+        lowering_errors(&format!(
+            "{externs}fn f() cost <= 50 {{ say ${{o:u()}} }}\n"
+        )),
+        ["the cost of `f` is unknown: `o:u` is declared without `cost <= N`"]
+    );
+    assert_eq!(
+        lowering_errors(&format!(
+            "{externs}fn f() cost <= 50 {{ score r = result of scoreboard players add ${{o:u()}} 1 }}\n"
+        )),
+        ["the cost of `f` is unknown: `o:u` is declared without `cost <= N`"]
+    );
+}
+
+#[test]
+fn bound_fields_and_globals_use_their_physical_names() {
+    let header = "score sin_x: int in \"$sin.x bs.in\"\nscore sin: int in \"bs.out\"\nentity Mob : minecraft:husk {\n  score hp: int in \"mob_hp\" = 500\n  tag angry in \"mob.angry\"\n  fn hurt() {\n    hp -= 5\n    hp = 10 - hp\n    angry = hp < 50\n    tellraw @a [\"HP: ${hp}\"]\n  }\n}\n";
+    insta::assert_snapshot!(function(header, "mob/hurt").join("\n"), @r#"
+    scoreboard players remove @s mob_hp 5
+    execute store result score @s mob_hp run compute default integer {type:"minecraft:sub",left:10,right:{type:"minecraft:score",target:"this",score:"mob_hp"}}
+    execute store success score #mob.hurt.$t0 t.seam if score @s mob_hp matches ..49
+    execute if score #mob.hurt.$t0 t.seam matches 1 run tag @s add mob.angry
+    execute if score #mob.hurt.$t0 t.seam matches 0 run tag @s remove mob.angry
+    tellraw @a [["HP: ",{"score":{"name":"@s","objective":"mob_hp"}}]]
+    "#);
+    insta::assert_snapshot!(
+        function(
+            &format!("{header}fn f() {{\n sin_x = 90000\n score r = sin + 1\n for m in @e[Mob, hp < 5, angry] {{ m.hurt() }}\n for m in @e[Mob, !angry] {{ m.hp += 1 }}\n}}\n"),
+            "f"
+        )
+        .join("\n"),
+        @r##"
+    scoreboard players set $sin.x bs.in 90000
+    execute store result score #f.r t.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#sin"},score:"bs.out"},1]}
+    execute as @e[type=husk,tag=t.Mob,tag=mob.angry,scores={mob_hp=..4}] run function t:mob/hurt
+    execute as @e[type=husk,tag=t.Mob,tag=!mob.angry] run scoreboard players add @s mob_hp 1
+    "##
+    );
+    insta::assert_snapshot!(function(header, "mob/new").join("\n"), @"
+    tag @s add t.Mob
+    scoreboard players set @s mob_hp 500
+    ");
+    insta::assert_snapshot!(without_build(function(header, "load")).join("\n"), @"
+    scoreboard objectives add bs.in dummy
+    scoreboard objectives add bs.out dummy
+    scoreboard objectives add hp dummy
+    scoreboard objectives add mob_hp dummy
+    scoreboard objectives add t.co.boss.phase2.pc dummy
+    scoreboard objectives add t.co.boss.phase2.wake dummy
+    scoreboard objectives add t.seam dummy
+    execute unless score $sin.x bs.in = $sin.x bs.in run scoreboard players set $sin.x bs.in 0
+    execute unless score #sin bs.out = #sin bs.out run scoreboard players set #sin bs.out 0
+    ");
+}
+
+#[test]
+fn a_guard_and_a_change_handler_use_the_bound_objective() {
+    let header = "entity Mob : minecraft:husk {\n  score hp: int in \"mob_hp\" = 500\n  tag angry in \"mob.angry\"\n  fn hurt() when hp > 0 && !angry { hp -= 1 }\n  on change hp { if hp < old(hp) { say hurt } }\n}\nfn f() { for m in @e[Mob] { m.hurt() } }\n";
+    insta::assert_snapshot!(function(header, "mob/hurt").join("\n"), @"
+    execute unless entity @s[tag=!mob.angry,scores={mob_hp=1..}] run return 0
+    scoreboard players remove @s mob_hp 1
+    ");
+    insta::assert_snapshot!(function(header, "f").join("\n"), @"execute as @e[type=husk,tag=t.Mob,tag=!mob.angry,scores={mob_hp=1..}] run function t:mob/hurt");
+    insta::assert_snapshot!(function(header, "tick").join("\n"), @"execute as @e[type=husk,tag=t.Mob,scores={mob_hp=-2147483648..}] unless score @s mob_hp = @s t.prev.mob_hp at @s run function t:mob/change_hp_0");
+    let handler = function(header, "mob/change_hp_0");
+    insta::assert_snapshot!(handler.join("\n"), @"
+    scoreboard players operation #$old.mob_hp t.seam = @s t.prev.mob_hp
+    scoreboard players operation @s t.prev.mob_hp = @s mob_hp
+    execute if score @s mob_hp < #$old.mob_hp t.seam run say hurt
+    ");
+}
+
+#[test]
+fn a_call_is_lowered_once_and_reads_its_destination_before_the_assignment() {
+    // An `int` into an `nbt` place runs the call once; a call of a
+    // function of this program may read a global as the extern may, so the
+    // global is written after it; `result of function` zeroes a register.
+    let header = "score g: int\nscore acc: int in \"$acc xl.io\"\nnbt store_n: int = 0\nextern fn xl:inc() -> int cost <= 2\nfn h() -> int { return 4 }\nfn h2() -> int { return xl:inc() }\n";
+    insta::assert_snapshot!(
+        function(
+            &format!("{header}fn f() {{\n store_n = xl:inc()\n g = h() - g\n acc = 1 + h2()\n acc = result of function xl:inc\n}}\n"),
+            "f"
+        )
+        .join("\n"),
+        @"
+    scoreboard players set #f.$t0 t.seam 0
+    execute store result score #f.$t0 t.seam run function xl:inc
+    execute store result storage t:seam g.store_n int 1 run scoreboard players get #f.$t0 t.seam
+    execute store result score #f.$t1 t.seam run function t:h
+    scoreboard players operation #f.$t1 t.seam -= #g t.seam
+    scoreboard players operation #g t.seam = #f.$t1 t.seam
+    scoreboard players set #f.$t2 t.seam 1
+    execute store result score #f.$t3 t.seam run function t:h2
+    scoreboard players operation #f.$t2 t.seam += #f.$t3 t.seam
+    scoreboard players operation $acc xl.io = #f.$t2 t.seam
+    scoreboard players set #f.$t4 t.seam 0
+    execute store result score #f.$t4 t.seam run function xl:inc
+    scoreboard players operation $acc xl.io = #f.$t4 t.seam
+    "
+    );
+}
+
+#[test]
+fn a_coroutine_local_on_the_instance_is_read_before_it_is_written() {
+    // `k` lives on the instance across the `await`: a call on the right
+    // must not see it overwritten, and `k - k` must not be what is stored.
+    let body = "extern fn xl:inc() -> int cost <= 2\nentity Mob : minecraft:husk {\n  score hp: int\n  fn m() -> int { return hp + 1 }\n  async fn run() {\n    score k = 3\n    await 1t\n    k = m() - k\n    k = xl:inc() - k\n    await 1t\n    hp = k\n  }\n}\n";
+    insta::assert_snapshot!(function(body, "mob/run.s1").join("\n"), @"
+    execute store result score #mob.run.$t0 t.seam run function t:mob/m
+    scoreboard players operation #mob.run.$t0 t.seam -= @s t.co.mob.run.k
+    scoreboard players operation @s t.co.mob.run.k = #mob.run.$t0 t.seam
+    scoreboard players set #mob.run.$t1 t.seam 0
+    execute store result score #mob.run.$t1 t.seam run function xl:inc
+    scoreboard players operation #mob.run.$t1 t.seam -= @s t.co.mob.run.k
+    scoreboard players operation @s t.co.mob.run.k = #mob.run.$t1 t.seam
+    scoreboard players set @s t.co.mob.run.pc 2
+    execute store result score @s t.co.mob.run.wake run time query gametime
+    scoreboard players add @s t.co.mob.run.wake 1
+    schedule function t:mob/run.wake 1t append
+    ");
+}

@@ -12,7 +12,8 @@ rules, see [Language Specification](spec.md).
 | **Encoding** | UTF-8 source files (`.seam`). Keywords and identifiers are ASCII. | `boss_fight.seam` |
 | **Comments** | Line comments start with `//` (including at the end of a vanilla command when preceded by whitespace outside quotes and brackets). Block comments use `/* ... */` (non-nesting). `#` is **not** a comment character—it prefixes score holders, function tags, and registry tags. | `// single-line comment` |
 | **Identifiers** | `[A-Za-z_][A-Za-z0-9_]*`. Convention: `UpperCamelCase` for entity classes and enums, `lower_snake_case` for functions, fields, and variables, `UPPER_SNAKE_CASE` for constants. | `Boss`, `hit_count`, `MAX_HP` |
-| **Resource locations** | `ident [ ":" path ]` where `path` is `/`-separated identifiers (no spaces). Omitting `<ns>:` defaults to `minecraft:`. Prefixing `#` names a tag. | `minecraft:zombie`, `#minecraft:logs`, `#bs.math:sin` |
+| **Resource locations** | `ident [ ":" path ]` where `path` is `/`-separated identifiers (no spaces). Omitting `<ns>:` defaults to `minecraft:`. Prefixing `#` names a tag. | `minecraft:zombie`, `#minecraft:logs` |
+| **Function ids** | In `extern fn` and in a call of one: `[#]namespace:path` written without spaces, read as one run of characters and checked as a resource location (lower case; `.` and `-` allowed in the namespace; keywords allowed in the path). A `/` or `..` before the `:` ends what comes before (`a/ns:f()`, `0..ns:f()`); a `-` does not, so `a - ns:f()` needs its spaces. | `ns:load`, `#bs.raycast:run`, `my-pack:fx/burst` |
 | **Integers (`int`)** | Decimal digits (32-bit signed two's complement, `-2147483648` to `2147483647`). `-` is the unary negation operator. | `0`, `42`, `-10` |
 | **Floats (`float`)** | Decimal digits with a decimal point (32-bit IEEE 754 float). | `0.0`, `1.5`, `-3.14` |
 | **Strings (`string`)** | Double-quoted text supporting `\"`, `\\`, and `\n` escapes. | `"The boss is enraged"` |
@@ -71,7 +72,7 @@ import "lib/zone"       // lib/zone.seam (inherits namespace `arena`)
 | **Import** | `import "<path>"` | Includes another `.seam` file relative to the current file (`.seam` extension optional). Placed at the top of the file after `namespace`. |
 | **Entity class** | `entity Name [: Parent] { ... }` | Declares an entity class with fields, invariants, `on change` handlers, and methods ([Section 3](#_3-entities)). |
 | **Function** | `[async] fn name(...) [-> type] [when expr] [row] [poll every <time>] { ... }` | Declares a free function or coroutine ([Section 4](#_4-functions)). |
-| **External function** | `extern fn [#]ns:path() [-> int] [row] [cost <= N]` | Declares a function or `#function_tag` from another data pack ([Section 4](#_4-functions)). |
+| **External function** | `extern fn [#]ns:path() [-> int] [row] [cost <= N]` | Declares a function or `#function_tag` of another data pack, with the row and the cost its author asserts ([Section 4](#_4-functions), [spec 3.11](spec.md#_3-11-vanilla-commands-in-source)). |
 | **Global variable** | `score x: int [in "..."] = 0`<br>`nbt s: string = "hi"` | Declares a pack-wide scoreboard or storage variable ([Section 5](#_5-globals-and-constants)). |
 | **Constant** | `const NAME [: type] = expr` | Declares a compile-time constant ([Section 5](#_5-globals-and-constants)). |
 | **Enumeration** | `enum Name { Variant1, Variant2 = 5 }` | Declares an integer-backed enumeration ([Section 5](#_5-globals-and-constants)). |
@@ -118,6 +119,14 @@ Every field explicitly declares its storage location ([spec 3.3](spec.md#_3-3-en
 | `tag <name> [in "<tag>"]` | `bool` (implicit) | Always starts `false` (no `= ...` initializer) | Entity tag `<name>` (or `<tag>`) on `@s` |
 | `nbt <name>: <type> [= <const>]` | `int`, `float`, `bool`, `string`, or an `enum` | `0`, `0.0`, `false`, `""`, or first enum variant | Per-entity storage record `<ns>:seam/e/<id>` |
 
+`in "..."` names the objective or tag the field lives in, for every command
+the compiler writes for it; the source and the diagnostics keep the field's
+name. The name takes letters, digits, `_`, `.`, `+` and `-`, cannot start
+with `<ns>.` (the compiler's names), and is not shared by two fields of one
+class and its ancestors. A field redeclared in a subclass keeps the kind, the
+type and the physical name of the inherited one. An `nbt` field takes no `in`
+([spec 3.3](spec.md#_3-3-entities-classes-and-multiplicity)).
+
 ### Methods, invariants, and `on change`
 
 - **`invariant <expr>`** — Checked in `--debug` builds on entry to and exit from every method of the class, after `summon` and `attach` blocks, and on every resume of an `async` method.
@@ -137,14 +146,15 @@ fn pulse() at
     for b in @e[Boss, distance <= 10] { b.hit(5) }
 }
 
-extern fn #bs.math:sin() cost <= 18
+extern fn #mylib:hooks() cost <= 18
+extern fn other:compute() -> int
 ```
 
 ### Signature syntax
 
 ```ebnf
 [ async ] fn name ( [ param, ... ] ) [ -> type ] [ when expr ] [ row ] [ poll every TIME ] { clause } block
-extern fn [ "#" ] resource ( ) [ -> "int" ] [ row ] [ "cost" "<=" INT ]
+extern fn FUNCTION_ID ( ) [ -> "int" ] [ row ] [ "cost" "<=" INT ]
 ```
 
 1. **Parameters:** `name: type` (`int`, `bool`, `enum`, `float`, or `string`). Entities are passed via the context row, not as parameters.
@@ -155,15 +165,16 @@ extern fn [ "#" ] resource ( ) [ -> "int" ] [ row ] [ "cost" "<=" INT ]
    - `at` or `at this` — Required execution position (`at` requires any valid position; `at this` requires the current executor's own position and rotation, and is supported on both synchronous functions and entity `async fn` coroutines).
    - `in <dimension>` — Required dimension (e.g. `in minecraft:the_nether`; not allowed on `async fn`).
    - Omitting the row requires no context (`{ this: none, at: none, in: any }`). `tick`, `load`, and `every` cannot declare a row.
-5. **Unloaded coroutine polling (`poll every <time>`):** Optional on entity `async fn` declarations ([spec 3.8](spec.md#_3-8-multi-tick-control-flow-flat-async)). Keeps rescheduling `.wake` every `<time>` while active instances exist so coroutines whose wake tick passed while unloaded resume after reloading.
-6. **Contract & cost clauses ([spec 3.7](spec.md#_3-7-contracts)):** Follow the row in any order:
+5. **External functions (`extern fn`):** No parameters, no body, and no clause besides the row and `cost <= N`. The id is in another namespace than the program's; `#` names a function tag. The return type is `int` or nothing. Calls are written `ns:path()` or `#ns:path()`, checked against the declared row, and never `async` ([spec 3.11](spec.md#_3-11-vanilla-commands-in-source)).
+6. **Unloaded coroutine polling (`poll every <time>`):** Optional on entity `async fn` declarations ([spec 3.8](spec.md#_3-8-multi-tick-control-flow-flat-async)). Keeps rescheduling `.wake` every `<time>` while active instances exist so coroutines whose wake tick passed while unloaded resume after reloading.
+7. **Contract & cost clauses ([spec 3.7](spec.md#_3-7-contracts)):** Follow the row in any order:
 
 | Clause | Allowed on | Meaning |
 |---|---|---|
 | `requires <expr>` | Sync & `async` functions | Precondition checked on entry in `--debug` builds (`requires alive` verifies that `@s` exists). |
 | `ensures <expr>` | Sync functions only | Postcondition checked on exit in `--debug` builds. May reference `result` and `old(expr)`. |
 | `assume count(<query>) <= <k>` | Sync & `async` functions | Bounds selector cardinality `<query>` by `<k>` for static cost analysis; verified at runtime in `--debug` builds. |
-| `cost <= <N>` | Sync, `async`, `extern` functions & `on` handlers | Static compile-time check that the worst-case release `chain` cost does not exceed `<N>` commands (or asserts `<N>` on `extern fn`). |
+| `cost <= <N>` | Sync, `async`, `extern` functions & `on` handlers | Static compile-time check that the worst-case release `chain` cost does not exceed `<N>` commands. On an `extern fn` it is an assertion the compiler does not check: a call counts `1 + N`. |
 
 ---
 
@@ -171,8 +182,8 @@ extern fn [ "#" ] resource ( ) [ -> "int" ] [ row ] [ "cost" "<=" INT ]
 
 ```seam
 score kills: int = 0
-score bs_sin_in: int in "$sin.x bs.in"
-score bs_sin_out: int in "$sin bs.out"
+score lib_in: int in "$in mylib.io"
+score lib_calls: int in "mylib.calls"
 nbt   last_winner: string = "none"
 const BASE_DAMAGE: int = 5
 
@@ -184,7 +195,7 @@ enum Phase {
 }
 ```
 
-- **Global variables (`score` / `nbt`):** Declared at the top level. By default, a `score` global lives in holder `#<name>` of `<ns>.seam`; adding `in "<holder> <obj>"` (or `in "<obj>"`, which uses holder `#<name>` in `<obj>`) binds it to that exact scoreboard holder and objective. An `nbt` global lives in storage `<ns>:seam` at `g.<name>`. Initializers run in `<ns>:load`; uninitialized globals are set to their zero default only if unset, preserving their value across `/reload`.
+- **Global variables (`score` / `nbt`):** Declared at the top level. By default, a `score` global lives in holder `#<name>` of `<ns>.seam`; adding `in "<holder> <obj>"` (or `in "<obj>"`, which uses holder `#<name>` in `<obj>`) binds it to that exact scoreboard holder and objective. The holder is one score holder (not a selector or `*`, and without `"` or `\`), the objective follows the rules of a field's `in`, and two globals cannot bind the same score. An `nbt` global takes no `in`. An `nbt` global lives in storage `<ns>:seam` at `g.<name>`. Initializers run in `<ns>:load`; uninitialized globals are set to their zero default only if unset, preserving their value across `/reload`.
 - **Constants (`const`):** Evaluated at compile time (including `float` math built-ins and cross-file `const` references). The type annotation `: <type>` is optional and inferred from the initializer.
 - **Enumerations (`enum`):** Backed by `int`. Variants default to `0` for the first variant and increment by `1` unless assigned `= <int>` (which may be negative). All variant values in an enum must be distinct.
 
@@ -199,7 +210,7 @@ enum Phase {
 | **Command result** | `score y = result of <command>`<br>`ok = success of <command>` | Runs a vanilla command and stores its integer `result` or boolean `success` (`1`/`0`) into a `score` place. |
 | **Assignment** | `place = expr`<br>`place += expr` (`-=`, `*=`, `/=`, `%=`) | Assigns or updates a local, global, or entity field (`hp`, `this.hp`, `b.hp`). |
 | **In-place swap** | `swap(place1, place2)` | Swaps the values of two places. |
-| **Function / method call** | `pulse()`, `hit(5)`, `b.hit(5)`, `#bs.math:sin()` | Calls a free function, entity method, or declared `extern fn`. |
+| **Function / method call** | `pulse()`, `hit(5)`, `b.hit(5)`, `#mylib:hooks()`, `other:compute()` | Calls a free function, entity method, or declared `extern fn` (no arguments; with `-> int`, also a value). |
 | **Conditional** | `if expr { ... } else if expr { ... } else { ... }` | Branches on a `bool` expression at runtime. |
 | **Compile-time conditional** | `const if expr { ... } else { ... }` | Evaluates `expr` at compile time and checks/emits only the taken branch. |
 | **Pattern match** | `match expr { pat => { ... } _ => { ... } }` | Branches on an `enum` or `int` value against disjoint patterns (`Idle`, `Phase.Idle`, `5`, `0..10`, `a, b`, or `_`). |
@@ -458,7 +469,7 @@ All `on` handlers execute with context row `{ this: <Class>, at: this, in: any }
 | ``on <PlayerClass>.advancement <trigger> [`<json>`] { ... }`` | Top-level | Hidden advancement for any 26.3 trigger with raw `conditions` JSON (`per event`). |
 | `on <PlayerClass>.death { ... }`<br>`on <PlayerClass>.join { ... }`<br>`on <PlayerClass>.leave { ... }`<br>`on <PlayerClass>.stat <criterion> { ... }` | Top-level | Scoreboard criteria & world-epoch scan over `@a` in `<ns>:_ev/scan` (`per tick`). `<criterion>` is checked against the release, as in `minecraft.custom:minecraft.jump`. |
 | `on trigger <name>[(v: int)] { ... }` | Top-level | `trigger` objective `<ns>.t.<name>` scanned and re-enabled over `@a` in `<ns>:_ev/scan` (`per tick`); one handler per name; `0` is the value at rest and fires nothing. |
-| `on change <field> { ... }` | Inside `entity <Class>` | Compares `score` field `<field>` against shadow `<ns>.prev.<field>` in `<ns>:tick`; provides `old(<field>)` (`per tick`). |
+| `on change <field> { ... }` | Inside `entity <Class>` | Compares `score` field `<field>` against shadow `<ns>.prev.<obj>` (`<obj>` is the field's objective: its name, or its `in "..."` name) in `<ns>:tick`; provides `old(<field>)` (`per tick`). |
 | `every <time> { ... }` | Top-level | Self-rescheduling `/schedule` function `<ns>:every/<n>` with staggered start phase in `load` (`per tick`: `(1 + body) / period`). |
 
 ---
@@ -511,7 +522,7 @@ change_hdl  = "on" "change" ident [ "at" "this" ] [ "cost" "<=" INT ] block ;
 function    = [ "async" ] "fn" ident "(" [ param { "," param } ] ")"
               [ "->" type ] [ "when" expr ] [ row ] [ "poll" "every" TIME ]
               { clause } block ;
-extern_fn   = "extern" "fn" [ "#" ] resource "(" ")"
+extern_fn   = "extern" "fn" FUNCTION_ID "(" ")"
               [ "->" "int" ] [ row ] [ "cost" "<=" INT ] NL ;
 param       = ident ":" type ;
 row         = [ "as" ident ] [ "at" [ "this" ] ] [ "in" resource ] ;
@@ -569,7 +580,7 @@ postfix     = primary { "." ident [ args ] | "[" expr "]" | args } ;
 args        = "(" [ expr { "," expr } ] ")" ;
 call        = postfix ;
 primary     = INT | FLOAT | STRING | "true" | "false" | "this" | ident
-            | "#" resource | selector | "(" expr ")" | "old" "(" expr ")" ;
+            | FUNCTION_ID | selector | "(" expr ")" | "old" "(" expr ")" ;
 
 selector    = SELECTOR [ "[" [ sel_arg { "," sel_arg } ] "]" ] ;
 sel_arg     = ident
@@ -578,6 +589,8 @@ sel_arg     = ident
             | add_expr cmp_op ident cmp_op add_expr
             | sel_key "=" sel_value ;
 CRITERION   = (* one run of adjacent tokens, only after the event `stat`: `minecraft.custom:minecraft.jump`, `deathCount` *) ;
+FUNCTION_ID = (* [ "#" ] one run of adjacent characters [a-z0-9_.-/:] holding a `:`, a resource location: `bs.raycast:run`, `#ns:x`;
+                 as a `primary` only right before `(` *) ;
 sel_key     = ident | "tag" | "nbt" ;
 sel_value   = add_expr | resource | STRING | "!" sel_value | NBT ;
 
@@ -594,7 +607,7 @@ coord       = REL | LOCAL | [ "-" ] ( INT | FLOAT ) ;
 
 | Command | Flags | Behavior |
 |---|---|---|
-| `seam check <file.seam>` | None | Parses, type-checks, and lowers the program rooted at `<file.seam>` (resolving `import` declarations relative to each file) in memory, verifying all `cost <= N` budgets and printing any errors or warnings. Exits `0` on success, non-zero on error. |
+| `seam check <file.seam>` | None | Parses, type-checks, and lowers the program rooted at `<file.seam>` (resolving `import` declarations relative to each file) in memory, verifying all `cost <= N` budgets and printing any errors or warnings (such as a statement `function <id>` alone naming a declared `extern fn`). Exits `0` on success, non-zero on error. |
 | `seam build <file.seam> -o <out-dir>` | `-o <dir>` (required)<br>`--debug`<br>`--merge <pack-dir>` (repeatable)<br>`--chain-limit <N>` | Compiles `<file.seam>` into a Java Edition 26.3 data pack at `<out-dir>` and prints function costs.<br>• `--debug`: Emits runtime contract checks (`requires`, `ensures`, `invariant`, `assume`) and watched arithmetic overflow / non-finite float diagnostics.<br>• `--merge <dir>`: Copies a hand-written data pack directory into `<out-dir>`, merging shared function tag JSON files ([Migrating a Data Pack](migration.md)).<br>• `--chain-limit <N>`: Sets `gamerule max_command_sequence_length <N>` at the start of `<ns>:load`. |
 | `seam cost <file.seam>` | `--debug`<br>`--tick` | Prints the symbolic worst-case `chain` cost of every function (`--debug` for the debug build), or with `--tick`, prints the aggregated `per tick` and `per event` entry-point cost table. |
 
@@ -631,8 +644,18 @@ per event
 - **`scans per tick`:** Number of selector evaluations per tick that walk every
   loaded entity. `@e` with `type=player`, with `limit = 1`, with a bound `distance`
   or with a box does not count; each counted one costs about 0.03 µs per entity.
-- **`declared`:** Marks a cost bound supplied by an `extern fn ... cost <= N`
-  declaration.
-- **`+ ?`:** Indicates an unbounded or undeclared external cost (a `while` loop,
-  a recursive cycle, or a call to an undeclared external `function`). Functions
-  whose cost contains `?` cannot declare a static `cost <= N` budget.
+- **`(declared: <id>, ...)`:** After the formula, names the `extern fn`s whose
+  asserted `cost <= N` the formula counts as `1 + N` per call; the compiler
+  does not measure them:
+
+  ```text
+  cost ex:run_double = 6 (declared: xl:double)
+  cost ex:run_silent = 6 + ?
+  ```
+
+  (`tools/programs/extern.seam`: `xl:double` is declared `cost <= 2`,
+  `xl:silent` without a bound.)
+- **`+ ?`:** Indicates a cost the compiler cannot count: a vanilla `function`
+  line or `#tag` of another pack, a call of an `extern fn` declared without
+  `cost <= N`, or an unchecked line that calls or forks. Functions whose cost
+  contains `?` cannot declare a static `cost <= N` budget.

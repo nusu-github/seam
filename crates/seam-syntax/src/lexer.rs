@@ -81,6 +81,8 @@ pub enum Token {
     Entity,
     #[token("fn")]
     Fn,
+    #[token("extern")]
+    Extern,
     #[token("async")]
     Async,
     #[token("tick")]

@@ -189,6 +189,7 @@ fn render_body(program: &Program, body: &Body) -> String {
             format!("function {} with storage {with}", program.resource(*id))
         }
         Body::CallArgs(id, args) => format!("function {} {args}", program.resource(*id)),
+        Body::Foreign { id, .. } => format!("function {id}"),
         Body::Execute(inner) => render_command(program, inner),
         Body::Return(value) => format!("return {value}"),
         Body::ReturnFail => "return fail".to_owned(),

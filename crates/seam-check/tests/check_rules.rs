@@ -1515,6 +1515,188 @@ fn nbt_outside_per_tick_code_has_no_price_tag() {
     }
 }
 
+/// The warnings of a program that checks.
+fn extern_warnings(body: &str) -> Vec<String> {
+    let source = format!("{BOSS}{body}");
+    let file = SourceFile::new("t.seam", source);
+    let module = parse(&file).unwrap_or_else(|d| panic!("parse: {}", diag::render(&file, &d)));
+    let checked = check(&module).unwrap_or_else(|d| panic!("{}", diag::render(&file, &d)));
+    checked
+        .warnings
+        .iter()
+        .map(|w| diag::render(&file, std::slice::from_ref(w)))
+        .collect()
+}
+
+#[test]
+fn an_extern_is_called_with_its_declared_row() {
+    // Issue #35: the call check of 3.2 against the declared row.
+    accepts(
+        "extern fn ns:other() at this cost <= 12\nfn f() as Boss at this cost <= 20 { ns:other() }\n",
+    );
+    let output = rendered("extern fn ns:other() at this cost <= 12\ntick { ns:other() }\n");
+    assert!(
+        output.contains(
+            "error: `ns:other` requires the executor's own position, but `tick` has none"
+        ),
+        "{output}"
+    );
+    assert!(output.contains("declared here by `extern fn`"), "{output}");
+    assert!(
+        output.contains("note: `ns:other` declares `at this`"),
+        "{output}"
+    );
+    rejects(
+        "extern fn #bs.x:y() as Boss\nfn f() { #bs.x:y() }\n",
+        "`#bs.x:y` requires an executor of class `Boss`, but `f` has none",
+    );
+    accepts("extern fn #bs.x:y() as Boss\nfn f() { for b in @e[Boss] { #bs.x:y() } }\n");
+    // A tag and a function of the same id are two declarations.
+    accepts("extern fn ns:x()\nextern fn #ns:x()\nfn f() { ns:x()\n #ns:x() }\n");
+    // `-> int` gives a value; without it the call is a statement.
+    accepts("extern fn other:compute() -> int\nfn f() { score r = other:compute() + 1 }\n");
+    rejects(
+        "extern fn other:compute()\nfn f() { score r = other:compute() }\n",
+        "`nothing` cannot live in a `score`",
+    );
+}
+
+#[test]
+fn an_extern_is_declared_once_outside_the_program() {
+    let output = rendered("fn f() { ns:x() }\n");
+    assert!(output.contains("error: `ns:x` is not declared"), "{output}");
+    assert!(
+        output.contains("help: declare it, `extern fn ns:x() [row] [cost <= N]`, or call it unchecked with `function ns:x`"),
+        "{output}"
+    );
+    rejects("extern fn t:f()\n", "`t:f` is in this program's namespace");
+    rejects(
+        "extern fn ns:x()\nextern fn ns:x() cost <= 3\n",
+        "`ns:x` is already declared",
+    );
+    rejects(
+        "extern fn ns:x() -> bool\n",
+        "an `extern fn` returns `int` or nothing",
+    );
+    rejects(
+        "extern fn ns:x() as Nobody\n",
+        "unknown class `Nobody` after `as`",
+    );
+    rejects(
+        "extern fn ns:x()\nasync fn f() { start ns:x() }\n",
+        "`ns:x` is an `extern fn`, which is never async",
+    );
+    rejects(
+        "extern fn ns:x()\nasync fn f() { await ns:x() }\n",
+        "`ns:x` is an `extern fn`, which is never async",
+    );
+}
+
+#[test]
+fn a_bare_function_line_naming_a_declared_extern_warns() {
+    let warnings = extern_warnings(
+        "extern fn ns:other() at this cost <= 12\nfn f() at {\nfunction ns:other\nexecute as @a run function ns:other\n}\n",
+    );
+    // Only the line that is `function <id>` alone: `ns:other()` is that
+    // line, checked.
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(
+        warnings[0].contains(
+            "warning: `function ns:other` calls a declared `extern fn` without its checks"
+        ),
+        "{}",
+        warnings[0]
+    );
+    assert!(warnings[0].contains("declared here by `extern fn`"));
+    assert!(warnings[0].contains("help: call it as `ns:other()`"));
+    // A tag.
+    let warnings = extern_warnings("extern fn #bs.math:sin()\nfn f() { function #bs.math:sin }\n");
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].contains("call it as `#bs.math:sin()`"));
+    // A line that would mean something else as `<id>()`: a prefix, a
+    // condition, `result of`, macro arguments, a detached call; and an
+    // undeclared function, which behaves as before.
+    assert!(
+        extern_warnings(
+            "extern fn #bs.raycast:run()\nfn f() at {\nexecute if function #bs.raycast:run run say hi\nscore r = result of function #bs.raycast:run\nfunction #bs.raycast:run {with:{max_distance:10}}\nfunction #bs.raycast:run with storage t:x y\nschedule function #bs.raycast:run 1t\nfunction other:undeclared\n}\n"
+        )
+        .is_empty()
+    );
+}
+
+#[test]
+fn physical_names_are_checked() {
+    accepts(
+        "score sin_x: int in \"$sin.x bs.in\"\nscore g in \"bs.out\"\nentity Mob : minecraft:husk { score hp in \"mob_hp\"\n tag hit in \"mob.hit\" }\nfn f() { sin_x = g }\n",
+    );
+    // Two classes may share a physical name: the entity tells them apart.
+    accepts(
+        "entity A : minecraft:husk { score x in \"shared\" }\nentity B : minecraft:husk { score y in \"shared\" }\n",
+    );
+    rejects(
+        "entity Mob : minecraft:husk { score hp in \"bad name\" }\n",
+        "`bad name` is not an objective name",
+    );
+    rejects(
+        "entity Mob : minecraft:husk { tag t in \"a,b\" }\n",
+        "`a,b` is not an entity tag name",
+    );
+    rejects(
+        "entity Mob : minecraft:husk { score hp in \"t.seam\" }\n",
+        "`t.seam` belongs to the compiler",
+    );
+    rejects(
+        "entity Mob : minecraft:husk { tag t in \"t.Boss\" }\n",
+        "`t.Boss` belongs to the compiler",
+    );
+    rejects("score g in \"#g t.id\"\n", "`t.id` belongs to the compiler");
+    rejects(
+        "score g in \"@s x\"\n",
+        "`@s` is not a score holder of one score",
+    );
+    rejects(
+        "score g in \"* x\"\n",
+        "`*` is not a score holder of one score",
+    );
+    rejects("score g in \"a b c\"\n", "`a b c` is not a score");
+    // The holder is written unescaped into SNBT.
+    rejects("score g in \"a\\\"b x\"\n", "holds a quote or a backslash");
+    rejects("score g in \"a\\\\b x\"\n", "holds a quote or a backslash");
+    // A subclass's redeclaration is the parent's field: same kind, type
+    // and objective.
+    rejects(
+        "entity A : minecraft:zombie { score hp: int in \"x\" }\nentity B : A { score hp: int = 5 }\n",
+        "`hp` redeclares an inherited field with another objective or tag",
+    );
+    rejects(
+        "entity A : minecraft:zombie { score a: int in \"x\" }\nentity B : A { score a: int in \"y\" }\n",
+        "`a` redeclares an inherited field with another objective or tag",
+    );
+    rejects(
+        "entity Elite : Boss { score hp: bool }\n",
+        "`hp` redeclares an inherited field with another type",
+    );
+    rejects(
+        "entity Elite : Boss { tag hp }\n",
+        "`hp` redeclares an inherited field with another kind of field",
+    );
+    accepts("entity Elite : Boss { score hp: int = 5 }\n");
+    accepts(
+        "entity A : minecraft:zombie { score hp: int in \"x\" }\nentity B : A { score hp: int in \"x\" = 5 }\n",
+    );
+    // One class chain, one value per name.
+    rejects(
+        "entity Elite : Boss { score power in \"hp\" }\n",
+        "`hp` and `power` both live in `hp`",
+    );
+    rejects(
+        "score a in \"#x ext\"\nscore b in \"#x ext\"\n",
+        "`a` and `b` both live in `#x ext`",
+    );
+    // The objective alone keeps the holder `#<name>`.
+    accepts("score a in \"ext\"\nscore b in \"ext\"\n");
+}
+
 #[test]
 fn a_started_coroutine_pays_for_its_first_segment_in_the_caller() {
     // `start` runs the coroutine up to its first wait in the caller's chain.

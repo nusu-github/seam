@@ -1,0 +1,132 @@
+# `extern fn` (#35) and physical names `in "..."` (#85, D47) next to a hand-written pack: a plain function through bound registers, a function tag, a returned value, a function without `return` (the zeroed result), a function that reads the register its result goes to, a function that needs `@s` and `~`, the other pack's objective and tag read and written by Seam's constructor, guard, selector and `on change`, and by vanilla lines; the bare `function` line still runs.
+# Server: vanilla (`setup`). Packs: `cargo run -p seam-cli -- build tools/programs/extern.seam -o target/seam-extern`, then `--pack target/seam-extern --pack tools/packs/seam-extlib`; run with `--fresh-world`.
+forceload add -32 -32 32 32
+!wait 2
+kill @e[type=!player]
+# Both packs loaded; Seam's `load` created the objectives it binds, so the other pack's `add` changed nothing
+datapack list
+scoreboard objectives list
+!expect xl.io
+# A plain function: the bound registers are `$in`/`$out xl.io`
+function ex:run_double
+scoreboard players get $in xl.io
+!expect has 21 [
+scoreboard players get $out xl.io
+!expect has 42 [
+scoreboard players get #doubled ex.seam
+!expect has 42 [
+# A function tag: two functions of the other pack add 1 and 10 to `#calls xl.calls`
+function ex:run_hooks
+scoreboard players get #calls xl.calls
+!expect has 11 [
+# A returned value, through `execute store result`
+function ex:run_answer
+scoreboard players get #answer ex.seam
+!expect has 42 [
+# No `return`: the store is untouched, so the result is the 0 written before the call, not the 5 before it
+function ex:run_silent
+scoreboard players get #silent ex.seam
+!expect has 0 [
+scoreboard players get #calls xl.calls
+!expect has 111 [
+# The result reaches a bound register after the call: `xl:inc` reads 5 and returns 6
+scoreboard players set $acc xl.io 5
+function ex:run_inc
+scoreboard players get $acc xl.io
+!expect has 6 [
+# Two calls in a product: 2 + 1 = 3, then 3 + 1 = 4, and 3 * 4 = 12
+scoreboard players set $acc xl.io 2
+function ex:run_inc_twice
+scoreboard players get $acc xl.io
+!expect has 12 [
+# One call into an `nbt` global: `xl:inc` runs once, 10 to 11, and 11 is stored
+scoreboard players set $acc xl.io 10
+function ex:run_store
+scoreboard players get $acc xl.io
+!expect has 11 [
+data get storage ex:seam g.stored
+!expect : 11
+# Through a function of this program: `xl:inc` reads 5, so 1 + 6 = 7
+scoreboard players set $acc xl.io 5
+function ex:run_wrapped
+scoreboard players get $acc xl.io
+!expect has 7 [
+# `result of function` reads 5 too, and gives 6
+scoreboard players set $acc xl.io 5
+function ex:run_result
+scoreboard players get $acc xl.io
+!expect has 6 [
+# `left = four() - left` from 1 gives 3
+scoreboard players set #left ex.seam 1
+function ex:run_sub
+scoreboard players get #left ex.seam
+!expect has 3 [
+# The bare vanilla line still runs the function
+scoreboard players set $in xl.io 5
+function ex:bare
+scoreboard players get $out xl.io
+!expect has 10 [
+# Three probes; the constructor writes the bound objective
+execute positioned 0 -60 0 run function ex:spawn
+execute positioned 4 -60 0 run function ex:spawn
+execute positioned 8 -60 0 run function ex:spawn
+execute if entity @e[type=marker,tag=ex.Probe,scores={xl.hp=7}]
+!expect Count: 3
+# The guard reads `xl.hp` and `xl.marked`: all three pass and go to 8
+function ex:bump_all
+scoreboard players get #bumped ex.seam
+!expect has 3 [
+execute if entity @e[type=marker,tag=ex.Probe,scores={xl.hp=8}]
+!expect Count: 3
+# `on change` watches `xl.hp`, with its shadow `ex.prev.xl.hp`: three changes
+!wait 1
+scoreboard players get #changes ex.seam
+!expect has 3 [
+# The other pack's function as one probe at its position: it tags it `xl.marked`, adds 1 to `xl.hp` and summons a marker one block up
+function ex:mark_one
+execute if entity @e[type=marker,tag=ex.Probe,tag=xl.marked,scores={xl.hp=9}]
+!expect Count: 1
+execute if entity @e[type=marker,tag=xl.flag]
+!expect Count: 1
+execute as @e[type=marker,tag=xl.flag] at @s if entity @e[type=marker,tag=xl.marked,distance=0.9..1.1]
+!expect Count: 1
+# The guard skips the marked probe: two more bumps, to 9
+function ex:bump_all
+scoreboard players get #bumped ex.seam
+!expect has 5 [
+execute if entity @e[type=marker,tag=ex.Probe,tag=!xl.marked,scores={xl.hp=9}]
+!expect Count: 2
+# A Seam selector over the bound tag and objective
+function ex:count_marked
+scoreboard players get #counted ex.seam
+!expect has 1 [
+# Three more changes: the marked probe's (by the other pack) and the two bumps
+!wait 1
+scoreboard players get #changes ex.seam
+!expect has 6 [
+# A vanilla write to the bound objective is a change too
+scoreboard players set @e[type=marker,tag=ex.Probe,tag=xl.marked] xl.hp 20
+!wait 1
+scoreboard players get #changes ex.seam
+!expect has 7 [
+# A coroutine local kept on the instance across an `await`: `k = xl:inc() - k` gives 6 - 2 = 4
+scoreboard players set $acc xl.io 5
+function ex:run_co
+!wait 1
+scoreboard players get #co_out ex.seam
+!expect has 4 [
+# The Seam pack loaded first and created `xl.trig` as `dummy`, so the other pack's `trigger` objective is not one
+scoreboard players enable #t xl.trig
+!expect trigger-objectives
+# Reordering an enabled pack fails; disable it, remove the objective, and enable it before the Seam pack
+datapack enable "file/seam-extlib" before "file/seam-extern"
+!expect already enabled
+datapack disable "file/seam-extlib"
+!wait 2
+scoreboard objectives remove xl.trig
+datapack enable "file/seam-extlib" before "file/seam-extern"
+!wait 2
+datapack list
+!expect [file/seam-extlib (world)], [file/seam-extern (world)]
+scoreboard players enable #t xl.trig
+!expect Enabled trigger

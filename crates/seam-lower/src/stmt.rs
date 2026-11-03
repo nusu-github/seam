@@ -16,12 +16,12 @@ use seam_syntax::names::names_in_block;
 
 /// Whether a vanilla line could write the score `name`: it names it as a
 /// word of its own (`scoreboard players set @s phase 5`,
-/// `execute store result score @s phase run ...`), or calls a `function`,
-/// whose lines are not seen here.
-fn command_may_write(text: &str, name: &str) -> bool {
+/// `execute store result score @s phase run ...`), or its `in "..."`
+/// objective, or calls a `function`, whose lines are not seen here.
+fn command_may_write(text: &str, name: &str, objective: Option<&str>) -> bool {
     seam_mc::command::words(text)
         .iter()
-        .any(|word| word.text == name || word.text == "function")
+        .any(|word| word.text == name || Some(word.text) == objective || word.text == "function")
 }
 
 /// The variable or field a place expression names: `x`, `hp`, `this.hp`
@@ -367,9 +367,12 @@ impl Lowerer<'_> {
                 }
                 _ => false,
             }),
-            Expr::Int(..) | Expr::Float(..) | Expr::Bool(..) | Expr::Str(..) | Expr::This(_) => {
-                false
-            }
+            Expr::Int(..)
+            | Expr::Float(..)
+            | Expr::Bool(..)
+            | Expr::Str(..)
+            | Expr::This(_)
+            | Expr::Extern { .. } => false,
         }
     }
 
@@ -1054,8 +1057,13 @@ impl Lowerer<'_> {
         };
         // A place is read once: an arm that could write it makes the
         // chain test a copy. A computed value is a temporary already.
-        let written = place_name(scrutinee)
-            .is_some_and(|name| arms.iter().any(|arm| self.block_may_write(&arm.body, name)));
+        let bound = (score.objective != self.objective)
+            .then_some(score.objective.as_str())
+            .filter(|objective| Some(*objective) != place_name(scrutinee));
+        let written = place_name(scrutinee).is_some_and(|name| {
+            arms.iter()
+                .any(|arm| self.block_may_write(&arm.body, name, bound))
+        });
         let score = if written {
             let temp = fx.temp();
             fx.emit(operation(&temp, "=", &score));
@@ -1116,13 +1124,17 @@ impl Lowerer<'_> {
     /// enclosing statement reads: an assignment to that name (through any
     /// entity), a `swap` of it, a call of a declared function, a vanilla
     /// command, a constructor or a class change, at any depth.
-    fn block_may_write(&self, block: &Block, name: &str) -> bool {
+    /// `objective` is the objective of the place when it is bound with
+    /// `in "..."` (D47), which a vanilla line names instead of `name`.
+    fn block_may_write(&self, block: &Block, name: &str, objective: Option<&str>) -> bool {
         block.stmts.iter().any(|stmt| match stmt {
             Stmt::Assign { place, .. } => place_name(place) == Some(name),
             // A vanilla line writes a score by naming its objective, or
             // through a function it calls.
-            Stmt::Command(command, _) => command_may_write(&command.text, name),
-            Stmt::Unchecked(lines, _) => lines.iter().any(|line| command_may_write(line, name)),
+            Stmt::Command(command, _) => command_may_write(&command.text, name, objective),
+            Stmt::Unchecked(lines, _) => lines
+                .iter()
+                .any(|line| command_may_write(line, name, objective)),
             Stmt::Summon { .. }
             | Stmt::Attach { .. }
             | Stmt::Detach { .. }
@@ -1136,24 +1148,26 @@ impl Lowerer<'_> {
                 otherwise,
             } => {
                 self.expr_may_write(cond, name)
-                    || self.block_may_write(then, name)
+                    || self.block_may_write(then, name, objective)
                     || otherwise
                         .as_ref()
-                        .is_some_and(|block| self.block_may_write(block, name))
+                        .is_some_and(|block| self.block_may_write(block, name, objective))
             }
             Stmt::IfLet {
                 then, otherwise, ..
             } => {
-                self.block_may_write(then, name)
+                self.block_may_write(then, name, objective)
                     || otherwise
                         .as_ref()
-                        .is_some_and(|block| self.block_may_write(block, name))
+                        .is_some_and(|block| self.block_may_write(block, name, objective))
             }
             Stmt::Match {
                 scrutinee, arms, ..
             } => {
                 self.expr_may_write(scrutinee, name)
-                    || arms.iter().any(|arm| self.block_may_write(&arm.body, name))
+                    || arms
+                        .iter()
+                        .any(|arm| self.block_may_write(&arm.body, name, objective))
             }
             Stmt::ForQuery { body, .. }
             | Stmt::ForRange { body, .. }
@@ -1161,7 +1175,7 @@ impl Lowerer<'_> {
             | Stmt::AtThis(body)
             | Stmt::Positioned(_, body)
             | Stmt::In(_, body)
-            | Stmt::Anchored(_, body) => self.block_may_write(body, name),
+            | Stmt::Anchored(_, body) => self.block_may_write(body, name, objective),
             Stmt::Let { .. }
             | Stmt::Return(None, _)
             | Stmt::Break(_)
@@ -1177,7 +1191,9 @@ impl Lowerer<'_> {
     fn expr_may_write(&self, expr: &Expr, name: &str) -> bool {
         match expr {
             Expr::Call { callee, args, span } => {
+                // Another pack's function may write any score (D47).
                 self.checked.fn_at(*span).is_some()
+                    || self.checked.extern_at(*span).is_some()
                     || (matches!(&**callee, Expr::Name(callee) if callee.name == "swap")
                         && args.iter().any(|arg| place_name(arg) == Some(name)))
                     || self.expr_may_write(callee, name)
@@ -1200,7 +1216,8 @@ impl Lowerer<'_> {
             | Expr::Str(..)
             | Expr::Name(_)
             | Expr::This(_)
-            | Expr::Selector { .. } => false,
+            | Expr::Selector { .. }
+            | Expr::Extern { .. } => false,
         }
     }
 

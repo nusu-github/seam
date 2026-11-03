@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::cost::{Cost, CostError, chain_cost, commands_cost, world_scans};
+use crate::cost::{Cost, CostError, chain_cost, commands_cost, declared_marker, world_scans};
 use crate::mir::{Body, FnId, Program};
 
 /// The limit the game starts with, `max_command_sequence_length`.
@@ -91,30 +91,45 @@ fn show(cost: &Result<Cost, CostError>) -> String {
     }
 }
 
-/// `(cost) / period`, or the cost itself.
-fn amortized(cost: &Cost, period: u64) -> String {
+/// `(cost) / period`, or the cost itself, without the marker.
+fn amortized_formula(cost: &Cost, period: u64) -> String {
     if period == 1 {
-        cost.to_string()
+        cost.formula()
     } else if cost.terms.is_empty() && cost.unknown == 0 {
         format!("{} / {period}", cost.constant)
     } else {
-        format!("({cost}) / {period}")
+        format!("({}) / {period}", cost.formula())
     }
 }
 
+/// The amortized formula, then the marker of its declared bounds.
+fn amortized(cost: &Cost, period: u64) -> String {
+    format!(
+        "{}{}",
+        amortized_formula(cost, period),
+        declared_marker(&cost.declared)
+    )
+}
+
 /// A sum of an integer part and amortized parts, in order, with the `assume`
-/// bounds substituted when given.
+/// bounds substituted when given; `open` follows the sum, and one marker
+/// names the declared bounds of all its parts.
 fn total_text(
     whole: &Cost,
     parts: &[(Cost, u64)],
     bounds: Option<&BTreeMap<String, u64>>,
+    open: &str,
 ) -> String {
     let apply = |cost: &Cost| bounds.map_or_else(|| cost.clone(), |b| cost.substitute(b));
-    let mut text = apply(whole).to_string();
+    let mut text = apply(whole).formula();
+    let mut declared = whole.declared.clone();
     for (cost, period) in parts {
         text.push_str(" + ");
-        text.push_str(&amortized(&apply(cost), *period));
+        text.push_str(&amortized_formula(&apply(cost), *period));
+        declared.extend(cost.declared.iter().cloned());
     }
+    text.push_str(open);
+    text.push_str(&declared_marker(&declared));
     text
 }
 
@@ -188,20 +203,20 @@ pub fn tick_report(program: &Program) -> String {
     let open = if unbounded { " + unbounded" } else { "" };
     let bounds = &program.assumes;
     out.push_str(&format!(
-        "  {:<width$}  {}{open}\n",
+        "  {:<width$}  {}\n",
         "total",
-        total_text(&whole, &parts, None)
+        total_text(&whole, &parts, None, open)
     ));
     out.push_str(&format!(
-        "  {:<width$}  {}{open}\n",
+        "  {:<width$}  {}\n",
         "scans per tick",
-        total_text(&scans, &scan_parts, None)
+        total_text(&scans, &scan_parts, None, open)
     ));
     if !bounds.is_empty() {
         out.push_str(&format!(
-            "  {:<width$}  {}{open}\n",
+            "  {:<width$}  {}\n",
             "with `assume`",
-            total_text(&whole, &parts, Some(bounds))
+            total_text(&whole, &parts, Some(bounds), open)
         ));
     }
     let limit = program.chain_limit.unwrap_or(DEFAULT_CHAIN_LIMIT);

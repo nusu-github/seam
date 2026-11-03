@@ -2600,3 +2600,116 @@ rule stays one line. Leaving out `execute
 store ... entity` to keep `10_boids` quiet: the store serializes the bird three
 times a tick, which is what the warning is for. One warning per site: `05_wisp`
 would print five for one field.
+
+## D47. `extern fn` and physical names `in "..."` (2026-11-03)
+
+Context. [#35](https://github.com/nusu-github/seam/issues/35),
+[#85](https://github.com/nusu-github/seam/issues/85). A call `function ns:x`
+of another pack loses the row check of 3.2 and the cost of 3.9 at once: the
+compiler cannot read the other pack, which may not be on disk, may be another
+version on the server, and runs `execute` chains 3.11 does not model. The
+other pack's objectives and tags are pass-through names, and a field could
+only live in an objective or tag of its own name, so a library's registers
+(`$x lib.in`) and a pack's dotted objectives could not be typed Seam values.
+The Bookshelf scenario of #53 showed that the entry points of a real library
+are function tags, and that many take macro arguments.
+
+Decision.
+
+- One spelling, `extern fn [#]ns:path() [-> int] [row] [cost <= N]`, the
+  clauses in the order of `fn`; the `= ns:other` form of the issue is not
+  added. No parameters, no body, no other clause (a parse error each). The id
+  is read as one run of adjacent tokens from the source text, as a criterion
+  is, and checked with `seam_mc::parse::resource_syntax` with a `:` required,
+  so namespaces with dots and hyphens and paths with keywords read; a call is
+  `ns:path(` or `#ns:path(` at the start of a statement or a primary. A `/`
+  or `..` before the `:` cannot be in a namespace and ends the run there
+  (`a/ns:f()`, `0..ns:f()`); a `-` can, so `a-ns:f()` is the id `a-ns:f`.
+  `extern` becomes a reserved keyword.
+- The checker rejects an id in the program's namespace, a second declaration
+  of an id, `-> T` other than `int`, and a call of an undeclared id (with the
+  `extern fn` to write, or the vanilla line). A call is checked against the
+  declared row by `check_call`, as a Seam callee is; each error gets a second
+  label at the declaration. `start`, `cancel` and `await` of an extern are
+  errors: it is never async, and a `schedule` inside it is invisible to 3.8.
+- A call lowers to `function <id>` (`Body::Foreign`). A value is stored in a
+  register zeroed first, since a function that does not `return` leaves the
+  store untouched (confirmed by the scenario). The register is the
+  destination only when the destination is a local or a temporary of the
+  calling function; a field or a global, which the other pack's function may
+  read, is written from a temporary after the call, one command more, and an
+  expression does not write its destination before a call on its right, of
+  an extern or of a function of the program, which may reach one or read the
+  destination (`Lowerer::reads`, which also matches an unbound global and a
+  local by the place its scope gives it, such as a coroutine local kept on
+  the instance: `g = h() - g` and `k = m() - k` stored 0 in release). `result of` a line that calls a `function` follows
+  the same rule, and an `int` into an `nbt` place lowers its expression once
+  (it ran a call twice). With `cost <= N` the line costs `1 + N` and
+  `Cost::declared` holds the id, printed once as `(declared: <id>, ...)` after
+  the formula, in `seam cost` and in every row and total of `--tick`; without it
+  the line costs `1` and `?`, and the error of a budget over it names the call
+  and asks for `cost <= N` on the declaration. The scans of a foreign call are
+  unknown either way. Nothing measures the bound: asserted like a C prototype.
+- A vanilla `function <id>` line that names a declared extern still passes
+  unchecked with `+ ?`. Only the statement `function <id>` alone warns, since
+  `<id>()` is that command with the checks; under `execute`, as `if
+  function`, in `result of`, with macro arguments or under `schedule`, the
+  call would mean something else and no line warns.
+- `score f: T in "<obj>"`, `tag t in "<tag>"`, and on globals
+  `score g: T in "<holder> <obj>"` or `in "<obj>"` (holder `#g`) bind the
+  physical name; `nbt` takes none. The name must be one the game takes
+  (letters, digits, `_ . + -`), not `<ns>.`-prefixed (the compiler's space,
+  including `<ns>.seam` and `<ns>.id`); the holder of a global is not a
+  selector or `*` and holds no `"` or `\`, which the SNBT of a `compute`
+  provider would need escaped; two fields of one class chain, or two globals,
+  cannot share a name, and a field redeclared in a subclass keeps the kind,
+  the type and the physical name of the inherited one. Every lowering site that turns a field or a global into an
+  objective, holder or tag reads `FieldInfo::physical` or `VarInfo::physical`;
+  diagnostics keep the Seam name. `load` creates a bound objective as any
+  other, as `dummy`; an objective another pack creates with a criterion must
+  come from a pack ordered first, or it stays `dummy` (an installed pack is
+  reordered by `datapack disable`, `scoreboard objectives remove`, then
+  `datapack enable ... before ...`, verified on the server).
+- `on change` keys its scan, its shadow `<ns>.prev.<obj>` and `#$old.<obj>` by
+  the objective, not the field name, so two classes with a field `hp` in
+  different objectives are scanned apart.
+- `FieldDecl` and `GlobalDecl` print `binding` only when there is one, and the
+  new constructs are new variants (`Item::Extern`, `Expr::Extern`), so the
+  build id of every existing program is unchanged.
+
+Consequences. `seam_syntax::ast::ExternDecl`; `seam_check::ExternInfo`,
+`Symbols::externs`, `CallTarget::Extern`, `Checked::extern_at`;
+`symbols::collect` takes the namespace; `GuardTest` carries the physical name.
+`seam_mir::mir::Body::Foreign` and `Cost::declared`. In `seam-lower`,
+`Lowerer::global_score`, `Lowerer::reads` (a bound place is read by its
+objective), `block_may_write` with the bound objective, and
+`events::watched_objective`. No example's output changes; of the probe
+programs, `bookshelf.seam`'s `hit = result of function #bs.raycast:run ...`
+goes through a register (`bsx:probe/cast` 8 + ? to 9 + ?).
+Probe `tools/programs/extern.seam` with the hand-written pack
+`tools/packs/seam-extlib` and `tools/scenarios/extern.txt`: a plain function
+through bound registers, a function tag, a returned value, a function without
+`return` read as 0, a function that needs `@s` and `~` called from a method
+`at this`, the other pack's objective and tag through the constructor, a
+guard, a selector and `on change` (also fired by a vanilla write), a function
+that reads the register its result is assigned to (alone and twice in a
+product, through a function of the program, through `result of`), one call
+into an `nbt` global, `g = four() - g`, a coroutine local on the instance,
+the bare line, and the reordering of the packs that lets the other pack
+create its `trigger` objective; 33 of 33
+expectations pass on the vanilla 26.3 server. Spec 3.3, 3.4,
+3.9, 3.10, 3.11, 3.12; syntax 1, 2, 3, 4, 5, 6, 11, 12; internals 3.1, 3.4,
+3.5; migration 4. Left for later: macro arguments and output bindings for an
+extern (#35's comment on Bookshelf), `extern score`/`extern tag` and
+`--strict-names` (#109), an explicit `cost unknown`, a warning on an extern
+called from `load`.
+
+Alternatives. Measuring the bound in a debug build by lowering
+`max_command_sequence_length` around the call: whether the rule applies to a
+running chain is unverified, and it would change a rule of the world. Reading
+`ns:path` with the `resource` rule of the grammar: it reads neither `bs.math`
+nor `my-pack`. Warning on every `function` line naming an extern: a line with
+macro arguments has no checked spelling to move to. Keying `on change` by the
+field name as before: two classes with `hp` in different objectives would
+share one shadow. Leaving the binding off the `Debug` derive by a separate
+side table: the hand-written `Debug` of D44 is the existing way.

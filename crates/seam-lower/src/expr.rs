@@ -174,22 +174,6 @@ fn compare(left: &Score, op: CmpOp, right: &Score) -> Cond {
     }
 }
 
-/// Whether an expression reads the place `score`, conservatively by name.
-fn reads(expr: &Expr, score: &Score) -> bool {
-    match expr {
-        Expr::Name(ident) => {
-            score.holder.ends_with(&format!(".{}", ident.name)) || score.objective == ident.name
-        }
-        Expr::Field { base, name } => score.objective == name.name || reads(base, score),
-        Expr::Unary { expr, .. } | Expr::Old(expr, _) | Expr::Dyn(expr, _) => reads(expr, score),
-        Expr::Binary { lhs, rhs, .. } => reads(lhs, score) || reads(rhs, score),
-        Expr::Call { args, .. } => args.iter().any(|arg| reads(arg, score)),
-        Expr::Index { base, index, .. } => reads(base, score) || reads(index, score),
-        Expr::CommandResult { .. } | Expr::Selector { .. } => true,
-        _ => false,
-    }
-}
-
 fn contains_call(expr: &Expr) -> bool {
     match expr {
         Expr::Call { .. } | Expr::CommandResult { .. } => true,
@@ -236,6 +220,9 @@ impl Lowerer<'_> {
             Expr::This(span) | Expr::Selector { span, .. } => {
                 Err(self.error(*span, "an entity is not a value", "here"))
             }
+            Expr::Extern { span, .. } => {
+                Err(self.error(*span, "a function is not a value", "here"))
+            }
             Expr::Field { base, name } => {
                 let Some(field) = self.field_of(base, name)? else {
                     return Err(self.error(name.span, "a relation is not a value", "here"));
@@ -258,14 +245,18 @@ impl Lowerer<'_> {
                     return Ok(match field.kind {
                         FieldKind::Tag => {
                             modifiers.insert(0, Modifier::store_success(&temp));
-                            modifiers
-                                .push(Modifier::If(Cond::Entity(format!("@s[tag={}]", name.name))));
+                            modifiers.push(Modifier::If(Cond::Entity(format!(
+                                "@s[tag={}]",
+                                field.physical
+                            ))));
                             fx.emit(Command::modifiers_only(modifiers));
                             Value::Test(Test::single(matches(&temp, "1")))
                         }
                         _ => {
-                            let mut read =
-                                Command::raw(format!("scoreboard players get @s {}", name.name));
+                            let mut read = Command::raw(format!(
+                                "scoreboard players get @s {}",
+                                field.physical
+                            ));
                             read.modifiers.push(Modifier::store_result(&temp));
                             read.modifiers.extend(modifiers);
                             fx.emit(read);
@@ -277,9 +268,9 @@ impl Lowerer<'_> {
                 Ok(match field.kind {
                     FieldKind::Tag => Value::Test(Test::single(Cond::Entity(format!(
                         "{selector}[tag={}]",
-                        name.name
+                        field.physical
                     )))),
-                    _ => Value::Score(Score::new(selector, name.name.clone())),
+                    _ => Value::Score(Score::new(selector, field.physical.clone())),
                 })
             }
             Expr::Index { span, .. } => Err(self.unsupported(*span, "indexing")),
@@ -386,7 +377,7 @@ impl Lowerer<'_> {
             return Ok(match field.kind {
                 FieldKind::Tag => Value::Test(Test::single(Cond::Entity(format!(
                     "@s[tag={}]",
-                    ident.name
+                    field.physical
                 )))),
                 FieldKind::Nbt => {
                     let storage = self.record_of(fx, &World::Executor, ident.span)?;
@@ -398,14 +389,14 @@ impl Lowerer<'_> {
                         field.ty,
                     )
                 }
-                _ => Value::Score(Score::new("@s", ident.name.clone())),
+                _ => Value::Score(Score::new("@s", field.physical.clone())),
             });
         }
         if let Some((place, ty)) = self.nbt_of_name(fx, &ident.name) {
             return Ok(Value::Nbt(place, ty));
         }
         if self.checked.symbols.global_named(&ident.name).is_some() {
-            return Ok(Value::Score(fx.register(format!("#{}", ident.name))));
+            return Ok(Value::Score(self.global_score(fx, &ident.name)));
         }
         match self.checked.const_at(ident.span) {
             Some(Const::Int(value)) => return Ok(Value::Const(*value)),
@@ -414,6 +405,86 @@ impl Lowerer<'_> {
             None => {}
         }
         Err(self.unsupported(ident.span, "this name"))
+    }
+
+    /// Whether an expression reads the place `score`, conservatively: a
+    /// name by its place (a field or a global by its objective and holder,
+    /// D47), and a call of a declared function or an `extern fn` as reading
+    /// every score but the registers of this function.
+    fn reads(&self, fx: &FnLower, expr: &Expr, score: &Score) -> bool {
+        match expr {
+            Expr::Name(ident) => {
+                // A local is the place its scope gives it: a register, a
+                // score of the coroutine's instance kept across an
+                // `await`, a captured entity's id.
+                let local = match fx.lookup(&ident.name) {
+                    Some(
+                        Var::Score(place)
+                        | Var::Capture {
+                            register: place, ..
+                        },
+                    ) => place == score,
+                    _ => false,
+                };
+                local
+                    || score.holder.ends_with(&format!(".{}", ident.name))
+                    || score.objective == ident.name
+                    || self
+                        .this_field(fx, &ident.name)
+                        .is_some_and(|field| field.physical == score.objective)
+                    || (self.checked.symbols.global_named(&ident.name).is_some()
+                        && self.global_score(fx, &ident.name) == *score)
+            }
+            Expr::Field { base, name } => {
+                score.objective == name.name
+                    || matches!(
+                        self.checked.types.get(&base.span()),
+                        Some(Ty::Entity(class, _))
+                            if self.checked.symbols.field(*class, &name.name)
+                                .is_some_and(|field| field.physical == score.objective)
+                    )
+                    || self.reads(fx, base, score)
+            }
+            Expr::Unary { expr, .. } | Expr::Old(expr, _) | Expr::Dyn(expr, _) => {
+                self.reads(fx, expr, score)
+            }
+            Expr::Binary { lhs, rhs, .. } => {
+                self.reads(fx, lhs, score) || self.reads(fx, rhs, score)
+            }
+            // A function of this program or of another pack may read any
+            // score but the registers of this function (D47).
+            Expr::Call { args, span, .. } => {
+                ((self.checked.extern_at(*span).is_some() || self.checked.fn_at(*span).is_some())
+                    && !self.own_register(fx, score))
+                    || args.iter().any(|arg| self.reads(fx, arg, score))
+            }
+            Expr::Index { base, index, .. } => {
+                self.reads(fx, base, score) || self.reads(fx, index, score)
+            }
+            Expr::CommandResult { .. } | Expr::Selector { .. } => true,
+            _ => false,
+        }
+    }
+
+    /// Whether `score` is a register of the function being lowered, a
+    /// local or a temporary: a name of the compiler that no other pack
+    /// reads (spec 3.10).
+    fn own_register(&self, fx: &FnLower, score: &Score) -> bool {
+        score.objective == self.objective && score.holder.starts_with(&format!("#{}.", fx.prefix))
+    }
+
+    /// The score of a `score` global: its `in "..."` binding (D47), or
+    /// `#<name>` in the pack's objective.
+    pub(super) fn global_score(&self, fx: &FnLower, name: &str) -> Score {
+        match self
+            .checked
+            .symbols
+            .global_named(name)
+            .and_then(|global| global.physical.clone())
+        {
+            Some((holder, objective)) => Score::new(holder, objective),
+            None => fx.register(format!("#{name}")),
+        }
     }
 
     /// The selector that names the entity `base` denotes, for its fields.
@@ -521,7 +592,19 @@ impl Lowerer<'_> {
 
     /// A value as a score, materializing constants and conditions.
     pub(super) fn score(&mut self, fx: &mut FnLower, expr: &Expr) -> Lowered<Score> {
-        match self.value(fx, expr)? {
+        let value = self.value(fx, expr)?;
+        self.value_score(fx, value, expr.span())
+    }
+
+    /// A lowered `int` or `bool` value in a score: a register, or a
+    /// temporary that holds it.
+    pub(super) fn value_score(
+        &mut self,
+        fx: &mut FnLower,
+        value: Value,
+        span: Span,
+    ) -> Lowered<Score> {
+        match value {
             Value::Score(score) => Ok(score),
             Value::Const(value) => {
                 let temp = fx.temp();
@@ -535,7 +618,7 @@ impl Lowerer<'_> {
             }
             Value::Nbt(place, Ty::Int | Ty::Bool) => Ok(self.nbt_into_score(fx, &place)),
             Value::Nbt(..) | Value::Float(_) | Value::Str(_) => {
-                Err(self.error(expr.span(), "not an `int` or `bool` value", "here"))
+                Err(self.error(span, "not an `int` or `bool` value", "here"))
             }
         }
     }
@@ -639,7 +722,7 @@ impl Lowerer<'_> {
                     let right = self.value(fx, rhs)?;
                     return self.apply(fx, target, *op, right);
                 }
-                if !reads(rhs, target) {
+                if !self.reads(fx, rhs, target) {
                     self.lower_into(fx, target, lhs)?;
                     let right = self.value(fx, rhs)?;
                     return self.apply(fx, target, *op, right);
@@ -651,7 +734,7 @@ impl Lowerer<'_> {
                 if matches!(self.builtin_at(*span), Some("max" | "min")) && args.len() == 2 =>
             {
                 let is_max = self.builtin_at(*span) == Some("max");
-                if reads(&args[1], target) {
+                if self.reads(fx, &args[1], target) {
                     let value = self.value(fx, expr)?;
                     return self.assign_value(fx, target, value);
                 }
@@ -722,13 +805,23 @@ impl Lowerer<'_> {
         span: Span,
     ) -> Lowered<()> {
         let (text, after) = self.splice(fx, command, span)?;
-        if !success && text.split_whitespace().any(|word| word == "function") {
-            fx.emit(set(target, 0));
+        // A function that does not `return` leaves the store untouched, so
+        // its result is zeroed first; in a register of this function, as for
+        // an `extern fn` call, so that the function reads a field or a
+        // global as it was before the assignment (spec 3.11).
+        let calls = !success && text.split_whitespace().any(|word| word == "function");
+        let register = if calls && !self.own_register(fx, target) {
+            fx.temp()
+        } else {
+            target.clone()
+        };
+        if calls {
+            fx.emit(set(&register, 0));
         }
         let modifier = if success {
-            Modifier::store_success(target)
+            Modifier::store_success(&register)
         } else {
-            Modifier::store_result(target)
+            Modifier::store_result(&register)
         };
         let line = self.vanilla_line(text);
         // A chain is wrapped, not extended: the `store` goes before the
@@ -739,6 +832,9 @@ impl Lowerer<'_> {
             Command::new(Body::Execute(Box::new(line)))
         };
         fx.emit(line.with(modifier));
+        if register != *target {
+            fx.emit(operation(target, "=", &register));
+        }
         for command in after {
             fx.emit(command);
         }
@@ -820,19 +916,19 @@ impl Lowerer<'_> {
                 None => {
                     if let Some(field) = self.this_field(fx, &ident.name) {
                         return (field.kind != FieldKind::Tag)
-                            .then(|| Score::new("@s", ident.name.clone()));
+                            .then(|| Score::new("@s", field.physical.clone()));
                     }
                     self.checked
                         .symbols
                         .global_named(&ident.name)
-                        .map(|g| fx.register(format!("#{}", g.name)))
+                        .map(|g| self.global_score(fx, &g.name))
                 }
             },
             Expr::Field { base, name } => {
                 let world = self.world(fx, base).ok()?;
                 let selector = world.selector()?;
                 let field = self.field_of(base, name).ok()??;
-                (field.kind != FieldKind::Tag).then(|| Score::new(selector, name.name.clone()))
+                (field.kind != FieldKind::Tag).then(|| Score::new(selector, field.physical.clone()))
             }
             _ => None,
         }
@@ -853,7 +949,7 @@ impl Lowerer<'_> {
                     return Ok(match field.kind {
                         FieldKind::Tag => Place::Tag {
                             selector: "@s".to_owned(),
-                            tag: ident.name.clone(),
+                            tag: field.physical.clone(),
                         },
                         FieldKind::Nbt => {
                             let storage = self.record_of(fx, &World::Executor, ident.span)?;
@@ -865,14 +961,14 @@ impl Lowerer<'_> {
                                 field.ty,
                             )
                         }
-                        _ => Place::Score(Score::new("@s", ident.name.clone())),
+                        _ => Place::Score(Score::new("@s", field.physical.clone())),
                     });
                 }
                 if let Some((place, ty)) = self.nbt_of_name(fx, &ident.name) {
                     return Ok(Place::Nbt(place, ty));
                 }
                 if self.checked.symbols.global_named(&ident.name).is_some() {
-                    return Ok(Place::Score(fx.register(format!("#{}", ident.name))));
+                    return Ok(Place::Score(self.global_score(fx, &ident.name)));
                 }
                 Err(self.error(ident.span, format!("unknown name `{}`", ident.name), "here"))
             }
@@ -894,7 +990,7 @@ impl Lowerer<'_> {
                 if let World::Capture { modifiers, .. } = self.world(fx, base)? {
                     return Ok(Place::Captured {
                         modifiers,
-                        field: name.name.clone(),
+                        field: field.physical.clone(),
                         tag: field.kind == FieldKind::Tag,
                     });
                 }
@@ -902,9 +998,9 @@ impl Lowerer<'_> {
                 Ok(match field.kind {
                     FieldKind::Tag => Place::Tag {
                         selector,
-                        tag: name.name.clone(),
+                        tag: field.physical.clone(),
                     },
-                    _ => Place::Score(Score::new(selector, name.name.clone())),
+                    _ => Place::Score(Score::new(selector, field.physical.clone())),
                 })
             }
             other => Err(self.error(other.span(), "not assignable", "here")),
@@ -1149,6 +1245,31 @@ impl Lowerer<'_> {
         mode: CallMode,
         store: Option<&Score>,
     ) -> Lowered<Option<(Nbt, Ty)>> {
+        if let Some(info) = self.checked.extern_at(span) {
+            // `function <id>`, stored when its result is used. A function
+            // that does not `return` leaves the store untouched, so the
+            // store's target is zeroed first. The other pack's function may
+            // read any score, so the target is a register of this function
+            // (a local or a temporary) and never a field or a global, which
+            // gets the value after the call (spec 3.11, D47).
+            let mut command = Command::new(Body::Foreign {
+                id: info.id.clone(),
+                declared: info.cost,
+            });
+            let Some(target) = store else {
+                fx.emit(command);
+                return Ok(None);
+            };
+            let own = self.own_register(fx, target);
+            let register = if own { target.clone() } else { fx.temp() };
+            fx.emit(set(&register, 0));
+            command.modifiers.push(Modifier::store_result(&register));
+            fx.emit(command);
+            if !own {
+                fx.emit(operation(target, "=", &register));
+            }
+            return Ok(None);
+        }
         let symbols = self.checked.symbols.clone();
         let reference = self.fn_at(span)?;
         let world = match callee {

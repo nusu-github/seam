@@ -248,6 +248,7 @@ impl Checker {
             }
             Stmt::Command(command, span) => {
                 self.command(cx, &row, command, *span);
+                self.bare_extern_line(command, *span);
                 row
             }
             // Not parsed, so neither its row nor its NBT is read: the way
