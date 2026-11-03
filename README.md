@@ -299,6 +299,10 @@ speaks just enough of the protocol to stay connected as a player on the vanilla
 server, driven from a scenario by `!client <name> join`, `respawn`, `cmd <command>`,
 `mute` and `quit` (`tools/scenarios/events2.txt`, `facts-events-11.txt`).
 
+Which scenario verifies which fact, what a fake player cannot do, and the
+pitfalls of measuring on these servers are listed in
+[Compiler Internals & Game Model, section 6](docs/internals.md#6-server-verification).
+
 [`bench/`](bench/README.md) contains the benchmark data pack used to measure the
 relative execution weights of scoreboard operations, inline providers,
 predicates, storage writes, macros, and selector forks on a 26.3 server.
