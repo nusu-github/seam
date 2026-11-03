@@ -13,7 +13,7 @@
         CARPET_PLAYERS fake players. The first `run` lets the launcher
         fetch the vanilla server jar. The shipped pack stays vanilla.
 
-    mcserver.py run <server-dir> <scenario.txt> [--pack <dir>]... [--report <base>] [--fresh-world]
+    mcserver.py run <server-dir> <scenario.txt> [--pack <dir>]... [--report <base>] [--fresh-world] [--allow-warn]
         Install the packs into world/datapacks (replacing earlier seam-*
         packs; a pack directory must be named seam-*), start the server,
         send the scenario's commands one by one, record every console
@@ -24,6 +24,9 @@
         <server-dir>/reports/<scenario name without .txt>, inside the
         ignored server directory. --fresh-world deletes world/ first, for
         scenarios about a player's first join or a world's first load.
+        The run fails on a failed expectation and on any console ERROR or
+        WARN line outside BASELINE_CONSOLE (a function that does not load,
+        say); --allow-warn lets extra WARN lines pass.
 
     mcserver.py kill <server-dir>
         Kill the JVM that `run` started for this server directory and
@@ -32,7 +35,9 @@
 
 Scenario lines: a command; `# text` (kept as a heading); `!wait <seconds>`;
 `!expect <text>`; `!client <name> <verb>` (a real player, see mcclient.py);
-`!sprint-timeout <seconds>` (for the sprints after it, default SPRINT_TIMEOUT).
+`!sprint-timeout <seconds>` (for the sprints after it, default SPRINT_TIMEOUT);
+`!allow-console <text>` (console lines that contain <text> are expected
+in this scenario, anywhere in it, even a function that does not load).
 
 A `tick sprint <time>` that has not reported "Sprint completed" when the
 next command, `!client` or `!expect` comes (or the scenario ends) is
@@ -75,6 +80,38 @@ PACK_PREFIX = "seam-"
 SPRINT_START = "The game is sprinting"
 SPRINT_DONE = "Sprint completed"
 SPRINT_TIMEOUT = 600.0
+# Console lines at WARN or above, and the JVM's own warnings, which it
+# prints before the logger starts.
+CONSOLE_PROBLEM = re.compile(r"^\[[^\]]*\] \[[^\]]*/(WARN|ERROR|FATAL)\]: |^WARNING: |^ERROR: ")
+# What a clean run prints whatever the packs, on the vanilla `server` and
+# the Carpet `server-carpet` (26.3, JDK 25, Windows): the JVM's notices on
+# native access (JNA) and `sun.misc.Unsafe` (JOML), the Windows
+# performance-counter lookup, the world loader's empty key layers, the
+# offline-mode banner, and a pack of an earlier run that is gone.
+BASELINE_CONSOLE = [
+    re.compile(pattern)
+    for pattern in (
+        r"^WARNING: A restricted method in java\.lang\.System has been called$",
+        r"^WARNING: java\.lang\.System::load has been called by com\.sun\.jna\.Native ",
+        r"^WARNING: Use --enable-native-access=ALL-UNNAMED to avoid a warning ",
+        r"^WARNING: Restricted methods will be blocked in a future release ",
+        r"^WARNING: A terminally deprecated method in sun\.misc\.Unsafe has been called$",
+        r"^WARNING: sun\.misc\.Unsafe::objectFieldOffset has been called by org\.joml\.",
+        r"^WARNING: Please consider reporting this to the maintainers of class org\.joml\.",
+        r"^WARNING: sun\.misc\.Unsafe::objectFieldOffset will be removed in a future release$",
+        r"/(ERROR|WARN)\]: Unable to locate English counter names in registry Perflib ",
+        r"/ERROR\]: No key layers in MapLike\[\{\}\]$",
+        r"/WARN\]: \*\*\*\* SERVER IS RUNNING IN OFFLINE/INSECURE MODE!$",
+        r"/WARN\]: The server will make no attempt to authenticate usernames\. ",
+        r"/WARN\]: While this makes the game possible to play without internet access, ",
+        r'/WARN\]: To change this, set "online-mode" to "true" in the server\.properties file\.$',
+        r"/WARN\]: Missing data pack file/",
+    )
+]
+# A function or data pack that does not load is never baseline.
+LOAD_FAILURE = re.compile(
+    r"Failed to load function |Failed to (re)?load data ?packs?|Couldn't (load|parse) "
+)
 # The process id of the server JVM while `run` drives it.
 PID_FILE = "mcserver.pid"
 PLAYERS = 2
@@ -406,12 +443,40 @@ def strip_prefix(line: str) -> str:
     return line
 
 
+def console_problems(
+    log: list[str], allowed: list[str]
+) -> tuple[list[tuple[str, bool]], list[str], list[str]]:
+    """The console's problem lines as (extra lines with whether each is an
+    error, lines a scenario allowed, baseline lines). A line's first
+    continuation (an exception's message) is kept with it."""
+    extra: list[tuple[str, bool]] = []
+    allowed_lines: list[str] = []
+    baseline: list[str] = []
+    for i, line in enumerate(log):
+        problem = CONSOLE_PROBLEM.match(line)
+        if not problem:
+            continue
+        text = line
+        following = log[i + 1].strip() if i + 1 < len(log) else ""
+        if following and not log[i + 1].startswith("[") and not CONSOLE_PROBLEM.match(log[i + 1]):
+            text += " | " + following
+        if any(a in text for a in allowed):
+            allowed_lines.append(text)
+        elif not LOAD_FAILURE.search(line) and any(b.search(line) for b in BASELINE_CONSOLE):
+            baseline.append(text)
+        else:
+            error = problem.group(1) in ("ERROR", "FATAL") or line.startswith("ERROR: ")
+            extra.append((text, error))
+    return extra, allowed_lines, baseline
+
+
 def run(
     server: pathlib.Path,
     scenario: pathlib.Path,
     packs: list[pathlib.Path],
     report: pathlib.Path,
     fresh_world: bool = False,
+    allow_warn: bool = False,
 ) -> int:
     pid = recorded_jvm(server)
     if pid is not None:
@@ -453,6 +518,7 @@ def run(
         # reported yet.
         sprint: tuple[str, list[str]] | None = None
         sprint_timeout = SPRINT_TIMEOUT
+        allowed: list[str] = []
 
         def collected(block: list[str]) -> None:
             nonlocal sprint
@@ -491,6 +557,8 @@ def run(
                 last = [strip_prefix(output) for output in srv.drain(settle=0.2)]
                 collected(last)
                 results.append(("wait", seconds, last))
+            elif line.startswith("!allow-console"):
+                allowed.append(line[len("!allow-console") :].strip())
             elif line.startswith("!sprint-timeout"):
                 sprint_timeout = float(line.split()[1])
             elif line.startswith("!expect"):
@@ -548,16 +616,26 @@ def run(
             lines += [f"> {item[1]}"]
             lines += [f"    {output}" for output in item[2]] or ["    (no output)"]
             lines += [""]
-    errors = [l for l in srv.log if "ERROR" in l or "WARN" in l]
-    lines += (
-        ["## Console errors and warnings", ""] + [f"    {l}" for l in errors] + [""]
+    extra, allowed_lines, baseline = console_problems(srv.log, allowed)
+    errors = sum(1 for _, error in extra if error)
+    warnings = len(extra) - errors
+    console_failures = errors + (0 if allow_warn else warnings)
+    lines += ["## Console errors and warnings", ""]
+    if extra:
+        lines += ["Not in the baseline:", ""]
+        lines += [f"    {'ERROR' if error else 'WARN '} {text}" for text, error in extra]
+        lines += [""]
+    if allowed_lines:
+        lines += ["Allowed by the scenario:", ""]
+        lines += [f"    {text}" for text in allowed_lines] + [""]
+    lines += [f"{len(baseline)} baseline line(s) (BASELINE_CONSOLE), in the .log", ""]
+    summary = (
+        f"{failures} failed expectation(s); {errors} console error(s) and"
+        f" {warnings} warning(s) not in the baseline"
+        + (" (warnings allowed)" if allow_warn and warnings else "")
+        + f"; {len(allowed_lines)} allowed, {len(baseline)} baseline"
     )
-    lines += [
-        "## Summary",
-        "",
-        f"{failures} failed expectation(s); {len(errors)} console error/warning line(s)",
-        "",
-    ]
+    lines += ["## Summary", "", summary, ""]
     report.with_suffix(".md").write_text(
         "\n".join(lines), encoding="utf-8", newline="\n"
     )
@@ -565,15 +643,16 @@ def run(
         "\n".join(srv.log) + "\n", encoding="utf-8", newline="\n"
     )
     print(f"report: {report.with_suffix('.md')}")
-    print(
-        f"{failures} failed expectation(s); {len(errors)} console error/warning line(s)"
-    )
+    print(summary)
     for item in results:
         if item[0] == "expect" and not item[2]:
             print(f"FAIL: {item[1]}")
         elif item[0] == "sprint":
             print(f"FAIL: `{item[1]}` did not finish within {item[2]:.0f}s")
-    return 1 if failures else 0
+    for text, error in extra:
+        if error or not allow_warn:
+            print(f"FAIL: console {'ERROR' if error else 'WARN'}: {text}")
+    return 1 if failures or console_failures else 0
 
 
 def main(argv: list[str]) -> int:
@@ -592,6 +671,7 @@ def main(argv: list[str]) -> int:
         report = server / "reports" / scenario.stem
         rest = argv[4:]
         fresh_world = False
+        allow_warn = False
         while rest:
             flag = rest.pop(0)
             if flag == "--pack":
@@ -600,6 +680,8 @@ def main(argv: list[str]) -> int:
                 report = pathlib.Path(rest.pop(0))
             elif flag == "--fresh-world":
                 fresh_world = True
+            elif flag == "--allow-warn":
+                allow_warn = True
             else:
                 sys.exit(f"unknown flag {flag}")
         for pack in packs:
@@ -611,7 +693,7 @@ def main(argv: list[str]) -> int:
                 )
             if not pack.is_dir():
                 sys.exit(f"--pack {pack}: not a directory")
-        return run(server, scenario, packs, report, fresh_world)
+        return run(server, scenario, packs, report, fresh_world, allow_warn)
     print(__doc__)
     return 2
 
