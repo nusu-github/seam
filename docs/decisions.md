@@ -2569,3 +2569,133 @@ warnings channel, lowers each program twice in the tests, and has no node for
 store ... entity` to keep `10_boids` quiet: the store serializes the bird three
 times a tick, which is what the warning is for. One warning per site: `05_wisp`
 would print five for one field.
+
+## D49. `sweep every` for records, `poll every` for coroutines, one periodic lowering (2026-11-03)
+
+Context. [#22](https://github.com/nusu-github/seam/issues/22) and
+[#56](https://github.com/nusu-github/seam/issues/56). D30 drops a record when the
+program kills its entity; a mob killed by a player, by a vanilla `kill @e[...]`,
+by another pack or by a despawn leaves `<ns>:seam/e/<id>` in storage for good.
+Storage ids cannot be listed by a command, and an unloaded mob is invisible to
+`@e` but alive, so a sweep needs its own index and a grace before it deletes. A
+coroutine instance whose entity is unloaded when its wake comes is skipped and
+resumes only at a later wake or poll of the same coroutine (#56, reproduced on
+26.3). The design of 2026-11-02 (sections 6.2 and 12) put both on the periodic
+entry of `every` (D42). Reading the code and the 26.3 server changed it in five
+places:
+
+- The design re-armed `.wake` with `schedule ... replace`. `replace` drops every
+  tick pending for the function, not one (`tools/scenarios/sweep.txt`: two
+  `append`s at 10t and 20t run twice; the same two and a `replace` at 30t run
+  once), so the re-arm would delay the exact wakes of the other instances by up
+  to a period.
+- A lookup with `limit=1` stops at the first match (measured), but a missing id
+  has no match: each miss is a full scan, about 240 µs at 5,305 loaded entities
+  with `scores=`. The design called the lookup independent of the entity count.
+- A run of K ids reclaims at most K records a period, which the design did not
+  say.
+- The design decremented the count in `<class>/drop`, which exists only for a
+  non-player class with `nbt` fields; most coroutine owners have none.
+- `every` had been written for itself (`every_functions`), not on the shared
+  periodic entry of design 6.2.
+
+Decision.
+
+- **One periodic lowering.** `seam-lower`'s `periodic.rs` makes a function that
+  reschedules itself first and then runs its body, records it in
+  `Program::periodic`, and gives `load` its start at `1 + (k mod period)` ticks.
+  `every` blocks are numbered first, then the sweep, then the `poll every`
+  coroutines in source order, so no existing phase moves.
+- **`sweep every <time> [grace <time>]`** is an item, at most one a program, its
+  times `1t` to `2147483647t`; the grace defaults to three periods, capped at
+  `2147483647t`. With it, `<class>/new.m0` and `attach.m0` of a non-player class
+  with `nbt` fields append `{id: n}` to `<ns>:seam ids` and tag the entity
+  `<ns>.sweep.in`; `attach.m0` appends only without the tag, since the entity
+  may already be indexed by its constructor or another class's attach. A
+  player's class never appends: its record outlives a logout (D30). The id
+  comes from `<class>/new` or `attach` only; `_rt/id` for a capture indexes
+  nothing. Ids are never reused.
+- `_rt/sweep` reads `#$now` and the length of `ids`, then calls `_rt/sweep.one`
+  32 times, unrolled so that a run has a constant cost. Each call takes the
+  first entry: the macro `_rt/sweep.test` stores whether
+  `@e[scores={<ns>.id=$(id)},limit=1]` finds it (`execute store success ... if
+  entity`, a `#$` holder in a macro line, which loads and runs on 26.3). Found,
+  the entry loses its stamp `miss`. Missing, it gets `miss = #$now` if it has
+  none, and once `now - miss >= grace` the macro `_rt/sweep.drop` removes every
+  `nbt` field of every non-player class from the record and the entry. An entry
+  that stays moves to the back. K is fixed at 32.
+- With a sweep, `<class>/drop` removes every `nbt` field the sweep knows, not
+  only the class's own, and the id's entry
+  (`data remove storage <ns>:seam ids[{id:$(id0)}]`). An entity attached to a
+  second class keeps that class's fields in the same record; once the entry is
+  gone, nothing else would delete them.
+- Without a sweep, `seam build` prints one line, ``note: Grunt, Mage have nbt
+  fields and no `sweep every`; records of mobs that die outside `kill` stay in
+  storage``, from `Program::unswept`. It is not a checker warning: `check` and
+  `cost` do not print it, and a program whose mobs die only through its own
+  `kill` needs no sweep.
+- `seam cost --tick` counts the 32 lookups of a `_rt/sweep` run as world scans
+  and says so in the row's note, since `scans_world` passes over `limit=1`.
+- **`poll every <time>`** follows the row of an entity `async fn` that awaits.
+  It is an error on a synchronous function, on a global coroutine (it runs
+  without an entity and never misses a wake), on a coroutine without `await`,
+  and with a period outside `1t` to `2147483647t`. `FnDecl`'s `Debug` prints
+  `poll` only when there is one, so the build id of every existing program is
+  unchanged.
+- `#<fn>.$active` counts the running instances. The start adds one unless the
+  entity already has the coroutine's tag (a restart is not a second instance).
+  The end of an instance is `<fn>.end`, which removes one if the tag is there
+  and the count is above 0, then removes the tag: completion, `return`, `cancel`
+  and a whole-statement `kill` of the executor whose class is related to the
+  owner's (ancestor or descendant) and is not a player's call it. A player's
+  instance survives its death with its tag and is not counted out.
+  `_rt/rebuild` sets the count to 0.
+- The periodic `<fn>.every` calls `<fn>.wake` while `$active >= 1`. `.wake`
+  resumes only the instances whose wake has passed, so calling it early resumes
+  nobody, and `.wake` keeps its `append` schedules. The poll also reaches an
+  instance waiting on `await until` whose `.poll` chain broke while unloaded.
+- Drift is accepted. An owner that dies outside a program `kill`, a `detach`
+  while running and a player who never returns keep `$active` above 0, which
+  costs one `.wake` (a game-time read and a scan of the class) per period.
+  Counting again with `@e[tag=...]` is the failure of #56 itself: it misses the
+  unloaded instances. The count goes too low only after a rebuild, when an
+  unloaded instance of the old program ends; the floor at 0 keeps it from going
+  negative.
+
+Consequences. `seam_syntax::ast::{Item::Sweep, SweepDecl}` and `FnDecl::poll`;
+`seam_check::FnInfo::poll`; `seam-lower`'s `periodic.rs` (`periodic`,
+`periodic_entries`, `sweep_function`, `sweep_index`, `swept_fields`,
+`coroutine_end`, `kill_ends`, `unswept`), which replaces `events.rs`'s
+`every_functions`; `seam_mir::Program::unswept` and `seam_mir::tick::SWEEP_BATCH`.
+No example's or probe program's output changes; the new probe is
+`tools/programs/sweep.seam` with `tools/scenarios/sweep.txt`. On the vanilla
+26.3 server (40 of 40 expectations): a record outlived a vanilla `kill` for the
+grace (`sweep every 5t grace 40t`) and was gone, with its entry, 90 ticks after;
+a mob in a chunk unloaded with `forceload remove` was stamped and kept its
+record, and the stamp went the first run after the chunk loaded again; an
+attach to an indexed mob added no entry, and a program `kill` left `{}` and no
+entry; a `poll every 20t` coroutine whose `await 30t` passed while unloaded
+resumed within 20 ticks of the reload, and a plain one with `await 40t` on the
+same entity did not; two instances started together resumed 30 and 50 ticks
+after their start; `$active` followed start, restart, completion, `cancel` and
+`kill`. With the tick frozen, `forceload remove` unloaded the boss's chunk
+within 5 seconds, but in the first run left the mage of the same chunk loaded
+after 5 seconds, until ticks were stepped; the scenario checks the mage's
+absence after stepping. Spec 3.3, 3.8, 3.9, 3.10,
+3.12; syntax 2, 4, 9; internals 3.1, 3.2, 3.7. Left for later: the stale
+program counter of an unloaded instance after a rebuild (its tag survives
+`cancel_all`, and a later wake of another instance resumes it at the old `pc`),
+and K or the scan cost under many missing ids measured on a large world.
+
+Alternatives. Re-arming `.wake` with `replace`, as designed: shown above to
+drop the other instances' wakes. A conditional re-arm of `<fn>.every` from
+`start`: it needs restart logic and gains nothing over an always-running
+function whose idle cost is one command a period. Recounting `$active` from
+the loaded instances: misses the unloaded ones. A configurable K, or a loop
+until `ids` is done: the first is a knob without a measurement behind it, the
+second makes the run's cost depend on the index. A default grace fixed in
+time (`3d`) or a required `grace`: the author chose three periods and the
+documentation of the risk. Indexing at the first `record_of`: `record_of`
+names a record and allocates nothing, so the constructor and `attach` are the
+only places a record starts. Leaving the id in `ids` at a program `kill`: the
+entry would cost a full scan at every visit until the grace runs out.

@@ -77,7 +77,7 @@ import "lib/zone"       // lib/zone.seam (inherits namespace `arena`)
 | **Enumeration** | `enum Name { Variant1, Variant2 = 5 }` | Declares an integer-backed enumeration ([Section 5](#_5-globals-and-constants)). |
 | **Entry point** | `tick { ... }`<br>`load { ... }`<br>`every <time> { ... }` | Runs every tick (`#minecraft:tick`), on pack load (`#minecraft:load`), or every `<time>` via `/schedule` ([spec 3.10](spec.md#_3-10-entry-points-and-pack-boundaries)). |
 | **Event handler** | `on Player.<event> [filter] [at this] [cost <= N] { ... }`<br>`on trigger <name>[(v: int)] [at this] [cost <= N] { ... }` | Runs when a player action, scoreboard criterion, or `/trigger` fires ([Section 9](#_9-events-and-periodic-tasks)). |
-| **Record sweep** | `sweep every <time> [grace <time>]` | Opt-in periodic garbage collection of `<ns>:seam/e/<id>` NBT records for non-player entities that died outside `kill` ([spec 3.3](spec.md#_3-3-entities-classes-and-multiplicity)). |
+| **Record sweep** | `sweep every <time> [grace <time>]` | At most one per program. Deletes the `<ns>:seam/e/<id>` records of non-player entities missing for the grace (default three periods), 32 ids a run ([spec 3.3](spec.md#_3-3-entities-classes-and-multiplicity), [Section 9](#_9-events-and-periodic-tasks)). |
 
 ---
 
@@ -155,7 +155,7 @@ extern fn [ "#" ] resource ( ) [ -> "int" ] [ row ] [ "cost" "<=" INT ]
    - `at` or `at this` — Required execution position (`at` requires any valid position; `at this` requires the current executor's own position and rotation, and is supported on both synchronous functions and entity `async fn` coroutines).
    - `in <dimension>` — Required dimension (e.g. `in minecraft:the_nether`; not allowed on `async fn`).
    - Omitting the row requires no context (`{ this: none, at: none, in: any }`). `tick`, `load`, and `every` cannot declare a row.
-5. **Unloaded coroutine polling (`poll every <time>`):** Optional on entity `async fn` declarations ([spec 3.8](spec.md#_3-8-multi-tick-control-flow-flat-async)). Keeps rescheduling `.wake` every `<time>` while active instances exist so coroutines whose wake tick passed while unloaded resume after reloading.
+5. **Unloaded coroutine polling (`poll every <time>`):** Optional on an entity `async fn` that awaits ([spec 3.8](spec.md#_3-8-multi-tick-control-flow-flat-async)); an error on a synchronous function and on a global coroutine. A periodic function `<fn>.every` calls the wake dispatcher every `<time>` while `#<fn>.$active` (the running instances) is above 0, so an instance whose wake passed while it was unloaded resumes within `<time>` of being loaded again. `.wake` itself keeps its `append` schedule.
 6. **Contract & cost clauses ([spec 3.7](spec.md#_3-7-contracts)):** Follow the row in any order:
 
 | Clause | Allowed on | Meaning |
@@ -450,7 +450,9 @@ declared entity class:
 
 All `on` handlers execute with context row `{ this: <Class>, at: this, in: any }`
 ([spec 3.12](spec.md#_3-12-events)). `every <time>` executes with
-`{ this: none, at: none, in: any }`.
+`{ this: none, at: none, in: any }`. `every` blocks, the record sweep and
+`poll every` share one lowering: a function that reschedules itself first,
+started from `load` at its phase among the entries of its period.
 
 | Form | Placement | Lowering & Cost category |
 |---|---|---|
@@ -460,6 +462,8 @@ All `on` handlers execute with context row `{ this: <Class>, at: this, in: any }
 | `on trigger <name>[(v: int)] { ... }` | Top-level | `trigger` objective `<ns>.t.<name>` scanned and re-enabled over `@a` in `<ns>:_ev/scan` (`per tick`); one handler per name; `0` is the value at rest and fires nothing. |
 | `on change <field> { ... }` | Inside `entity <Class>` | Compares `score` field `<field>` against shadow `<ns>.prev.<field>` in `<ns>:tick`; provides `old(<field>)` (`per tick`). |
 | `every <time> { ... }` | Top-level | Self-rescheduling `/schedule` function `<ns>:every/<n>` with staggered start phase in `load` (`per tick`: `(1 + body) / period`). |
+| `sweep every <time> [grace <time>]` | Top-level, once | Self-rescheduling `<ns>:_rt/sweep`, started after the `every` blocks: looks up 32 indexed record ids a run, each a world scan when missing (`per tick`: `(1 + body) / period`, 32 scans a run). |
+| `async fn f() [row] poll every <time> { ... }` | On an entity coroutine | Self-rescheduling `<fn>.every`, started after the sweep: calls `<fn>.wake` while `#<fn>.$active >= 1` (`per tick`: `(1 + body) / period`). |
 
 ---
 
