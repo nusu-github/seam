@@ -1,0 +1,18 @@
+---
+source: crates/seam/tests/examples.rs
+expression: tick_of(path)
+input_file: tools/programs/every.seam
+---
+per tick
+  tick            4
+  sleeper.wake    9   (coroutine, when a wake is due)
+  sleeper.poll    9   (coroutine, while one waits on a condition)
+  every/0 (5t)    4 / 5
+  every/1 (5t)    4 / 5
+  every/2 (5t)    4 / 5
+  every/3 (20t)   3 / 20
+  every/4 (3t)    unbounded
+  every/5 (10t)   8 / 10
+  total           22 + 4 / 5 + 4 / 5 + 4 / 5 + 3 / 20 + 8 / 10 + unbounded
+  scans per tick  0 + unbounded
+  chain limit     65536 (the default)

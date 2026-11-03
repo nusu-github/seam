@@ -1,0 +1,24 @@
+---
+source: crates/seam/tests/examples.rs
+expression: tick_of(path)
+input_file: tools/programs/events.seam
+---
+per tick
+  total                                          0
+  scans per tick                                 0
+  chain limit                                    65536 (the default)
+per event
+  on Player.kill of Grunt                        4
+  on Hero.kill of Grunt                          3
+  on Player.killed by Grunt                      3
+  on Player.hurt by Grunt                        3
+  on Player.consume minecraft:golden_apple       4
+  on Player.place #minecraft:logs                3
+  on Player.use_on minecraft:crafting_table      3
+  on Player.inventory                            3
+  on Player.dimension minecraft:the_nether       4
+  on Player.sleep                                3
+  on Player.tame                                 3
+  on Player.trade                                3
+  on Player.advancement minecraft:using_item     4
+  on Player.advancement minecraft:shot_crossbow  3

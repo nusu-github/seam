@@ -607,22 +607,25 @@ tick schedule alongside occurrence-driven event handlers:
 
 ```text
 per tick
-  tick                      18 + 7*|Grunt|
-  _ev/scan                   8 + Σ fired*(1 + body)        (4 handlers)
-  Grunt.change (hp)          5 + |Grunt|                    scans: 2
-  every/0 (1s)              (1 + 12) / 20
-  grunt/attack.wake          3 + 4*|Grunt running|          (coroutine)
-  total                     27 + 8*|Grunt| + 4*|Grunt running| + Σ fired*... ; scans per tick: 3
+  _ev/scan        3 + 3*|@e[type=player,scores={ar.t.ready=1..}]|
+  on change       6 + 3*|@e[type=zombie,tag=ar.Grunt]|
+  tick            2 + 7*|@e[type=zombie,tag=ar.Grunt]|
+  attack.wake     9   (coroutine, when a wake is due)
+  every/0 (20t)   13 / 20
+  total           20 + 10*|@e[type=zombie,tag=ar.Grunt]| + 13 / 20
+  scans per tick  3
+  with `assume`   520 + 13 / 20
+  chain limit     65536 (the default)
 per event
-  on Player.kill of Grunt    1 + 7
-  on trigger ready           1 + 4
+  on Player.kill of Grunt  3
+  on trigger ready         3
 ```
 
-- **`|<selector>|` / `|<Class>|`:** Runtime number of entities matched by the
-  selector or class. In source code (`assume` clauses), write `count(<selector>)`.
-- **`scans per tick`:** Number of whole-world `@e` selector scans executed per
-  tick (selectors with `limit = 1` or a fixed `x, y, z, distance` chunk filter
-  do not scale with total world entity count).
+- **`|<selector>|`:** Runtime number of entities matched by the selector. In
+  source code (`assume` clauses), write `count(<selector>)`.
+- **`scans per tick`:** Number of selector evaluations per tick that walk every
+  loaded entity. `@e` with `type=player`, with `limit = 1`, with a bound `distance`
+  or with a box does not count; each counted one costs about 0.03 µs per entity.
 - **`declared`:** Marks a cost bound supplied by an `extern fn ... cost <= N`
   declaration.
 - **`+ ?`:** Indicates an unbounded or undeclared external cost (a `while` loop,

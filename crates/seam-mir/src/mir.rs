@@ -25,6 +25,17 @@ pub struct Program {
     /// Other files of the pack the compiler owns, by path below the pack
     /// root: the advancements of event handlers (`data/<ns>/advancement/on/`).
     pub resources: BTreeMap<String, String>,
+    /// The `every` functions and their periods in ticks, for `seam cost --tick`.
+    pub periodic: Vec<(FnId, u64)>,
+    /// Every event handler and how it reads in the source.
+    pub events: Vec<(FnId, String)>,
+    /// How many commands at the start of `<ns>:tick` the compiler wrote: the
+    /// call of `_ev/scan` and the `on change` lines.
+    pub tick_generated: usize,
+    /// The largest bound of every selector an `assume` names.
+    pub assumes: BTreeMap<String, u64>,
+    /// `--chain-limit`: the value `load` gives `max_command_sequence_length`.
+    pub chain_limit: Option<u64>,
 }
 
 impl Program {
@@ -36,7 +47,27 @@ impl Program {
             tick: Vec::new(),
             load: Vec::new(),
             resources: BTreeMap::new(),
+            periodic: Vec::new(),
+            events: Vec::new(),
+            tick_generated: 0,
+            assumes: BTreeMap::new(),
+            chain_limit: None,
         }
+    }
+
+    /// `--chain-limit N`: a function of its own, first in `#minecraft:load`. A
+    /// chain reads the limit when it starts, and each function of a tag is a
+    /// chain, so `load` then runs under the new limit too.
+    pub fn set_chain_limit(&mut self, limit: u64) {
+        self.chain_limit = Some(limit);
+        let id = self.add_function(Function {
+            path: "_rt/chain_limit".to_owned(),
+            row: Row::EMPTY,
+            commands: vec![Command::raw(format!(
+                "gamerule max_command_sequence_length {limit}"
+            ))],
+        });
+        self.load.insert(0, id);
     }
 
     pub fn add_function(&mut self, function: Function) -> FnId {

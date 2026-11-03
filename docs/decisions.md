@@ -2298,3 +2298,53 @@ Output of every existing program is unchanged.
 Alternatives. A counter in the tick function: pays every tick and shows in the
 tick's chain. `every 1s as Grunt`: decided against on 2026-11-02, a `for` in the
 body says the same and shows its scan.
+
+## D43. `seam cost --tick` and `seam build --chain-limit` (2026-11-03)
+
+Context. D21 item 3 and [#94](https://github.com/nusu-github/seam/issues/94). With
+the entries of v0.3 the question is no longer the chain of one function but what
+one tick costs in total, and where the time that no chain shows goes.
+
+Decision.
+
+- `seam cost --tick` adds `chain_cost` up by entry point, from what the lowering
+  records (`Program::periodic`, `events`, `tick_generated`, `assumes`). `<ns>:tick`
+  is split into `_ev/scan`, `on change` and the user's blocks, whose sum is the
+  function's chain. Coroutine `.wake` and `.poll` rows count as if due on this tick:
+  a worst case, as every chain here is. `every` is printed as `(cost) / period`, and
+  the total keeps those fractions apart, exactly, instead of rounding them.
+- **`scans per tick`** counts the evaluations of selectors that walk every loaded
+  entity: `seam_mc::selector::scans_world`, over modifiers, entity conditions and
+  the text of raw commands, multiplied by the forks around them. Not a scan:
+  `type=player` (the player list), `limit=1` on `@e`, a bound `distance` and a box
+  (the chunk index). A bound `distance` is new against the design, which named only
+  `x,y,z,distance`: `EntitySelectorParser` makes an `AABB` from any upper bound. A
+  `limit=1` with a `sort` order is a scan: `getResultLimit` stops early only in
+  arbitrary order.
+- Rows show the selector as generated, not a shorthand `|Grunt|`, so that a term
+  can be pasted into `assume count(...)`. With `assume` clauses, a `with assume` row
+  substitutes the largest bound of each selector they name, for the whole program,
+  because a clause holds only for its own function and the report is a worst case.
+  There is no `--assume` flag: the clauses are already in the source. A row that
+  recurses makes the totals say `+ unbounded`, since they are then lower bounds.
+- `per event` lists every handler, not only the action handlers as the first text
+  said: what one firing costs is the question for all of them. Only an action
+  handler is paid there alone.
+- No time column: time is not a contract (D21), and the scan count is what points
+  at it.
+- `--chain-limit N` adds a function `_rt/chain_limit` with the gamerule, first in
+  `#minecraft:load`, after the lowering, so `cost` clauses are untouched. Not a line
+  of `load`: a chain reads the limit when it starts, so the running `load` would stay
+  under the old one on the first load, and each function of a tag is its own chain.
+  The value is limited to 32 bits. `seam cost --tick` warns when the constant total
+  with the `assume` bounds is above the limit.
+
+Consequences. `seam_mir::tick::tick_report`, `Cost::substitute`, `world_scans`,
+`Program::set_chain_limit`; `tools/programs/long_chain.seam` with
+`tools/scenarios/chain-limit-flag.txt`; `--tick` snapshots of `examples/` and the
+event probes; spec 3.9, syntax 12. Output of every build without the flag is
+unchanged.
+
+Alternatives. A `Grunt.change (hp)` row per class and field: the lines are one
+run in the tick, and their chain is one number. A rounded decimal for `every`:
+`4 / 5` is exact and says the period.

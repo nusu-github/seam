@@ -29,5 +29,5 @@ pub use seam_base::{ctx, diag, source, types};
 pub use seam_check as check;
 pub use seam_lower as lower;
 pub use seam_mc as mc;
-pub use seam_mir::{cost, emit, examples, mir};
+pub use seam_mir::{cost, emit, examples, mir, tick};
 pub use seam_syntax as syntax;

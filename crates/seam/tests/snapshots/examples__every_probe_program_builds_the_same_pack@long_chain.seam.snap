@@ -1,0 +1,93 @@
+---
+source: crates/seam/tests/examples.rs
+expression: packs(path)
+input_file: tools/programs/long_chain.seam
+---
+######## release
+
+==> data/lc/function/load.mcfunction <==
+# lc:load  {}
+scoreboard objectives add lc.seam dummy
+execute unless score #n lc.seam = #n lc.seam run scoreboard players set #n lc.seam 0
+scoreboard players set #n lc.seam 0
+function lc:long
+
+==> data/lc/function/long.0.mcfunction <==
+# lc:long.0  {}
+scoreboard players add #n lc.seam 1
+scoreboard players add #long.i lc.seam 1
+execute if score #long.i lc.seam matches ..29999 run function lc:long.0
+
+==> data/lc/function/long.mcfunction <==
+# lc:long  {}
+scoreboard players set #long.i lc.seam 0
+execute if score #long.i lc.seam matches ..29999 run function lc:long.0
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "lc:load"
+  ]
+}
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "lc (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}
+
+######## debug
+
+==> data/lc/function/_dbg/long.arith.mcfunction <==
+# lc:_dbg/long.arith  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"long: n + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/lc/function/load.mcfunction <==
+# lc:load  {}
+scoreboard objectives add lc.seam dummy
+execute unless score #n lc.seam = #n lc.seam run scoreboard players set #n lc.seam 0
+scoreboard players set #n lc.seam 0
+function lc:long
+
+==> data/lc/function/long.0.mcfunction <==
+# lc:long.0  {}
+execute store success score #long.$ok lc.seam store result score #n lc.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#n"},score:"lc.seam"},1]}
+execute if score #long.$ok lc.seam matches 0 run function lc:_dbg/long.arith
+scoreboard players add #long.i lc.seam 1
+execute if score #long.i lc.seam matches ..29999 run function lc:long.0
+
+==> data/lc/function/long.mcfunction <==
+# lc:long  {}
+scoreboard players set #long.i lc.seam 0
+execute if score #long.i lc.seam matches ..29999 run function lc:long.0
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "lc:load"
+  ]
+}
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "lc (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}

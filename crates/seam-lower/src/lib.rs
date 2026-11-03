@@ -775,6 +775,7 @@ impl<'a> Lowerer<'a> {
             self.check_costs();
         }
         self.check_paths();
+        self.report_tables();
     }
 
     /// Two functions on one path would overwrite each other's file: a class
@@ -1005,6 +1006,7 @@ impl<'a> Lowerer<'a> {
             first.push(Command::new(Body::Call(scan)));
         }
         first.extend(self.change_scan());
+        self.program.tick_generated = first.len();
         tick_commands.splice(0..0, first);
         let everies = self.every_functions();
         let mut fx = FnLower::new("load", None, &self.objective, &self.storage);

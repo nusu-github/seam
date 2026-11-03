@@ -1,0 +1,231 @@
+//! `seam cost --tick` (spec 3.9, D43): what one tick costs in total, and what
+//! each event costs when it happens. It adds up `chain_cost` by entry point.
+//! A chain is what the game limits; the world's entity count does not appear
+//! in one, so the scans that grow with it are counted apart.
+
+use std::collections::BTreeMap;
+
+use crate::cost::{Cost, CostError, chain_cost, commands_cost, world_scans};
+use crate::mir::{Body, FnId, Program};
+
+/// The limit the game starts with, `max_command_sequence_length`.
+pub const DEFAULT_CHAIN_LIMIT: u64 = 65536;
+
+/// One row of the per-tick table: its label, its cost, and the period it is
+/// amortized over.
+struct Row {
+    label: String,
+    cost: Result<Cost, CostError>,
+    scans: Result<Cost, CostError>,
+    period: Option<u64>,
+    note: &'static str,
+}
+
+fn function_row(program: &Program, id: FnId, period: Option<u64>, note: &'static str) -> Row {
+    let path = &program.function(id).path;
+    let label = match period {
+        Some(ticks) => format!("{path} ({ticks}t)"),
+        None => path.clone(),
+    };
+    Row {
+        label,
+        cost: chain_cost(program, id),
+        scans: world_scans(program, id),
+        period,
+        note,
+    }
+}
+
+/// `<ns>:tick`, split into the rows a reader asks about: the scan of the
+/// events, the `on change` lines, and the user's blocks with the call.
+fn tick_rows(program: &Program, id: FnId) -> Vec<Row> {
+    let commands = &program.function(id).commands;
+    let generated = program.tick_generated.min(commands.len());
+    let (scans, user) = commands.split_at(generated);
+    let mut rows = Vec::new();
+    let is_event_scan = |command: &crate::mir::Command| matches!(&command.body, Body::Call(callee) if program.function(*callee).path == "_ev/scan");
+    let (events, changes) = match scans.first() {
+        Some(first) if is_event_scan(first) => scans.split_at(1),
+        _ => scans.split_at(0),
+    };
+    if !events.is_empty() {
+        rows.push(Row {
+            label: "_ev/scan".to_owned(),
+            cost: commands_cost(program, events),
+            scans: commands_scans(program, events),
+            period: None,
+            note: "",
+        });
+    }
+    if !changes.is_empty() {
+        rows.push(Row {
+            label: "on change".to_owned(),
+            cost: commands_cost(program, changes),
+            scans: commands_scans(program, changes),
+            period: None,
+            note: "",
+        });
+    }
+    let mut cost = commands_cost(program, user);
+    if let Ok(cost) = &mut cost {
+        cost.add(&Cost::constant(1));
+    }
+    rows.push(Row {
+        label: program.function(id).path.clone(),
+        cost,
+        scans: commands_scans(program, user),
+        period: None,
+        note: "",
+    });
+    rows
+}
+
+fn commands_scans(program: &Program, commands: &[crate::mir::Command]) -> Result<Cost, CostError> {
+    crate::cost::commands_scans(program, commands)
+}
+
+fn show(cost: &Result<Cost, CostError>) -> String {
+    match cost {
+        Ok(cost) => cost.to_string(),
+        Err(_) => "unbounded".to_owned(),
+    }
+}
+
+/// `(cost) / period`, or the cost itself.
+fn amortized(cost: &Cost, period: u64) -> String {
+    if period == 1 {
+        cost.to_string()
+    } else if cost.terms.is_empty() && cost.unknown == 0 {
+        format!("{} / {period}", cost.constant)
+    } else {
+        format!("({cost}) / {period}")
+    }
+}
+
+/// A sum of an integer part and amortized parts, in order, with the `assume`
+/// bounds substituted when given.
+fn total_text(
+    whole: &Cost,
+    parts: &[(Cost, u64)],
+    bounds: Option<&BTreeMap<String, u64>>,
+) -> String {
+    let apply = |cost: &Cost| bounds.map_or_else(|| cost.clone(), |b| cost.substitute(b));
+    let mut text = apply(whole).to_string();
+    for (cost, period) in parts {
+        text.push_str(" + ");
+        text.push_str(&amortized(&apply(cost), *period));
+    }
+    text
+}
+
+/// The report of `seam cost --tick`.
+pub fn tick_report(program: &Program) -> String {
+    let mut rows: Vec<Row> = Vec::new();
+    for id in &program.tick {
+        rows.extend(tick_rows(program, *id));
+    }
+    for (index, function) in program.functions.iter().enumerate() {
+        let id = FnId(index);
+        if function.path.ends_with(".wake") {
+            rows.push(function_row(
+                program,
+                id,
+                None,
+                "coroutine, when a wake is due",
+            ));
+        } else if function.path.ends_with(".poll") {
+            rows.push(function_row(
+                program,
+                id,
+                None,
+                "coroutine, while one waits on a condition",
+            ));
+        }
+    }
+    for (id, period) in &program.periodic {
+        rows.push(function_row(program, *id, Some(*period), ""));
+    }
+    let mut out = String::from("per tick\n");
+    let width = rows
+        .iter()
+        .map(|row| row.label.len())
+        .chain(program.events.iter().map(|(_, label)| label.len()))
+        .max()
+        .unwrap_or(0)
+        .max("scans per tick".len());
+    let mut whole = Cost::default();
+    let mut parts: Vec<(Cost, u64)> = Vec::new();
+    let mut scans = Cost::default();
+    let mut scan_parts: Vec<(Cost, u64)> = Vec::new();
+    let mut unbounded = false;
+    for row in &rows {
+        let shown = match (&row.cost, row.period) {
+            (Ok(cost), Some(period)) => amortized(cost, period),
+            (cost, _) => show(cost),
+        };
+        let note = if row.note.is_empty() {
+            String::new()
+        } else {
+            format!("   ({})", row.note)
+        };
+        out.push_str(&format!("  {:<width$}  {shown}{note}\n", row.label));
+        match (&row.cost, row.period) {
+            (Ok(cost), Some(period)) if period > 1 => parts.push((cost.clone(), period)),
+            (Ok(cost), _) => whole.add(cost),
+            (Err(_), _) => unbounded = true,
+        }
+        match (&row.scans, row.period) {
+            (Ok(cost), Some(period)) if period > 1 => {
+                if cost.constant > 0 || !cost.terms.is_empty() || cost.unknown > 0 {
+                    scan_parts.push((cost.clone(), period));
+                }
+            }
+            (Ok(cost), _) => scans.add(cost),
+            (Err(_), _) => unbounded = true,
+        }
+    }
+    // A row that recurses has no number; what is printed is then a lower bound.
+    let open = if unbounded { " + unbounded" } else { "" };
+    let bounds = &program.assumes;
+    out.push_str(&format!(
+        "  {:<width$}  {}{open}\n",
+        "total",
+        total_text(&whole, &parts, None)
+    ));
+    out.push_str(&format!(
+        "  {:<width$}  {}{open}\n",
+        "scans per tick",
+        total_text(&scans, &scan_parts, None)
+    ));
+    if !bounds.is_empty() {
+        out.push_str(&format!(
+            "  {:<width$}  {}{open}\n",
+            "with `assume`",
+            total_text(&whole, &parts, Some(bounds))
+        ));
+    }
+    let limit = program.chain_limit.unwrap_or(DEFAULT_CHAIN_LIMIT);
+    let note = if program.chain_limit.is_some() {
+        format!("{DEFAULT_CHAIN_LIMIT} by default")
+    } else {
+        "the default".to_owned()
+    };
+    out.push_str(&format!("  {:<width$}  {limit} ({note})\n", "chain limit"));
+    let bound = whole.substitute(&program.assumes);
+    if bound.constant > limit {
+        out.push_str(&format!(
+            "warning: {} commands in one tick is above the chain limit of {limit} in any one function, if they run in one\n",
+            bound.constant
+        ));
+    }
+    if !program.events.is_empty() {
+        out.push_str("per event\n");
+        for (id, label) in &program.events {
+            out.push_str(&format!(
+                "  {label:<width$}  {}\n",
+                show(&chain_cost(program, *id))
+            ));
+        }
+    }
+    out
+}

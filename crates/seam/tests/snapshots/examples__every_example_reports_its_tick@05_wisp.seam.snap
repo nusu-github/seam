@@ -1,0 +1,10 @@
+---
+source: crates/seam/tests/examples.rs
+expression: tick_of(path)
+input_file: examples/05_wisp.seam
+---
+per tick
+  tick            4 + 41*|@a|*|@e[type=allay,tag=wisp.Wisp,distance=..16]|
+  total           4 + 41*|@a|*|@e[type=allay,tag=wisp.Wisp,distance=..16]|
+  scans per tick  0
+  chain limit     65536 (the default)

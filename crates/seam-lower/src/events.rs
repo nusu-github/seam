@@ -241,6 +241,60 @@ impl Lowerer<'_> {
         Some(scan)
     }
 
+    /// What `seam cost --tick` reads: the handlers as the source writes them,
+    /// and the largest bound of each selector an `assume` names, because the
+    /// report is a worst case and each clause holds for its own function.
+    pub(super) fn report_tables(&mut self) {
+        let symbols = self.checked.symbols.clone();
+        for (index, meta) in symbols.handler_meta.iter().enumerate() {
+            let id = self.fn_ids[&FnRef::Handler(index)];
+            let class = symbols.classes.name(meta.class);
+            let label = match &meta.target {
+                HandlerTarget::None => format!("on {class}.{}", meta.event),
+                HandlerTarget::Class(other) => {
+                    let word = if meta.event == "kill" { "of" } else { "by" };
+                    format!(
+                        "on {class}.{} {word} {}",
+                        meta.event,
+                        symbols.classes.name(*other)
+                    )
+                }
+                HandlerTarget::Resource { id, tag } => {
+                    let hash = if *tag { "#" } else { "" };
+                    format!("on {class}.{} {hash}{id}", meta.event)
+                }
+                HandlerTarget::Advancement { trigger, .. } => {
+                    format!("on {class}.advancement {trigger}")
+                }
+                HandlerTarget::Criterion(criterion) => format!("on {class}.stat {criterion}"),
+                HandlerTarget::Trigger { name, .. } => format!("on trigger {name}"),
+                HandlerTarget::Change { field } => format!("on change {field} ({class})"),
+            };
+            self.program.events.push((id, label));
+        }
+        if self.profile != super::Profile::Release {
+            return;
+        }
+        for (reference, decl) in self.declared_functions() {
+            let this = match symbols.function(reference).row.this {
+                This::Entity(class) => Some(class),
+                This::None => None,
+            };
+            let name = symbols.function(reference).name.clone();
+            // A clause the lowering cannot read is an error only under a `cost`
+            // clause, which `check_costs` has already reported.
+            let reported = self.errors.len();
+            for (selector, bound) in self.assumed_bounds(decl, &name, this) {
+                self.program
+                    .assumes
+                    .entry(selector)
+                    .and_modify(|known| *known = (*known).max(bound))
+                    .or_insert(bound);
+            }
+            self.errors.truncate(reported);
+        }
+    }
+
     /// `<ns>:every/<k>` for each `every` block (spec 3.12, D42), and the lines
     /// of `load` that start them. The function reschedules itself first, so
     /// that the period survives a body cut short by the chain limit. `load`
@@ -268,6 +322,7 @@ impl Lowerer<'_> {
             let commands = fx.finish();
             let id = self.add_function(path, Row::EMPTY);
             self.set_commands(id, commands);
+            self.program.periodic.push((id, *period));
             let nth = of_period.entry(*period).or_insert(0);
             let phase = 1 + *nth % period;
             *nth += 1;

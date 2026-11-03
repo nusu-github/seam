@@ -614,16 +614,24 @@ printed as `+ ?` (e.g. `6 + ?`). Declaring the target with `extern fn ... cost <
 
 - **`seam cost --tick <file.seam>`** groups entry points into two tables:
   - **`per tick`:** sums the symbolic chain costs of all entry points that run on
-    a tick schedule—user `tick` blocks, the criteria/trigger scanner `_ev/scan`,
-    `on change` field scanners, `every <time>` blocks (amortized as
-    `(1 + body) / period`), active coroutine `.wake`/`.poll` dispatchers, and
-    `_rt/sweep`—and reports `scans per tick` (the number of whole-world `@e`
-    selector scans performed per tick).
-  - **`per event`:** lists the per-occurrence chain cost (`1 + body`) of each
-    advancement-backed `on <PlayerClass>.<event>` handler.
+    a tick schedule: the criteria/trigger scanner `_ev/scan`, the `on change` lines,
+    user `tick` blocks, every coroutine `.wake` and `.poll` as if due on this tick,
+    and `every <time>` blocks, amortized as `(1 + body) / period`. It reports
+    `scans per tick`: the selector evaluations that walk every loaded entity (`@e`
+    and `@n`, except with `type=player`, which walks the player list, `limit=1` on
+    `@e` in no `sort` order, a bound `distance`, or a box). A scan is not a chain cost, and it costs
+    about 0.03 µs per loaded entity. With `assume` clauses, a row substitutes their
+    largest bound for each selector they name. A row that recurses is `unbounded`,
+    and the totals then say `+ unbounded`: what they print is a lower bound.
+  - **`per event`:** lists the chain of one occurrence of each handler. An action
+    handler is paid only there; a scanned handler's or `on change` handler's cost
+    is already in its row of `per tick`, multiplied by the selector that fires it.
 - **`seam build --chain-limit <N>`** emits `gamerule max_command_sequence_length <N>`
-  at the beginning of `<ns>:load` and sets the reference limit displayed by
-  `seam cost --tick` (default `65536`).
+  in `<ns>:_rt/chain_limit`, first in `#minecraft:load`: a chain reads the limit when
+  it starts and each function of the tag is a chain, so `<ns>:load` runs under it too.
+  `seam cost --tick --chain-limit <N>` compares against it (default `65536`). A higher limit is paid in time, 0.2 to 0.5 µs per
+  command. `cost <= M` and `seam cost` are unchanged. Another pack that sets the rule
+  wins by order, and Seam does not see it.
 - **Check-first, commit-last lowering order.**
   When a command chain exceeds `max_command_sequence_length`, Minecraft stops the
   chain immediately without rolling back earlier writes. To minimize partial

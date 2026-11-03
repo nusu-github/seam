@@ -2088,6 +2088,121 @@ fn every_reschedules_itself_first_and_load_starts_each_at_its_phase() {
     assert_eq!(cost_of(body, "every/0"), "3");
 }
 
+/// `seam cost --tick` of `HEADER` plus `body`.
+fn tick_report_of(body: &str) -> String {
+    let source = format!("{HEADER}{body}");
+    let file = SourceFile::new("t.seam", source);
+    let module = parse(&file).unwrap_or_else(|d| panic!("{}", diag::render(&file, &d)));
+    let checked = check(&module).unwrap_or_else(|d| panic!("{}", diag::render(&file, &d)));
+    let program = lower(&module, &checked, Profile::Release)
+        .unwrap_or_else(|d| panic!("{}", diag::render(&file, &d)));
+    seam::tick::tick_report(&program)
+}
+
+#[test]
+fn the_tick_report_adds_up_the_entry_points_and_counts_the_scans() {
+    // #94, D43: `tick` split into what the compiler wrote and the user's
+    // blocks; `every` amortized; `@e` over a class is a scan, over players or
+    // with `limit=1` not; events apart.
+    let body = "score n: int\non Player.death { n = 1 }\nentity G : minecraft:zombie { score hp: int\n on change hp { n = 2 } }\non Player.kill of Boss { n = 3 }\ntick { for b in @e[Boss] { b.hit(1) } }\nevery 1s { kill @e[tag=t.Boss,limit=1] }\nevery 5t { for b in @e[Boss] { b.hit(2) } }\n";
+    let report = tick_report_of(body);
+    let row = |label: &str| {
+        report
+            .lines()
+            .find(|line| line.trim_start().starts_with(label))
+            .map(|line| line.trim_start()[label.len()..].trim().to_owned())
+            .unwrap_or_else(|| panic!("no {label} in {report}"))
+    };
+    assert_eq!(
+        row("_ev/scan"),
+        "3 + 3*|@e[type=player,scores={t.ev.death=1..}]|",
+        "{report}"
+    );
+    assert!(
+        row("on change").contains("|@e[type=zombie,tag=t.G,scores={hp=-2147483648..}]|"),
+        "{report}"
+    );
+    assert!(row("every/0 (20t)").ends_with("/ 20"), "{report}");
+    assert!(row("every/1 (5t)").contains(") / 5"), "{report}");
+    // The `on change` line, the user's fork, `Boss`'s coroutine wake and poll
+    // (in `HEADER`), and a fork per period of `every/1`.
+    assert_eq!(row("scans per tick"), "4 + 1 / 5", "{report}");
+    assert_eq!(row("chain limit"), "65536 (the default)", "{report}");
+    assert_eq!(row("on Player.kill of Boss"), "3", "{report}");
+    assert_eq!(row("on Player.death"), "3", "{report}");
+    assert_eq!(row("on change hp (G)"), "4", "{report}");
+    assert!(
+        report.find("per tick").unwrap() < report.find("per event").unwrap(),
+        "{report}"
+    );
+    // No handler, no scan: only the tick's own row and the total.
+    let report = tick_report_of("score n: int\ntick { n = 1 }\n");
+    assert!(
+        !report.contains("_ev/scan") && !report.contains("per event"),
+        "{report}"
+    );
+}
+
+#[test]
+fn the_chain_limit_is_a_function_first_in_the_load_tag() {
+    // A chain reads the limit when it starts, so the rule set inside `load`
+    // would not reach `load` itself.
+    let source = format!("{HEADER}score n: int\n");
+    let file = SourceFile::new("t.seam", source);
+    let module = parse(&file).unwrap_or_else(|d| panic!("{}", diag::render(&file, &d)));
+    let checked = check(&module).unwrap_or_else(|d| panic!("{}", diag::render(&file, &d)));
+    let mut program = lower(&module, &checked, Profile::Release)
+        .unwrap_or_else(|d| panic!("{}", diag::render(&file, &d)));
+    program.set_chain_limit(100_000);
+    let pack = emit(&program);
+    assert_eq!(
+        pack.files["data/t/function/_rt/chain_limit.mcfunction"]
+            .lines()
+            .nth(1),
+        Some("gamerule max_command_sequence_length 100000")
+    );
+    let tag: serde_json::Value =
+        serde_json::from_str(&pack.files["data/minecraft/tags/function/load.json"]).unwrap();
+    assert_eq!(tag["values"][0], "t:_rt/chain_limit");
+    assert_eq!(tag["values"][1], "t:load");
+    let report = seam::tick::tick_report(&program);
+    assert!(report.contains("100000 (65536 by default)"), "{report}");
+}
+
+#[test]
+fn a_clause_the_report_cannot_read_is_no_error_without_a_cost_clause() {
+    // `seam cost --tick` reads every `assume`; only `cost <= N` needs one.
+    let errors = lowering_errors("fn f(n: int) assume count(@e[Boss, hp <= n]) <= 5 { say a }\n");
+    assert!(errors.is_empty(), "{errors:?}");
+}
+
+#[test]
+fn the_report_substitutes_the_largest_bound_everywhere_and_says_what_it_cannot_count() {
+    let report = tick_report_of(
+        "fn a() assume count(@e[Boss]) <= 3 { }\nfn b() assume count(@e[Boss]) <= 7 { }\ntick { for b in @e[Boss] { b.hit(1) } }\nevery 5t { for b in @e[Boss] { b.hit(1) } }\n",
+    );
+    let line = report
+        .lines()
+        .find(|line| line.trim_start().starts_with("with `assume`"))
+        .unwrap_or_else(|| panic!("{report}"));
+    assert!(line.contains("/ 5"), "{report}");
+    assert!(
+        !line.contains("t.Boss]|"),
+        "every term is bounded: {report}"
+    );
+    // A row that recurses leaves the totals as lower bounds, and says so.
+    let report = tick_report_of(
+        "fn r(n: int) -> int { if n > 0 { return r(n - 1) } return 0 }\nscore s: int\nevery 5t { s = r(3) }\n",
+    );
+    for label in ["total", "scans per tick"] {
+        let line = report
+            .lines()
+            .find(|line| line.trim_start().starts_with(label))
+            .unwrap_or_else(|| panic!("{report}"));
+        assert!(line.ends_with("+ unbounded"), "{report}");
+    }
+}
+
 fn pack_of(body: &str) -> seam::emit::Datapack {
     let source = format!("{HEADER}{body}");
     let file = SourceFile::new("t.seam", source);

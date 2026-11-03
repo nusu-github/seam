@@ -56,6 +56,97 @@ pub fn at_most_one(selector: &str) -> bool {
     }
 }
 
+/// Whether evaluating a selector walks every loaded entity of the world, as
+/// `@e` and `@n` do (measured: 27 ns per entity, `tools/scenarios/facts-opt-*`).
+/// Not with `type=player`, which walks the player list; not with `limit=1` on
+/// `@e` in no `sort` order, which stops at the first match; not with a bound
+/// `distance` or a box, which ask the chunk index. Other variables are players
+/// or the executor.
+///
+/// ```
+/// use seam_mc::selector::scans_world;
+/// assert!(scans_world("@e[type=zombie,tag=a.B]"));
+/// assert!(scans_world("@e"));
+/// assert!(scans_world("@n[tag=a.B]"));
+/// assert!(scans_world("@e[distance=5..]"));
+/// assert!(!scans_world("@e[type=player,scores={o=1..}]"));
+/// assert!(!scans_world("@e[tag=a.B,limit=1]"));
+/// assert!(scans_world("@e[tag=a.B,limit=1,sort=nearest]"));
+/// assert!(!scans_world("@e[distance=..6]"));
+/// assert!(!scans_world("@e[x=0,y=0,z=0,dx=5,dy=5,dz=5]"));
+/// assert!(!scans_world("@a"));
+/// assert!(!scans_world("@s[tag=a.B]"));
+/// ```
+pub fn scans_world(selector: &str) -> bool {
+    let Some(rest) = selector.strip_prefix('@') else {
+        return false;
+    };
+    let variable = rest.chars().next();
+    if !matches!(variable, Some('e' | 'n')) {
+        return false;
+    }
+    let Some(open) = rest.find('[') else {
+        return true;
+    };
+    let inside = rest[open + 1..].trim_end_matches(']');
+    let args = split_top_level(inside);
+    let sorted = args.iter().any(|arg| {
+        arg.split_once('=')
+            .is_some_and(|(key, value)| key.trim() == "sort" && value.trim() != "arbitrary")
+    });
+    for arg in args {
+        let Some((key, value)) = arg.split_once('=') else {
+            continue;
+        };
+        let (key, value) = (key.trim(), value.trim());
+        match key {
+            "type" if value == "player" || value == "minecraft:player" => return false,
+            "limit" if value == "1" && variable == Some('e') && !sorted => return false,
+            "dx" | "dy" | "dz" => return false,
+            "distance" => {
+                let upper = value.split_once("..").map_or(value, |(_, upper)| upper);
+                if !upper.is_empty() {
+                    return false;
+                }
+            }
+            _ => {}
+        }
+    }
+    true
+}
+
+/// The selectors in a command's text, `@e[...]` with its brackets, those in
+/// quotes included: a macro or a text component may hold one.
+pub fn selectors_in(text: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let bytes = text.as_bytes();
+    let mut index = 0;
+    while index + 1 < bytes.len() {
+        if bytes[index] == b'@' && bytes[index + 1].is_ascii_lowercase() {
+            let start = index;
+            index += 2;
+            if bytes.get(index) == Some(&b'[') {
+                let mut depth = 0;
+                while index < bytes.len() {
+                    match bytes[index] {
+                        b'[' | b'{' => depth += 1,
+                        b']' | b'}' => depth -= 1,
+                        _ => {}
+                    }
+                    index += 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+            }
+            out.push(&text[start..index]);
+        } else {
+            index += 1;
+        }
+    }
+    out
+}
+
 /// The comma-separated arguments of a selector, commas inside `{}` and
 /// `[]` and quotes not counted.
 fn split_top_level(text: &str) -> Vec<&str> {

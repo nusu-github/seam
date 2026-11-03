@@ -1,0 +1,11 @@
+---
+source: crates/seam/tests/examples.rs
+expression: tick_of(path)
+input_file: examples/07_mandelbrot.seam
+---
+per tick
+  painter/draw.wake  unbounded   (coroutine, when a wake is due)
+  painter/draw.poll  unbounded   (coroutine, while one waits on a condition)
+  total              0 + unbounded
+  scans per tick     0 + unbounded
+  chain limit        65536 (the default)

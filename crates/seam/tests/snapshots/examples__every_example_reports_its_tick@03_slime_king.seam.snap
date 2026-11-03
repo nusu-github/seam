@@ -1,0 +1,10 @@
+---
+source: crates/seam/tests/examples.rs
+expression: tick_of(path)
+input_file: examples/03_slime_king.seam
+---
+per tick
+  tick            unbounded
+  total           0 + unbounded
+  scans per tick  0 + unbounded
+  chain limit     65536 (the default)
