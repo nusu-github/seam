@@ -147,12 +147,17 @@ complexity, all verified against a headless 26.3 server:
 | 2 · Time | [`02_rocket.seam`](https://github.com/nusu-github/seam/blob/main/examples/02_rocket.seam) | `async fn`, `await <time>`, and loops across ticks on any entity |
 | 3 · World | [`03_slime_king.seam`](https://github.com/nusu-github/seam/blob/main/examples/03_slime_king.seam) | `if let` on `this.attacker`, `summon` constructors, and `result of` |
 | 4 · Safety | [`04_shop.seam`](https://github.com/nusu-github/seam/blob/main/examples/04_shop.seam) | `requires`, `ensures`, `old()`, `result`, and `--debug` chat reports |
-| 4 · Math | [`05_wisp.seam`](https://github.com/nusu-github/seam/blob/main/examples/05_wisp.seam) | `nbt` floats, `sin` and `cos` providers, `dyn`, and `at` vs `at this` |
+| 4 · Math | [`05_wisp.seam`](https://github.com/nusu-github/seam/blob/main/examples/05_wisp.seam) | `nbt` floats, `sin` and `cos` providers, `dyn`, `at` vs `at this`, and the price tag of an `nbt` field read every tick |
 | 5 · Showcase | [`06_bullets.seam`](https://github.com/nusu-github/seam/blob/main/examples/06_bullets.seam) | `assume count(...)` and `cost <= N`: proving a tick budget at compile time |
 | 5 · Showcase | [`07_mandelbrot.seam`](https://github.com/nusu-github/seam/blob/main/examples/07_mandelbrot.seam) | Spreading a heavy nested loop across ticks with a single `await` |
 | 5 · Showcase | [`08_hanoi.seam`](https://github.com/nusu-github/seam/blob/main/examples/08_hanoi.seam) | Recursive functions with automatic NBT stack frame management |
 | 5 · Showcase | [`09_raytrace.seam`](https://github.com/nusu-github/seam/blob/main/examples/09_raytrace.seam) | 32-bit float providers, recursive reflection, and `await` rendering a scene |
-| 5 · Showcase | [`10_boids.seam`](https://github.com/nusu-github/seam/blob/main/examples/10_boids.seam) | Quadratic flock interactions, entity captures (`let me = this`), and cost scaling |
+| 5 · Showcase | [`10_boids.seam`](https://github.com/nusu-github/seam/blob/main/examples/10_boids.seam) | Quadratic flock interactions, entity captures (`let me = this`), cost scaling, and the price tag of writing `Pos` every tick |
+
+Builds of `03_slime_king`, `05_wisp` and `10_boids` print warnings on purpose:
+they read or write NBT every tick, and the
+[examples README](https://github.com/nusu-github/seam/tree/main/examples#warnings-three-examples-print-on-purpose)
+says what each costs and how to avoid it.
 
 ## Where to go next
 
