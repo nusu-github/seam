@@ -38,6 +38,8 @@ score f_rem: int
 score r_rem: int
 score evens: int
 score markers: int
+// `limit = i` per copy: 1 + 2 + 3 of the four markers.
+score limited: int
 
 // The issue's example: 16 `particle` lines, nothing at run time.
 fn ring() at {
@@ -106,10 +108,19 @@ fn copies() at {
         }
     }
     // Markers at x = 0, 16, 32 and 48 (the scenario summons them).
+    limited = 0
+    const for i in 1..4 {
+        limited += count(@e[type = minecraft:marker, limit = i])
+    }
     markers = 0
     const for i in 0..4 {
         if exists(@e[type = minecraft:marker, x = i * 16, y = -60, z = 0, distance <= 0.5]) {
             markers += 1
         }
     }
+}
+
+// Splices of `float` constants outside a `const for` are their values.
+fn outside() at {
+    particle minecraft:flame ~${HALF_TURN / 2.0} ~${-STEP} ~${sin(STEP)} 0 0 0 0 1
 }

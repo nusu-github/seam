@@ -551,6 +551,13 @@ scoreboard players add #evens consts.seam 0
 scoreboard players add #evens consts.seam 2
 scoreboard players add #evens consts.seam 4
 scoreboard players add #evens consts.seam 6
+scoreboard players set #limited consts.seam 0
+execute store result score #copies.$t0 consts.seam if entity @e[type=minecraft:marker,limit=1]
+scoreboard players operation #limited consts.seam += #copies.$t0 consts.seam
+execute store result score #copies.$t1 consts.seam if entity @e[type=minecraft:marker,limit=2]
+scoreboard players operation #limited consts.seam += #copies.$t1 consts.seam
+execute store result score #copies.$t2 consts.seam if entity @e[type=minecraft:marker,limit=3]
+scoreboard players operation #limited consts.seam += #copies.$t2 consts.seam
 scoreboard players set #markers consts.seam 0
 execute if entity @e[type=minecraft:marker,x=0,y=-60,z=0,distance=..0.5] run scoreboard players add #markers consts.seam 1
 execute if entity @e[type=minecraft:marker,x=16,y=-60,z=0,distance=..0.5] run scoreboard players add #markers consts.seam 1
@@ -579,6 +586,11 @@ execute unless score #f_rem consts.seam = #f_rem consts.seam run scoreboard play
 execute unless score #r_rem consts.seam = #r_rem consts.seam run scoreboard players set #r_rem consts.seam 0
 execute unless score #evens consts.seam = #evens consts.seam run scoreboard players set #evens consts.seam 0
 execute unless score #markers consts.seam = #markers consts.seam run scoreboard players set #markers consts.seam 0
+execute unless score #limited consts.seam = #limited consts.seam run scoreboard players set #limited consts.seam 0
+
+==> data/consts/function/outside.mcfunction <==
+# consts:outside  { at }
+particle minecraft:flame ~1.5707964 ~-0.3926991 ~0.38268343 0 0 0 0 1
 
 ==> data/consts/function/ring.mcfunction <==
 # consts:ring  { at }
@@ -1542,6 +1554,10 @@ tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"builtins: float(k) * ST
 # consts:_dbg/copies.arith.1  {}
 tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"copies: evens + i overflowed or divided by zero; the result is 0"}]
 
+==> data/consts/function/_dbg/copies.arith.10.mcfunction <==
+# consts:_dbg/copies.arith.10  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"copies: markers + 1 overflowed or divided by zero; the result is 0"}]
+
 ==> data/consts/function/_dbg/copies.arith.2.mcfunction <==
 # consts:_dbg/copies.arith.2  {}
 tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"copies: evens + i overflowed or divided by zero; the result is 0"}]
@@ -1552,18 +1568,26 @@ tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"copies: evens + i overf
 
 ==> data/consts/function/_dbg/copies.arith.4.mcfunction <==
 # consts:_dbg/copies.arith.4  {}
-tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"copies: markers + 1 overflowed or divided by zero; the result is 0"}]
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"copies: limited + count(@e[type = minecraft:marker, limit = i]) overflowed or divided by zero; the result is 0"}]
 
 ==> data/consts/function/_dbg/copies.arith.5.mcfunction <==
 # consts:_dbg/copies.arith.5  {}
-tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"copies: markers + 1 overflowed or divided by zero; the result is 0"}]
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"copies: limited + count(@e[type = minecraft:marker, limit = i]) overflowed or divided by zero; the result is 0"}]
 
 ==> data/consts/function/_dbg/copies.arith.6.mcfunction <==
 # consts:_dbg/copies.arith.6  {}
-tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"copies: markers + 1 overflowed or divided by zero; the result is 0"}]
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"copies: limited + count(@e[type = minecraft:marker, limit = i]) overflowed or divided by zero; the result is 0"}]
 
 ==> data/consts/function/_dbg/copies.arith.7.mcfunction <==
 # consts:_dbg/copies.arith.7  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"copies: markers + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/consts/function/_dbg/copies.arith.8.mcfunction <==
+# consts:_dbg/copies.arith.8  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"copies: markers + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/consts/function/_dbg/copies.arith.9.mcfunction <==
+# consts:_dbg/copies.arith.9  {}
 tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"copies: markers + 1 overflowed or divided by zero; the result is 0"}]
 
 ==> data/consts/function/_dbg/copies.arith.mcfunction <==
@@ -2190,22 +2214,22 @@ execute if score #builtins.$ok consts.seam matches 0 run function consts:_dbg/bu
 ==> data/consts/function/copies.0.mcfunction <==
 # consts:copies.0  {}
 execute store success score #copies.$ok consts.seam store result score #markers consts.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#markers"},score:"consts.seam"},1]}
-execute if score #copies.$ok consts.seam matches 0 run function consts:_dbg/copies.arith.4
+execute if score #copies.$ok consts.seam matches 0 run function consts:_dbg/copies.arith.7
 
 ==> data/consts/function/copies.1.mcfunction <==
 # consts:copies.1  {}
 execute store success score #copies.$ok consts.seam store result score #markers consts.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#markers"},score:"consts.seam"},1]}
-execute if score #copies.$ok consts.seam matches 0 run function consts:_dbg/copies.arith.5
+execute if score #copies.$ok consts.seam matches 0 run function consts:_dbg/copies.arith.8
 
 ==> data/consts/function/copies.2.mcfunction <==
 # consts:copies.2  {}
 execute store success score #copies.$ok consts.seam store result score #markers consts.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#markers"},score:"consts.seam"},1]}
-execute if score #copies.$ok consts.seam matches 0 run function consts:_dbg/copies.arith.6
+execute if score #copies.$ok consts.seam matches 0 run function consts:_dbg/copies.arith.9
 
 ==> data/consts/function/copies.3.mcfunction <==
 # consts:copies.3  {}
 execute store success score #copies.$ok consts.seam store result score #markers consts.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#markers"},score:"consts.seam"},1]}
-execute if score #copies.$ok consts.seam matches 0 run function consts:_dbg/copies.arith.7
+execute if score #copies.$ok consts.seam matches 0 run function consts:_dbg/copies.arith.10
 
 ==> data/consts/function/copies.mcfunction <==
 # consts:copies  { at }
@@ -2220,6 +2244,19 @@ execute store success score #copies.$ok consts.seam store result score #evens co
 execute if score #copies.$ok consts.seam matches 0 run function consts:_dbg/copies.arith.2
 execute store success score #copies.$ok consts.seam store result score #evens consts.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#evens"},score:"consts.seam"},6]}
 execute if score #copies.$ok consts.seam matches 0 run function consts:_dbg/copies.arith.3
+scoreboard players set #limited consts.seam 0
+execute store result score #copies.$t1 consts.seam if entity @e[type=minecraft:marker,limit=1]
+scoreboard players operation #copies.$t0 consts.seam = #copies.$t1 consts.seam
+execute store success score #copies.$ok consts.seam store result score #limited consts.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#limited"},score:"consts.seam"},{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#copies.$t0"},score:"consts.seam"}]}
+execute if score #copies.$ok consts.seam matches 0 run function consts:_dbg/copies.arith.4
+execute store result score #copies.$t3 consts.seam if entity @e[type=minecraft:marker,limit=2]
+scoreboard players operation #copies.$t2 consts.seam = #copies.$t3 consts.seam
+execute store success score #copies.$ok consts.seam store result score #limited consts.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#limited"},score:"consts.seam"},{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#copies.$t2"},score:"consts.seam"}]}
+execute if score #copies.$ok consts.seam matches 0 run function consts:_dbg/copies.arith.5
+execute store result score #copies.$t5 consts.seam if entity @e[type=minecraft:marker,limit=3]
+scoreboard players operation #copies.$t4 consts.seam = #copies.$t5 consts.seam
+execute store success score #copies.$ok consts.seam store result score #limited consts.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#limited"},score:"consts.seam"},{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#copies.$t4"},score:"consts.seam"}]}
+execute if score #copies.$ok consts.seam matches 0 run function consts:_dbg/copies.arith.6
 scoreboard players set #markers consts.seam 0
 execute if entity @e[type=minecraft:marker,x=0,y=-60,z=0,distance=..0.5] run function consts:copies.0
 execute if entity @e[type=minecraft:marker,x=16,y=-60,z=0,distance=..0.5] run function consts:copies.1
@@ -2247,6 +2284,11 @@ execute unless score #f_rem consts.seam = #f_rem consts.seam run scoreboard play
 execute unless score #r_rem consts.seam = #r_rem consts.seam run scoreboard players set #r_rem consts.seam 0
 execute unless score #evens consts.seam = #evens consts.seam run scoreboard players set #evens consts.seam 0
 execute unless score #markers consts.seam = #markers consts.seam run scoreboard players set #markers consts.seam 0
+execute unless score #limited consts.seam = #limited consts.seam run scoreboard players set #limited consts.seam 0
+
+==> data/consts/function/outside.mcfunction <==
+# consts:outside  { at }
+particle minecraft:flame ~1.5707964 ~-0.3926991 ~0.38268343 0 0 0 0 1
 
 ==> data/consts/function/ring.mcfunction <==
 # consts:ring  { at }

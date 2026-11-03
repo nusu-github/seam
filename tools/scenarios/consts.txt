@@ -6,6 +6,9 @@ kill @e[type=!player]
 # The ring: the function loaded (16 particle lines whose coordinates have no exponent)
 execute positioned 0 -60 0 run function consts:ring
 !expect Running function consts:ring
+# Splices of float constants outside a `const for` are folded: the function loads
+execute positioned 0 -60 0 run function consts:outside
+!expect Running function consts:outside
 # Folded against run time, 16 points each: no point differs (the largest difference is 0)
 function consts:builtins
 !expect Running function consts:builtins
@@ -52,6 +55,8 @@ execute positioned 0 -60 0 run function consts:copies
 !expect Running function consts:copies
 scoreboard players get #markers consts.seam
 !expect has 4
+scoreboard players get #limited consts.seam
+!expect has 6
 scoreboard players get #evens consts.seam
 !expect has 12
 scoreboard players get #mode_ok consts.seam
