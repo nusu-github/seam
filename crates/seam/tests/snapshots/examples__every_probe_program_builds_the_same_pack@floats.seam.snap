@@ -111,16 +111,16 @@ execute if score #g.$ok fl.seam matches 0 run function fl:_dbg/g.arith.6
 
 ==> data/fl/function/g.mcfunction <==
 # fl:g  {}
-data modify storage fl:seam g.f set compute default float {type:"minecraft:add",inputs:[{type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"fl:seam",path:"g.f"},2.0]},{type:"minecraft:sqrt",input:16.0}]}
 execute store success score #g.$ok fl.seam run compute default float {type:"minecraft:add",inputs:[{type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"fl:seam",path:"g.f"},2.0]},{type:"minecraft:sqrt",input:16.0}]} 0
 execute if score #g.$ok fl.seam matches 0 run function fl:_dbg/g.arith
+data modify storage fl:seam g.f set compute default float {type:"minecraft:add",inputs:[{type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"fl:seam",path:"g.f"},2.0]},{type:"minecraft:sqrt",input:16.0}]}
 data modify storage fl:seam f.g.h set compute default float {type:"minecraft:negate",input:{type:"minecraft:storage",storage:"fl:seam",path:"g.f"}}
 execute store success score #g.$ok fl.seam store result score #g.$t0 fl.seam run compute default integer {type:"minecraft:from_float",input:{type:"minecraft:storage",storage:"fl:seam",path:"f.g.h"}}
 execute if score #g.$ok fl.seam matches 0 run function fl:_dbg/g.arith.1
 scoreboard players operation #i fl.seam = #g.$t0 fl.seam
-data modify storage fl:seam f.g.k set compute default float {type:"minecraft:div",left:{type:"minecraft:from_int",input:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#i"},score:"fl.seam"}},right:2.0}
 execute store success score #g.$ok fl.seam run compute default float {type:"minecraft:div",left:{type:"minecraft:from_int",input:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#i"},score:"fl.seam"}},right:2.0} 0
 execute if score #g.$ok fl.seam matches 0 run function fl:_dbg/g.arith.2
+data modify storage fl:seam f.g.k set compute default float {type:"minecraft:div",left:{type:"minecraft:from_int",input:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#i"},score:"fl.seam"}},right:2.0}
 scoreboard players set #ok fl.seam 0
 execute unless predicate {type:"minecraft:float_value_check",value:{type:"minecraft:storage",storage:"fl:seam",path:"g.f"},test:{max:2.0}} run function fl:g.0
 execute unless predicate {type:"minecraft:float_value_check",value:{type:"minecraft:storage",storage:"fl:seam",path:"f.g.k"},test:{min:{type:"minecraft:negate",input:3.0}}} run function fl:g.1

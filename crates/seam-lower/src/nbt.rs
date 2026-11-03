@@ -172,14 +172,16 @@ impl Lowerer<'_> {
             }
             _ => {
                 let provider = self.float_provider(fx, expr)?;
+                // The watch goes first: the store may write a place the
+                // provider reads (`f = f * 2.0`).
+                if self.profile == Profile::Debug && self.is_float_arithmetic(expr) {
+                    self.watch_float(fx, &provider, expr)?;
+                }
                 fx.emit(Command::raw(format!(
                     "data modify {} set compute default float {}",
                     place.render(),
                     provider.render()
                 )));
-                if self.profile == Profile::Debug && self.is_float_arithmetic(expr) {
-                    self.watch_float(fx, &provider, expr)?;
-                }
                 Ok(())
             }
         }
@@ -190,7 +192,8 @@ impl Lowerer<'_> {
     /// finite (2.2), so the same provider, which has no side effects, is
     /// evaluated once more by `/compute float`, which fails on it, into the
     /// `ok` flag; the scale 0 keeps a large finite value inside the int
-    /// range the command stores. A 0 flag calls the report.
+    /// range the command stores. A 0 flag calls the report. It runs before
+    /// the store, which may change what the provider reads (#245).
     fn watch_float(&mut self, fx: &mut FnLower, provider: &Provider, expr: &Expr) -> Lowered<()> {
         let ok = fx.ok_flag();
         let report = self.float_report(fx, expr)?;

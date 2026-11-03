@@ -121,9 +121,9 @@ tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"scale: x * k is not a f
 
 ==> data/abi/function/bump.body.mcfunction <==
 # abi:bump.body  {}
-data modify storage abi:seam f.bump.$ret set compute default float {type:"minecraft:add",inputs:[{type:"minecraft:storage",storage:"abi:seam",path:"f.bump.x"},1.0]}
 execute store success score #bump.$ok abi.seam run compute default float {type:"minecraft:add",inputs:[{type:"minecraft:storage",storage:"abi:seam",path:"f.bump.x"},1.0]} 0
 execute if score #bump.$ok abi.seam matches 0 run function abi:_dbg/bump.arith
+data modify storage abi:seam f.bump.$ret set compute default float {type:"minecraft:add",inputs:[{type:"minecraft:storage",storage:"abi:seam",path:"f.bump.x"},1.0]}
 return 1
 
 ==> data/abi/function/bump.mcfunction <==
@@ -166,9 +166,9 @@ execute store result score #pw.n abi.seam run data get storage abi:seam/stack fr
 data modify storage abi:seam f.pw.x set from storage abi:seam/stack frames[-1]."f.pw.x"
 data remove storage abi:seam/stack frames[-1]
 scoreboard players set #pw.$returned abi.seam 0
-data modify storage abi:seam f.pw.$ret set compute default float {type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"abi:seam",path:"f.pw.x"},{type:"minecraft:storage",storage:"abi:seam",path:"f.pw.$ret"}]}
 execute store success score #pw.$ok abi.seam run compute default float {type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"abi:seam",path:"f.pw.x"},{type:"minecraft:storage",storage:"abi:seam",path:"f.pw.$ret"}]} 0
 execute if score #pw.$ok abi.seam matches 0 run function abi:_dbg/pw.arith.1
+data modify storage abi:seam f.pw.$ret set compute default float {type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"abi:seam",path:"f.pw.x"},{type:"minecraft:storage",storage:"abi:seam",path:"f.pw.$ret"}]}
 return 1
 
 ==> data/abi/function/run.mcfunction <==
@@ -196,9 +196,9 @@ data modify storage abi:seam g.grown set from storage abi:seam f.bump.$ret
 
 ==> data/abi/function/scale.mcfunction <==
 # abi:scale  {}
-data modify storage abi:seam f.scale.$ret set compute default float {type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"abi:seam",path:"f.scale.x"},{type:"minecraft:storage",storage:"abi:seam",path:"f.scale.k"}]}
 execute store success score #scale.$ok abi.seam run compute default float {type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"abi:seam",path:"f.scale.x"},{type:"minecraft:storage",storage:"abi:seam",path:"f.scale.k"}]} 0
 execute if score #scale.$ok abi.seam matches 0 run function abi:_dbg/scale.arith
+data modify storage abi:seam f.scale.$ret set compute default float {type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"abi:seam",path:"f.scale.x"},{type:"minecraft:storage",storage:"abi:seam",path:"f.scale.k"}]}
 return 1
 
 ==> data/minecraft/tags/function/load.json <==

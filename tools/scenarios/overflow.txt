@@ -42,6 +42,19 @@ scoreboard players get #cmp ovf.seam
 !expect has 0
 scoreboard players get #compare.$ok ovf.seam
 !expect has 0
+# A store into a place its provider reads is watched on the value it stores (#245): 2e38 * 2 overflows, 1e38 * 2 does not
+data modify storage ovf:seam g.grow set value 2.0e38f
+function ovf:double
+data get storage ovf:seam g.grow
+!expect 0.0f
+scoreboard players get #double.$ok ovf.seam
+!expect has 0
+data modify storage ovf:seam g.grow set value 1.0e38f
+function ovf:double
+data get storage ovf:seam g.grow
+!expect 2.0E38f
+scoreboard players get #double.$ok ovf.seam
+!expect has 1
 # Finite results pass the watch
 function ovf:fine
 data get storage ovf:seam g.inf

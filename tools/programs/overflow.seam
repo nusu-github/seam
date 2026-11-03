@@ -50,3 +50,11 @@ fn fine() {
     inf = 1.5 * 2.0
     truncated = int(2.5 * 2.0)
 }
+
+// A store into a place its provider reads (#245): the watch evaluates the
+// provider before the store, so it checks the value that is stored.
+nbt grow: float
+
+fn double() {
+    grow = grow * 2.0
+}

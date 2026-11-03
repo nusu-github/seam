@@ -1462,13 +1462,15 @@ for floats.
 
 Decisions.
 
-- After each `data modify ... set compute float` of an expression that
-  computes, a debug build evaluates the same provider once more with
+- Before each `data modify ... set compute float` of an expression that
+  computes, a debug build evaluates the same provider an extra time with
   `execute store success score <fn>.$ok run compute default float <p>
   0` and calls `_dbg/<fn>.arith[.<n>]` when the flag is 0; the report
-  says "`<expr>` is not a finite number; 0.0 was stored". The provider
-  has no side effects and no random leaf exists yet (#27), so the second
-  evaluation gives the same value. Measured first
+  says "`<expr>` is not a finite number; 0.0 was stored", which the
+  store that follows makes true. The two evaluations give the same value
+  only while the provider has no side effects, has no random leaf (#27,
+  #101), and reads nothing the store writes: the watch first came after
+  the store, and so checked `f * 4` for `f = f * 2.0` (#245). Measured first
   (`tools/scenarios/facts-nonfinite.txt`): `/compute float <p> 0` fails
   on Infinity and NaN and succeeds on every finite value, `-3.4E38`
   included ("rounded to 0"), so the scale 0 keeps a large finite value

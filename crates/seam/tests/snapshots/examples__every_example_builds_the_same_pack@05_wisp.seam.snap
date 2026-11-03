@@ -199,15 +199,15 @@ $execute unless predicate {type:"minecraft:float_value_check",value:{type:"minec
 
 ==> data/wisp/function/orbit.m3.mcfunction <==
 # wisp:orbit.m3  { this: Wisp }
-$data modify storage wisp:seam f.orbit.x set compute default float {type:"minecraft:mul",inputs:[{type:"minecraft:cos",input:{type:"minecraft:storage",storage:"wisp:seam/e/$(id0)",path:"angle"}},2.5]}
 $execute store success score #orbit.$ok wisp.seam run compute default float {type:"minecraft:mul",inputs:[{type:"minecraft:cos",input:{type:"minecraft:storage",storage:"wisp:seam/e/$(id0)",path:"angle"}},2.5]} 0
 execute if score #orbit.$ok wisp.seam matches 0 run function wisp:_dbg/orbit.arith
+$data modify storage wisp:seam f.orbit.x set compute default float {type:"minecraft:mul",inputs:[{type:"minecraft:cos",input:{type:"minecraft:storage",storage:"wisp:seam/e/$(id0)",path:"angle"}},2.5]}
 
 ==> data/wisp/function/orbit.m4.mcfunction <==
 # wisp:orbit.m4  { this: Wisp }
-$data modify storage wisp:seam f.orbit.z set compute default float {type:"minecraft:mul",inputs:[{type:"minecraft:sin",input:{type:"minecraft:storage",storage:"wisp:seam/e/$(id0)",path:"angle"}},2.5]}
 $execute store success score #orbit.$ok wisp.seam run compute default float {type:"minecraft:mul",inputs:[{type:"minecraft:sin",input:{type:"minecraft:storage",storage:"wisp:seam/e/$(id0)",path:"angle"}},2.5]} 0
 execute if score #orbit.$ok wisp.seam matches 0 run function wisp:_dbg/orbit.arith.1
+$data modify storage wisp:seam f.orbit.z set compute default float {type:"minecraft:mul",inputs:[{type:"minecraft:sin",input:{type:"minecraft:storage",storage:"wisp:seam/e/$(id0)",path:"angle"}},2.5]}
 
 ==> data/wisp/function/orbit.m5.mcfunction <==
 # wisp:orbit.m5  { this: Wisp }
@@ -247,9 +247,9 @@ execute if score #spawn.i wisp.seam matches ..2 run function wisp:spawn.1
 
 ==> data/wisp/function/spawn.m0.mcfunction <==
 # wisp:spawn.m0  { this: Wisp }
-$data modify storage wisp:seam/e/$(id0) angle set compute default float {type:"minecraft:div",left:{type:"minecraft:mul",inputs:[{type:"minecraft:from_int",input:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#spawn.i"},score:"wisp.seam"}},6.2831855]},right:3.0}
 execute store success score #spawn.$ok wisp.seam run compute default float {type:"minecraft:div",left:{type:"minecraft:mul",inputs:[{type:"minecraft:from_int",input:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#spawn.i"},score:"wisp.seam"}},6.2831855]},right:3.0} 0
 execute if score #spawn.$ok wisp.seam matches 0 run function wisp:_dbg/spawn.arith
+$data modify storage wisp:seam/e/$(id0) angle set compute default float {type:"minecraft:div",left:{type:"minecraft:mul",inputs:[{type:"minecraft:from_int",input:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#spawn.i"},score:"wisp.seam"}},6.2831855]},right:3.0}
 
 ==> data/wisp/function/spawn.mcfunction <==
 # wisp:spawn  { at }
