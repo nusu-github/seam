@@ -132,7 +132,7 @@ The `seam` CLI has three everyday commands:
 | Command | Description |
 |---|---|
 | `seam check <file>` | Parses, type-checks, and lowers `<file>` (and any imported files) as a release build, printing diagnostics and verifying all `cost <= N` budgets. |
-| `seam build <file> -o <dir>` | Writes the data pack to `<dir>` and prints function costs. `--debug` adds runtime checks for `requires`, `ensures`, `invariant`, `assume`, and arithmetic overflow or non-finite floats. `--merge <pack-dir>` (repeatable) merges a hand-written data pack alongside the generated files. `--chain-limit <N>` sets `gamerule max_command_sequence_length N` on load. |
+| `seam build <file> -o <dir>` | Writes the data pack to `<dir>` and prints function costs. `--debug` adds runtime checks for `requires`, `ensures`, `invariant`, `assume`, and arithmetic overflow or non-finite floats. `--merge <pack-dir>` (repeatable) merges a hand-written data pack alongside the generated files. `--chain-limit <N>` sets `gamerule max_command_sequence_length N` in `<ns>:_rt/chain_limit`, first in `#minecraft:load`. |
 | `seam cost <file>` | Prints the symbolic worst-case `chain` cost of every function (`--tick` aggregates per-tick entry points and selector scans; `--debug` inspects the debug build). |
 
 ## Example programs

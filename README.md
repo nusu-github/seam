@@ -152,7 +152,7 @@ code --install-extension seam-language-<version>.vsix
 | Command | Description |
 |---|---|
 | `seam check <file.seam>` | Parses, type-checks, and lowers `<file.seam>` (and any imported files) as a release build, printing diagnostics and verifying all `cost <= N` budgets. |
-| `seam build <file.seam> -o <dir>` | Writes the compiled data pack to `<dir>` and prints function costs.<br>• `--debug`: Emits runtime checks for `requires`, `ensures`, `invariant`, `assume`, and watched arithmetic.<br>• `--merge <pack-dir>` (repeatable): Merges a hand-written data pack directory into `<dir>`, combining shared function tag JSON files.<br>• `--chain-limit <N>`: Emits `gamerule max_command_sequence_length <N>` at the start of `<ns>:load`. |
+| `seam build <file.seam> -o <dir>` | Writes the compiled data pack to `<dir>` and prints function costs.<br>• `--debug`: Emits runtime checks for `requires`, `ensures`, `invariant`, `assume`, and watched arithmetic.<br>• `--merge <pack-dir>` (repeatable): Merges a hand-written data pack directory into `<dir>`, combining shared function tag JSON files.<br>• `--chain-limit <N>`: Adds `<ns>:_rt/chain_limit`, holding `gamerule max_command_sequence_length <N>`, first in `#minecraft:load`, so the chains that start after it (`<ns>:load` among them) run under the new limit. |
 | `seam cost <file.seam>` | Prints the symbolic worst-case `chain` cost of every function (`--tick` aggregates per-tick entry points and selector scans; `--debug` inspects the debug build). |
 
 ### Reading `seam cost`
