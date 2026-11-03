@@ -2781,3 +2781,23 @@ fn a_call_is_lowered_once_and_reads_its_destination_before_the_assignment() {
     "
     );
 }
+
+#[test]
+fn a_coroutine_local_on_the_instance_is_read_before_it_is_written() {
+    // `k` lives on the instance across the `await`: a call on the right
+    // must not see it overwritten, and `k - k` must not be what is stored.
+    let body = "extern fn xl:inc() -> int cost <= 2\nentity Mob : minecraft:husk {\n  score hp: int\n  fn m() -> int { return hp + 1 }\n  async fn run() {\n    score k = 3\n    await 1t\n    k = m() - k\n    k = xl:inc() - k\n    await 1t\n    hp = k\n  }\n}\n";
+    insta::assert_snapshot!(function(body, "mob/run.s1").join("\n"), @"
+    execute store result score #mob.run.$t0 t.seam run function t:mob/m
+    scoreboard players operation #mob.run.$t0 t.seam -= @s t.co.mob.run.k
+    scoreboard players operation @s t.co.mob.run.k = #mob.run.$t0 t.seam
+    scoreboard players set #mob.run.$t1 t.seam 0
+    execute store result score #mob.run.$t1 t.seam run function xl:inc
+    scoreboard players operation #mob.run.$t1 t.seam -= @s t.co.mob.run.k
+    scoreboard players operation @s t.co.mob.run.k = #mob.run.$t1 t.seam
+    scoreboard players set @s t.co.mob.run.pc 2
+    execute store result score @s t.co.mob.run.wake run time query gametime
+    scoreboard players add @s t.co.mob.run.wake 1
+    schedule function t:mob/run.wake 1t append
+    ");
+}

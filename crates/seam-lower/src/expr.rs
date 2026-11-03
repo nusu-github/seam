@@ -414,7 +414,20 @@ impl Lowerer<'_> {
     fn reads(&self, fx: &FnLower, expr: &Expr, score: &Score) -> bool {
         match expr {
             Expr::Name(ident) => {
-                score.holder.ends_with(&format!(".{}", ident.name))
+                // A local is the place its scope gives it: a register, a
+                // score of the coroutine's instance kept across an
+                // `await`, a captured entity's id.
+                let local = match fx.lookup(&ident.name) {
+                    Some(
+                        Var::Score(place)
+                        | Var::Capture {
+                            register: place, ..
+                        },
+                    ) => place == score,
+                    _ => false,
+                };
+                local
+                    || score.holder.ends_with(&format!(".{}", ident.name))
                     || score.objective == ident.name
                     || self
                         .this_field(fx, &ident.name)
