@@ -791,6 +791,126 @@
 >}
 #^^ source.seam
 >
+>// A statement that begins with a command name is a command (syntax 6.1)...
+#^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ source.seam comment.line.double-slash.seam
+>fn commands() {
+#^^ source.seam storage.type.function.seam
+#  ^ source.seam
+#   ^^^^^^^^ source.seam entity.name.function.seam
+#           ^^^^^ source.seam
+>    kill @s
+#^^^^ source.seam meta.command.seam
+#    ^^^^ source.seam meta.command.seam support.function.command.seam
+#        ^ source.seam meta.command.seam
+#         ^^ source.seam meta.command.seam variable.language.selector.seam
+>    data get storage sample:seam x
+#^^^^ source.seam meta.command.seam
+#    ^^^^ source.seam meta.command.seam support.function.command.seam
+#        ^^^^^^^^^^^^^ source.seam meta.command.seam
+#                     ^^^^^^^^^^^ source.seam meta.command.seam entity.name.namespace.resource.seam
+#                                ^^ source.seam meta.command.seam
+>    time query gametime
+#^^^^ source.seam meta.command.seam
+#    ^^^^ source.seam meta.command.seam support.function.command.seam
+#        ^^^^^^^^^^^^^^^ source.seam meta.command.seam
+>    tag @s add x
+#^^^^ source.seam meta.command.seam
+#    ^^^ source.seam meta.command.seam support.function.command.seam
+#       ^ source.seam meta.command.seam
+#        ^^ source.seam meta.command.seam variable.language.selector.seam
+#          ^^^^^^ source.seam meta.command.seam
+>    summon zombie
+#^^^^ source.seam meta.command.seam
+#    ^^^^^^ source.seam meta.command.seam support.function.command.seam
+#          ^^^^^^^ source.seam meta.command.seam
+>    effect give @s minecraft:speed
+#^^^^ source.seam meta.command.seam
+#    ^^^^^^ source.seam meta.command.seam support.function.command.seam
+#          ^^^^^^ source.seam meta.command.seam
+#                ^^ source.seam meta.command.seam variable.language.selector.seam
+#                  ^ source.seam meta.command.seam
+#                   ^^^^^^^^^^^^^^^ source.seam meta.command.seam entity.name.namespace.resource.seam
+>}
+#^^ source.seam
+>
+>// ...unless the name is followed by an assignment, `(`, `.` or `[`, or is
+#^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ source.seam comment.line.double-slash.seam
+>// `return`, `tick {`, `tag <field>` or `summon <Class>`.
+#^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ source.seam comment.line.double-slash.seam
+>fn not_commands(b: Boss) -> int {
+#^^ source.seam storage.type.function.seam
+#  ^ source.seam
+#   ^^^^^^^^^^^^ source.seam entity.name.function.seam
+#               ^^^^ source.seam
+#                   ^^^^ source.seam entity.name.type.class.seam
+#                       ^^ source.seam
+#                         ^ source.seam keyword.operator.arithmetic.seam
+#                          ^ source.seam keyword.operator.comparison.seam
+#                           ^ source.seam
+#                            ^^^ source.seam support.type.seam
+#                               ^^^ source.seam
+>    kill(this)
+#^^^^^^^^^ source.seam
+#         ^^^^ source.seam variable.language.this.seam
+#             ^^ source.seam
+>    effect(b)
+#^^^^^^^^^^^^^^ source.seam
+>    b.kill()
+#^^^^^^^^^^^^^ source.seam
+>    data.x = 1
+#^^^^^^^^^^^ source.seam
+#           ^ source.seam keyword.operator.assignment.seam
+#            ^ source.seam
+#             ^ source.seam constant.numeric.integer.seam
+>    item[0] = 2
+#^^^^^^^^^ source.seam
+#         ^ source.seam constant.numeric.integer.seam
+#          ^^ source.seam
+#            ^ source.seam keyword.operator.assignment.seam
+#             ^ source.seam
+#              ^ source.seam constant.numeric.integer.seam
+>    time += 1
+#^^^^^^^^^ source.seam
+#         ^^ source.seam keyword.operator.assignment.seam
+#           ^ source.seam
+#            ^ source.seam constant.numeric.integer.seam
+>    time -= 1
+#^^^^^^^^^ source.seam
+#         ^^ source.seam keyword.operator.assignment.seam
+#           ^ source.seam
+#            ^ source.seam constant.numeric.integer.seam
+>    time *= 2
+#^^^^^^^^^ source.seam
+#         ^^ source.seam keyword.operator.assignment.seam
+#           ^ source.seam
+#            ^ source.seam constant.numeric.integer.seam
+>    time /= 2
+#^^^^^^^^^ source.seam
+#         ^^ source.seam keyword.operator.assignment.seam
+#           ^ source.seam
+#            ^ source.seam constant.numeric.integer.seam
+>    time %= 2
+#^^^^^^^^^ source.seam
+#         ^^ source.seam keyword.operator.assignment.seam
+#           ^ source.seam
+#            ^ source.seam constant.numeric.integer.seam
+>    if time == 0 { return }
+#^^^^ source.seam
+#    ^^ source.seam keyword.control.seam
+#      ^^^^^^ source.seam
+#            ^^ source.seam keyword.operator.comparison.seam
+#              ^ source.seam
+#               ^ source.seam constant.numeric.integer.seam
+#                ^^^ source.seam
+#                   ^^^^^^ source.seam keyword.control.seam
+#                         ^^^ source.seam
+>    return time
+#^^^^ source.seam
+#    ^^^^^^ source.seam keyword.control.seam
+#          ^^^^^^ source.seam
+>}
+#^^ source.seam
+>
 >load {
 #^^^^ source.seam keyword.other.declaration.seam
 #    ^^^ source.seam

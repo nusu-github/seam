@@ -36,6 +36,16 @@ jobs:
       # The editor grammar names the same commands as the embedded tree (#49).
       - name: Grammar in step with the command tree
         run: python3 tools/gamedata.py grammar --check
+      # The grammar colours editors/vscode/test/sample.seam as its snapshot
+      # says, which the release workflow also checks before packaging (#250).
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Grammar snapshot
+        working-directory: editors/vscode
+        run: |
+          npm install
+          npm test
 
   # The docs workflow builds and deploys only after a merge; this job
   # builds the site on every pull request (VitePress fails on a dead link)

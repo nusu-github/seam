@@ -105,6 +105,33 @@ tick {
     say dyn ${i}
 }
 
+// A statement that begins with a command name is a command (syntax 6.1)...
+fn commands() {
+    kill @s
+    data get storage sample:seam x
+    time query gametime
+    tag @s add x
+    summon zombie
+    effect give @s minecraft:speed
+}
+
+// ...unless the name is followed by an assignment, `(`, `.` or `[`, or is
+// `return`, `tick {`, `tag <field>` or `summon <Class>`.
+fn not_commands(b: Boss) -> int {
+    kill(this)
+    effect(b)
+    b.kill()
+    data.x = 1
+    item[0] = 2
+    time += 1
+    time -= 1
+    time *= 2
+    time /= 2
+    time %= 2
+    if time == 0 { return }
+    return time
+}
+
 load {
     scoreboard objectives add sample dummy
 }
