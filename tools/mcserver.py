@@ -15,8 +15,9 @@
 
     mcserver.py run <server-dir> <scenario.txt> [--pack <dir>]... [--report <base>] [--fresh-world]
         Install the packs into world/datapacks (replacing earlier seam-*
-        packs; a pack directory must be named seam-*), start the server, send the scenario's commands one by one,
-        record every console line, stop the server, and write
+        packs; a pack directory must be named seam-*), start the server,
+        send the scenario's commands one by one, record every console
+        line, stop the server, and write
         <base>.md (commands with their output and PASS/FAIL marks) and
         <base>.log (the whole console). While the server runs, its JVM's
         process id is in <server-dir>/mcserver.pid. <base> defaults to
@@ -30,8 +31,15 @@
         id in <server-dir>/mcserver.pid, and no other Java process.
 
 Scenario lines: a command; `# text` (kept as a heading); `!wait <seconds>`;
-`!expect <text>` (passes when the previous command's output contains it);
-`!client <name> <verb>` (a real player, see mcclient.py).
+`!expect <text>`; `!client <name> <verb>` (a real player, see mcclient.py).
+
+Output goes to the step that collects it. A command or `!client` line
+collects the console lines from when it is sent until none arrives for
+0.4 s; a `!wait` collects what arrives while it waits. `!expect <text>`
+passes when a line of the latest such block contains <text>, so output
+that comes later (`schedule`d work, a `tick` or `every` entry, an
+`await`) is checked by a `!wait` long enough for it and an `!expect`
+after the wait; a command sent before then would collect it instead.
 """
 
 import hashlib
@@ -425,8 +433,8 @@ def run(
             elif line.startswith("!wait"):
                 seconds = float(line.split()[1])
                 time.sleep(seconds)
-                srv.drain(settle=0.2, limit=1)
-                results.append(("wait", seconds))
+                last = [strip_prefix(output) for output in srv.drain(settle=0.2)]
+                results.append(("wait", seconds, last))
             elif line.startswith("!expect"):
                 text = line[len("!expect") :].strip()
                 ok = any(text in output for output in last)
@@ -453,7 +461,9 @@ def run(
         if item[0] == "#":
             lines += [f"## {item[1]}", ""]
         elif item[0] == "wait":
-            lines += [f"(wait {item[1]}s)", ""]
+            lines += [f"(wait {item[1]}s)"]
+            lines += [f"    {output}" for output in item[2]]
+            lines += [""]
         elif item[0] == "expect":
             lines += [f"{'PASS' if item[2] else 'FAIL'}: expected `{item[1]}`", ""]
         else:
