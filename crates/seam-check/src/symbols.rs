@@ -1046,6 +1046,7 @@ pub fn collect(module: &Module) -> (Symbols, Vec<Diagnostic>) {
         }
     }
     global_consts(&mut symbols, &pending, &mut errors);
+    field_const_clashes(&symbols, &mut errors);
     handlers(module, &mut symbols, &mut errors);
     (symbols, errors)
 }
@@ -1110,6 +1111,35 @@ fn global_consts(
                 through.join(", ")
             )),
         );
+    }
+}
+
+/// A field of a class and a global constant may not share a name (D48): a
+/// bare name would read the field in one position and the constant in
+/// another. The later declaration is the error.
+fn field_const_clashes(symbols: &Symbols, errors: &mut Vec<Diagnostic>) {
+    for constant in &symbols.consts {
+        for class in &symbols.info {
+            for field in class.fields.iter().filter(|f| f.name == constant.name) {
+                let (second, first, what) = if field.span.start > constant.span.start {
+                    (field.span, constant.span, "a field")
+                } else {
+                    (constant.span, field.span, "a global `const`")
+                };
+                errors.push(
+                    error(
+                        second,
+                        format!(
+                            "`{}` is both a global `const` and a field of `{}`",
+                            constant.name, class.name
+                        ),
+                        format!("declared again here, as {what}"),
+                    )
+                    .with_label(first, "first declared here")
+                    .with_help("rename one of them"),
+                );
+            }
+        }
     }
 }
 

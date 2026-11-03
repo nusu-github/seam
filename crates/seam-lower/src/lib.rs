@@ -841,6 +841,7 @@ impl<'a> Lowerer<'a> {
             None => {}
         }
         fx.reference = Some(reference);
+        let reported = self.errors.len();
         fx.has_block_returns = recursion::returns_inside_blocks(&decl.body.stmts, false);
         if let FnRef::Handler(index) = reference {
             for command in self.handler_prelude(index, &path, &fx) {
@@ -858,7 +859,18 @@ impl<'a> Lowerer<'a> {
                 self.set_commands(id, commands);
             })
         };
-        let _ = result;
+        if result.is_err() && self.errors.len() == reported {
+            // A failure is reported where it happens; one that was not
+            // would leave the function empty without a word.
+            self.errors.push(
+                Diagnostic::error(format!(
+                    "internal error: `{}` could not be lowered, and no reason was given",
+                    info.name
+                ))
+                .with_label(decl.name.span, "this function")
+                .with_note("this is a bug of the compiler; please report it"),
+            );
+        }
         self.change_old = None;
         if let Some(tests) = self.checked.guard(reference) {
             let line = guard::guard_return(tests);
@@ -1355,6 +1367,12 @@ impl<'a> Lowerer<'a> {
                 _ => SpliceMode::Text,
             };
             match self.render_splice(fx, splice, index, mode, &mut after)? {
+                // Inside the JSON string of a text component, the text is
+                // escaped as JSON (`"` as `\"`).
+                Rendered::Text(text) if matches!(form, Some(TextForm::Quoted { .. })) => {
+                    let quoted = serde_json::Value::String(text).to_string();
+                    out.push_str(&quoted[1..quoted.len() - 1]);
+                }
                 Rendered::Text(text) => out.push_str(&text),
                 Rendered::Component(value) => out.push_str(&value.to_string()),
             }

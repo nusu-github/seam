@@ -1159,10 +1159,15 @@ impl Checker {
                                 None
                             }
                         };
+                        // The game reads it with `StringReader.readInt`.
                         if let Some(n) = known
                             && n < 1
                         {
                             self.error_at(key.span, "`limit` is at least 1", "value");
+                        } else if let Some(n) = known
+                            && n > i64::from(i32::MAX)
+                        {
+                            self.error_at(key.span, "`limit` is at most 2147483647", "value");
                         }
                         if known == Some(1) {
                             limit_one = true;

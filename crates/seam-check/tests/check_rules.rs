@@ -1656,3 +1656,38 @@ fn a_function_id_and_a_limit_take_known_constants() {
         "this `float` literal is outside the `f32` range",
     );
 }
+
+#[test]
+fn a_field_and_a_global_constant_do_not_share_a_name() {
+    rejects(
+        "const hp2 = 5
+entity Elite : minecraft:zombie { score hp2: int }
+",
+        "`hp2` is both a global `const` and a field of `Elite`",
+    );
+    rejects(
+        "entity Elite : minecraft:zombie { nbt r: float }
+const r = 2.5
+",
+        "`r` is both a global `const` and a field of `Elite`",
+    );
+    let output = rendered(
+        "const hp = 5
+",
+    );
+    assert!(
+        output.contains("declared again here, as a global `const`"),
+        "{output}"
+    );
+    assert!(output.contains("first declared here"), "{output}");
+    rejects(
+        "fn a() { score n = count(@e[limit = 3000000000]) }
+",
+        "`limit` is at most 2147483647",
+    );
+    rejects(
+        "fn a() { kill @e[limit=3000000000] }
+",
+        "is not a limit: a whole number from 1 to 2147483647",
+    );
+}

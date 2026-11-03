@@ -985,12 +985,15 @@ fn selector(
             }
             let value_range = key_range.end + 1..key_range.end + 1 + value.len();
             match key {
-                "limit" => match value.parse::<i64>() {
+                // `StringReader.readInt`: a 32-bit int.
+                "limit" => match value.parse::<i32>() {
                     Ok(n) if n >= 1 => limit_one = n == 1,
                     _ => {
                         return Err(Error::new(
                             value_range,
-                            format!("`{value}` is not a limit: a whole number of 1 or more"),
+                            format!(
+                                "`{value}` is not a limit: a whole number from 1 to 2147483647"
+                            ),
                         ));
                     }
                 },

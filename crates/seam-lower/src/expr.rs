@@ -221,6 +221,11 @@ impl Lowerer<'_> {
 
     /// Lower an expression to a value.
     pub(super) fn value(&mut self, fx: &mut FnLower, expr: &Expr) -> Lowered<Value> {
+        // In a copy, a literal beyond the `f32` range is an error of the
+        // copy, recorded by `fold_in` (#18).
+        if fx.unrolling > 0 && matches!(expr, Expr::Float(..)) {
+            let _ = self.fold_in(fx, expr);
+        }
         if let Some(value) = self.const_int(fx, expr) {
             return Ok(Value::Const(value));
         }

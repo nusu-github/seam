@@ -2785,17 +2785,6 @@ fn constants_fold_alike_inside_and_outside_a_copy() {
     say 1.0
     tellraw @a "r=1.0"
     "#);
-    // A constant wins over a field of its name, in a copy as outside.
-    insta::assert_snapshot!(function(
-        "const hp2 = 5\nscore n: int\nentity Elite : minecraft:zombie {\n  score hp2: int\n  fn f() at this {\n    n = hp2\n    const for i in 0..2 {\n      const k = hp2 + i\n      n = k\n      particle minecraft:flame ~${hp2 + i} ~ ~ 0 0 0 0 1\n    }\n  }\n}\n",
-        "elite/f"
-    ).join("\n"), @"
-    scoreboard players set #n t.seam 5
-    scoreboard players set #n t.seam 5
-    particle minecraft:flame ~5 ~ ~ 0 0 0 0 1
-    scoreboard players set #n t.seam 6
-    particle minecraft:flame ~6 ~ ~ 0 0 0 0 1
-    ");
     // The same `float` constant is written alike.
     insta::assert_snapshot!(function(
         "const L = 1.0000001788139343261718749\nnbt g: float\nfn f() {\n  g = L\n  const for i in 0..1 { g = L }\n}\n",
@@ -2847,4 +2836,77 @@ fn a_selector_argument_folds_built_ins_outside_a_const_for() {
     execute store result score #f.$t0 t.seam if entity @e[x=4,y=0,z=0,distance=..2.1213202476501465]
     scoreboard players operation #n t.seam = #f.$t0 t.seam
     ");
+}
+
+#[test]
+fn constant_parts_of_a_run_time_float_fold_in_a_copy() {
+    // `10.0 / float(i)` is a constant of the copy inside a run-time
+    // expression: folded, and at `i = 0` the copy's error.
+    insta::assert_snapshot!(function(
+        "nbt g: float
+nbt w: float
+fn f() {
+  const for i in 1..3 {
+    w = g * (10.0 / float(i))
+  }
+}
+",
+        "f"
+    ).join("
+"), @r#"
+    data modify storage t:seam g.w set compute default float {type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"t:seam",path:"g.g"},10.0]}
+    data modify storage t:seam g.w set compute default float {type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"t:seam",path:"g.g"},5.0]}
+    "#);
+    assert_eq!(
+        one_error(
+            "nbt g: float
+nbt w: float
+fn f() {
+  const for i in 0..2 {
+    w = g * (10.0 / float(i))
+  }
+}
+"
+        ),
+        "this constant `float` is not finite | in the copy where `i = 0`"
+    );
+    assert_eq!(
+        one_error(
+            "nbt g: float
+score n: int
+fn f() {
+  const for i in 0..2 {
+    if g > sqrt(float(i) - 1.0) { n += 1 }
+  }
+}
+"
+        ),
+        "this constant `float` is not finite | in the copy where `i = 0`"
+    );
+    // A literal beyond the `f32` range in a copy.
+    assert_eq!(
+        one_error(
+            "nbt g: float
+fn f() {
+  const for i in 0..1 {
+    g = 999999999999999999999999999999999999999999.0
+  }
+}
+"
+        ),
+        "this `float` literal is outside the `f32` range | in the copy where `i = 0`"
+    );
+}
+
+#[test]
+fn a_string_constant_in_quoted_text_is_escaped() {
+    insta::assert_snapshot!(function(
+        "const Q = \"say \\\"hi\\\"\"
+fn f() {
+  tellraw @a \"msg: ${Q}\"
+}
+",
+        "f"
+    ).join("
+"), @r#"tellraw @a "msg: say \"hi\"""#);
 }
