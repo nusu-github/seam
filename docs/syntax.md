@@ -1,9 +1,10 @@
-# Syntax, Built-ins & CLI Reference
+# Syntax & Built-ins Reference
 
 This document is the quick reference for Seam's surface syntax, operators,
-built-in functions, entity relations, selector syntax, event handlers, EBNF
-grammar, and CLI commands. For the full semantic specification and type-checking
-rules, see [Language Specification](spec.md).
+built-in functions, entity relations, selector syntax, event handlers, and EBNF
+grammar. For the full semantic specification and type-checking rules, see
+[Language Specification](spec.md); for the commands and flags, see
+[Command-Line Reference](cli.md).
 
 ## 1. Lexical structure
 
@@ -609,73 +610,3 @@ type        = "int" | "float" | "bool" | "string" | ident ;
 resource    = ident [ ":" ident { "/" ident } ] ;
 coord       = REL | LOCAL | [ "-" ] ( INT | FLOAT ) ;
 ```
-
----
-
-## 12. CLI and cost formula reference
-
-### CLI subcommands
-
-| Command | Flags | Behavior |
-|---|---|---|
-| `seam check <file.seam>` | None | Parses, type-checks, and lowers the program rooted at `<file.seam>` (resolving `import` declarations relative to each file) in memory, verifying all `cost <= N` budgets and printing any errors or warnings (such as a statement `function <id>` alone naming a declared `extern fn`). Exits `0` on success, non-zero on error. |
-| `seam build <file.seam> -o <out-dir>` | `-o <dir>` (required)<br>`--debug`<br>`--merge <pack-dir>` (repeatable)<br>`--chain-limit <N>` | Compiles `<file.seam>` into a Java Edition 26.3 data pack at `<out-dir>` and prints function costs.<br>• `--debug`: Emits runtime contract checks (`requires`, `ensures`, `invariant`, `assume`) and watched arithmetic overflow / non-finite float diagnostics.<br>• `--merge <dir>`: Copies a hand-written data pack directory into `<out-dir>`, merging shared function tag JSON files ([Migrating a Data Pack](migration.md)).<br>• `--chain-limit <N>`: Adds `<ns>:_rt/chain_limit`, holding `gamerule max_command_sequence_length <N>`, first in `#minecraft:load`, so the chains that start after it (`<ns>:load` among them) run under the new limit ([spec 3.9](spec.md#per-tick-cost-summary-seam-cost-tick-and-chain-limit)). |
-| `seam cost <file.seam>` | `--debug`<br>`--tick` | Prints the symbolic worst-case `chain` cost of every function (`--debug` for the debug build), or with `--tick`, prints the aggregated `per tick` and `per event` entry-point cost table. |
-
-### Reading `seam cost` and `seam cost --tick` output
-
-`seam cost` prints symbolic formulas representing the worst-case number of
-commands counted against `max_command_sequence_length`:
-
-```text
-cost boss_fight:pulse = 3 + 17*|@e[type=zombie,tag=boss_fight.Boss,distance=..10]|
-```
-
-With `--tick`, `seam cost --tick` aggregates all entry points that execute on a
-tick schedule alongside occurrence-driven event handlers:
-
-```text
-per tick
-  _ev/scan                 4 + 3*|@e[type=player,scores={ar.t.ready=1..}]|
-  on change                3 + 14*|@e[type=zombie,tag=ar.Grunt,scores={hp=-2147483648..}]|
-  tick                     4 + |@e[type=zombie,tag=ar.Grunt]|
-  grunt/attack.wake        5 + 5*|@e[type=zombie,tag=ar.Grunt,tag=ar.co.grunt.attack]|   (coroutine, when a wake is due)
-  grunt/attack.poll        5 + 5*|@e[type=zombie,tag=ar.Grunt,tag=ar.co.grunt.attack]|   (coroutine, while one waits on a condition)
-  every/0 (20t)            3 / 20
-  total                    21 + 3*|@e[type=player,scores={ar.t.ready=1..}]| + 14*|@e[type=zombie,tag=ar.Grunt,scores={hp=-2147483648..}]| + 10*|@e[type=zombie,tag=ar.Grunt,tag=ar.co.grunt.attack]| + |@e[type=zombie,tag=ar.Grunt]| + 3 / 20
-  scans per tick           4
-  with `assume`            1271 + 3*|@e[type=player,scores={ar.t.ready=1..}]| + 3 / 20
-  chain limit              65536 (the default)
-per event
-  on change hp (Grunt)     14
-  on Player.kill of Grunt  3
-  on trigger ready         3
-```
-
-- **`|<selector>|`:** Runtime number of entities matched by the selector. In
-  source code (`assume` clauses), write `count(<selector>)`.
-- **Coroutine rows:** `<fn>.wake` is the chain of a wake dispatcher on a tick
-  when a wake is due, `<fn>.poll` that of the poll on a tick when an instance
-  waits on `await until`; each is counted as if due on every tick.
-- **`with `assume``:** The `total` with every selector that an `assume` clause
-  bounds replaced by its bound; selectors no clause bounds stay symbolic.
-- **`per event`:** The chain of one occurrence of each handler. An `on change`
-  row here is one firing; its scan is already in `per tick`.
-- **`scans per tick`:** Number of selector evaluations per tick that walk every
-  loaded entity. `@e` with `type=player`, with `limit = 1`, with a bound `distance`
-  or with a box does not count; each counted one costs about 0.03 µs per entity.
-- **`(declared: <id>, ...)`:** After the formula, names the `extern fn`s whose
-  asserted `cost <= N` the formula counts as `1 + N` per call; the compiler
-  does not measure them:
-
-  ```text
-  cost ex:run_double = 6 (declared: xl:double)
-  cost ex:run_silent = 6 + ?
-  ```
-
-  (`tools/programs/extern.seam`: `xl:double` is declared `cost <= 2`,
-  `xl:silent` without a bound.)
-- **`+ ?`:** Indicates a cost the compiler cannot count: a vanilla `function`
-  line or `#tag` of another pack, a call of an `extern fn` declared without
-  `cost <= N`, or an unchecked line that calls or forks. Functions whose cost
-  contains `?` cannot declare a static `cost <= N` budget.

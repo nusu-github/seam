@@ -7,7 +7,7 @@ state-machine and contract transformations, and the benchmark weights used for
 lowering selection.
 
 - For language semantics, see [Language Specification](spec.md).
-- For surface syntax, built-ins, and the CLI, see [Syntax, Built-ins & CLI Reference](syntax.md).
+- For surface syntax and built-ins, see [Syntax & Built-ins Reference](syntax.md); for the commands and flags, [Command-Line Reference](cli.md).
 
 ## 1. Compilation pipeline
 

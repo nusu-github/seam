@@ -155,7 +155,7 @@ code --install-extension seam-language-<version>.vsix
 `seam build` owns `<dir>/data/<ns>/function/` and `<dir>/data/<ns>/advancement/on/`
 and clears them before writing. Keep hand-written data pack files in a separate
 directory and pass `--merge <pack-dir>`. The flags and the cost output are
-described in the [CLI reference](https://nusu-github.github.io/seam/syntax.html#_12-cli-and-cost-formula-reference).
+described in the [Command-Line Reference](https://nusu-github.github.io/seam/cli.html).
 
 ---
 
@@ -165,17 +165,22 @@ The full documentation is published at **[https://nusu-github.github.io/seam/](h
 (and attached to each release as an offline HTML and LLM Markdown archive,
 `seam-docs-<version>.zip`):
 
+- **[Getting Started](docs/install.md):** Install the compiler, build a first
+  pack, load it into a world.
 - **[15-Minute Tutorial](docs/tutorial.md):** Self-contained hands-on guide from
   context errors to events, coroutines, and debug contracts.
 - **[Migrating a Data Pack](docs/migration.md):** Incremental adoption using
   `--merge`, `extern fn`, `in "..."` bindings, and lifting `.mcfunction` files
   into Seam one function at a time.
-- **[Syntax, Built-ins & CLI Reference](docs/syntax.md):** Quick-lookup tables
+- **[Syntax & Built-ins Reference](docs/syntax.md):** Quick-lookup tables
   for statements, operators, built-in functions, entity relations, selectors,
-  events, CLI options, and the EBNF grammar.
+  events, and the EBNF grammar.
 - **[Language Specification](docs/spec.md):** Normative rules for context rows,
   value locations, multiplicity tiers, contracts, coroutines, events, and cost
   accounting.
+- **[Command-Line Reference](docs/cli.md):** `seam check`, `seam build`,
+  `seam cost`, their flags, the output directory, and how to read the cost
+  tables.
 - **[Compiler Internals & Game Model](docs/internals.md):** Five-stage pipeline,
   the 26.3 game model, runtime ABI, and benchmark cost weights.
 - **[Roadmap](docs/roadmap.md):** Planned milestones toward `v1.0.0`; the

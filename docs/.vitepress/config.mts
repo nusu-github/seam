@@ -97,6 +97,13 @@ const base = isOffline ? './' : (process.env.VITEPRESS_BASE ?? '/')
 
 const DOC_PAGES = [
   {
+    file: 'install.md',
+    title: 'Getting Started',
+    section: 'Guide',
+    summary:
+      'Installing the compiler from a release archive or with Cargo, the VS Code extension, building a first pack and loading it into a world.'
+  },
+  {
     file: 'tutorial.md',
     title: 'Seam in 15 Minutes',
     section: 'Guide',
@@ -119,10 +126,17 @@ const DOC_PAGES = [
   },
   {
     file: 'syntax.md',
-    title: 'Syntax, Built-ins & CLI Reference',
+    title: 'Syntax & Built-ins Reference',
     section: 'Language Reference',
     summary:
-      'Quick-lookup reference for lexical rules, declarations, statements, vanilla command splices, operator precedence, built-in functions, entity relations, selectors, events, types, EBNF grammar, and CLI flags.'
+      'Quick-lookup reference for lexical rules, declarations, statements, vanilla command splices, operator precedence, built-in functions, entity relations, selectors, events, types, and the EBNF grammar.'
+  },
+  {
+    file: 'cli.md',
+    title: 'Command-Line Reference',
+    section: 'Language Reference',
+    summary:
+      'seam check, seam build, seam cost and seam example, their flags, the output directory layout, and how to read the per-function and per-tick cost tables.'
   },
   {
     file: 'spec.md',
@@ -141,11 +155,13 @@ const DOC_PAGES = [
 ]
 
 const LLM_FULL_FILES = [
+  'install.md',
   'tutorial.md',
   'migration.md',
   'roadmap.md',
   'syntax.md',
   'spec.md',
+  'cli.md',
   'internals.md'
 ]
 
@@ -155,7 +171,7 @@ function buildLlmsTxt(): string {
     '',
     '> Seam is a statically typed language that compiles to Minecraft Java Edition 26.3 data packs. It captures in its type system the execution context (`this`, `at`, `in`) that `execute` establishes, where each value lives (`score`, `nbt`, `const`), how many entities a selector yields (`T`, `T?`, `Query<T>`), worst-case per-function and per-tick command-chain costs (`cost <= N`, `seam cost --tick`), declarative event and periodic entry points (`on`, `every`), and multi-tick control flow (`async fn` / `await`).',
     '',
-    'For a single-file bundle containing the complete tutorial, migration guide, roadmap, syntax and built-ins reference, language specification, and compiler internals, read [llms-full.txt](llms-full.txt).',
+    'For a single-file bundle containing the getting-started page, the tutorial, the migration guide, the roadmap, the syntax and built-ins reference, the language specification, the command-line reference, and the compiler internals, read [llms-full.txt](llms-full.txt).',
     ''
   ]
 
@@ -184,7 +200,7 @@ function buildLlmsFullTxt(): string {
     '',
     '> Target: Minecraft Java Edition 26.3 (data pack format 121.0).',
     '> Repository: https://github.com/nusu-github/seam',
-    '> This file concatenates docs/tutorial.md, docs/migration.md, docs/roadmap.md, docs/syntax.md, docs/spec.md, and docs/internals.md.',
+    '> This file concatenates docs/install.md, docs/tutorial.md, docs/migration.md, docs/roadmap.md, docs/syntax.md, docs/spec.md, docs/cli.md, and docs/internals.md.',
     ''
   ]
 
@@ -247,6 +263,7 @@ export default defineConfig({
         text: 'Guide',
         items: [
           { text: 'Overview', link: '/' },
+          { text: 'Getting Started', link: '/install' },
           { text: '15-Minute Tutorial', link: '/tutorial' },
           { text: 'Migrating a Data Pack', link: '/migration' },
           { text: 'Roadmap', link: '/roadmap' }
@@ -255,8 +272,9 @@ export default defineConfig({
       {
         text: 'Reference',
         items: [
-          { text: 'Syntax, Built-ins & CLI', link: '/syntax' },
+          { text: 'Syntax & Built-ins', link: '/syntax' },
           { text: 'Language Specification', link: '/spec' },
+          { text: 'Command-Line Reference', link: '/cli' },
           { text: 'Compiler Internals & Game Model', link: '/internals' }
         ]
       },
@@ -278,6 +296,7 @@ export default defineConfig({
         text: 'Guide',
         items: [
           { text: 'Overview', link: '/' },
+          { text: 'Getting Started', link: '/install' },
           { text: '15-Minute Tutorial', link: '/tutorial' },
           { text: 'Migrating a Data Pack', link: '/migration' },
           { text: 'Roadmap', link: '/roadmap' }
@@ -286,8 +305,9 @@ export default defineConfig({
       {
         text: 'Language Reference',
         items: [
-          { text: 'Syntax, Built-ins & CLI', link: '/syntax' },
-          { text: 'Language Specification', link: '/spec' }
+          { text: 'Syntax & Built-ins', link: '/syntax' },
+          { text: 'Language Specification', link: '/spec' },
+          { text: 'Command-Line Reference', link: '/cli' }
         ]
       },
       {

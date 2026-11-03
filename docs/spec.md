@@ -5,7 +5,8 @@ means, what the type and context checker requires, and how the static cost model
 counts commands.
 
 - For surface syntax, built-in function tables, and the EBNF grammar, see
-  [Syntax, Built-ins & CLI Reference](syntax.md).
+  [Syntax & Built-ins Reference](syntax.md); for the commands and flags, see
+  [Command-Line Reference](cli.md).
 - For the Java Edition 26.3 game model, lowering rules, and runtime ABI, see
   [Compiler Internals & Game Model](internals.md).
 

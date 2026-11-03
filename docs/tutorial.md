@@ -7,17 +7,13 @@ inspect the generated `.mcfunction` files or load them into a Java Edition 26.3
 world with `/reload`.
 
 > [!TIP]
-> **Looking for the reference?** See [Syntax, Built-ins & CLI Reference](syntax.md) for lookup tables of statements, selectors, events, and built-in functions, or [Language Specification](spec.md) for the complete semantic rules.
+> **Looking for the reference?** See [Syntax & Built-ins Reference](syntax.md) for lookup tables of statements, selectors, events, and built-in functions, [Language Specification](spec.md) for the complete semantic rules, or [Command-Line Reference](cli.md) for the commands and flags.
 
 ## 0. Install the CLI
 
-Download the `seam` archive for your platform from the
-[releases page](https://github.com/nusu-github/seam/releases) and place `seam`
-on your `PATH` (or install with `cargo binstall --git https://github.com/nusu-github/seam seam-cli`).
-To get syntax highlighting in VS Code, install `seam-language-<version>.vsix`
-from the same release.
-
-Verify that the binary runs:
+[Getting Started](install.md) installs `seam` from a release archive or with
+Cargo and the VS Code extension for syntax highlighting. Verify that the
+binary runs:
 
 ```sh
 seam --version

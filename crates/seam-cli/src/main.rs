@@ -36,7 +36,7 @@ enum Command {
         file: PathBuf,
         #[arg(short, long)]
         out: PathBuf,
-        /// Check the contracts at run time (design 3.7); a release build emits none.
+        /// Check the contracts and the arithmetic at run time; a release build emits none of these checks.
         #[arg(long)]
         debug: bool,
         /// A hand-written pack directory (laid out as `data/...`) whose
