@@ -342,8 +342,10 @@ Every computation-side variable or field declares where it lives:
   - Built-in functions: `sqrt`, `sin`, `cos`, `pow(base, exp)`, `floor`,
     `ceil`, `round`, `truncate`, `avg`, `min`, `max`, `abs`. Each is the
     26.3 number provider of its name, read off the server jar: `sin` and
-    `cos` read the game's table of 65536 sines of one turn (`Mth.sin`), so
-    they are within 1e-4 of the exact sine, not within an ulp; `round` is
+    `cos` read the game's table of 65536 sines of one turn (`Mth.sin`),
+    indexed by `x * 10430.378` truncated to a `long`: within 1e-4 of the
+    exact sine (not within an ulp) while `|x|` is below about 8.8e14, and
+    unrelated to it beyond, where the index saturates; `round` is
     half up, toward `+∞` (`-2.5` gives `-2`, `2.5` gives `3`); `round` and
     `ceil` saturate at the `int` range; `pow(0.0, 0.0)` is not finite.
   - `/` and `%` on `float` are the `f32` operations; `%` truncates, so the
@@ -379,28 +381,35 @@ Every computation-side variable or field declares where it lives:
     16 points of a turn, `sin` and `cos` at 16 more off the table's grid,
     `round` of `-2.5`, `2.5` and `0.5`, and `-7.5 % 2.0` equal the providers'
     results after scaling by 10⁶ and truncating to a score.
-  - An overflow, a division by zero, a `float` that is not finite and an
-    `int(f)` outside the `int` range are compile errors in a constant: there
-    is no debug watch to report them at run time.
+  - An overflow, a division by zero, a `float` that is not finite (a literal
+    beyond the `f32` range included) and an `int(f)` outside the `int` range
+    are compile errors in a constant: there is no debug watch to report them
+    at run time.
   - The same folding applies to every constant position: `const` initializers,
     `const for` bounds, `const if` conditions, `${...}` splices of constants,
     selector arguments and field defaults. An expression elsewhere, such as
     `score x = int(2.5 * 2.0)`, is computed at run time unless it is
-    arithmetic on `int` constants; inside a copy of a `const for` body, an
-    expression of constants folds.
+    arithmetic on `int` constants. Inside a copy of a `const for` body, any
+    expression of constants folds, and one that has no value in the copy is
+    an error of the copy, whatever position it stands in.
   - `const for i in start..end { ... }` takes constant `int` bounds and
     unrolls its body once for each `i` in `start..end`, each copy inline,
     where `i` is a `const int` that folds in expressions, local `const`
-    declarations, selector arguments (`@a[x = X0 + i * 16]`) and `${...}`
+    declarations, selector arguments (`@a[x = X0 + i * 16]`, `limit = i`) and `${...}`
     splices. A `float` splice prints the shortest digits that read back as the
-    same `f32`, never with an exponent, which the command parser refuses. At
-    most 4,096 copies, counting a nest of `const for` loops together. The
-    copies count as written in the chain cost (3.9), so `cost <= N` sees them.
+    same `f32`, never with an exponent, which the command parser refuses. A
+    `function` id cannot hold `i` (`function ns:f${i}`): the callee of each
+    copy has to be known when the body is checked. At most 4,096 copies of a
+    body, counting the copies the loops around it make, as they are made: `const
+    for i in 0..91 { const for j in 0..i { } }` makes 4,095. The copies count
+    as written in the chain cost (3.9), so `cost <= N` sees them.
   - The body of a `const for` is type-checked once, with `i` a constant whose
     value is not known: a diagnostic in it is reported once. An error that
     depends on `i`, such as a division by zero in one copy or a vanilla line
-    that one copy's constants make invalid, is reported when that copy is
-    lowered, once, with a note naming the copy (`in the copy where i = 3`).
+    that one copy's constants make invalid (in a statement, `result of` or
+    `success of`), is reported when that copy is lowered, once, with a note
+    naming the copy (`in the copy where i = 3`); the rest of that copy is not
+    lowered.
   - `await` is not allowed in a `const for` or a `const if`. `break` and
     `continue` whose innermost loop is a `const for` are errors: there is no
     loop at run time to leave. `return` is allowed.

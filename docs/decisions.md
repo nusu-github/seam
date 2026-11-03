@@ -2582,7 +2582,8 @@ issue's proposal and assumed the providers use `Math.sin`, within an ulp of
 (`net.minecraft.world.level.storage.loot.providers.number.floats`), they do
 not: `Sine` and `Cosine` call `Mth.sin` and `Mth.cos`, which index a table of
 65536 `(float) Math.sin(i / 10430.378...)` by `(long)(x * 10430.378...) &
-65535` (plus 16384 for the cosine), within 1e-4 of the sine. `Round` is
+65535` (plus 16384 for the cosine): within 1e-4 of the sine while the
+index fits in a `long` (`|x|` below about 8.8e14), saturated beyond. `Round` is
 `Math.round(float)`, half up and saturating; `Ceiling` goes through
 `Mth.ceil(float)`, an `int`; `Modulus` is `frem`, truncating, and NaN for a
 zero divisor; `Power` is `Math.pow` on doubles, NaN for `0^0`; `Sum` starts
@@ -2599,11 +2600,20 @@ Decision.
   the copy's constant. The checker's span-keyed tables then hold only what is
   the same in every copy, and a diagnostic in the body is reported once. An
   error that depends on `i` is found while lowering a copy: the unrolling stops
-  there, and the error gets the note `in the copy where i = k`. Each copy's
-  vanilla lines are read against the command tree again, since the checker read
-  them with a number standing for each per-copy splice, by shape only.
-- At most 4096 copies: per loop in the checker when its bounds fold there, the
-  product of a nest in the lowering. `await` is an error in a `const for` and in
+  there, and the error gets the note `in the copy where i = k`. In a copy, any
+  expression of constants that has no value there (an overflow, a division by
+  zero, a result that is not finite) is that error, in whatever position it
+  stands: it is never lowered as a run-time value, and the rest of the copy is
+  not lowered, so nothing reports the same failure again. Each copy's spliced
+  vanilla lines (statements, `result of`, `success of`) are read against the
+  command tree again, since the checker read them with a number standing for
+  each per-copy splice, by shape only; a macro's `$(...)` arguments are read by
+  shape there too. A `function` id that holds a per-copy constant is refused:
+  the callee, its row and the call graph must be known when the body is
+  checked.
+- At most 4096 copies: per loop in the checker when its bounds fold there; in
+  the lowering, the copies of each body across its nest, counted as they are
+  made, so a bound that reads an outer variable counts what it makes. `await` is an error in a `const for` and in
   a `const if` in this version; so are `break` and `continue` whose innermost
   loop is a `const for`. `return` is allowed.
 - `const if`: when the condition folds in the checker, only the kept branch is
@@ -2626,13 +2636,22 @@ Decision.
 - A folded `float` splice prints the shortest digits of its `f32` with Rust's
   `Display`, never an exponent, which Brigadier's number reader refuses:
   `cos(π / 2) * 3` is a coordinate only as `0.00000000000000036739406`.
-  `data modify ... set value` keeps the old printer.
+  `data modify ... set value` keeps the old printer, in a copy too, so that the
+  game rounds the same digits to the same `f32` inside a `const for` and
+  outside. A splice the checker folded is its value outside a copy as well
+  (`~${PI / 2.0}`), where the lowering used to compute it at run time. A
+  `float` literal beyond the `f32` range is an error in a constant.
+- `limit = N` and `limit = i` take the constant's value, at least 1; before,
+  the name was written into the selector as it stood. A name in a constant
+  resolves as the checker's folding resolves it, a constant before a field of
+  the same name, in a copy as outside.
 
 Consequences. `seam-check`'s `eval.rs` (`eval`, `EvalError`, `game_sin`,
 `game_cos`, `game_round`, `int_op`), `Checker::const_eval`, the fixpoint
 `global_consts` in `symbols.rs`, `MAX_COPIES`; `seam-lower`'s `fold_in`,
-`const_here`, `const_for` and `recheck_copy`, with `FnLower.unrolling` and
-`copies`; `seam_mc::snbt::float32`. Every statement walker visits the new
+`fold_raw`, `const_here`, `const_for` and `recheck_copy`, with
+`FnLower.unrolling` and `copies` and `Lowerer.fold_errors`, which `block`
+reports; `seam_mc::snbt::float32`. Every statement walker visits the new
 variants (`names_after_await`, `returns`, `StorageWalk`, `callees_in_stmt`,
 `returns_inside_blocks`, `opaque_in_block`, `block_may_write`). The checker's
 old `fold` now computes `int` `/` and `%` through `int_op`: before, `7 % -2`

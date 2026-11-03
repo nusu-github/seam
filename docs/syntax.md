@@ -206,7 +206,7 @@ enum Phase {
 | **Optional entity binding** | `if let b = expr [at b] { ... } [else { ... }]` | Binds a `T?` relation or single-entity selector as the new executor `b` (`this`). With `at b`, also moves execution position to `b`. |
 | **Entity query loop** | `for b in query [at b] { ... }` | Forks execution over every entity matching `query` (`Query<T>`). Inside the body, `b` and `this` refer to the current entity. |
 | **Integer range loop** | `for i in start..end { ... }` | Loops `i` (`score` `int`) at runtime from `start` up to `end` (half-open: `end` is excluded). |
-| **Compile-time loop** | `const for i in start..end { ... }` | Unrolls the body at compile time (up to 4,096 copies, nested loops counted together) with `i` bound as a `const int` in each copy ([spec 3.4](spec.md#_3-4-values-and-locations)). The bounds are constant `int`s; no `await`, `break` or `continue` inside. |
+| **Compile-time loop** | `const for i in start..end { ... }` | Unrolls the body at compile time (up to 4,096 copies, nested loops counted together) with `i` bound as a `const int` in each copy ([spec 3.4](spec.md#_3-4-values-and-locations)). The bounds are constant `int`s; no `await` inside, and no `break` or `continue` whose innermost loop is the `const for`. |
 | **While loop** | `while expr { ... }` | Repeats while `expr` is `true`. (Unbounded in `seam cost`, so incompatible with `cost <= N`). |
 | **Context block** | `at this { ... }`<br>`positioned ~ ~1 ~ { ... }`<br>`in minecraft:the_nether { ... }`<br>`anchored eyes { ... }` (`feet`) | Establishes execution position, dimension, or local coordinate (`^`) anchor for the enclosed statements. |
 | **Constructor** | `summon Boss`<br>`summon Boss { ... }` | Requires `at`. Summons `Boss`'s vanilla entity type, adds class tags, sets default fields, and runs the block as the new `Boss` with `{ this: Boss, at: this }`. |
@@ -336,10 +336,13 @@ cost unknown `+ ?` and prevents declaring `cost <= N`).
 
 All numeric and conversion functions below (`min`, `max`, `abs`, `sqrt`, `sin`,
 `cos`, `pow`, `floor`, `ceil`, `round`, `truncate`, `avg`, `float`, `int`) also
-fold at compile time when applied to `const` arguments (including `const for`
-loop variables), to the value the 26.3 provider of the same name computes at
-run time ([spec 3.4](spec.md#_3-4-values-and-locations)); a result that is not
-finite, or an `int(x)` outside the `int` range, is then a compile error.
+fold at compile time in a constant position (a `const` initializer, a `const
+for` bound, a `const if` condition, a splice or a selector argument of
+constants) and, inside a copy of a `const for`, in any expression whose
+arguments are constants, to the value the 26.3 provider of the same name
+computes at run time ([spec 3.4](spec.md#_3-4-values-and-locations)); a result
+that is not finite, or an `int(x)` outside the `int` range, is then a compile
+error. Elsewhere they run at run time.
 
 #### Integer & general math
 
@@ -358,7 +361,7 @@ finite, or an `int(x)` outside the `int` range, is then a compile error.
 | Function | Signature | Description |
 |---|---|---|
 | `sqrt(x)` | `(float) -> float` | Square root (`√x`). Negative input is a contract violation in `--debug` builds. |
-| `sin(x)` | `(float) -> float` | Sine of `x` (in radians) from the game's table of 65536 values per turn, within `1e-4` of the exact sine; the same when folded for `const`. |
+| `sin(x)` | `(float) -> float` | Sine of `x` (in radians) from the game's table of 65536 values per turn: within `1e-4` of the exact sine while `|x|` is below about `8.8e14`, unrelated to it beyond, where the table's index saturates; the same when folded. |
 | `cos(x)` | `(float) -> float` | Cosine of `x` (in radians), from the same table. |
 | `pow(base, exp)` | `(float, float) -> float` | Exponentiation (`base` raised to `exp`); `pow(0.0, 0.0)` is not finite. |
 | `floor(x)` | `(float) -> float` | Largest integer value `≤ x` (rounds toward `−∞`). |
