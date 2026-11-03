@@ -2334,7 +2334,12 @@ fn a_debug_build_rechecks_the_bound_a_narrowed_fork_relies_on() {
 
 #[test]
 fn a_range_with_no_value_is_an_error() {
-    for range in ["5 < hp < 6", "0.6 <= distance <= 0.5", "2 <= level <= 1"] {
+    for range in [
+        "5 < hp < 6",
+        "hp > 2147483647",
+        "0.6 <= distance <= 0.5",
+        "2 <= level <= 1",
+    ] {
         let body = format!("{GRUNT}fn f() at {{ for g in @e[Grunt, {range}] {{ kill @s }} }}\n");
         assert!(
             lowering_errors(&body)
@@ -2346,6 +2351,30 @@ fn a_range_with_no_value_is_an_error() {
     }
     let body = format!("{GRUNT}fn f() {{ for g in @e[Grunt, 1 <= hp <= 1] {{ kill @s }} }}\n");
     insta::assert_snapshot!(function(&body, "f").join("\n"), @"execute as @e[type=husk,tag=t.Grunt,scores={hp=1}] run kill @s");
+    // A rotation's range wraps: `170..-170` is the arc across 180.
+    let body = format!(
+        "{GRUNT}fn f() {{ for g in @e[Grunt, 170 <= y_rotation <= -170] {{ kill @s }} }}\n"
+    );
+    insta::assert_snapshot!(function(&body, "f").join("\n"), @"execute as @e[type=husk,tag=t.Grunt,y_rotation=170..-170] run kill @s");
+}
+
+#[test]
+fn a_recheck_comes_before_the_captures_a_clause_could_overwrite() {
+    // As on main: the recheck, then the capture, then the fork.
+    let body = format!(
+        "{GRUNT}fn lim(k: int) -> int {{ return k * 2 }}\nfn f() as Grunt assume count(@e[Grunt]) <= lim(4) {{ let me = this\n for g in @e[Grunt] {{ g.hp = me.hp }} }}\n"
+    );
+    let lowered = debug(&body, "f");
+    let position = |prefix: &str| {
+        lowered
+            .iter()
+            .rposition(|c| c.starts_with(prefix) || c.ends_with(prefix))
+            .unwrap_or_else(|| panic!("no {prefix} in {lowered:?}"))
+    };
+    let recheck = position("run function t:_dbg/f.assume");
+    let capture = position("scoreboard players operation #f.$cap0 t.seam = @s t.id");
+    let fork = position("execute as @e[type=husk,tag=t.Grunt] run");
+    assert!(recheck < capture && capture < fork, "{lowered:?}");
 }
 
 #[test]

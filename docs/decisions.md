@@ -2402,8 +2402,10 @@ Decision.
   `HashMap`, so `scores={hp=5..,hp=..10}` tested only `..10`: tests of one field
   now intersect, which hoisting needs and which fixes selectors written with two
   comparisons. Tests that leave no value are an error, `5 < hp < 6` among them,
-  which used to write `hp=6..5`, a range vanilla refuses to read; so is a range
-  of another key with no value in it (`0.6 <= distance <= 0.5`).
+  which used to write `hp=6..5`, a range vanilla refuses to read; so are a score
+  test beyond 32 bits (`hp > 2147483647`) and a range of another key with no
+  value in it (`0.6 <= distance <= 0.5`). A rotation's range is exempt: vanilla
+  reads `y_rotation=170..-170` as the arc across 180.
 - `FnDecl`'s `Debug` prints `guard` only when there is one, so the build id of
   every existing program is unchanged.
 

@@ -80,14 +80,17 @@ impl Lowerer<'_> {
                     let lo = self.selector_bound(low)?;
                     let hi = self.selector_bound(high)?;
                     // Vanilla refuses to read a range whose low end is above
-                    // its high end, and the function would not load.
+                    // its high end, and the function would not load; a
+                    // rotation's range wraps instead (`FloatDegrees`).
+                    let rotation = matches!(key.name.as_str(), "x_rotation" | "y_rotation");
                     let end = |bound: Bound, strict: bool, step: f64| match bound {
                         Bound::Int(value) if strict => f64::from(value) + step,
                         Bound::Int(value) => f64::from(value),
                         Bound::Float(value) => value,
                     };
-                    if end(lo, *low_op == BinaryOp::Lt, 1.0)
-                        > end(hi, *high_op == BinaryOp::Lt, -1.0)
+                    if !rotation
+                        && end(lo, *low_op == BinaryOp::Lt, 1.0)
+                            > end(hi, *high_op == BinaryOp::Lt, -1.0)
                     {
                         return Err(self.error(
                             key.span,

@@ -221,14 +221,22 @@ fn parts(selector: &str) -> Option<Parts<'_>> {
 fn intersect(tests: &mut Vec<ScoreTest>, test: &ScoreTest) -> bool {
     let Some(known) = tests.iter_mut().find(|t| t.objective == test.objective) else {
         tests.push(test.clone());
-        return !matches!((test.low, test.high), (Some(low), Some(high)) if low > high);
+        return has_value(test);
     };
     known.low = known.low.max(test.low);
     known.high = match (known.high, test.high) {
         (Some(a), Some(b)) => Some(a.min(b)),
         (a, b) => a.or(b),
     };
-    !matches!((known.low, known.high), (Some(low), Some(high)) if low > high)
+    has_value(known)
+}
+
+/// Whether some score passes `test`: a score is 32 bits, and vanilla
+/// refuses to read an end beyond them, or a low end above the high end.
+fn has_value(test: &ScoreTest) -> bool {
+    let low = test.low.unwrap_or(i64::from(i32::MIN));
+    let high = test.high.unwrap_or(i64::from(i32::MAX));
+    low <= high && low <= i64::from(i32::MAX) && high >= i64::from(i32::MIN)
 }
 
 /// `scores={...}` of `tests`, each objective once: vanilla keeps only the
@@ -458,5 +466,12 @@ mod tests {
             None
         );
         assert_eq!(scores_arg(&[test("hp", Some(6), Some(5))]), None);
+        // `hp > 2147483647`: no score is above the 32 bits.
+        assert_eq!(scores_arg(&[test("hp", Some(2_147_483_648), None)]), None);
+        assert_eq!(scores_arg(&[test("hp", None, Some(-2_147_483_649))]), None);
+        assert_eq!(
+            scores_arg(&[test("hp", Some(2_147_483_647), None)]).as_deref(),
+            Some("scores={hp=2147483647..}")
+        );
     }
 }
