@@ -163,7 +163,7 @@ says what each costs and how to avoid it.
 
 - **[15-Minute Tutorial](./tutorial.md)** — Build your first Seam programs step by step, from context errors to events, multi-tick coroutines, and debug contracts.
 - **[Migrating a Data Pack](./migration.md)** — Adopt Seam incrementally alongside an existing `.mcfunction` data pack using `--merge`, `extern fn`, and `in "..."` bindings.
-- **[Roadmap](./roadmap.md)** — Release history (`v0.1.0`, `v0.2.0`), current `v0.3.0` scope, and planned milestones toward `v1.0.0`.
+- **[Roadmap](./roadmap.md)** — Planned milestones toward `v1.0.0`; what each release contained is in the [changelog](https://github.com/nusu-github/seam/blob/main/CHANGELOG.md).
 - **[Syntax, Built-ins & CLI Reference](./syntax.md)** — Quick-lookup tables for statements, operators, built-in functions, entity relations, selectors, events, CLI flags, and the EBNF grammar.
 - **[Language Specification](./spec.md)** — Complete semantics of execution context rows, value locations, multiplicity tiers, contracts, coroutines, events, and cost accounting.
-- **[Compiler Internals & Game Model](./internals.md)** — Five-stage compilation pipeline, Java Edition 26.3 server measurements, runtime ABI, and benchmark cost weights.
+- **[Compiler Internals & Game Model](./internals.md)** — Five-stage compilation pipeline, the Java Edition 26.3 game model, runtime ABI, and benchmark cost weights.

@@ -115,7 +115,7 @@ const DOC_PAGES = [
     title: 'Roadmap',
     section: 'Guide',
     summary:
-      'Release history (v0.1.0, v0.2.0), current v0.3.0 feature set, and planned milestones through v1.0.0.'
+      'Planned milestones through v1.0.0, as themes with their issues.'
   },
   {
     file: 'syntax.md',
@@ -136,7 +136,7 @@ const DOC_PAGES = [
     title: 'Compiler Internals & Game Model',
     section: 'Compiler & Internals',
     summary:
-      'Five-stage compilation pipeline, Java Edition 26.3 game mechanics and server measurements, runtime naming and ABI, contract wrapper and coroutine state-machine lowering, worked example, and benchmark cost weights.'
+      'Five-stage compilation pipeline, Java Edition 26.3 game mechanics, runtime naming and ABI, contract wrapper and coroutine state-machine lowering, worked example, and benchmark cost weights.'
   }
 ]
 
