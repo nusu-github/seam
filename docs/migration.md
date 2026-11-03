@@ -88,28 +88,57 @@ You can call functions in another namespace or `#function_tag` either directly
 via a vanilla `function` command or through a typed `extern fn` declaration:
 
 ```seam
-// Bind external scoreboard registers (e.g. Bookshelf math inputs/outputs)
-score bs_sin_in:  int in "$sin.x bs.in"
-score bs_sin_out: int in "$sin bs.out"
+// Bind the other pack's scoreboard registers
+score lib_in:  int in "$in mylib.io"
+score lib_out: int in "$out mylib.io"
 
-// Declare external functions or function tags with context row and cost bound
-extern fn #bs.math:sin() cost <= 18
+// Declare its functions and function tags with the row and the cost bound
+// their author asserts
+extern fn mylib:double() cost <= 2
+extern fn #mylib:hooks() cost <= 6
 extern fn old_pack:boss/death_effects() as Boss at this cost <= 12
 
 fn boss_died() as Boss at this cost <= 35 {
-    bs_sin_in = 90000
-    #bs.math:sin()
+    lib_in = 21
+    mylib:double()
+    #mylib:hooks()
     old_pack:boss/death_effects()
 }
 ```
 
 - **Declared external functions (`extern fn`):**
   `extern fn [#]ns:path() [-> int] [row] [cost <= N]` lets the compiler verify
-  that callers satisfy `row` (`as`, `at`, `in`), capture an integer return value
-  when `-> int` is specified, and include `1 + N` (marked `declared` in
-  `seam cost`) when verifying `cost <= M` budgets.
+  that callers satisfy `row` (`as`, `at`, `in`), read an integer return value
+  when `-> int` is specified (`score r = other:compute()`; the target is set to
+  `0` first, since a function that does not `return` leaves it untouched), and
+  include `1 + N` (marked `(declared: <id>)` in `seam cost`) when verifying
+  `cost <= M` budgets. The bound is the declaration's claim: nothing measures
+  it. An `extern fn` takes no parameters; values cross through bound registers
+  as above.
 - **Undeclared external calls (`function other_ns:path`):**
-  Accepted as-is in vanilla command statements with unknown cost (`+ ?`).
+  Accepted as-is in vanilla command statements with unknown cost (`+ ?`). The
+  statement `function other_ns:path` alone, for a declared `extern fn`, still
+  runs, with a warning that points at the declaration and suggests
+  `other_ns:path()`, the same call with the row check and the declared cost.
+- **Entry points with macro arguments:** an `extern fn` has no parameters, so a
+  function or tag that takes macro arguments, such as Bookshelf's
+  `function #bs.raycast:run {with:{max_distance:10}}`, is called with the
+  vanilla line, as in `tools/programs/bookshelf.seam`; its cost is `+ ?` and
+  its outputs are read with `result of scoreboard players get ...`.
+- **Load order:** `load` runs in data pack order, so it should not call another
+  pack's functions; `tick`, `every` and ordinary functions may. `load` does
+  create the objectives that `in "..."` binds, as `dummy`; when it runs first,
+  the other pack's own `scoreboard objectives add` fails. For a `dummy`
+  objective that loses only the other pack's display name. For an objective
+  the other pack creates with a criterion (`deathCount`, a statistic), it stays
+  `dummy` for good and never counts. Order that pack before the Seam pack.
+  An installed pack is already enabled, and `datapack enable ... before ...`
+  refuses it, so: `/datapack disable "file/<pack>"`, then
+  `/scoreboard objectives remove <obj>` if Seam already created it, then
+  `/datapack enable "file/<pack>" before "file/<seam pack>"`, which reloads
+  with the other pack's `load` first. Removing the objective before the
+  `disable` does not work: `disable` reloads, and Seam's `load` creates it
+  again.
 
 ## 5. Lifting functions one at a time
 

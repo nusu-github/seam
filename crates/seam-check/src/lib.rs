@@ -6,6 +6,7 @@
 //! stopping at the first. The result, [`Checked`], holds the symbol tables
 //! and the type of every expression, for the lowering that follows.
 
+mod eval;
 mod expr;
 mod guard;
 mod price;
@@ -23,11 +24,13 @@ use seam_base::source::Span;
 use seam_base::types::{Location, Ty};
 use seam_syntax::ast::*;
 
+pub use eval::{EvalError, eval, game_cos, game_round, game_sin, int_op};
 pub use guard::GuardTest;
+pub use stmt::MAX_COPIES;
 pub use symbols::{BUILTIN_FUNCTIONS, RELATIONS};
 pub use symbols::{
-    ClassInfo, EVENTS, EventTakes, FieldInfo, FnInfo, FnRef, HandlerMeta, HandlerTarget, Symbols,
-    VarInfo,
+    ClassInfo, EVENTS, EventTakes, ExternInfo, FieldInfo, FnInfo, FnRef, HandlerMeta,
+    HandlerTarget, Symbols, VarInfo,
 };
 
 /// What a call expression resolved to. The lowering reads it instead of
@@ -39,6 +42,8 @@ pub enum CallTarget {
     Builtin(&'static str),
     /// A declared function or method.
     Fn(FnRef),
+    /// An `extern fn`, by its index in `Symbols::externs` (D47).
+    Extern(usize),
 }
 
 /// Where a `${...}` splice of a vanilla command stands inside a text
@@ -108,25 +113,7 @@ pub(crate) fn fold(
             else {
                 return None;
             };
-            match op {
-                BinaryOp::Add => l.checked_add(r),
-                BinaryOp::Sub => l.checked_sub(r),
-                BinaryOp::Mul => l.checked_mul(r),
-                BinaryOp::Div if r != 0 => {
-                    Some(l.div_euclid(r) - i32::from(r < 0 && l.rem_euclid(r) != 0))
-                }
-                BinaryOp::Rem if r != 0 => Some(l - r * (l as i64).div_euclid(r as i64) as i32),
-                BinaryOp::Eq => Some(i32::from(l == r)),
-                BinaryOp::Ne => Some(i32::from(l != r)),
-                BinaryOp::Lt => Some(i32::from(l < r)),
-                BinaryOp::Le => Some(i32::from(l <= r)),
-                BinaryOp::Gt => Some(i32::from(l > r)),
-                BinaryOp::Ge => Some(i32::from(l >= r)),
-                BinaryOp::And => Some(i32::from(l != 0 && r != 0)),
-                BinaryOp::Or => Some(i32::from(l != 0 || r != 0)),
-                _ => None,
-            }
-            .map(Const::Int)
+            int_op(*op, l, r).map(Const::Int)
         }
         _ => None,
     }
@@ -147,6 +134,9 @@ pub struct Checked {
     pub text_splices: HashMap<Span, TextForm>,
     /// The tests of every `when` guard, by function (spec 3.5).
     pub guards: HashMap<FnRef, Vec<GuardTest>>,
+    /// The branch every `const if` whose condition folds keeps, by the
+    /// statement's span: `true` for the first block (spec 3.4).
+    pub const_branches: HashMap<Span, bool>,
     pub warnings: Vec<Diagnostic>,
 }
 
@@ -177,6 +167,12 @@ impl Checked {
         }
     }
 
+    /// The branch a `const if` keeps when its condition folded in the
+    /// checker; `None` when it depends on a `const for` variable.
+    pub fn const_branch(&self, span: Span) -> Option<bool> {
+        self.const_branches.get(&span).copied()
+    }
+
     /// The tests of the `when` guard of `reference`, if it has one.
     pub fn guard(&self, reference: FnRef) -> Option<&[GuardTest]> {
         self.guards.get(&reference).map(Vec::as_slice)
@@ -189,22 +185,32 @@ impl Checked {
             _ => None,
         }
     }
+
+    /// The `extern fn` called at `span`, if the call is one of those.
+    pub fn extern_at(&self, span: Span) -> Option<&ExternInfo> {
+        match self.call_target(span) {
+            Some(CallTarget::Extern(index)) => self.symbols.externs.get(index),
+            _ => None,
+        }
+    }
 }
 
 /// Check a parsed module. Every error is reported; the result is returned
 /// only when there was none.
 pub fn check(module: &Module) -> Result<Checked, Vec<Diagnostic>> {
-    let (symbols, mut errors) = symbols::collect(module);
+    let mut missing = None;
     let namespace = match &module.namespace {
         Some(namespace) => namespace.name.clone(),
         None => {
-            errors.push(
+            missing = Some(
                 Diagnostic::error("the program declares no `namespace`")
                     .with_note("the root file starts with `namespace <name>`; only a file read through `import` may leave it out (spec 3.10)"),
             );
             String::new()
         }
     };
+    let (symbols, mut errors) = symbols::collect(module, &namespace);
+    errors.extend(missing);
     let mut checker = Checker {
         symbols,
         namespace,
@@ -213,12 +219,15 @@ pub fn check(module: &Module) -> Result<Checked, Vec<Diagnostic>> {
         consts: HashMap::new(),
         text_splices: HashMap::new(),
         guards: HashMap::new(),
+        const_branches: HashMap::new(),
         errors,
         warnings: Vec::new(),
         await_edges: Vec::new(),
         price_sites: Vec::new(),
         call_edges: Vec::new(),
+        coroutines: HashMap::new(),
     };
+    checker.collect_coroutines(module);
     checker.module(module);
     checker.awaited_polls();
     checker.async_cycles();
@@ -232,6 +241,7 @@ pub fn check(module: &Module) -> Result<Checked, Vec<Diagnostic>> {
             consts: checker.consts,
             text_splices: checker.text_splices,
             guards: checker.guards,
+            const_branches: checker.const_branches,
             warnings: checker.warnings,
         })
     } else {
@@ -250,6 +260,7 @@ struct Checker {
     consts: HashMap<Span, Const>,
     text_splices: HashMap<Span, TextForm>,
     guards: HashMap<FnRef, Vec<GuardTest>>,
+    const_branches: HashMap<Span, bool>,
     errors: Vec<Diagnostic>,
     warnings: Vec<Diagnostic>,
     /// Every `await f()`: the caller, the callee and the call's span, for
@@ -258,8 +269,23 @@ struct Checker {
     /// Every read or write of NBT that has a price per tick (spec 3.4).
     price_sites: Vec<PriceSite>,
     /// Every call that runs the callee in the caller's tick: a call, an
-    /// `await f()`, a `function` line.
-    call_edges: Vec<(Unit, FnRef)>,
+    /// `await f()`, a `function` line, and a `start`, which runs the
+    /// coroutine's first segment.
+    call_edges: Vec<CallEdge>,
+    /// The body of every coroutine and its owner's class, for whether an
+    /// `await f()` waits.
+    coroutines: HashMap<FnRef, (Option<ClassId>, Block)>,
+}
+
+/// A call, for the price tags: from a unit, to a function, whether it is
+/// in the first segment of a coroutine, and whether it runs only the
+/// callee's first segment (`start f()`, `await f()`).
+#[derive(Clone, Copy, Debug)]
+struct CallEdge {
+    from: Unit,
+    to: FnRef,
+    first: bool,
+    start: bool,
 }
 
 /// What a statement runs as part of, for the price tags of NBT in per-tick
@@ -273,6 +299,9 @@ enum Unit {
     /// The condition of an `await until` in a coroutine, which its `.poll`
     /// evaluates every tick while an instance waits.
     Poll(FnRef),
+    /// The first segment of a coroutine, which `start` runs in its own
+    /// chain: what comes before the coroutine's first wait.
+    Start(FnRef),
     /// `load`, a contract clause, an initializer: never per tick.
     Other,
 }
@@ -295,7 +324,10 @@ struct PriceSite {
     unit: Unit,
     price: Price,
     span: Span,
-    field: Option<String>,
+    /// A field's name and the span of its declaration.
+    field: Option<(String, Span)>,
+    /// Whether it is in the first segment of a coroutine.
+    first: bool,
 }
 
 /// What a name in scope refers to.
@@ -390,6 +422,9 @@ struct FnCtx {
     clause: Clause,
     /// What the statements run as part of, for the per-tick price tags.
     unit: Unit,
+    /// Whether the statement is in the first segment of the coroutine,
+    /// which `start` runs in the caller's chain: no `await` comes before it.
+    first: bool,
 }
 
 /// A loop around the current statement, for `break` and `continue`.
@@ -399,6 +434,8 @@ struct LoopEntry {
     fork: bool,
     /// Whether the body awaits, which splits it into continuations.
     awaits: bool,
+    /// Whether the loop is a `const for`, unrolled: nothing to leave.
+    unrolled: bool,
 }
 
 impl FnCtx {
@@ -418,6 +455,7 @@ impl FnCtx {
             loops: Vec::new(),
             clause: Clause::None,
             unit: Unit::Other,
+            first: true,
         }
     }
 
@@ -472,6 +510,14 @@ impl FnCtx {
             if moved.is_none() || scope.moved == moved {
                 scope.moved = None;
             }
+        }
+    }
+
+    /// The class of the coroutine's owner, whose methods a bare call names.
+    fn owner_class(&self) -> Option<ClassId> {
+        match self.owner {
+            This::Entity(class) => Some(class),
+            This::None => None,
         }
     }
 
@@ -594,7 +640,7 @@ impl Checker {
                     }
                 }
                 Item::Global(decl) => self.global(decl),
-                Item::Const(_) | Item::Enum(_) => {}
+                Item::Const(_) | Item::Enum(_) | Item::Extern(_) => {}
                 Item::Tick(block) => self.entry("tick", Unit::Tick, block),
                 Item::Load(block) => self.entry("load", Unit::Other, block),
                 Item::Every(ticks, span, block) => {
@@ -713,7 +759,9 @@ impl Checker {
                     "default",
                 );
             }
-            if !self.is_constant(&cx, default) {
+            if self.is_constant(&cx, default) {
+                self.const_eval(&cx, default);
+            } else {
                 self.error_at(
                     default.span(),
                     "a field default must be a constant",
@@ -829,7 +877,7 @@ impl Checker {
         cx.unit = Unit::Fn(reference);
         self.block(&mut cx, row, &decl.body);
         if let Some(ret) = &info.ret
-            && !returns(&decl.body)
+            && !returns(&decl.body, &self.const_branches)
         {
             let wanted = self.render(ret);
             self.error(
@@ -915,15 +963,29 @@ impl Checker {
 }
 
 /// Whether every path through a block ends in `return`: its last statement
-/// is a `return`, or an `if` whose both branches return.
-fn returns(block: &Block) -> bool {
+/// is a `return`, an `if` whose both branches return, or a `const if`
+/// whose kept branch returns (both, when the branch is chosen per copy).
+fn returns(block: &Block, branches: &HashMap<Span, bool>) -> bool {
     match block.stmts.last() {
         Some(Stmt::Return(..)) => true,
         Some(Stmt::If {
             then,
             otherwise: Some(otherwise),
             ..
-        }) => returns(then) && returns(otherwise),
+        }) => returns(then, branches) && returns(otherwise, branches),
+        Some(Stmt::ConstIf {
+            then,
+            otherwise,
+            span,
+            ..
+        }) => {
+            let otherwise = otherwise.as_ref().is_some_and(|b| returns(b, branches));
+            match branches.get(span) {
+                Some(true) => returns(then, branches),
+                Some(false) => otherwise,
+                None => returns(then, branches) && otherwise,
+            }
+        }
         _ => false,
     }
 }
@@ -1069,6 +1131,24 @@ impl StorageWalk {
             }
             Stmt::ForQuery { query, body, .. } => {
                 self.uses(query);
+                self.block(&body.stmts);
+            }
+            // No await inside either (spec 3.4).
+            Stmt::ConstIf {
+                cond,
+                then,
+                otherwise,
+                ..
+            } => {
+                self.uses(cond);
+                self.block(&then.stmts);
+                if let Some(block) = otherwise {
+                    self.block(&block.stmts);
+                }
+            }
+            Stmt::ConstFor { from, to, body, .. } => {
+                self.uses(from);
+                self.uses(to);
                 self.block(&body.stmts);
             }
             Stmt::AtThis(body)

@@ -65,6 +65,36 @@ pub enum Item {
     Every(u64, Span, Block),
     /// `sweep every 1d grace 3d`: the program's record sweep (spec 3.3, D49).
     Sweep(SweepDecl),
+    /// `extern fn #bs.math:sin() cost <= 18`
+    Extern(ExternDecl),
+}
+
+/// `extern fn [#]ns:path() [-> int] [row] [cost <= N]`: a function or
+/// function tag of another pack, with the row and the cost its author
+/// asserts (spec 3.11, D47). No parameters and no body.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExternDecl {
+    /// `#ns:path`: a function tag.
+    pub tag: bool,
+    /// `bs.math:sin`, without the `#`.
+    pub id: String,
+    pub id_span: Span,
+    pub ret: Option<TypeExpr>,
+    pub row: RowSyntax,
+    /// `cost <= n`
+    pub cost: Option<(i64, Span)>,
+    pub span: Span,
+}
+
+impl ExternDecl {
+    /// The id as a `function` command names it: `#bs.math:sin`, `ns:x`.
+    pub fn target(&self) -> String {
+        if self.tag {
+            format!("#{}", self.id)
+        } else {
+            self.id.clone()
+        }
+    }
 }
 
 /// `sweep every <time> [grace <time>]`: each period, look up a batch of the
@@ -162,14 +192,34 @@ pub enum FieldKind {
 }
 
 /// `score hp: int`, `tag enraged`, `nbt data: float`
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct FieldDecl {
     pub kind: FieldKind,
     pub name: Ident,
     pub ty: Option<TypeExpr>,
+    /// `in "boss_hp"`: the objective or tag the field lives in, when it
+    /// is not the field's name (D47).
+    pub binding: Option<(String, Span)>,
     /// `= expr` after the type; `None` means 0 or `false`.
     pub default: Option<Expr>,
     pub span: Span,
+}
+
+/// Written by hand so that a field without `in` prints as it did before
+/// bindings existed: the build id hashes this text (D44, D47).
+impl fmt::Debug for FieldDecl {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut out = f.debug_struct("FieldDecl");
+        out.field("kind", &self.kind)
+            .field("name", &self.name)
+            .field("ty", &self.ty);
+        if self.binding.is_some() {
+            out.field("binding", &self.binding);
+        }
+        out.field("default", &self.default)
+            .field("span", &self.span)
+            .finish()
+    }
 }
 
 /// `[async] fn hit(dmg: int) -> int when hp > 0 at this requires ... ensures ... assume ... cost <= 40 { ... }`
@@ -246,13 +296,33 @@ pub enum AtSyntax {
 }
 
 /// `score kills: int = 0`, `nbt log: string`
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct GlobalDecl {
     pub location: Location,
     pub name: Ident,
     pub ty: Option<TypeExpr>,
+    /// `in "$sin.x bs.in"` or `in "bs.in"`: the holder and objective, or
+    /// the objective alone, the global lives in (D47).
+    pub binding: Option<(String, Span)>,
     pub init: Option<Expr>,
     pub span: Span,
+}
+
+/// Written by hand so that a global without `in` prints as it did before
+/// bindings existed: the build id hashes this text (D44, D47).
+impl fmt::Debug for GlobalDecl {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut out = f.debug_struct("GlobalDecl");
+        out.field("location", &self.location)
+            .field("name", &self.name)
+            .field("ty", &self.ty);
+        if self.binding.is_some() {
+            out.field("binding", &self.binding);
+        }
+        out.field("init", &self.init)
+            .field("span", &self.span)
+            .finish()
+    }
 }
 
 /// `const BASE_DAMAGE = 5`
@@ -337,6 +407,23 @@ pub enum Stmt {
     While {
         cond: Expr,
         body: Block,
+    },
+    /// `const if c { } else { }`: one branch kept at compile time (#18).
+    /// `else if` after it is a `ConstIf` too: `const` applies to the chain.
+    ConstIf {
+        cond: Expr,
+        then: Block,
+        otherwise: Option<Block>,
+        span: Span,
+    },
+    /// `const for i in a..b { }`: the body unrolled once per value, `i` a
+    /// `const int` in each copy (#18).
+    ConstFor {
+        name: Ident,
+        from: Expr,
+        to: Expr,
+        body: Block,
+        span: Span,
     },
     /// `match phase { Idle => { } Charge, Laser => { } _ => { } }` (syntax
     /// 6, design 3.4): arms of disjoint patterns over an `int` or an enum.
@@ -438,10 +525,14 @@ impl Stmt {
             }
             | Stmt::IfLet {
                 then, otherwise, ..
+            }
+            | Stmt::ConstIf {
+                then, otherwise, ..
             } => then.awaits() || otherwise.as_ref().is_some_and(Block::awaits),
             Stmt::Match { arms, .. } => arms.iter().any(|arm| arm.body.awaits()),
             Stmt::ForQuery { body, .. }
             | Stmt::ForRange { body, .. }
+            | Stmt::ConstFor { body, .. }
             | Stmt::While { body, .. }
             | Stmt::AtThis(body)
             | Stmt::Positioned(_, body)
@@ -542,6 +633,13 @@ pub enum Expr {
         command: CommandText,
         span: Span,
     },
+    /// `bs.math:sin` or `#bs.math:sin` before `()`: the callee of a call to
+    /// an `extern fn` (D47). `id` is without the `#`.
+    Extern {
+        tag: bool,
+        id: String,
+        span: Span,
+    },
 }
 
 /// The text of a vanilla command with its `${...}` splices parsed (syntax
@@ -579,7 +677,8 @@ impl Expr {
             | Expr::Binary { span, .. }
             | Expr::Old(_, span)
             | Expr::Dyn(_, span)
-            | Expr::CommandResult { span, .. } => *span,
+            | Expr::CommandResult { span, .. }
+            | Expr::Extern { span, .. } => *span,
             Expr::Name(ident) => ident.span,
             Expr::Field { base, name } => base.span().merge(name.span),
         }

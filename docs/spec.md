@@ -261,6 +261,21 @@ Relations correspond to Minecraft's `execute on` relations:
     `in "<tag_name>"` is specified.
   - `nbt name: type [= default]` — per-entity `int`, `float`, `bool`, `string`,
     or `enum` stored in the entity's NBT storage record ([3.4](#_3-4-values-and-locations)).
+    An `nbt` field has no physical name to bind; `in` after one is an error.
+
+  A bound name is what every command the compiler writes for the field uses:
+  reads and writes, selector arguments (`@e[Boss, hp < 5, enraged]`), `when`
+  guards, text component splices, the defaults of `summon` and `attach`, the
+  objectives `load` creates, and the shadow of `on change`
+  ([3.12](#_3-12-events)). Diagnostics keep the field's name. The name must
+  be one the game takes (letters, digits, `_`, `.`, `+`, `-`), must not be in
+  the compiler's space (`<ns>.seam`, `<ns>.id`, or any other name starting
+  with `<ns>.`, [3.10](#_3-10-entry-points-and-pack-boundaries)), and two
+  fields of one class and its ancestors cannot share an objective or a tag.
+  Fields of unrelated classes may. A subclass that redeclares an inherited
+  field must give it the same kind, type and physical name: an instance of the
+  subclass is an instance of its parent, whose methods, selectors and handlers
+  use the same field.
 - **Entity lifetime, `kill` record drop, and `sweep every`.**
   Entities die, despawn, and unload in the game outside the program's control;
   there are no general destructors, and a `for` loop body may run on an entity
@@ -349,6 +364,12 @@ Every computation-side variable or field declares where it lives:
   with `score name: type in "<holder> <objective>"` (or `in "<objective>"`,
   which uses holder `#<name>` in `<objective>`), allowing direct register-level
   interoperability with external data packs ([3.11](#_3-11-vanilla-commands-in-source)).
+  The holder is one score holder (not a selector and not `*`) without `"` or
+  `\` (the game takes any holder without a space, but the compiler writes the
+  holder unescaped into the SNBT of a `compute` provider), the objective
+  follows the rules of a bound field (3.3), and two globals cannot bind the
+  same holder and objective. `load` initializes a bound global as any other
+  (only when unset, without an initializer).
 - **`int`.**
   32-bit signed two's-complement integer (`-2147483648` to `2147483647`).
   Division `/` and modulo `%` are floor-based (rounding toward `−∞`,
@@ -385,7 +406,17 @@ Every computation-side variable or field declares where it lives:
 - **`float`.**
   32-bit IEEE 754 floating-point number; lives only in `nbt` or `const`.
   - Built-in functions: `sqrt`, `sin`, `cos`, `pow(base, exp)`, `floor`,
-    `ceil`, `round` (half up), `truncate`, `avg`, `min`, `max`, `abs`.
+    `ceil`, `round`, `truncate`, `avg`, `min`, `max`, `abs`. Each is the
+    26.3 number provider of its name, read off the server jar: `sin` and
+    `cos` read the game's table of 65536 sines of one turn (`Mth.sin`),
+    indexed by `x * 10430.378` truncated to a `long`: within 1e-4 of the
+    exact sine (not within an ulp) while `|x|` is below about 8.8e14, and
+    unrelated to it beyond, where the index saturates; `round` is
+    half up, toward `+∞` (`-2.5` gives `-2`, `2.5` gives `3`); `round` and
+    `ceil` saturate at the `int` range; `pow(0.0, 0.0)` is not finite.
+  - `/` and `%` on `float` are the `f32` operations; `%` truncates, so the
+    result has the sign of the dividend (`-7.5 % 2.0` is `-1.5`), unlike the
+    floor `%` of `int`.
   - Conversions: `float(i)` converts an `int` to `float` (exact up to
     `2²⁴ = 16,777,216`; larger integers round to the nearest representable
     32-bit float, so unbounded counters such as game time should be reduced
@@ -405,19 +436,57 @@ Every computation-side variable or field declares where it lives:
     `dyn ${s}` ([3.6](#_3-6-dynamic-features-dyn)). Comparing two runtime string
     variables and string concatenation are not supported.
 - **Compile-time evaluation (`const`, `const for`, `const if`).**
-  - `const` initializers may reference `const` declarations from any file in the
-    program and evaluate arithmetic, comparisons, type conversions (`float(i)`,
-    `int(f)`), and floating-point built-in functions (`sin`, `cos`, `sqrt`,
-    `pow`, `floor`, `ceil`, `round`, `truncate`, `avg`, `min`, `max`, `abs`) at
-    compile time in 32-bit `f32` precision.
-  - `const for i in start..end { ... }` unrolls its body at compile time for
-    each integer `i` in `start..end` (up to 4,096 iterations; `await` is not
-    allowed inside). On each unrolled iteration, `i` is a `const int` that folds
-    inside expressions, local `const` declarations, selector arguments (such as
-    `@a[x = X0 + i * 16]`), and `${...}` command splices.
-  - `const if <expr> { ... } [else { ... }]` evaluates the boolean constant
-    expression `<expr>` at compile time and type-checks and lowers only the
-    selected branch.
+  - A `const` initializer, global or local, may read `const` declarations from
+    any file of the program, in any order; a constant that reads itself through
+    others is an error. A global constant and a field of any class may not
+    share a name, so that a bare name means one thing in every position. It folds `int` arithmetic (32-bit, floor `/` and `%`),
+    `float` arithmetic in `f32` (each operand and each result rounded to
+    `f32`), comparisons, `==` and `!=` of strings, `&&`, `||`, `!`, the
+    conversions `float(i)` and `int(f)`, and the built-ins above, to the value
+    the game's providers compute at run time. On a 26.3 server
+    (`tools/scenarios/consts.txt`) the folded `sin`, `cos`, `sqrt` and `pow` at
+    16 points of a turn, `sin` and `cos` at 16 more off the table's grid,
+    `round` of `-2.5`, `2.5` and `0.5`, and `-7.5 % 2.0` equal the providers'
+    results after scaling by 10⁶ and truncating to a score.
+  - An overflow, a division by zero, a `float` that is not finite (a literal
+    beyond the `f32` range included) and an `int(f)` outside the `int` range
+    are compile errors in a constant: there is no debug watch to report them
+    at run time.
+  - The same folding applies to every constant position: `const` initializers,
+    `const for` bounds, `const if` conditions, `${...}` splices of constants,
+    selector arguments and field defaults. An expression elsewhere, such as
+    `score x = int(2.5 * 2.0)`, is computed at run time unless it is
+    arithmetic on `int` constants. Inside a copy of a `const for` body, any
+    expression of constants folds, and one that has no value in the copy is
+    an error of the copy, whatever position it stands in.
+  - `const for i in start..end { ... }` takes constant `int` bounds and
+    unrolls its body once for each `i` in `start..end`, each copy inline,
+    where `i` is a `const int` that folds in expressions, local `const`
+    declarations, selector arguments (`@a[x = X0 + i * 16]`, `limit = i`) and `${...}`
+    splices. A `float` splice prints the shortest digits that read back as the
+    same `f32`, never with an exponent, which the command parser refuses. A
+    `function` id cannot hold `i` (`function ns:f${i}`): the callee of each
+    copy has to be known when the body is checked. At most 4,096 copies of a
+    body, counting the copies the loops around it make, as they are made: `const
+    for i in 0..91 { const for j in 0..i { } }` makes 4,095. The copies count
+    as written in the chain cost (3.9), so `cost <= N` sees them.
+  - The body of a `const for` is type-checked once, with `i` a constant whose
+    value is not known: a diagnostic in it is reported once. An error that
+    depends on `i`, such as a division by zero in one copy or a vanilla line
+    that one copy's constants make invalid (in a statement, `result of` or
+    `success of`), is reported when that copy is lowered, once, with a note
+    naming the copy (`in the copy where i = 3`); the rest of that copy is not
+    lowered.
+  - `await` is not allowed in a `const for` or a `const if`. `break` and
+    `continue` whose innermost loop is a `const for` are errors: there is no
+    loop at run time to leave. `return` is allowed.
+  - `const if <expr> { ... } else if <expr> { ... } else { ... }` takes constant
+    `bool` conditions; `const` covers the whole chain. When the condition folds
+    where the statement stands, only the selected branch is type-checked and
+    lowered, so the other may name what does not exist. When it reads the
+    variable of an enclosing `const for`, both branches are type-checked, and
+    each copy lowers the branch its value selects. A `const if` whose selected
+    branch returns counts as a path that ends in `return`.
 - **Entity `nbt` fields and per-tick NBT diagnostics.**
   Global and local `nbt` variables live at static storage paths and cost one
   command per access. An `nbt` field declared on an entity class lives in an
@@ -437,31 +506,70 @@ Every computation-side variable or field declares where it lives:
     `on Player.stat` handler (which can fire on consecutive ticks), and every
     function they call, directly, through `await f()`, or through a `function`
     line of a vanilla command (`schedule function` included). A `start f()`
-    is not a call: the coroutine runs in chains of its own. Action handlers,
-    `death`, `join`, `leave`, `on trigger` and `load` run once per occurrence
-    and have no price tags.
+    runs the coroutine's first segment in the caller's chain, so that segment
+    is per-tick code when the `start` is: every statement the coroutine can
+    reach without waiting, since the lowering leaves the chain only where a
+    wait runs (3.8). A statement ends it when no path through it reaches the
+    next statement without a wait: an `await` of a time or a condition, a
+    `return`, an `if` with an `else` or a `match` with a `_` arm each of whose
+    branches waits or returns (a `match` without `_` may be given a value no
+    arm takes), a
+    `for` over constant bounds that runs at least once or a `while true`
+    without `break` whose body always waits, and an `await f()` of a
+    coroutine that waits on every path (its `return` continues the caller in
+    the same chain). A loop that may run no time, or an `if` without an
+    `else`, does not end it. An
+    `await f()`, and a `function` line naming a coroutine, run `f`'s first
+    segment the same way. The later segments run in chains of their own. An
+    action handler on a trigger the game tests on every
+    tick of a player (`minecraft:tick`, `location`, `using_item`,
+    `enter_block`, `slide_down_block`, `levitation`, `ride_entity_in_lava`)
+    is per-tick code too, since it revokes itself and fires again on the next
+    matching tick. The other action handlers, `death`, `join`, `leave`,
+    `on trigger` and `load` run once per occurrence and have no price tags.
   - **An access of NBT** is a selector with `nbt = ...` (of the language or
     of a vanilla line), the entity target of `data get|merge|modify|remove
     entity`, of `data modify ... from entity`, of `execute if|unless data
-    entity`, and of `execute store result|success entity`, and a read or write
-    of an `nbt` field. Whose NBT it is comes from the selector (`@a`, `@p`,
+    entity`, of `execute store result|success entity` and of `function <id>
+    with entity` (whose macro arguments are the entity's NBT), and a read or
+    write of an `nbt` field. A selector keeps its price when a `${...}` splice
+    stands inside its `nbt=` value, and a constant spliced into a selector is
+    read as written. The selectors of a message (`say @a[nbt=...]`, at every
+    `@`) and of a text component argument (`{"selector": "@a[nbt=...]"}`) are
+    read too, and so are those of NBT loaded into a block or an entity (a
+    sign's `messages`, a text display's `text`, which the game resolves when
+    it loads them); NBT kept in storage or passed to a macro function is not
+    resolved and is not read. Any selector component in loaded NBT is read,
+    including one under a key the game does not resolve, such as an entity's
+    `CustomName`. Whose NBT it
+    is comes from the selector (`@a`, `@p`,
     `@r` or `type=player` are players; another `type` or class is not), from
     the executor's class for `@s`, and from the `execute as` selector that
-    `@s` stands for after one.
+    `@s` stands for after one; the entity of an `execute summon` is never a
+    player.
   - **A player's NBT in per-tick code is a compile error**, with the help to
     keep the value in a `score` or `tag` field or to test items with `execute
     if items`. Reached only from an `every` of `20t` or more, which runs at
     most once a second, it is a warning instead.
   - **Another entity's NBT and an `nbt` field in per-tick code are warnings.**
     An entity that may be a player (`@e` with no `type`, the root `Entity`
-    class, the executor after `execute on` or `summon`) gets the warning, with
-    a note that a player would cost more. The accesses of one `nbt` field in
+    class, the executor after `execute on`) gets the warning, with a note that
+    a player would cost more. A name bound by `for p in @e[type = player]` is
+    of the root `Entity` class, so its NBT gets this warning and not the
+    error. The accesses of one `nbt` field in
     one function make one warning.
   - Each diagnostic names how the access comes to run every tick, as in
     ``this runs every tick: `tick` → `update` → `Bird.fly` ``. An unchecked
     line ([syntax 6.2](syntax.md#_6-2-unchecked-commands)) is not read, so it
-    has no price tag. Coroutine segments that run every tick because their
-    loop awaits `1t` are not detected.
+    has no price tag. Not detected: later coroutine segments that run every
+    tick because their loop awaits `1t`, a function that reschedules itself
+    every tick with `schedule function`, NBT that a text component reads
+    through its `nbt` key, and a selector in a single-quoted SNBT string of a
+    text component
+    (`{"nbt": ..., "entity": ...}`). A `let` of a selector with `nbt = ...` is
+    priced where it is written, whether or not the query is used.
+  - An `nbt` field cannot be tested in a selector (`@e[Mage, mana > 1]` is an
+    error): it lives in the entity's record, not in a score.
 
 ### 3.5 Functions, calls and forks
 
@@ -733,12 +841,15 @@ no variable. A fork whose tests moved into its selector ([3.5](#_3-5-functions-c
 is counted over the narrowed selector, whose variable counts only the entities
 that pass: `cost ns:f = 2 + 4*|@e[type=zombie,tag=ns.Grunt,tag=!stunned,scores={hp=1..}]|`.
 
-A call to an undeclared `function` in another namespace, an undeclared `#tag`,
-or an unchecked command block that calls or forks has an unknown chain cost,
-printed as `+ ?` (e.g. `6 + ?`). Declaring the target with `extern fn ... cost <= N`
-([3.11](#_3-11-vanilla-commands-in-source)) supplies an asserted bound `1 + N`
-(marked `declared`). A function whose cost contains `?` cannot declare a
-`cost <= N` clause.
+A vanilla `function` line that calls another namespace or a `#tag`, an
+unchecked command block that calls or forks, and a call of an `extern fn`
+declared without `cost <= N` have an unknown chain cost, printed as `+ ?`
+(e.g. `6 + ?`). A call `ns:path()` of an `extern fn ... cost <= N`
+([3.11](#_3-11-vanilla-commands-in-source)) counts `1 + N`, a bound its author
+asserts and the compiler does not measure, and the cost names the function:
+`cost ex:run_double = 6 (declared: xl:double)`. A function whose cost contains
+`?` cannot declare a `cost <= N` clause; when an `extern fn` call is the reason,
+the error names the call and asks for `cost <= N` on the declaration.
 
 #### Per-tick cost summary (`seam cost --tick`) and `--chain-limit`
 
@@ -825,13 +936,31 @@ printed as `+ ?` (e.g. `6 + ?`). Declaring the target with `extern fn ... cost <
   - Class tag for `entity Boss` → `<ns>.Boss`
   - Entity `score` and `tag` fields → the bare field name (`hp`, `enraged`), or
     the explicit name given by `in "<name>"`, so vanilla commands and external
-    packs share them directly.
-  - Global `score` with `in "<holder> <obj>"` → `<holder>` in `<obj>`.
+    packs share them directly. A bound name is the public name: `load` creates
+    a bound objective with `scoreboard objectives add <obj> dummy`, which
+    changes nothing when another pack created it first. When the Seam pack
+    loads first, the other pack's own `scoreboard objectives add` fails: the
+    objective stays `dummy`, saved with the world, whatever criterion the
+    other pack gives it (a criterion cannot be changed afterwards). An
+    objective the other pack counts with a criterion (`deathCount`, a
+    statistic) therefore needs that pack ordered before the Seam pack. A pack
+    in the world's `datapacks` folder is enabled when the server finds it, and
+    `datapack enable ... before ...` refuses an enabled pack ("is already
+    enabled"), so the order is changed in three steps:
+    `/datapack disable "file/<pack>"`, then, in a world where Seam already
+    created the objective, `/scoreboard objectives remove <obj>`, then
+    `/datapack enable "file/<pack>" before "file/<seam pack>"`, which reloads
+    with the owner's `load` first (`tools/scenarios/extern.txt`). The removal
+    goes between the two: `disable` reloads too, and Seam's `load` would
+    create the objective again.
+  - Global `score` with `in "<holder> <obj>"` → `<holder>` in `<obj>`; with
+    `in "<obj>"` → `#<name>` in `<obj>`.
   - Event handlers (`<ns>:on/<event>_<n>`, `<ns>:on/trigger_<name>`), periodic functions
     (`<ns>:every/<n>`), and all other compiler-generated functions (`.body`,
     `.k<n>`, `.m<n>`, `.arm<n>`, `.every`, `.end`, `_ev/`, `_rt/`, `_dbg/`), objectives
     (`<ns>.seam`, `<ns>.id`, `<ns>.co.*`, `<ns>.ev.*`, `<ns>.t.*`,
-    `<ns>.prev.*`), and `$`-prefixed score holders belong to the compiler and
+    `<ns>.prev.<objective>`, the shadow of a watched field's objective), and
+    `$`-prefixed score holders in `<ns>.seam` belong to the compiler and
     may change between builds ([Compiler Internals & Game Model](internals.md#_3-1-naming-and-runtime-layout)).
 - **Output directory and `--merge`.**
   `seam build <root.seam> -o <out>` owns `<out>/data/<ns>/function/` and
@@ -899,21 +1028,67 @@ an assignment operator or `(`, `.`, `[`) is a vanilla command
     run from the server with an empty context, so they cannot target a function
     with a non-empty row.)
   - **External functions (`extern fn`):** Functions and function tags belonging
-    to other data packs (such as Bookshelf or a `--merge` pack) may be declared
-    at the top level:
+    to other data packs (a library pack, or a `--merge` pack) may be declared
+    at the top level, with the row and the cost their author asserts:
     ```seam
-    extern fn #bs.math:sin() cost <= 18
+    extern fn #mylib:hooks() cost <= 18
     extern fn old_pack:boss/death_effects() as Boss at this cost <= 12
     extern fn other:compute() -> int cost <= 5
     ```
-    A declared external function or `#tag` can be called with standard function
-    call syntax (`#bs.math:sin()`, `old_pack:boss/death_effects()`). The
-    checker verifies its declared context row (`as`, `at`, `in`), captures its
-    return value via `execute store result score` when `-> int` is declared, and
-    adds `1 + N` (marked `declared` in `seam cost`) when `cost <= N` is given.
-    Calling an undeclared external function via a raw `function other:path`
-    command passes through with unknown cost (`+ ?`), and emits a warning if an
-    `extern fn` declaration for that path exists.
+    - The id is written without spaces, `namespace:path` in lower case, its
+      namespace another than the program's (a function of the program is a
+      `fn`); a `#` before it names a function tag. Each id is declared once.
+      An `extern fn` takes no parameters and has no body and no clause besides
+      its row and `cost <= N`: a plain mcfunction reads no Seam parameter
+      registers, and values cross through globals bound with
+      `in "<holder> <objective>"` ([3.4](#_3-4-values-and-locations)).
+    - A declared function or tag is called as a Seam function is,
+      `#mylib:hooks()` or `old_pack:boss/death_effects()`, as a statement or,
+      with `-> int`, as a value (`score r = other:compute() + 1`). The call is
+      checked against the declared row (`as`, `at`, `at this`, `in`) by the
+      rules of [3.2](#_3-2-context-rows), and the error points at the
+      declaration as well as the call. It lowers to `function <id>`; a value
+      is stored in a register of the calling function zeroed first, because a
+      function that does not `return` leaves the store untouched:
+      `scoreboard players set <r> 0`, then
+      `execute store result score <r> run function <id>`. `<r>` is the
+      destination itself when that is a `score` local held in the function's
+      registers (`#<fn>.<local>`) or a temporary, names no other pack reads;
+      when it is a field, a global (bound or not) or a coroutine local kept on
+      the instance across an `await`, `<r>` is a temporary and the destination
+      is written after the call (`scoreboard players operation <dest> = <r>`,
+      one command more). `<dest> = result of <command>` whose command calls a
+      `function` follows the same rule. So the other pack's function reads the
+      destination's value from before the assignment, as the right side of any
+      assignment does: in an expression, a field or global that the
+      destination names is not written before a call on the right, of an
+      `extern fn` or of a function of the program, which may reach one or
+      read the destination itself: `acc = 1 + ns:f()`,
+      `acc = ns:f() * ns:f()` and `acc = 1 + f()` compute into temporaries
+      first.
+    - An `extern fn` is never `async`: `start`, `cancel` and `await` of one are
+      errors, and a `schedule` inside the other pack's function is invisible to
+      the coroutines of [3.8](#_3-8-multi-tick-control-flow-flat-async).
+    - With `cost <= N` the call counts `1 + N` toward the chain, marked
+      `(declared: <id>)` in `seam cost` ([3.9](#_3-9-cost-model)); without it
+      the call's cost is unknown (`+ ?`) and no function that reaches it can
+      carry `cost <= M`. The bound is asserted like a C prototype: no build,
+      `--debug` included, measures it, and a wrong bound is a wrong budget at
+      run time.
+    - A vanilla `function <id>` line keeps its meaning whether or not `<id>` is
+      declared: it passes through unchecked, with an unknown cost. When the
+      statement is `function <id>` alone and `<id>` is a declared `extern fn`,
+      the compiler warns, points at the declaration, and suggests `<id>()`,
+      which runs the same command and adds the row check and the declared
+      cost. No other line warns: under an `execute` prefix, as a condition
+      (`execute if function`), in `result of`, with macro arguments (`{...}`,
+      `with ...`) or detached (`schedule function`), `<id>()` would mean
+      something else. Entry points that take macro arguments (Bookshelf's
+      `#bs.raycast:run {with:{...}}`) are still called with the vanilla line.
+    - An id is read up to `(` as one run of characters without spaces; a `/`
+      or `..` before its `:` is an operator, so `a/ns:f()` divides and
+      `0..ns:f()` is a range. A `-` is not: `a-ns:f()` reads the id
+      `a-ns:f`, so a subtraction is written with spaces, `a - ns:f()`.
 - **Splices (`${...}`).**
   An expression spliced into a command argument stands in for the grammatical
   shape of what it lowers to:
@@ -1104,8 +1279,16 @@ boundaries:
   tick: two writes in one tick are one change, and a write undone in the tick is
   none. Handlers on one field run in declaration order, a class's and its
   subclass's alike, and all see the same `old(<field>)`.
+  For a field bound with `in "<obj>"` ([3.3](#_3-3-entities-classes-and-multiplicity)),
+  `<field>` in these names is `<obj>`: the scan, the shadow `<ns>.prev.<obj>`
+  and the old value belong to the objective, so a write to it by another pack
+  or a vanilla command is a change, and two classes whose fields share a name
+  but not an objective are scanned apart.
 - **`old(<field>)` and edge detection:** Inside an `on change <field>` body,
-  `old(<field>)` (or `old(this.<field>)`) reads `@s <ns>.prev.<field>`, allowing
+  `old(<field>)` (or `old(this.<field>)`) reads the register
+  `#$old.<obj> <ns>.seam` (`<obj>` the field's objective) that the instance
+  copied from its shadow before
+  the shadow took the new value, allowing
   rising-edge (`if x > old(x)`), falling-edge (`if hp < old(hp)`), and threshold
   (`if hp <= 5 && old(hp) > 5`) checks without manual shadow variables. It reads
   no other field, and not inside `for` or `if let`, where the name means another

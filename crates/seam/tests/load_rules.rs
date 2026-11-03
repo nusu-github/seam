@@ -180,3 +180,24 @@ fn a_diagnostic_in_an_imported_file_points_into_that_file() {
         "{rendered}"
     );
 }
+
+#[test]
+fn an_imported_file_reads_the_roots_constants() {
+    // The imported file's items come first, so its constant reads one the
+    // root declares later (spec 3.4).
+    let loaded = load_mem(
+        &[
+            (
+                "/p/main.seam",
+                "namespace t\nimport \"ring\"\nconst R = 3.0\nconst N = 16\n",
+            ),
+            (
+                "/p/ring.seam",
+                "const STEP = 6.2831853 / float(N)\nfn ring() at { const for i in 0..N { const dx = cos(float(i) * STEP) * R\n particle minecraft:flame ~${dx} ~ ~ 0 0 0 0 1 } }\n",
+            ),
+        ],
+        "/p/main.seam",
+    )
+    .unwrap();
+    assert_eq!(check_errors(&loaded), "");
+}

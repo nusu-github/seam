@@ -2524,21 +2524,39 @@ Decision.
   the condition of an `await until`), then follows the calls from the units
   that run every tick: `tick`, `every` under `20t`, every `await until`
   condition (the `.poll` tests it each tick), and the handlers that can fire on
-  consecutive ticks, `on change` and `on Player.stat`. A call, an `await f()`
-  and a `function` line (with `schedule function`) are edges; `start f()` is
-  not, since the coroutine runs in chains of its own. `every` of `20t` or more
-  is a root of its own, which runs at most once a second.
+  consecutive ticks, `on change`, `on Player.stat`, and the action handlers on
+  triggers the game tests every tick (`minecraft:tick`, `location`,
+  `using_item`, `enter_block`, `slide_down_block`, `levitation`,
+  `ride_entity_in_lava`), which revoke themselves and fire again. A call, an
+  `await f()` and a `function` line (with `schedule function`) are edges. A
+  `start f()` and `await f()` are edges to the coroutine's first segment,
+  which runs in the caller's chain, and so is a `function` line naming a
+  coroutine: every statement reachable without a wait, since `coroutine.rs`
+  leaves the chain only where a wait runs. The checker reads each statement
+  for whether some path reaches the next one without a wait and whether some
+  path returns without one; a `return` in an awaited coroutine continues the
+  caller, a `for` whose constant bounds give at least one iteration and
+  whose body waits on every path ends it, a `match` needs a `_` arm to, and
+  a callee the
+  walk has not reached yet is found by its name. `every`
+  of `20t` or more is a root
+  of its own, which runs at most once a second.
 - An access is a selector with `nbt = ...`, the entity target of `data
   get|merge|modify|remove entity`, `data modify ... from entity`, `execute
-  if|unless data entity` and `execute store result|success entity`, and a read
-  or write of an `nbt` field. `execute store ... entity` is included because
+  if|unless data entity`, `execute store result|success entity` and
+  `function <id> with entity`, and a read or write of an `nbt` field. The scan
+  follows `execute ... run` and `return run`, and reads a selector whose `nbt=`
+  value holds a `${...}` splice or that a constant splice spells, and the
+  selectors of a message or a text component; selector strings in single
+  quotes and in escaped quotes are read as
+  vanilla reads them (`StringReader.readString`). `execute store ... entity` is included because
   `ExecuteCommand.storeData` calls `DataAccessor.getData` and `setData`, a
   serialization and a load of the whole entity, like `data modify`.
 - Whose NBT it is: `@a`, `@p`, `@r` and `type=player` (or a class derived from
   `Player`) are players; another `type` or class is not; `@s` is the executor's
   class, or the selector of the `execute as` it follows; `@e` with no `type`,
-  the root `Entity` class and the executor after `execute on` or `summon` may be
-  either.
+  the root `Entity` class and the executor after `execute on` may be either;
+  the entity of `execute summon` is not a player.
 - A player's NBT in per-tick code is an error; reached only from an `every` of
   `20t` or more it is a warning. Any other access is a warning, with a note when
   the entity may be a player. The accesses of one `nbt` field in one unit make
@@ -2548,6 +2566,10 @@ Decision.
 - An unchecked line is not parsed, so it has no price tag: the escape hatch the
   design asked for. No syntax, AST node or lowering changes, so no build id
   and no pack does.
+- An `nbt` field in a selector comparison (`@e[Mage, mana > 1]`) is an error.
+  It used to compile to a score test of an objective that does not exist,
+  which matches no entity, and it was the one read of a field the price tags
+  could not see.
 
 Consequences. `seam_mc::command::Needs` gains `nbt: Vec<NbtAccess>`, read by a
 walk that follows `execute as`, `on` and `summon`; `seam_mc::selector` gains
@@ -2557,18 +2579,259 @@ examples now warn, as they should: `03_slime_king` reads a slime's `Health`
 and merges its `Size` from `tick`, `05_wisp` turns its `nbt` angle every tick
 (one warning, five sites), and `10_boids` writes `Pos` with `execute store` per
 bird per tick. Spec 3.4, 3.9, 3.12; syntax 6.1. Left for later: a coroutine
-whose loop awaits `1t` runs a segment every tick, which no root covers; a write
-to a player's NBT, which vanilla refuses in any context ("Unable to modify
-player data"), could be an error everywhere.
+whose loop awaits `1t` runs a later segment every tick, which no root covers,
+nor a function that reschedules itself every tick; a text component that
+reads NBT; `for p in @e[type = player]` binds the root `Entity` class, so its
+NBT gets the warning and not the error; a `let` of an `nbt=` selector is priced
+where it is written, used or not; a write to a player's NBT, which vanilla
+refuses in any context ("Unable to modify player data"), could be an error
+everywhere.
 
 Alternatives. The check in the lowering, whose call graph exists: it has no
 warnings channel, lowers each program twice in the tests, and has no node for
 `tick` or `every`. The literal "handlers of `_ev/scan`" of the design as roots:
 `death`, `join`, `leave` and `on trigger` fire once per occurrence, and only
-`on change` and `stat` can fire on consecutive ticks. Leaving out `execute
+`on change` and `stat` can fire on consecutive ticks. `start f()` as no edge:
+the start function runs the first segment in the caller's chain, which the
+review of this item showed with a player's NBT read on every tick unflagged.
+`stat` roots by criterion (a death count fires once per death): a criterion
+that counts kills or deaths can still count on consecutive ticks, and the
+rule stays one line. Leaving out `execute
 store ... entity` to keep `10_boids` quiet: the store serializes the bird three
 times a tick, which is what the warning is for. One warning per site: `05_wisp`
 would print five for one field.
+
+## D47. `extern fn` and physical names `in "..."` (2026-11-03)
+
+Context. [#35](https://github.com/nusu-github/seam/issues/35),
+[#85](https://github.com/nusu-github/seam/issues/85). A call `function ns:x`
+of another pack loses the row check of 3.2 and the cost of 3.9 at once: the
+compiler cannot read the other pack, which may not be on disk, may be another
+version on the server, and runs `execute` chains 3.11 does not model. The
+other pack's objectives and tags are pass-through names, and a field could
+only live in an objective or tag of its own name, so a library's registers
+(`$x lib.in`) and a pack's dotted objectives could not be typed Seam values.
+The Bookshelf scenario of #53 showed that the entry points of a real library
+are function tags, and that many take macro arguments.
+
+Decision.
+
+- One spelling, `extern fn [#]ns:path() [-> int] [row] [cost <= N]`, the
+  clauses in the order of `fn`; the `= ns:other` form of the issue is not
+  added. No parameters, no body, no other clause (a parse error each). The id
+  is read as one run of adjacent tokens from the source text, as a criterion
+  is, and checked with `seam_mc::parse::resource_syntax` with a `:` required,
+  so namespaces with dots and hyphens and paths with keywords read; a call is
+  `ns:path(` or `#ns:path(` at the start of a statement or a primary. A `/`
+  or `..` before the `:` cannot be in a namespace and ends the run there
+  (`a/ns:f()`, `0..ns:f()`); a `-` can, so `a-ns:f()` is the id `a-ns:f`.
+  `extern` becomes a reserved keyword.
+- The checker rejects an id in the program's namespace, a second declaration
+  of an id, `-> T` other than `int`, and a call of an undeclared id (with the
+  `extern fn` to write, or the vanilla line). A call is checked against the
+  declared row by `check_call`, as a Seam callee is; each error gets a second
+  label at the declaration. `start`, `cancel` and `await` of an extern are
+  errors: it is never async, and a `schedule` inside it is invisible to 3.8.
+- A call lowers to `function <id>` (`Body::Foreign`). A value is stored in a
+  register zeroed first, since a function that does not `return` leaves the
+  store untouched (confirmed by the scenario). The register is the
+  destination only when the destination is a local or a temporary of the
+  calling function; a field or a global, which the other pack's function may
+  read, is written from a temporary after the call, one command more, and an
+  expression does not write its destination before a call on its right, of
+  an extern or of a function of the program, which may reach one or read the
+  destination (`Lowerer::reads`, which also matches an unbound global and a
+  local by the place its scope gives it, such as a coroutine local kept on
+  the instance: `g = h() - g` and `k = m() - k` stored 0 in release). `result of` a line that calls a `function` follows
+  the same rule, and an `int` into an `nbt` place lowers its expression once
+  (it ran a call twice). With `cost <= N` the line costs `1 + N` and
+  `Cost::declared` holds the id, printed once as `(declared: <id>, ...)` after
+  the formula, in `seam cost` and in every row and total of `--tick`; without it
+  the line costs `1` and `?`, and the error of a budget over it names the call
+  and asks for `cost <= N` on the declaration. The scans of a foreign call are
+  unknown either way. Nothing measures the bound: asserted like a C prototype.
+- A vanilla `function <id>` line that names a declared extern still passes
+  unchecked with `+ ?`. Only the statement `function <id>` alone warns, since
+  `<id>()` is that command with the checks; under `execute`, as `if
+  function`, in `result of`, with macro arguments or under `schedule`, the
+  call would mean something else and no line warns.
+- `score f: T in "<obj>"`, `tag t in "<tag>"`, and on globals
+  `score g: T in "<holder> <obj>"` or `in "<obj>"` (holder `#g`) bind the
+  physical name; `nbt` takes none. The name must be one the game takes
+  (letters, digits, `_ . + -`), not `<ns>.`-prefixed (the compiler's space,
+  including `<ns>.seam` and `<ns>.id`); the holder of a global is not a
+  selector or `*` and holds no `"` or `\`, which the SNBT of a `compute`
+  provider would need escaped; two fields of one class chain, or two globals,
+  cannot share a name, and a field redeclared in a subclass keeps the kind,
+  the type and the physical name of the inherited one. Every lowering site that turns a field or a global into an
+  objective, holder or tag reads `FieldInfo::physical` or `VarInfo::physical`;
+  diagnostics keep the Seam name. `load` creates a bound objective as any
+  other, as `dummy`; an objective another pack creates with a criterion must
+  come from a pack ordered first, or it stays `dummy` (an installed pack is
+  reordered by `datapack disable`, `scoreboard objectives remove`, then
+  `datapack enable ... before ...`, verified on the server).
+- `on change` keys its scan, its shadow `<ns>.prev.<obj>` and `#$old.<obj>` by
+  the objective, not the field name, so two classes with a field `hp` in
+  different objectives are scanned apart.
+- `FieldDecl` and `GlobalDecl` print `binding` only when there is one, and the
+  new constructs are new variants (`Item::Extern`, `Expr::Extern`), so the
+  build id of every existing program is unchanged.
+
+Consequences. `seam_syntax::ast::ExternDecl`; `seam_check::ExternInfo`,
+`Symbols::externs`, `CallTarget::Extern`, `Checked::extern_at`;
+`symbols::collect` takes the namespace; `GuardTest` carries the physical name.
+`seam_mir::mir::Body::Foreign` and `Cost::declared`. In `seam-lower`,
+`Lowerer::global_score`, `Lowerer::reads` (a bound place is read by its
+objective), `block_may_write` with the bound objective, and
+`events::watched_objective`. No example's output changes; of the probe
+programs, `bookshelf.seam`'s `hit = result of function #bs.raycast:run ...`
+goes through a register (`bsx:probe/cast` 8 + ? to 9 + ?).
+Probe `tools/programs/extern.seam` with the hand-written pack
+`tools/packs/seam-extlib` and `tools/scenarios/extern.txt`: a plain function
+through bound registers, a function tag, a returned value, a function without
+`return` read as 0, a function that needs `@s` and `~` called from a method
+`at this`, the other pack's objective and tag through the constructor, a
+guard, a selector and `on change` (also fired by a vanilla write), a function
+that reads the register its result is assigned to (alone and twice in a
+product, through a function of the program, through `result of`), one call
+into an `nbt` global, `g = four() - g`, a coroutine local on the instance,
+the bare line, and the reordering of the packs that lets the other pack
+create its `trigger` objective; 33 of 33
+expectations pass on the vanilla 26.3 server. Spec 3.3, 3.4,
+3.9, 3.10, 3.11, 3.12; syntax 1, 2, 3, 4, 5, 6, 11, 12; internals 3.1, 3.4,
+3.5; migration 4. Left for later: macro arguments and output bindings for an
+extern (#35's comment on Bookshelf), `extern score`/`extern tag` and
+`--strict-names` (#109), an explicit `cost unknown`, a warning on an extern
+called from `load`.
+
+Alternatives. Measuring the bound in a debug build by lowering
+`max_command_sequence_length` around the call: whether the rule applies to a
+running chain is unverified, and it would change a rule of the world. Reading
+`ns:path` with the `resource` rule of the grammar: it reads neither `bs.math`
+nor `my-pack`. Warning on every `function` line naming an extern: a line with
+macro arguments has no checked spelling to move to. Keying `on change` by the
+field name as before: two classes with `hp` in different objectives would
+share one shadow. Leaving the binding off the `Debug` derive by a separate
+side table: the hand-written `Debug` of D44 is the existing way.
+## D48. `const for`, `const if`, and constants folded as the game computes them (2026-11-03)
+
+Context. [#18](https://github.com/nusu-github/seam/issues/18). Authors keep
+Bolt or Sandstone for compile-time generation: a ring of particles, a table of
+angles, a block repeated with other constants. `const` folded only `int`
+arithmetic, names and the negation of a literal; a `float` constant built from
+`sin` or `2.0 * PI` had no value, and nothing unrolled. The design took the
+issue's proposal and assumed the providers use `Math.sin`, within an ulp of
+`f32::sin`. Read off the 26.3 jar
+(`net.minecraft.world.level.storage.loot.providers.number.floats`), they do
+not: `Sine` and `Cosine` call `Mth.sin` and `Mth.cos`, which index a table of
+65536 `(float) Math.sin(i / 10430.378...)` by `(long)(x * 10430.378...) &
+65535` (plus 16384 for the cosine): within 1e-4 of the sine while the
+index fits in a `long` (`|x|` below about 8.8e14), saturated beyond. `Round` is
+`Math.round(float)`, half up and saturating; `Ceiling` goes through
+`Mth.ceil(float)`, an `int`; `Modulus` is `frem`, truncating, and NaN for a
+zero divisor; `Power` is `Math.pow` on doubles, NaN for `0^0`; `Sum` starts
+from `0.0f`; `Minimum` and `Maximum` are `Math.min` and `Math.max`.
+
+Decision.
+
+- New statements `Stmt::ConstFor` and `Stmt::ConstIf`, each with a span.
+  `const` before `if` applies to the whole `else if` chain. A derived `Debug`
+  prints only the variant used, so the build id of every existing program is
+  unchanged.
+- The checker reads a `const for` body once, `i` a `const int` whose value is
+  not known; the lowering unrolls it, each copy inline in a scope where `i` is
+  the copy's constant. The checker's span-keyed tables then hold only what is
+  the same in every copy, and a diagnostic in the body is reported once. An
+  error that depends on `i` is found while lowering a copy: the unrolling stops
+  there, and the error gets the note `in the copy where i = k`. In a copy, any
+  expression of constants that has no value there (an overflow, a division by
+  zero, a result that is not finite) is that error, in whatever position it
+  stands: it is never lowered as a run-time value, and the rest of the copy is
+  not lowered, so nothing reports the same failure again. Each copy's spliced
+  vanilla lines (statements, `result of`, `success of`) are read against the
+  command tree again, since the checker read them with a number standing for
+  each per-copy splice, by shape only; a macro's `$(...)` arguments are read by
+  shape there too. A `function` id that holds a per-copy constant is refused:
+  the callee, its row and the call graph must be known when the body is
+  checked.
+- At most 4096 copies: per loop in the checker when its bounds fold there; in
+  the lowering, the copies of each body across its nest, counted as they are
+  made, so a bound that reads an outer variable counts what it makes. `await` is an error in a `const for` and in
+  a `const if` in this version; so are `break` and `continue` whose innermost
+  loop is a `const for`. `return` is allowed.
+- `const if`: when the condition folds in the checker, only the kept branch is
+  checked and lowered, and `Checked.const_branches` records it; when it reads a
+  `const for` variable, both branches are checked and each copy lowers its own.
+- One evaluator, `seam_check::eval`, folds every constant position: global and
+  local `const` initializers, `const for` bounds, `const if` conditions,
+  constant splices, selector arguments and field defaults. The lowering calls
+  it again inside a copy, with the copy's constants. `int` is 32-bit with floor
+  `/` and `%`; `float` is `f32` at every step; each built-in follows its
+  provider as read above, the table included. An overflow, a division by zero,
+  a result that is not finite or an `int(f)` outside `int` is an error. The
+  checker's general folding (`fold`) is unchanged, so an expression outside a
+  constant position folds as before: `int(2.5 * 2.0)` in `overflow.seam` still
+  runs.
+- Global constants are typed and folded after every item is collected,
+  repeatedly until none is left that reads an unfinished one; what is left
+  reads itself and is an error. They read each other in any order and across
+  files, as spec 3.4 says.
+- A folded `float` splice prints the shortest digits of its `f32` with Rust's
+  `Display`, never an exponent, which Brigadier's number reader refuses:
+  `cos(π / 2) * 3` is a coordinate only as `0.00000000000000036739406`.
+  `data modify ... set value` keeps the old printer, in a copy too, so that the
+  game rounds the same digits to the same `f32` inside a `const for` and
+  outside. A splice the checker folded is its value outside a copy as well
+  (`~${PI / 2.0}`), where the lowering used to compute it at run time. A
+  `float` literal beyond the `f32` range is an error in a constant.
+- `limit = N` and `limit = i` take the constant's value, at least 1; before,
+  the name was written into the selector as it stood; the value is at most
+  2147483647, as the game reads it with `readInt`, in a vanilla line too.
+- A field of any class and a global `const` may not share a name: the later
+  declaration is an error that points at both. Before, a bare name read the
+  field when typed or assigned and the constant when folded, so moving a
+  statement into a `const for` or into a splice changed what it read. With one
+  name per meaning, a name means the same in a copy as outside. No example or
+  probe declared such a pair.
+- In a copy, a constant part of a run-time `float` expression is its value in
+  the provider (`g * (10.0 / float(i))`), and one with no value there is the
+  copy's error; a literal beyond the `f32` range in a copy is one too.
+- A splice of a string constant inside the quoted text of a text component is
+  escaped as JSON (`"` as `\"`), as it already was in component position.
+
+Consequences. `seam-check`'s `eval.rs` (`eval`, `EvalError`, `game_sin`,
+`game_cos`, `game_round`, `int_op`), `Checker::const_eval`, the fixpoint
+`global_consts` in `symbols.rs`, `MAX_COPIES`; `seam-lower`'s `fold_in`,
+`fold_raw`, `const_here`, `const_for` and `recheck_copy`, with
+`FnLower.unrolling` and `copies` and `Lowerer.fold_errors`, which `block`
+reports; `seam_mc::snbt::float32`. Every statement walker visits the new
+variants (`names_after_await`, `returns`, `StorageWalk`, `callees_in_stmt`,
+`returns_inside_blocks`, `opaque_in_block`, `block_may_write`). The checker's
+old `fold` now computes `int` `/` and `%` through `int_op`: before, `7 % -2`
+folded to `1` instead of `-1`, and `-2147483648 / -1` overflowed in the
+compiler. No example's or probe program's output changes. Probe
+`tools/programs/consts.seam` with `tools/scenarios/consts.txt`: on the vanilla
+server the folded `sin`, `cos`, `sqrt` and `pow` at 16 points of a turn, and
+`sin` and `cos` at 16 points off the table's grid, equal what the providers
+compute at run time after scaling by 10⁶ and truncating to a score (with
+`f32::sin`, computed off line, the off-grid points would differ by up to 81); `round` gives -2, 3
+and 1 for -2.5, 2.5 and 0.5 both ways; `-7.5 % 2.0` is -1.5 both ways; a
+selector's `x` per copy finds four markers; the ring's function loads. Spec 3.4;
+syntax 5, 6, 6.1, 7, 10; internals 1. Left for later: `await` in a `const for`
+(each copy would split the coroutine), and `const fn`.
+
+Alternatives. Unrolling in the parser or the checker: every copy would be
+checked, each diagnostic reported N times, and one copy's folded value would
+overwrite another's in the span-keyed tables. A flag on `If` and `ForRange`:
+it would change every build id, unless `Debug` were written by hand. Folding
+`sin` and `cos` with `f32::sin` as the design planned: within an ulp of the
+sine, but up to 1e-4 from what the game computes for the same expression at
+run time, so a folded constant compared with a run-time result would differ.
+Folding through `eval` in every expression rather than in constant positions:
+`overflow.seam`'s run-time `int()` test would become a constant, and the run
+time would no longer be tested. Numbers in the checker's placeholders for
+per-copy splices read in full: a bound of the argument (a duration of at least
+1) may hold for every copy but not for the number put there.
 
 ## D49. `sweep every` for records, `poll every` for coroutines, one periodic lowering (2026-11-03)
 

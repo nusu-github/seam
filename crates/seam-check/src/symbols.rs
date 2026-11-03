@@ -2,7 +2,7 @@
 //! constants, collected before any body is checked so that order does not
 //! matter.
 
-use super::{Const, fold};
+use super::{Const, EvalError, eval};
 use seam_base::ctx::{At, ClassId, Classes, EnumId, In, Row, This};
 use seam_base::diag::Diagnostic;
 use seam_base::source::Span;
@@ -15,6 +15,9 @@ pub struct FieldInfo {
     pub name: String,
     pub kind: FieldKind,
     pub ty: Ty,
+    /// The objective of a `score` field or the tag of a `tag` field: the
+    /// `in "..."` binding, or the field's name (D47). Unused for `nbt`.
+    pub physical: String,
     pub span: Span,
 }
 
@@ -58,6 +61,25 @@ pub struct VarInfo {
     pub ty: Ty,
     /// The value of a `const` whose initializer folds; `None` for a global.
     pub value: Option<Const>,
+    /// The holder and objective of a `score` global bound with `in "..."`
+    /// (D47); `None` for `#<name>` in `<ns>.seam`.
+    pub physical: Option<(String, String)>,
+    pub span: Span,
+}
+
+/// An `extern fn`: a function or function tag of another pack, with the
+/// row and the cost its author asserts (spec 3.11, D47).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExternInfo {
+    /// As a `function` command names it: `#bs.math:sin`, `ns:x`.
+    pub id: String,
+    /// The index in `Module::items` of the declaration.
+    pub item: usize,
+    pub row: Row,
+    /// `-> int`
+    pub ret: Option<Ty>,
+    /// `cost <= n`
+    pub cost: Option<u32>,
     pub span: Span,
 }
 
@@ -228,6 +250,7 @@ pub struct Symbols {
     pub consts: Vec<VarInfo>,
     /// One entry per enum, parallel to the enums of `classes`.
     pub enums: Vec<EnumInfo>,
+    pub externs: Vec<ExternInfo>,
 }
 
 /// The `execute on` relations, readable as fields of any entity.
@@ -419,6 +442,134 @@ impl Symbols {
     pub fn const_named(&self, name: &str) -> Option<&VarInfo> {
         self.consts.iter().find(|var| var.name == name)
     }
+
+    /// The `extern fn` that declares `id` (`#bs.math:sin`, `ns:x`).
+    pub fn extern_named(&self, id: &str) -> Option<usize> {
+        self.externs.iter().position(|info| info.id == id)
+    }
+}
+
+/// Whether the game takes `name` as an objective or an entity tag:
+/// letters, digits, `_`, `.`, `+` and `-` (`StringReader`'s unquoted
+/// characters).
+fn physical_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'+' | b'-'))
+}
+
+/// Whether an objective or tag name belongs to the compiler: `<ns>.seam`,
+/// `<ns>.id` and every other `<ns>.` name (spec 3.10).
+fn compiler_name(name: &str, namespace: &str) -> bool {
+    !namespace.is_empty()
+        && name
+            .strip_prefix(namespace)
+            .is_some_and(|rest| rest.starts_with('.'))
+}
+
+/// The objective or tag of an `in "..."` on a field, checked; `None` after
+/// an error.
+fn field_binding(
+    field: &FieldDecl,
+    namespace: &str,
+    errors: &mut Vec<Diagnostic>,
+) -> Option<String> {
+    let (name, span) = field.binding.as_ref()?;
+    let what = match field.kind {
+        FieldKind::Tag => "an entity tag",
+        _ => "an objective",
+    };
+    if !physical_name(name) {
+        errors.push(error(
+            *span,
+            format!("`{name}` is not {what} name: letters, digits, `_`, `.`, `+` and `-`"),
+            "binding",
+        ));
+        return None;
+    }
+    if compiler_name(name, namespace) {
+        errors.push(
+            error(
+                *span,
+                format!("`{name}` belongs to the compiler"),
+                "binding",
+            )
+            .with_note(format!(
+                "the objectives and tags that start with `{namespace}.` are the compiler's (spec 3.10)"
+            )),
+        );
+        return None;
+    }
+    Some(name.clone())
+}
+
+/// The holder and objective of an `in "..."` on a `score` global, checked:
+/// `"<holder> <objective>"`, or `"<objective>"` with the holder `#<name>`.
+fn global_binding(
+    decl: &GlobalDecl,
+    namespace: &str,
+    errors: &mut Vec<Diagnostic>,
+) -> Option<(String, String)> {
+    let (text, span) = decl.binding.as_ref()?;
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let (holder, objective) = match words.as_slice() {
+        [objective] => (format!("#{}", decl.name.name), *objective),
+        [holder, objective] => (holder.to_string(), *objective),
+        _ => {
+            errors.push(
+                error(*span, format!("`{text}` is not a score"), "binding")
+                    .with_help("write `\"<holder> <objective>\"`, or `\"<objective>\"` for the holder `#<name>`"),
+            );
+            return None;
+        }
+    };
+    if holder.contains(['"', '\\']) {
+        errors.push(
+            error(
+                *span,
+                format!("`{holder}` holds a quote or a backslash"),
+                "binding",
+            )
+            .with_note("the game takes any holder without a space, but the compiler writes it unescaped into the SNBT of a `compute` provider"),
+        );
+        return None;
+    }
+    if holder.starts_with('@') || holder == "*" {
+        errors.push(
+            error(
+                *span,
+                format!("`{holder}` is not a score holder of one score"),
+                "binding",
+            )
+            .with_note("a global is one score; a selector or `*` names many"),
+        );
+        return None;
+    }
+    if !physical_name(objective) {
+        errors.push(error(
+            *span,
+            format!(
+                "`{objective}` is not an objective name: letters, digits, `_`, `.`, `+` and `-`"
+            ),
+            "binding",
+        ));
+        return None;
+    }
+    if compiler_name(objective, namespace) {
+        errors.push(
+            error(
+                *span,
+                format!("`{objective}` belongs to the compiler"),
+                "binding",
+            )
+            .with_note(format!(
+                "the objectives that start with `{namespace}.` are the compiler's (spec 3.10)"
+            )),
+        );
+        return None;
+    }
+    Some((holder, objective.to_owned()))
 }
 
 fn error(span: Span, message: impl Into<String>, label: impl Into<String>) -> Diagnostic {
@@ -453,7 +604,8 @@ pub fn resolve_type(symbols: &Symbols, ty: &TypeExpr) -> Result<Ty, String> {
     }
 }
 
-/// The type of a constant initializer, from literals and earlier constants.
+/// The type of a constant initializer, from literals, other constants and
+/// the built-ins that fold.
 fn const_type(symbols: &Symbols, expr: &Expr) -> Result<Ty, Span> {
     match expr {
         Expr::Int(_, _) => Ok(Ty::Int),
@@ -504,6 +656,27 @@ fn const_type(symbols: &Symbols, expr: &Expr) -> Result<Ty, Span> {
                 BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge if left.is_numeric() => {
                     Ok(Ty::Bool)
                 }
+                _ => Err(*span),
+            }
+        }
+        // The built-ins that fold (syntax 7).
+        Expr::Call { callee, args, span } => {
+            let Expr::Name(function) = &**callee else {
+                return Err(callee.span());
+            };
+            let types = args
+                .iter()
+                .map(|arg| const_type(symbols, arg))
+                .collect::<Result<Vec<_>, _>>()?;
+            let floats = !types.is_empty() && types.iter().all(|ty| *ty == Ty::Float);
+            match (function.name.as_str(), types.as_slice()) {
+                ("float", [Ty::Int]) => Ok(Ty::Float),
+                ("int", [Ty::Float | Ty::Enum(_)]) => Ok(Ty::Int),
+                ("sqrt" | "sin" | "cos" | "floor" | "ceil" | "round" | "truncate", [Ty::Float])
+                | ("pow", [Ty::Float, Ty::Float]) => Ok(Ty::Float),
+                ("avg", _) if floats => Ok(Ty::Float),
+                ("abs", [ty]) if ty.is_numeric() => Ok(ty.clone()),
+                ("min" | "max", [a, b]) if a == b && a.is_numeric() => Ok(a.clone()),
                 _ => Err(*span),
             }
         }
@@ -581,37 +754,30 @@ fn fn_info(
             }
         },
     };
-    let this = match (class, &decl.row.this) {
-        (Some(class), None) => This::Entity(class),
+    let Row { this, at, dim } = match (class, &decl.row.this) {
+        (Some(class), None) => Row {
+            this: This::Entity(class),
+            ..row_of(symbols, &decl.row, errors)
+        },
         (Some(_), Some(name)) => {
             errors.push(error(
                 name.span,
                 "a method cannot declare `as`; its executor is its class",
                 "remove this",
             ));
-            This::Entity(class.unwrap_or(symbols.entity()))
-        }
-        (None, Some(name)) => match symbols.class_named(&name.name) {
-            Some(class) => This::Entity(class),
-            None => {
-                errors.push(error(
-                    name.span,
-                    format!("unknown class `{}` after `as`", name.name),
-                    "unknown",
-                ));
-                This::None
+            Row {
+                this: This::Entity(class.unwrap_or(symbols.entity())),
+                ..row_of(
+                    symbols,
+                    &RowSyntax {
+                        this: None,
+                        ..decl.row.clone()
+                    },
+                    errors,
+                )
             }
-        },
-        (None, None) => This::None,
-    };
-    let at = match decl.row.at {
-        None => At::None,
-        Some(AtSyntax::Some) => At::Some,
-        Some(AtSyntax::This) => At::This,
-    };
-    let dim = match &decl.row.dim {
-        Some(resource) => In::Dim(resource.render()),
-        None => In::Any,
+        }
+        (None, _) => row_of(symbols, &decl.row, errors),
     };
     // An entity coroutine may declare `at this` (#80): every resume has the
     // executor's own position, and the start is given it by its caller's
@@ -703,8 +869,104 @@ fn poll_errors(decl: &FnDecl, this: This, ticks: u64, span: Span, errors: &mut V
     }
 }
 
-/// Collect every declaration of the module.
-pub fn collect(module: &Module) -> (Symbols, Vec<Diagnostic>) {
+/// The row a signature writes out, outside any class: `as Class`, `at`,
+/// `in <dimension>`.
+fn row_of(symbols: &Symbols, row: &RowSyntax, errors: &mut Vec<Diagnostic>) -> Row {
+    let this = match &row.this {
+        Some(name) => match symbols.class_named(&name.name) {
+            Some(class) => This::Entity(class),
+            None => {
+                errors.push(error(
+                    name.span,
+                    format!("unknown class `{}` after `as`", name.name),
+                    "unknown",
+                ));
+                This::None
+            }
+        },
+        None => This::None,
+    };
+    let at = match row.at {
+        None => At::None,
+        Some(AtSyntax::Some) => At::Some,
+        Some(AtSyntax::This) => At::This,
+    };
+    let dim = match &row.dim {
+        Some(resource) => In::Dim(resource.render()),
+        None => In::Any,
+    };
+    Row { this, at, dim }
+}
+
+/// An `extern fn`, checked: another namespace, one declaration per id, an
+/// `int` result if any, a cost that fits.
+fn extern_info(
+    symbols: &Symbols,
+    decl: &ExternDecl,
+    item: usize,
+    namespace: &str,
+    errors: &mut Vec<Diagnostic>,
+) -> Option<ExternInfo> {
+    let id = decl.target();
+    let own = decl.id.split_once(':').map(|(ns, _)| ns) == Some(namespace);
+    if own {
+        errors.push(
+            error(
+                decl.id_span,
+                format!("`{id}` is in this program's namespace"),
+                "own namespace",
+            )
+            .with_note(format!(
+                "the compiler owns `data/{namespace}/function/`; a function of this program is declared with `fn`"
+            )),
+        );
+        return None;
+    }
+    if let Some(other) = symbols.extern_named(&id) {
+        errors.push(
+            error(
+                decl.id_span,
+                format!("`{id}` is already declared"),
+                "second declaration",
+            )
+            .with_label(symbols.externs[other].span, "first declaration"),
+        );
+        return None;
+    }
+    let ret = match &decl.ret {
+        None => None,
+        Some(TypeExpr::Named(name)) if name.name == "int" => Some(Ty::Int),
+        Some(_) => {
+            errors.push(
+                error(decl.span, "an `extern fn` returns `int` or nothing", "return type")
+                    .with_note("its result is the `return` value of an mcfunction, stored with `execute store result`"),
+            );
+            None
+        }
+    };
+    let cost = match decl.cost {
+        None => None,
+        Some((n, span)) => match u32::try_from(n) {
+            Ok(n) => Some(n),
+            Err(_) => {
+                errors.push(error(span, "the cost does not fit in 32 bits", "cost"));
+                None
+            }
+        },
+    };
+    Some(ExternInfo {
+        id,
+        item,
+        row: row_of(symbols, &decl.row, errors),
+        ret,
+        cost,
+        span: decl.span,
+    })
+}
+
+/// Collect every declaration of the module. `namespace` is the program's,
+/// which an `extern fn` and a physical name must stay out of.
+pub fn collect(module: &Module, namespace: &str) -> (Symbols, Vec<Diagnostic>) {
     let mut errors = Vec::new();
     let mut symbols = Symbols::default();
 
@@ -926,14 +1188,83 @@ pub fn collect(module: &Module) -> (Symbols, Vec<Diagnostic>) {
                     },
                 },
             };
+            let physical = field_binding(field, namespace, &mut errors)
+                .unwrap_or_else(|| field.name.name.clone());
             fields.push(FieldInfo {
                 name: field.name.name.clone(),
                 kind: field.kind,
                 ty,
+                physical,
                 span: field.span,
             });
         }
         symbols.info[id.0].fields = fields;
+    }
+    // Along one class chain, a field name is one value in one place: a
+    // subclass that redeclares a field keeps its kind, its type and its
+    // objective or tag, and two names never share an objective or a tag
+    // (D47).
+    for (id, _) in &declared {
+        let mut seen: Vec<&FieldInfo> = Vec::new();
+        let mut current = Some(*id);
+        while let Some(class) = current {
+            for field in &symbols.info[class.0].fields {
+                // `seen` holds the fields of subclasses: `field` is the
+                // ancestor's.
+                if let Some(redeclared) = seen.iter().find(|f| f.name == field.name) {
+                    let what = if redeclared.kind != field.kind {
+                        Some("another kind of field")
+                    } else if redeclared.ty != field.ty {
+                        Some("another type")
+                    } else if field.kind != FieldKind::Nbt && redeclared.physical != field.physical
+                    {
+                        Some("another objective or tag")
+                    } else {
+                        None
+                    };
+                    if let Some(what) = what {
+                        let message =
+                            format!("`{}` redeclares an inherited field with {what}", field.name);
+                        if !errors.iter().any(|e| {
+                            e.message == message
+                                && e.labels.first().map(|l| l.span) == Some(redeclared.span)
+                        }) {
+                            errors.push(
+                                error(redeclared.span, message, "redeclared here")
+                                    .with_label(field.span, "inherited field")
+                                    .with_note("an instance of the subclass is an instance of its parent: the parent's methods, selectors and handlers read the same field")
+                                    .with_help("remove the redeclaration, or give the field another name"),
+                            );
+                        }
+                    }
+                    continue;
+                }
+                if field.kind != FieldKind::Nbt
+                    && let Some(other) = seen
+                        .iter()
+                        .find(|f| f.kind == field.kind && f.physical == field.physical)
+                {
+                    let (first, second) = if other.span.start < field.span.start {
+                        (*other, field)
+                    } else {
+                        (field, *other)
+                    };
+                    let message = format!(
+                        "`{}` and `{}` both live in `{}`",
+                        first.name, second.name, field.physical
+                    );
+                    if !errors.iter().any(|e| e.message == message) {
+                        errors.push(
+                            error(second.span, message, "second")
+                                .with_label(first.span, "first")
+                                .with_note("two fields of one entity in one objective or tag would be one value under two names"),
+                        );
+                    }
+                }
+                seen.push(field);
+            }
+            current = symbols.classes.parent(class);
+        }
     }
     for (id, decl) in &declared {
         let mut methods: Vec<FnInfo> = Vec::new();
@@ -954,6 +1285,7 @@ pub fn collect(module: &Module) -> (Symbols, Vec<Diagnostic>) {
         symbols.info[id.0].methods = methods;
     }
 
+    let mut pending: Vec<(usize, &ConstDecl)> = Vec::new();
     for (index, item) in module.items.iter().enumerate() {
         match item {
             Item::Fn(decl) => {
@@ -1031,12 +1363,32 @@ pub fn collect(module: &Module) -> (Symbols, Vec<Diagnostic>) {
                         }
                     },
                 };
+                let physical = global_binding(decl, namespace, &mut errors);
+                if let Some(bound) = &physical
+                    && let Some(other) = symbols
+                        .globals
+                        .iter()
+                        .find(|g| g.physical.as_ref() == Some(bound))
+                {
+                    errors.push(
+                        error(
+                            decl.span,
+                            format!(
+                                "`{}` and `{}` both live in `{} {}`",
+                                other.name, decl.name.name, bound.0, bound.1
+                            ),
+                            "second",
+                        )
+                        .with_label(other.span, "first"),
+                    );
+                }
                 symbols.globals.push(VarInfo {
                     name: decl.name.name.clone(),
                     item: index,
                     location: decl.location,
                     ty,
                     value: None,
+                    physical,
                     span: decl.span,
                 });
             }
@@ -1051,67 +1403,207 @@ pub fn collect(module: &Module) -> (Symbols, Vec<Diagnostic>) {
                     ));
                     continue;
                 }
-                let inferred = match const_type(&symbols, &decl.init) {
-                    Ok(ty) => ty,
-                    Err(span) => {
-                        errors.push(
-                            error(
-                                span,
-                                "a `const` needs a constant initializer",
-                                "not constant",
-                            )
-                            .with_help(
-                                "literals, earlier constants and arithmetic on them are constant",
-                            ),
-                        );
-                        Ty::Int
-                    }
-                };
-                let ty = match &decl.ty {
-                    None => inferred,
-                    Some(ty) => match resolve_type(&symbols, ty) {
-                        Ok(declared) if declared == inferred => declared,
-                        Ok(declared) => {
-                            errors.push(error(
-                                decl.init.span(),
-                                format!(
-                                    "`{}` is declared `{}`, but the initializer is `{}`",
-                                    decl.name.name,
-                                    declared.render(&symbols.classes),
-                                    inferred.render(&symbols.classes)
-                                ),
-                                "initializer",
-                            ));
-                            declared
-                        }
-                        Err(message) => {
-                            errors.push(error(decl.name.span, message, "constant"));
-                            inferred
-                        }
-                    },
-                };
-                let value = fold(
-                    &decl.init,
-                    &|name| symbols.const_named(name).and_then(|c| c.value.clone()),
-                    &|prefix, variant| {
-                        let id = symbols.enum_named(prefix)?;
-                        symbols.enum_info(id).value(variant).map(Const::Int)
-                    },
-                );
+                // Typed and folded by `global_consts`, once every constant
+                // is declared.
+                pending.push((symbols.consts.len(), decl));
                 symbols.consts.push(VarInfo {
                     name: decl.name.name.clone(),
                     item: index,
                     location: Location::Const,
-                    ty,
-                    value,
+                    ty: Ty::Int,
+                    value: None,
+                    physical: None,
                     span: decl.span,
                 });
+            }
+            Item::Extern(decl) => {
+                if let Some(info) = extern_info(&symbols, decl, index, namespace, &mut errors) {
+                    symbols.externs.push(info);
+                }
             }
             _ => {}
         }
     }
+    global_consts(&mut symbols, &pending, &mut errors);
+    field_const_clashes(&symbols, &mut errors);
     handlers(module, &mut symbols, &mut errors);
     (symbols, errors)
+}
+
+/// Types and folds the global constants (spec 3.4) in any order, across
+/// files: each once every constant it reads is done. A constant left when
+/// no more can be done reads itself through a cycle.
+fn global_consts(
+    symbols: &mut Symbols,
+    pending: &[(usize, &ConstDecl)],
+    errors: &mut Vec<Diagnostic>,
+) {
+    let mut done = vec![false; pending.len()];
+    // The constants not done yet that `decl` reads.
+    let waits_on = |done: &[bool], decl: &ConstDecl| -> Vec<String> {
+        let mut idents = Vec::new();
+        seam_syntax::names::idents_in_expr(&decl.init, &mut idents);
+        let mut names: Vec<String> = Vec::new();
+        for ident in idents {
+            let open = pending
+                .iter()
+                .zip(done)
+                .any(|((_, other), done)| !done && other.name.name == ident.name);
+            if open && !names.contains(&ident.name) {
+                names.push(ident.name);
+            }
+        }
+        names
+    };
+    loop {
+        let mut progress = false;
+        for (n, (slot, decl)) in pending.iter().enumerate() {
+            if done[n] || !waits_on(&done, decl).is_empty() {
+                continue;
+            }
+            done[n] = true;
+            progress = true;
+            let (ty, value) = global_const(symbols, decl, errors);
+            symbols.consts[*slot].ty = ty;
+            symbols.consts[*slot].value = value;
+        }
+        if !progress {
+            break;
+        }
+    }
+    for (n, (_, decl)) in pending.iter().enumerate() {
+        if done[n] {
+            continue;
+        }
+        let through: Vec<String> = waits_on(&done, decl)
+            .iter()
+            .map(|name| format!("`{name}`"))
+            .collect();
+        errors.push(
+            error(
+                decl.name.span,
+                format!("the value of `{}` depends on itself", decl.name.name),
+                "in a cycle",
+            )
+            .with_note(format!(
+                "it reads {}, which is not done before it",
+                through.join(", ")
+            )),
+        );
+    }
+}
+
+/// A field of a class and a global constant may not share a name (D48): a
+/// bare name would read the field in one position and the constant in
+/// another. The later declaration is the error.
+fn field_const_clashes(symbols: &Symbols, errors: &mut Vec<Diagnostic>) {
+    for constant in &symbols.consts {
+        for class in &symbols.info {
+            for field in class.fields.iter().filter(|f| f.name == constant.name) {
+                let (second, first, what) = if field.span.start > constant.span.start {
+                    (field.span, constant.span, "a field")
+                } else {
+                    (constant.span, field.span, "a global `const`")
+                };
+                errors.push(
+                    error(
+                        second,
+                        format!(
+                            "`{}` is both a global `const` and a field of `{}`",
+                            constant.name, class.name
+                        ),
+                        format!("declared again here, as {what}"),
+                    )
+                    .with_label(first, "first declared here")
+                    .with_help("rename one of them"),
+                );
+            }
+        }
+    }
+}
+
+/// The type and the value of a global constant whose constants are done.
+fn global_const(
+    symbols: &Symbols,
+    decl: &ConstDecl,
+    errors: &mut Vec<Diagnostic>,
+) -> (Ty, Option<Const>) {
+    let inferred = match const_type(symbols, &decl.init) {
+        Ok(ty) => ty,
+        Err(span) => {
+            errors.push(
+                error(span, "a `const` needs a constant initializer", "not constant").with_help(
+                    "literals, other constants, arithmetic and the numeric built-ins on them are constant",
+                ),
+            );
+            return (Ty::Int, None);
+        }
+    };
+    let ty = match &decl.ty {
+        None => inferred,
+        Some(ty) => match resolve_type(symbols, ty) {
+            Ok(declared) if declared == inferred => declared,
+            Ok(declared) => {
+                errors.push(error(
+                    decl.init.span(),
+                    format!(
+                        "`{}` is declared `{}`, but the initializer is `{}`",
+                        decl.name.name,
+                        declared.render(&symbols.classes),
+                        inferred.render(&symbols.classes)
+                    ),
+                    "initializer",
+                ));
+                declared
+            }
+            Err(message) => {
+                errors.push(error(decl.name.span, message, "constant"));
+                inferred
+            }
+        },
+    };
+    let mut builtins: HashMap<Span, &'static str> = HashMap::new();
+    builtin_calls(&decl.init, &mut builtins);
+    let value = match eval(
+        &decl.init,
+        &|name| symbols.const_named(name).and_then(|c| c.value.clone()),
+        &|prefix, variant| {
+            let id = symbols.enum_named(prefix)?;
+            symbols.enum_info(id).value(variant).map(Const::Int)
+        },
+        &|span| builtins.get(&span).copied(),
+    ) {
+        Ok(value) => Some(value),
+        Err(EvalError::Invalid(span, message)) => {
+            errors.push(error(span, message, "here"));
+            None
+        }
+        Err(EvalError::Unknown) => None,
+    };
+    (ty, value)
+}
+
+/// The calls to built-ins in a constant initializer, by span: at the top
+/// level nothing shadows a built-in's name.
+fn builtin_calls(expr: &Expr, out: &mut HashMap<Span, &'static str>) {
+    match expr {
+        Expr::Call { callee, args, span } => {
+            if let Expr::Name(name) = &**callee
+                && let Some(builtin) = BUILTIN_FUNCTIONS.iter().find(|b| **b == name.name)
+            {
+                out.insert(*span, builtin);
+            }
+            for arg in args {
+                builtin_calls(arg, out);
+            }
+        }
+        Expr::Unary { expr: inner, .. } => builtin_calls(inner, out),
+        Expr::Binary { lhs, rhs, .. } => {
+            builtin_calls(lhs, out);
+            builtin_calls(rhs, out);
+        }
+        _ => {}
+    }
 }
 
 /// The `on` items: the class must be a player class, the event a preset or

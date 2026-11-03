@@ -27,7 +27,7 @@ impl Lowerer<'_> {
     /// The provider for an expression, when every leaf and operator has one.
     /// Emits nothing.
     pub(super) fn provider(&mut self, fx: &mut FnLower, expr: &Expr) -> Option<Provider> {
-        if let Some(value) = self.const_int(expr) {
+        if let Some(value) = self.const_int(fx, expr) {
             return Some(Provider::Int(value));
         }
         match expr {
@@ -80,7 +80,7 @@ impl Lowerer<'_> {
                         path: name.name.clone(),
                     });
                 }
-                Some(Provider::score(&Score::new(holder, name.name.clone())))
+                Some(Provider::score(&Score::new(holder, field.physical.clone())))
             }
             Expr::Old(inner, _) => {
                 if let Some(shadow) = &self.change_old {
@@ -173,10 +173,11 @@ impl Lowerer<'_> {
         if let Some(class) = fx.this
             && let Some(field) = self.checked.symbols.field(class, name)
         {
-            return (field.kind == FieldKind::Score).then(|| Score::new("@s", name.to_owned()));
+            return (field.kind == FieldKind::Score)
+                .then(|| Score::new("@s", field.physical.clone()));
         }
         if self.checked.symbols.global_named(name).is_some() {
-            return Some(fx.register(format!("#{name}")));
+            return Some(self.global_score(fx, name));
         }
         None
     }

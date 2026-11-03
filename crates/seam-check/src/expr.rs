@@ -49,6 +49,48 @@ impl Checker {
         )
     }
 
+    /// The value of an expression in a constant position (#18): a `const`
+    /// initializer, a `const for` bound, a `const if` condition, a
+    /// constant splice or selector argument. Folded by the shared
+    /// evaluator, recorded at its span for the lowering; an expression
+    /// with no value (an overflow, a result that is not finite) is an
+    /// error. `None` too when it reads a constant whose value is known only
+    /// per copy of a `const for`; the lowering folds it then.
+    pub(super) fn const_eval(&mut self, cx: &FnCtx, expr: &Expr) -> Option<Const> {
+        let result = eval(
+            expr,
+            &|name| match cx.lookup(name) {
+                Some(Binding::Local { value, .. }) => value.clone(),
+                Some(Binding::World { .. }) => None,
+                None => self.symbols.const_named(name).and_then(|c| c.value.clone()),
+            },
+            &|prefix, variant| self.variant_value(cx, prefix, variant),
+            &|span| match self.calls.get(&span) {
+                Some(CallTarget::Builtin(name)) => Some(*name),
+                _ => None,
+            },
+        );
+        match result {
+            Ok(value) => {
+                self.consts.insert(expr.span(), value.clone());
+                Some(value)
+            }
+            Err(EvalError::Invalid(span, message)) => {
+                self.error_at(span, message, "here");
+                None
+            }
+            Err(EvalError::Unknown) => None,
+        }
+    }
+
+    /// A selector argument or a splice that is a constant: folded by
+    /// `const_eval` unless the general folding already has its value.
+    pub(super) fn fold_constant(&mut self, cx: &FnCtx, expr: &Expr) {
+        if !self.consts.contains_key(&expr.span()) && self.is_constant(cx, expr) {
+            self.const_eval(cx, expr);
+        }
+    }
+
     /// The value of `Enum.Variant`, when `prefix` names an enum that no
     /// binding in scope shadows and `variant` is one of its variants.
     pub(super) fn variant_value(&self, cx: &FnCtx, prefix: &str, variant: &str) -> Option<Const> {
@@ -93,6 +135,15 @@ impl Checker {
             Expr::Bool(..) => Some(Ty::Bool),
             Expr::Str(..) => Some(Ty::Str),
             Expr::This(span) => self.this_type(cx, row, *span),
+            Expr::Extern { tag, id, span } => {
+                let shown = if *tag { format!("#{id}") } else { id.clone() };
+                self.error_at(
+                    *span,
+                    format!("`{shown}` is a function of another pack, not a value"),
+                    "not called",
+                );
+                None
+            }
             Expr::Name(ident) => self.name(cx, row, ident),
             Expr::Selector { var, args, span } => self.selector(cx, row, *var, args, *span),
             Expr::Field { base, name } => self.field(cx, row, base, name),
@@ -532,6 +583,9 @@ impl Checker {
             }
             return self.builtin(cx, row, &ident.name, args, span);
         }
+        if let Expr::Extern { tag, id, .. } = callee {
+            return self.extern_call(cx, row, *tag, id, args, span, mode);
+        }
         // Whether the callee runs as the executor itself: a plain name, or
         // a method of the bound name that is the executor.
         let mut on_executor = true;
@@ -596,10 +650,12 @@ impl Checker {
             }
         };
         self.calls.insert(span, CallTarget::Fn(reference));
-        // A started coroutine runs on later ticks, in its own chains; its
-        // `await until` conditions are units of their own.
-        if matches!(mode, CallMode::Plain | CallMode::Await) {
-            self.note_call(cx, reference);
+        // `start` and `await` run the coroutine up to its first wait in
+        // this chain; `cancel` runs none of it.
+        match mode {
+            CallMode::Plain => self.note_call(cx, reference, false),
+            CallMode::Start | CallMode::Await => self.note_call(cx, reference, true),
+            CallMode::Cancel => {}
         }
         let info = self.symbols.function(reference).clone();
         match mode {
@@ -685,7 +741,7 @@ impl Checker {
             need.at = At::None;
         }
         let mismatches = check_call(&self.symbols.classes, &effective_row, &need);
-        self.report_mismatches(&info, &mismatches, span, &cx.name, receiver_name);
+        self.report_mismatches(&info.name, None, &mismatches, span, &cx.name, receiver_name);
         if need.at != At::None && mismatches.is_empty() {
             self.stale_position(
                 cx,
@@ -699,15 +755,72 @@ impl Checker {
         Some(info.ret.clone().unwrap_or(Ty::Unit))
     }
 
+    /// A call of an `extern fn` (spec 3.11, D47): checked against its
+    /// declared row as a call of a Seam function is; never async.
+    #[allow(clippy::too_many_arguments)]
+    fn extern_call(
+        &mut self,
+        cx: &mut FnCtx,
+        row: &Row,
+        tag: bool,
+        id: &str,
+        args: &[Expr],
+        span: Span,
+        mode: CallMode,
+    ) -> Option<Ty> {
+        let id = if tag { format!("#{id}") } else { id.to_owned() };
+        for arg in args {
+            self.expr(cx, row, arg);
+        }
+        let Some(index) = self.symbols.extern_named(&id) else {
+            self.error(
+                Diagnostic::error(format!("`{id}` is not declared"))
+                    .with_label(span, "unknown function")
+                    .with_note("a function of another pack is called by name only after an `extern fn` declares its row")
+                    .with_help(format!(
+                        "declare it, `extern fn {id}() [row] [cost <= N]`, or call it unchecked with `function {id}`"
+                    )),
+            );
+            return None;
+        };
+        self.calls.insert(span, CallTarget::Extern(index));
+        let info = self.symbols.externs[index].clone();
+        if mode != CallMode::Plain {
+            self.error(
+                Diagnostic::error(format!(
+                    "`{id}` is an `extern fn`, which is never async"
+                ))
+                .with_label(span, "call")
+                .with_label(info.span, "declared here by `extern fn`")
+                .with_note("a `schedule` inside another pack's function is invisible to the coroutines of spec 3.8"),
+            );
+        }
+        if !args.is_empty() {
+            self.error_at(span, format!("`{id}` takes no arguments"), "call");
+        }
+        let mismatches = check_call(&self.symbols.classes, row, &info.row);
+        self.report_mismatches(&id, Some(info.span), &mismatches, span, &cx.name, None);
+        if info.row.at != At::None && mismatches.is_empty() {
+            self.stale_position(
+                cx,
+                span,
+                &format!("`{id}` runs at the position taken when `at this` was entered"),
+            );
+        }
+        Some(info.ret.unwrap_or(Ty::Unit))
+    }
+
+    /// The errors of a call whose row is not provided. `declared` is the
+    /// span of the `extern fn` that asserts the callee's row, if it is one.
     fn report_mismatches(
         &mut self,
-        callee: &FnInfo,
+        name: &str,
+        declared: Option<Span>,
         mismatches: &[Mismatch],
         span: Span,
         site: &str,
         receiver: Option<Multiplicity>,
     ) {
-        let name = &callee.name;
         for mismatch in mismatches {
             let diagnostic = match mismatch {
                 Mismatch::This { needed, had } => {
@@ -747,6 +860,10 @@ impl Checker {
                 Mismatch::In { .. } => {
                     Diagnostic::error(format!("`{name}` {}", mismatch.describe(&self.symbols.classes))).with_label(span, "called here")
                 }
+            };
+            let diagnostic = match declared {
+                Some(declared) => diagnostic.with_label(declared, "declared here by `extern fn`"),
+                None => diagnostic,
             };
             self.error(diagnostic);
         }
@@ -995,6 +1112,9 @@ impl Checker {
                     }
                     match self.symbols.field(class, &ident.name).cloned() {
                         Some(field) if field.kind == FieldKind::Tag => {}
+                        Some(field) if field.kind == FieldKind::Nbt => {
+                            self.nbt_in_selector(&ident.name, ident.span);
+                        }
                         Some(_) => {
                             self.error_at(
                                 ident.span,
@@ -1043,10 +1163,12 @@ impl Checker {
                         );
                     }
                     let value_ty = self.expr(cx, row, value);
+                    self.fold_constant(cx, value);
                     self.point_key(cx, key, value, value_ty, &mut spatial, &mut origin);
                 }
                 SelectorArg::Compare { key, op, value } => {
                     let value_ty = self.selector_value(cx, row, class, key, value);
+                    self.fold_constant(cx, value);
                     self.selector_key(class, key, Some(*op), &[value_ty], &mut spatial);
                 }
                 SelectorArg::Between {
@@ -1058,6 +1180,8 @@ impl Checker {
                 } => {
                     let low_ty = self.expr(cx, row, low);
                     let high_ty = self.expr(cx, row, high);
+                    self.fold_constant(cx, low);
+                    self.fold_constant(cx, high);
                     if !matches!(low_op, BinaryOp::Lt | BinaryOp::Le)
                         || !matches!(high_op, BinaryOp::Lt | BinaryOp::Le)
                     {
@@ -1087,7 +1211,43 @@ impl Checker {
                 }
                 SelectorArg::Vanilla { key, value } => match key.name.as_str() {
                     "limit" => {
-                        if matches!(value, SelValue::Int(1)) {
+                        // A number of at least 1, or a constant `int`
+                        // naming one (#18: `limit = N`, `limit = i`).
+                        let known = match value {
+                            SelValue::Int(n) => Some(*n),
+                            SelValue::Name(ident) => {
+                                let name = Expr::Name(ident.clone());
+                                let ty = self.expr(cx, row, &name);
+                                if ty.is_some()
+                                    && (ty != Some(Ty::Int) || !self.is_constant(cx, &name))
+                                {
+                                    self.error_at(
+                                        ident.span,
+                                        "`limit` takes an `int` constant, as in `limit = 1` or `limit = N`",
+                                        "not a constant `int`",
+                                    );
+                                }
+                                match self.consts.get(&ident.span) {
+                                    Some(Const::Int(n)) => Some(i64::from(*n)),
+                                    _ => None,
+                                }
+                            }
+                            _ => {
+                                self.error_at(key.span, "`limit` takes a number", "value");
+                                None
+                            }
+                        };
+                        // The game reads it with `StringReader.readInt`.
+                        if let Some(n) = known
+                            && n < 1
+                        {
+                            self.error_at(key.span, "`limit` is at least 1", "value");
+                        } else if let Some(n) = known
+                            && n > i64::from(i32::MAX)
+                        {
+                            self.error_at(key.span, "`limit` is at most 2147483647", "value");
+                        }
+                        if known == Some(1) {
                             limit_one = true;
                         }
                     }
@@ -1120,7 +1280,7 @@ impl Checker {
                         };
                         if let SelValue::Name(ident) = value
                             && value_ty.is_some()
-                            && !self.consts.contains_key(&ident.span)
+                            && !self.is_constant(cx, &Expr::Name(ident.clone()))
                         {
                             self.error_at(
                                 ident.span,
@@ -1274,6 +1434,10 @@ impl Checker {
                 );
                 return;
             }
+            if field.kind == FieldKind::Nbt {
+                self.nbt_in_selector(name, key.span);
+                return;
+            }
             if op == Some(BinaryOp::Ne) {
                 self.error_at(
                     key.span,
@@ -1373,6 +1537,10 @@ impl Checker {
         for splice in &command.splices {
             let ty = self.expr(cx, row, &splice.expr);
             types.push(ty.clone());
+            // A constant splice is its value's text (#18).
+            if !splice.dynamic && !matches!(ty, Some(Ty::Entity(..) | Ty::Unit) | None) {
+                self.fold_constant(cx, &splice.expr);
+            }
             match ty {
                 Some(Ty::Unit) => self.error_at(
                     splice.expr.span(),
@@ -1413,6 +1581,9 @@ impl Checker {
         let mut text = String::new();
         let mut placed: Vec<(std::ops::Range<usize>, std::ops::Range<usize>)> = Vec::new();
         let mut unchecked = Vec::new();
+        // The placeholders of constants known only per copy of a `const
+        // for` (#18).
+        let mut per_copy = Vec::new();
         let mut from = 0;
         for (splice, ty) in command.splices.iter().zip(types) {
             text.push_str(&command.text[from..splice.start]);
@@ -1421,6 +1592,13 @@ impl Checker {
             text.push_str(&placeholder);
             if !checked {
                 unchecked.push(start..text.len());
+            }
+            if !splice.dynamic
+                && !matches!(ty, Some(Ty::Entity(..) | Ty::Unit) | None)
+                && !self.consts.contains_key(&splice.expr.span())
+                && self.is_constant(cx, &splice.expr)
+            {
+                per_copy.push(start..text.len());
             }
             placed.push((start..text.len(), splice.start..splice.end));
             from = splice.end;
@@ -1431,17 +1609,46 @@ impl Checker {
             Ok(parsed) => {
                 let spliced: Vec<std::ops::Range<usize>> =
                     placed.iter().map(|(new, _)| new.clone()).collect();
-                let needs = seam_mc::command::needs_in(&text, &parsed, &spliced);
+                // The splices that stand for entities: the NBT scan reads a
+                // constant's text as it reads the line's own.
+                let entities: Vec<std::ops::Range<usize>> = placed
+                    .iter()
+                    .zip(types)
+                    .filter(|(_, ty)| matches!(ty, Some(Ty::Entity(..))))
+                    .map(|((new, _), _)| new.clone())
+                    .collect();
+                let needs =
+                    seam_mc::command::needs_with_entities(&text, &parsed, &spliced, &entities);
                 let span_of = |range: &std::ops::Range<usize>| {
                     let range = source_range(&placed, range.clone());
                     Span::new(text_start + range.start, text_start + range.end)
                 };
                 self.command_needs(cx, row, &command.text, &needs, span_of);
-                self.command_calls(cx, row, &text, &needs.calls, span_of);
+                // A function id that holds a per-copy constant is not known
+                // here, so neither its existence nor the call graph could
+                // be checked: refused.
+                let mut calls = needs.calls.clone();
+                calls.retain(|call| {
+                    let open = per_copy
+                        .iter()
+                        .any(|r| r.start < call.range.end && call.range.start < r.end);
+                    if open {
+                        self.error(
+                            Diagnostic::error(
+                                "a `function` id cannot hold a constant of a `const for`",
+                            )
+                            .with_label(span_of(&call.range), "known only per copy")
+                            .with_note("the function each copy calls must be known when the body is checked, for its row, its cost and the calls it makes")
+                            .with_help("name each function, as in `const if i == 1 { f1() }`"),
+                        );
+                    }
+                    !open
+                });
+                self.command_calls(cx, row, &text, &calls, span_of);
                 let spliced_type = |range: &std::ops::Range<usize>| {
                     placed
                         .iter()
-                        .position(|(new, _)| new.start <= range.start && range.end <= new.end)
+                        .position(|(new, _)| new.start <= range.start && range.start < new.end)
                         .and_then(|index| types[index].clone())
                 };
                 self.command_nbt(cx, row.this, &text, &needs.nbt, spliced_type, span_of);
@@ -1507,10 +1714,21 @@ impl Checker {
         if let Some(value) = self.consts.get(&splice.expr.span()) {
             let text = match value {
                 Const::Int(n) => n.to_string(),
-                Const::Float(f) => seam_mc::snbt::float(*f),
+                Const::Float(f) => seam_mc::snbt::float32(*f as f32),
                 Const::Str(s) => s.clone(),
             };
             return (text, true);
+        }
+        // A constant known only per copy of a `const for`: a number of its
+        // type, read by shape only, since a bound of the argument may hold
+        // for every copy but not for the number put here; the lowering
+        // reads each copy's line against the tree.
+        if self.is_constant(cx, &splice.expr) {
+            return match ty {
+                Some(Ty::Float) => ("0.0".to_owned(), false),
+                Some(Ty::Str) => ("$seam_splice".to_owned(), false),
+                _ => ("0".to_owned(), false),
+            };
         }
         let location = match ty {
             Some(Ty::Float | Ty::Str) => Location::Nbt,
@@ -1601,6 +1819,40 @@ impl Checker {
         }
     }
 
+    /// A statement that is the vanilla line `function <id>` alone, where
+    /// `<id>` is a declared `extern fn`: it runs the same function with no
+    /// row check and an unknown cost, so it warns (spec 3.11, D47). `<id>()`
+    /// is that line with the checks; any other line that names `<id>` (an
+    /// `execute` prefix, macro arguments, `schedule`, `result of`) would
+    /// mean something else written as a call, and does not warn.
+    pub(super) fn bare_extern_line(&mut self, command: &CommandText, span: Span) {
+        if !command.splices.is_empty() {
+            return;
+        }
+        let words: Vec<&str> = command.text.split_whitespace().collect();
+        let ["function", id] = words.as_slice() else {
+            return;
+        };
+        let Some(index) = self.symbols.extern_named(id) else {
+            return;
+        };
+        let declared = self.symbols.externs[index].span;
+        let text_start = (span.end as usize).saturating_sub(command.text.len());
+        let offset = command.text.rfind(*id).unwrap_or(0);
+        let id_span = Span::new(text_start + offset, text_start + offset + id.len());
+        self.warn(
+            Diagnostic::warning(format!(
+                "`function {id}` calls a declared `extern fn` without its checks"
+            ))
+            .with_label(id_span, "unchecked call")
+            .with_label(declared, "declared here by `extern fn`")
+            .with_note("the line runs the function, but the declared row is not checked here and the line's cost is unknown (`+ ?`)")
+            .with_help(format!(
+                "call it as `{id}()`: the same command, checked against the row and counted with the declared cost"
+            )),
+        );
+    }
+
     /// The `function` arguments of a vanilla command that name a function
     /// of this program (design 3.11): each must be declared, since the
     /// compiler owns the program's function directory, and its row must be
@@ -1642,7 +1894,9 @@ impl Checker {
                 self.error(diagnostic);
                 continue;
             };
-            self.note_call(cx, reference);
+            // A coroutine's start function runs its first segment only.
+            let is_async = self.symbols.function(reference).is_async;
+            self.note_call(cx, reference, is_async);
             let callee = self.symbols.function(reference);
             let callee_row = callee.row.clone();
             let shown = match callee.class {
@@ -1800,14 +2054,32 @@ impl Checker {
             },
             Expr::Unary { expr: inner, .. } => self.is_constant(cx, inner),
             Expr::Binary { lhs, rhs, .. } => self.is_constant(cx, lhs) && self.is_constant(cx, rhs),
-            Expr::Call { callee, args, .. } => {
-                matches!(&**callee, Expr::Name(name) if name.name == "float" || name.name == "int")
+            // A built-in that folds, on constants (syntax 7).
+            Expr::Call { callee, args, span } => {
+                let builtin = match self.calls.get(span) {
+                    Some(CallTarget::Builtin(name)) => Some(*name),
+                    Some(CallTarget::Fn(_) | CallTarget::Extern(_)) => None,
+                    // Not typed yet: a plain name of a built-in.
+                    None => match &**callee {
+                        Expr::Name(name) if cx.lookup(&name.name).is_none() => {
+                            FOLDING_BUILTINS.iter().copied().find(|b| *b == name.name)
+                        }
+                        _ => None,
+                    },
+                };
+                builtin.is_some_and(|name| FOLDING_BUILTINS.contains(&name))
                     && args.iter().all(|arg| self.is_constant(cx, arg))
             }
             _ => false,
         }
     }
 }
+
+/// The built-ins that fold on constant arguments (syntax 7).
+const FOLDING_BUILTINS: &[&str] = &[
+    "abs", "avg", "ceil", "cos", "float", "floor", "int", "max", "min", "pow", "round", "sin",
+    "sqrt", "truncate",
+];
 
 /// A command's text for a message: cut after 39 characters.
 fn shorten(command: &str) -> String {

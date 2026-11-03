@@ -301,6 +301,10 @@ pub enum Body {
     /// of this program with what follows the id kept as written (`with
     /// entity @s`, a compound). Costs as a call.
     CallArgs(FnId, String),
+    /// `function <id>`: a function or `#tag` of another pack, called
+    /// through its `extern fn` (spec 3.11, D47). Costs one plus the
+    /// declared bound, or one and unknown without one.
+    Foreign { id: String, declared: Option<u32> },
     /// A vanilla `execute` chain after `run`, a command of its own with
     /// its modifiers: `execute as @a run execute at @s run say hi` keeps
     /// its inner chain as written. Costs as the inner command, once per

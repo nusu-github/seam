@@ -1,0 +1,65 @@
+# `const for`, `const if` and folded `float` built-ins (#18) on the vanilla server: the folded `sin`, `cos`, `sqrt` and `pow` at 16 points of a turn against the game's providers at run time (both times 1000000, truncated to a score), `round` of -2.5, 2.5 and 0.5 and `%` with a negative operand folded and at run time, a selector's `x` per copy, `const if`, and the ring's 16 `particle` lines loading.
+# Server: vanilla (`setup`). Pack: `cargo run -p seam-cli -- build tools/programs/consts.seam -o target/seam-consts`, then `--pack target/seam-consts`; run with `--fresh-world`.
+forceload add 0 0 63 15
+!wait 2
+kill @e[type=!player]
+# The ring: the function loaded (16 particle lines whose coordinates have no exponent)
+execute positioned 0 -60 0 run function consts:ring
+!expect Running function consts:ring
+# Splices of float constants outside a `const for` are folded: the function loads
+execute positioned 0 -60 0 run function consts:outside
+!expect Running function consts:outside
+# Folded against run time, 16 points each: no point differs (the largest difference is 0)
+function consts:builtins
+!expect Running function consts:builtins
+scoreboard players get #max_sin consts.seam
+!expect has 0
+scoreboard players get #max_cos consts.seam
+!expect has 0
+scoreboard players get #max_sqrt consts.seam
+!expect has 0
+scoreboard players get #max_pow consts.seam
+!expect has 0
+# Off the 16 points (where `f32::sin` would differ from the game's table by up to 1e-4)
+scoreboard players get #max_sin_off consts.seam
+!expect has 0
+scoreboard players get #max_cos_off consts.seam
+!expect has 0
+# `round` is half up: -2.5 to -2, 2.5 to 3, 0.5 to 1 (times 10), folded and at run time
+function consts:rounding
+!expect Running function consts:rounding
+scoreboard players get #f_round_a consts.seam
+!expect has -20
+scoreboard players get #r_round_a consts.seam
+!expect has -20
+scoreboard players get #f_round_b consts.seam
+!expect has 30
+scoreboard players get #r_round_b consts.seam
+!expect has 30
+scoreboard players get #f_round_c consts.seam
+!expect has 10
+scoreboard players get #r_round_c consts.seam
+!expect has 10
+# `%` of a float truncates: -7.5 % 2.0 is -1.5 (times 10), folded and at run time
+scoreboard players get #f_rem consts.seam
+!expect has -15
+scoreboard players get #r_rem consts.seam
+!expect has -15
+# Markers at x = 0, 16, 32, 48: one selector per copy finds each
+summon marker 0.0 -60 0.0
+summon marker 16.0 -60 0.0
+summon marker 32.0 -60 0.0
+summon marker 48.0 -60 0.0
+!wait 1
+execute positioned 0 -60 0 run function consts:copies
+!expect Running function consts:copies
+scoreboard players get #markers consts.seam
+!expect has 4
+scoreboard players get #limited consts.seam
+!expect has 6
+scoreboard players get #evens consts.seam
+!expect has 12
+scoreboard players get #mode_ok consts.seam
+!expect has 1
+scoreboard players get #tau_milli consts.seam
+!expect has 6283

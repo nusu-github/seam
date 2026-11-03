@@ -34,7 +34,9 @@ use seam_base::ctx::{At, ClassId, EnumId, In, Row, This};
 use seam_base::diag::Diagnostic;
 use seam_base::source::Span;
 use seam_base::types::{Location, Ty};
-use seam_check::{CallTarget, Checked, Const, FnInfo, FnRef, HandlerTarget, Symbols, TextForm};
+use seam_check::{
+    CallTarget, Checked, Const, EvalError, FnInfo, FnRef, HandlerTarget, Symbols, TextForm,
+};
 use seam_mc::{Cmp, Provider, Score, snbt};
 use seam_mir::mir::{Body, Command, FnId, Function, Modifier, Program};
 use seam_syntax::ast::*;
@@ -192,6 +194,11 @@ struct FnLower {
     in_macro: bool,
     /// How many macro functions this function made: `<function>.m<n>`.
     macros: u32,
+    /// Nesting of the `const for` copies being lowered (#18), and how many
+    /// copies of each `const for` body the current nest has made, by the
+    /// loop's span.
+    unrolling: u32,
+    copies: HashMap<Span, i64>,
 }
 
 /// Where a splice of a vanilla command stands (design 3.11, #16): in the
@@ -255,6 +262,8 @@ impl FnLower {
             macro_args: Vec::new(),
             in_macro: false,
             macros: 0,
+            unrolling: 0,
+            copies: HashMap::new(),
         }
     }
 
@@ -503,6 +512,12 @@ struct Lowerer<'a> {
     /// clause's index among the function's `assume`s, and its report.
     assume_checks: HashMap<FnRef, Vec<(String, usize, FnId)>>,
     errors: Vec<Diagnostic>,
+    /// The expressions of constants that failed to fold in the current
+    /// copy of a `const for` (#18), for `block` to report.
+    fold_errors: std::cell::RefCell<Vec<(Span, String)>>,
+    /// The index in `errors` of a `const for` nest's copy limit, which no
+    /// copy's note applies to.
+    nest_limit: Option<usize>,
 }
 
 impl<'a> Lowerer<'a> {
@@ -558,6 +573,8 @@ impl<'a> Lowerer<'a> {
             coroutine_ends: HashMap::new(),
             assume_checks: HashMap::new(),
             errors: Vec::new(),
+            fold_errors: std::cell::RefCell::new(Vec::new()),
+            nest_limit: None,
         }
     }
 
@@ -633,6 +650,11 @@ impl<'a> Lowerer<'a> {
             Some(CallTarget::Builtin(name)) => Err(self.error(
                 span,
                 format!("`{name}` is a built-in, not a declared function"),
+                "here",
+            )),
+            Some(CallTarget::Extern(_)) => Err(self.error(
+                span,
+                "an `extern fn` is a function of another pack, not of this program",
                 "here",
             )),
             None => Err(self.error(span, "the checker did not resolve this call", "here")),
@@ -736,8 +758,15 @@ impl<'a> Lowerer<'a> {
             }
             for field in &info.fields {
                 if field.kind == FieldKind::Score {
-                    self.objectives.insert(field.name.clone());
+                    self.objectives.insert(field.physical.clone());
                 }
+            }
+        }
+        // A global bound to another pack's objective: `load` creates it
+        // too, which does nothing when the other pack already has (D47).
+        for global in &symbols.globals {
+            if let Some((_, objective)) = &global.physical {
+                self.objectives.insert(objective.clone());
             }
         }
         for (index, info) in symbols.functions.iter().enumerate() {
@@ -847,6 +876,7 @@ impl<'a> Lowerer<'a> {
             None => {}
         }
         fx.reference = Some(reference);
+        let reported = self.errors.len();
         fx.has_block_returns = recursion::returns_inside_blocks(&decl.body.stmts, false);
         if let FnRef::Handler(index) = reference {
             for command in self.handler_prelude(index, &path, &fx) {
@@ -864,7 +894,18 @@ impl<'a> Lowerer<'a> {
                 self.set_commands(id, commands);
             })
         };
-        let _ = result;
+        if result.is_err() && self.errors.len() == reported {
+            // A failure is reported where it happens; one that was not
+            // would leave the function empty without a word.
+            self.errors.push(
+                Diagnostic::error(format!(
+                    "internal error: `{}` could not be lowered, and no reason was given",
+                    info.name
+                ))
+                .with_label(decl.name.span, "this function")
+                .with_note("this is a bug of the compiler; please report it"),
+            );
+        }
         self.change_old = None;
         if let Some(tests) = self.checked.guard(reference) {
             let line = guard::guard_return(tests);
@@ -904,7 +945,10 @@ impl<'a> Lowerer<'a> {
                     if field.kind == FieldKind::Nbt {
                         // Into the entity's record, through the macro below.
                         let text = match default {
-                            Some(expr) => match (self.const_int(expr), self.const_value(expr)) {
+                            Some(expr) => match (
+                                self.checked.const_int(expr.span()),
+                                self.const_value_at(expr),
+                            ) {
                                 (Some(value), _) => value.to_string(),
                                 (None, Some(expr::Value::Float(value))) => {
                                     format!("{}f", snbt::float(value))
@@ -921,7 +965,7 @@ impl<'a> Lowerer<'a> {
                         continue;
                     }
                     let value = match default {
-                        Some(expr) => match self.const_int(expr) {
+                        Some(expr) => match self.checked.const_int(expr.span()) {
                             Some(value) => value,
                             None => {
                                 self.unsupported(expr.span(), "a non-constant field default");
@@ -932,11 +976,11 @@ impl<'a> Lowerer<'a> {
                     };
                     commands.push(Command::raw(format!(
                         "scoreboard players set @s {} {value}",
-                        field.name
+                        field.physical
                     )));
                     attach_commands.push(Command::raw(format!(
                         "execute unless score @s {0} = @s {0} run scoreboard players set @s {0} {value}",
-                        field.name
+                        field.physical
                     )));
                 }
             }
@@ -1112,7 +1156,7 @@ impl<'a> Lowerer<'a> {
             .collect();
         let mut fx = FnLower::new("load", None, &self.objective, &self.storage);
         for (name, init, ty) in globals {
-            let target = fx.register(format!("#{name}"));
+            let target = self.global_score(&fx, &name);
             match init {
                 // Only when unset, so that the state survives `/reload`.
                 None => fx.emit(Command::raw(format!(
@@ -1168,9 +1212,8 @@ impl<'a> Lowerer<'a> {
         }
     }
 
-    /// The value of a constant expression, if it is an integer constant.
     /// A `float` or `string` constant, as the checker folded it.
-    fn const_value(&self, expr: &Expr) -> Option<expr::Value> {
+    fn const_value_at(&self, expr: &Expr) -> Option<expr::Value> {
         match self.checked.const_at(expr.span())? {
             Const::Float(value) => Some(expr::Value::Float(*value)),
             Const::Str(text) => Some(expr::Value::Str(text.clone())),
@@ -1178,9 +1221,95 @@ impl<'a> Lowerer<'a> {
         }
     }
 
-    /// An `int` or `bool` constant, as the checker folded it.
-    pub(crate) fn const_int(&self, expr: &Expr) -> Option<i32> {
-        self.checked.const_int(expr.span())
+    /// A `float` or `string` constant, as the checker folded it or as it
+    /// folds in the current copy of a `const for`.
+    fn const_value(&self, fx: &FnLower, expr: &Expr) -> Option<expr::Value> {
+        if let Some(value) = self.const_value_at(expr) {
+            return Some(value);
+        }
+        match self.fold_in(fx, expr).ok()? {
+            Const::Float(value) => Some(expr::Value::Float(value)),
+            Const::Str(text) => Some(expr::Value::Str(text)),
+            Const::Int(_) => None,
+        }
+    }
+
+    /// An `int` or `bool` constant, as the checker folded it or as it
+    /// folds in the current copy of a `const for`.
+    pub(crate) fn const_int(&self, fx: &FnLower, expr: &Expr) -> Option<i32> {
+        self.checked
+            .const_int(expr.span())
+            .or_else(|| match self.fold_in(fx, expr) {
+                Ok(Const::Int(value)) => Some(value),
+                _ => None,
+            })
+    }
+
+    /// The value of a constant expression in a copy of a `const for` body
+    /// (#18), from the copy's constants: what the checker, which reads the
+    /// body once, could not fold. Outside unrolled code nothing folds here
+    /// that the checker did not fold, so the output of a program without
+    /// `const for` does not depend on this.
+    ///
+    /// An expression of constants that has no value in this copy (an
+    /// overflow, a division by zero, a result that is not finite) is an
+    /// error of the copy, whatever position it stands in: it is recorded,
+    /// and `block` reports it in place of whatever the statement lowered
+    /// to, never as a run-time value.
+    fn fold_in(&self, fx: &FnLower, expr: &Expr) -> Result<Const, EvalError> {
+        let result = self.fold_raw(fx, expr);
+        if let Err(EvalError::Invalid(span, message)) = &result {
+            let mut failed = self.fold_errors.borrow_mut();
+            if !failed.iter().any(|(s, m)| s == span && m == message) {
+                failed.push((*span, message.clone()));
+            }
+        }
+        result
+    }
+
+    /// `fold_in` without recording a failure.
+    fn fold_raw(&self, fx: &FnLower, expr: &Expr) -> Result<Const, EvalError> {
+        if fx.unrolling == 0 {
+            return Err(EvalError::Unknown);
+        }
+        let symbols = &self.checked.symbols;
+        seam_check::eval(
+            expr,
+            // As the checker's `const_eval` resolves a name: a local, then
+            // a global constant (a constant wins over a field of the same
+            // name there too).
+            &|name| match fx.lookup(name) {
+                Some(Var::Const(value)) => Some(Const::Int(*value)),
+                Some(Var::ConstFloat(value)) => Some(Const::Float(*value)),
+                Some(Var::ConstStr(text)) => Some(Const::Str(text.clone())),
+                Some(_) => None,
+                None => symbols.const_named(name).and_then(|c| c.value.clone()),
+            },
+            &|prefix, variant| {
+                if fx.lookup(prefix).is_some() {
+                    return None;
+                }
+                let id = symbols.enum_named(prefix)?;
+                symbols.enum_info(id).value(variant).map(Const::Int)
+            },
+            &|span| self.checked.builtin_at(span),
+        )
+    }
+
+    /// The value of an expression in a constant position: as the checker
+    /// folded it, or as it folds in the current copy; an error when it has
+    /// none, such as a division by zero in this copy.
+    fn const_here(&mut self, fx: &FnLower, expr: &Expr) -> Lowered<Const> {
+        if let Some(value) = self.checked.const_at(expr.span()) {
+            return Ok(value.clone());
+        }
+        match self.fold_raw(fx, expr) {
+            Ok(value) => Ok(value),
+            Err(EvalError::Invalid(span, message)) => Err(self.error(span, message, "here")),
+            Err(EvalError::Unknown) => {
+                Err(self.error(expr.span(), "this constant has no value here", "here"))
+            }
+        }
     }
 
     /// The value a score of `ty` starts with when no initializer is given:
@@ -1262,7 +1391,7 @@ impl<'a> Lowerer<'a> {
                             )
                         })
                         .count();
-                if (index..end).any(|i| self.needs_component(&command.splices[i])) {
+                if (index..end).any(|i| self.needs_component(fx, &command.splices[i])) {
                     out.push_str(&command.text[from..string.start]);
                     let at = Span::new(text_start + string.start, text_start + string.end);
                     let array = self.text_array(fx, command, string, index..end, at, &mut after)?;
@@ -1278,6 +1407,12 @@ impl<'a> Lowerer<'a> {
                 _ => SpliceMode::Text,
             };
             match self.render_splice(fx, splice, index, mode, &mut after)? {
+                // Inside the JSON string of a text component, the text is
+                // escaped as JSON (`"` as `\"`).
+                Rendered::Text(text) if matches!(form, Some(TextForm::Quoted { .. })) => {
+                    let quoted = serde_json::Value::String(text).to_string();
+                    out.push_str(&quoted[1..quoted.len() - 1]);
+                }
                 Rendered::Text(text) => out.push_str(&text),
                 Rendered::Component(value) => out.push_str(&value.to_string()),
             }
@@ -1285,14 +1420,17 @@ impl<'a> Lowerer<'a> {
             index += 1;
         }
         out.push_str(&command.text[from..]);
+        self.recheck_copy(fx, command, &out, span)?;
         Ok((out, after))
     }
 
     /// Whether a splice has to become a component to display its value: a
     /// run-time value or an entity; a constant folds and a `dyn` splice is
     /// text for the macro.
-    fn needs_component(&self, splice: &Splice) -> bool {
-        !splice.dynamic && !self.checked.consts.contains_key(&splice.expr.span())
+    fn needs_component(&self, fx: &FnLower, splice: &Splice) -> bool {
+        !splice.dynamic
+            && !self.checked.consts.contains_key(&splice.expr.span())
+            && self.fold_in(fx, &splice.expr).is_err()
     }
 
     /// A double-quoted string of a text component with splices in it, as a
@@ -1418,9 +1556,18 @@ impl<'a> Lowerer<'a> {
                 _ => Rendered::Component(json!({"selector": selector})),
             });
         }
-        Ok(match self.value(fx, &splice.expr)? {
+        // A constant the checker folded is its text, `float` arithmetic
+        // and built-ins included (#18).
+        let value = match self.checked.const_at(splice.expr.span()) {
+            Some(Const::Int(value)) => expr::Value::Const(*value),
+            Some(Const::Float(value)) => expr::Value::Float(*value),
+            Some(Const::Str(text)) => expr::Value::Str(text.clone()),
+            None => self.value(fx, &splice.expr)?,
+        };
+        Ok(match value {
             expr::Value::Const(value) => text_or_component(value.to_string()),
-            expr::Value::Float(value) => text_or_component(snbt::float(value)),
+            // The shortest digits of the `f32`, never an exponent (#18).
+            expr::Value::Float(value) => text_or_component(snbt::float32(value as f32)),
             expr::Value::Str(text) => text_or_component(text),
             expr::Value::Score(score) => score_or_component(score),
             expr::Value::Test(test) => {

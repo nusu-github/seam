@@ -9,7 +9,7 @@
 //! counts one plus the callee's operations; `return run <command>` counts
 //! as the command alone. The weighted time estimate is a separate metric.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use crate::mir::{Body, Command, Cond, FnId, Modifier, Program};
@@ -25,14 +25,17 @@ pub struct Cost {
     /// not followed (design 3.11). The display appends `+ ?` when it is
     /// not zero, and a `cost` clause over such a function is an error.
     pub unknown: u32,
+    /// The functions of other packs whose `extern fn` bound is part of the
+    /// constant: asserted by their authors, not counted (spec 3.9, D47).
+    /// The display appends `(declared: a, b)` when it is not empty.
+    pub declared: BTreeSet<String>,
 }
 
 impl Cost {
     pub fn constant(n: u64) -> Self {
         Cost {
             constant: n,
-            terms: BTreeMap::new(),
-            unknown: 0,
+            ..Cost::default()
         }
     }
 
@@ -46,6 +49,7 @@ impl Cost {
             *self.terms.entry(key.clone()).or_insert(0) += value;
         }
         self.unknown += other.unknown;
+        self.declared.extend(other.declared.iter().cloned());
     }
 
     /// The product of two costs: every term of one against every term of
@@ -53,6 +57,7 @@ impl Cost {
     pub fn mul(&self, other: &Cost) -> Cost {
         let mut out = Cost {
             unknown: self.unknown + other.unknown,
+            declared: self.declared.union(&other.declared).cloned().collect(),
             ..Cost::default()
         };
         let terms = |cost: &Cost| {
@@ -89,6 +94,7 @@ impl Cost {
         }
         let mut out = Cost {
             unknown: self.unknown,
+            declared: self.declared.clone(),
             ..Cost::default()
         };
         if self.constant > 0 {
@@ -130,6 +136,7 @@ impl Cost {
         let mut out = Cost {
             constant: self.constant,
             unknown: self.unknown,
+            declared: self.declared.clone(),
             ..Cost::default()
         };
         for (key, value) in &self.terms {
@@ -151,8 +158,9 @@ impl Cost {
     }
 }
 
-impl fmt::Display for Cost {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Cost {
+    /// The formula alone, without the `(declared: ...)` marker.
+    pub fn formula(&self) -> String {
         let mut parts = Vec::new();
         if self.constant > 0 || self.terms.is_empty() {
             parts.push(self.constant.to_string());
@@ -172,7 +180,27 @@ impl fmt::Display for Cost {
         if self.unknown > 0 {
             parts.push("?".to_owned());
         }
-        write!(f, "{}", parts.join(" + "))
+        parts.join(" + ")
+    }
+}
+
+/// ` (declared: a, b)`, or nothing for no id: what follows a formula that
+/// counts the asserted bounds of these `extern fn`s (D47).
+pub fn declared_marker<'a>(ids: impl IntoIterator<Item = &'a String>) -> String {
+    let ids: BTreeSet<&str> = ids.into_iter().map(String::as_str).collect();
+    if ids.is_empty() {
+        String::new()
+    } else {
+        format!(
+            " (declared: {})",
+            ids.into_iter().collect::<Vec<_>>().join(", ")
+        )
+    }
+}
+
+impl fmt::Display for Cost {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}{}", self.formula(), declared_marker(&self.declared))
     }
 }
 
@@ -282,6 +310,11 @@ fn command_scans(
         Body::Call(id) | Body::CallWith(id, _) | Body::CallArgs(id, _) => {
             function_scans(program, *id, stack)?
         }
+        // An `extern fn` asserts a chain, not the scans of what it runs.
+        Body::Foreign { .. } => Cost {
+            unknown: 1,
+            ..Cost::default()
+        },
         Body::ReturnRun(inner) | Body::Execute(inner) => command_scans(program, inner, stack)?,
         Body::Raw(text) => Cost::constant(text_scans(text)),
         Body::None | Body::Return(_) | Body::ReturnFail | Body::ScoreSet { .. } => Cost::default(),
@@ -339,6 +372,19 @@ fn command_cost(
             body.add(&function_cost(program, *id, stack)?);
             body
         }
+        Body::Foreign {
+            id,
+            declared: Some(bound),
+        } => Cost {
+            constant: 1 + u64::from(*bound),
+            declared: BTreeSet::from([id.clone()]),
+            ..Cost::default()
+        },
+        Body::Foreign { declared: None, .. } => Cost {
+            constant: 1,
+            unknown: 1,
+            ..Cost::default()
+        },
         Body::ReturnRun(inner) | Body::Execute(inner) => command_cost(program, inner, stack)?,
         Body::None | Body::Return(_) | Body::ReturnFail => Cost::default(),
         Body::Raw(_) | Body::ScoreSet { .. } => Cost::constant(1),
@@ -454,6 +500,54 @@ mod tests {
         known.add(&Cost::constant(1));
         assert_eq!(known.unknown, 0);
         assert_eq!(known.to_string(), "3");
+    }
+
+    #[test]
+    fn a_declared_foreign_call_counts_its_bound() {
+        let mut program = Program::new("t", Classes::new());
+        let declared = Command::new(Body::Foreign {
+            id: "#bs.math:sin".into(),
+            declared: Some(12),
+        });
+        let callee = program.add_function(Function {
+            path: "g".into(),
+            row: Row::EMPTY,
+            commands: vec![
+                declared,
+                Command::new(Body::Foreign {
+                    id: "other:thing".into(),
+                    declared: Some(3),
+                }),
+            ],
+        });
+        let caller = program.add_function(Function {
+            path: "f".into(),
+            row: Row::EMPTY,
+            commands: vec![
+                Command::raw("say hi"),
+                Command::new(Body::Call(callee)).with(Modifier::As("@a".into())),
+            ],
+        });
+        // The call, then one plus each bound.
+        assert_eq!(
+            chain_cost(&program, callee).unwrap().to_string(),
+            "18 (declared: #bs.math:sin, other:thing)"
+        );
+        // The marker survives the fork and the sum.
+        assert_eq!(
+            chain_cost(&program, caller).unwrap().to_string(),
+            "3 + 18*|@a| (declared: #bs.math:sin, other:thing)"
+        );
+        // Without a bound the call is one command and an unknown rest.
+        let unknown = program.add_function(Function {
+            path: "h".into(),
+            row: Row::EMPTY,
+            commands: vec![Command::new(Body::Foreign {
+                id: "other:thing".into(),
+                declared: None,
+            })],
+        });
+        assert_eq!(chain_cost(&program, unknown).unwrap().to_string(), "2 + ?");
     }
 
     #[test]
