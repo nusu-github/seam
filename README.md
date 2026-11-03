@@ -181,6 +181,9 @@ The full documentation is published at **[https://nusu-github.github.io/seam/](h
 - **[Command-Line Reference](docs/cli.md):** `seam check`, `seam build`,
   `seam cost`, their flags, the output directory, and how to read the cost
   tables.
+- **[Security Considerations](docs/security.md):** What the compiler checks
+  and what it cannot: player input, other data packs, debug builds, cut
+  chains, and what the world keeps.
 - **[Compiler Internals & Game Model](docs/internals.md):** Five-stage pipeline,
   the 26.3 game model, runtime ABI, and benchmark cost weights.
 - **[Roadmap](docs/roadmap.md):** Planned milestones toward `v1.0.0`; the

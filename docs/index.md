@@ -118,6 +118,7 @@ execute on attacker at @s run particle minecraft:angry_villager ~ ~2 ~ 0 0 0 0 5
 - **[Language](./language/program.md)** — Thirteen pages, each the forms and tables of one topic followed by its rules: programs and files, entities, values and locations, functions and context rows, statements, vanilla commands, selectors, coroutines, contracts and cost, events.
 - **[Cheatsheet](./language/cheatsheet.md)** and **[Grammar](./language/grammar.md)** — One screen of forms, and the EBNF.
 - **[Command-Line Reference](./cli.md)** — `seam check`, `seam build`, `seam cost`, their flags, the output directory, and how to read the cost tables.
+- **[Security Considerations](./security.md)** — What the compiler checks and what it cannot: player input, other data packs, debug builds, cut chains, and what the world keeps.
 - **[Compiler Internals & Game Model](./internals.md)** — Five-stage compilation pipeline, the Java Edition 26.3 game model, runtime ABI, and benchmark cost weights.
 - **[Roadmap](./roadmap.md)** — Planned milestones toward `v1.0.0`; what each release contained is in the [changelog](https://github.com/nusu-github/seam/blob/main/CHANGELOG.md).
 - **[Examples](https://github.com/nusu-github/seam/tree/main/examples#readme)** — Ten programs ordered by complexity, from a gaze particle effect to a ray tracer and a boids flock, each verified on a 26.3 server.

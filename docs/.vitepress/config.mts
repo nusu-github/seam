@@ -118,6 +118,13 @@ const DOC_PAGES = [
       'Incremental adoption guide: merging an existing data pack with --merge, calling across the boundary via extern fn and physical score/tag bindings, and lifting mcfunction code into Seam one function at a time.'
   },
   {
+    file: 'security.md',
+    title: 'Security Considerations',
+    section: 'Guide',
+    summary:
+      'What the compiler checks and what it cannot: /trigger values as input, other data packs and pack order, compiler-owned names, extern fn bounds, debug builds, chains cut by the limit, and what the world keeps across builds.'
+  },
+  {
     file: 'roadmap.md',
     title: 'Roadmap',
     section: 'Guide',
@@ -250,6 +257,7 @@ const LLM_FULL_FILES = [
   'install.md',
   'tutorial.md',
   'migration.md',
+  'security.md',
   'roadmap.md',
   ...LANGUAGE_PAGES.map((p) => `language/${p}.md`),
   'cli.md',
@@ -291,7 +299,7 @@ function buildLlmsFullTxt(): string {
     '',
     '> Target: Minecraft Java Edition 26.3 (data pack format 121.0).',
     '> Repository: https://github.com/nusu-github/seam',
-    '> This file concatenates docs/install.md, docs/tutorial.md, docs/migration.md, docs/roadmap.md, docs/language/*.md, docs/cli.md, and docs/internals.md.',
+    '> This file concatenates docs/install.md, docs/tutorial.md, docs/migration.md, docs/security.md, docs/roadmap.md, docs/language/*.md, docs/cli.md, and docs/internals.md.',
     ''
   ]
 
@@ -357,6 +365,7 @@ export default defineConfig({
           { text: 'Getting Started', link: '/install' },
           { text: '15-Minute Tutorial', link: '/tutorial' },
           { text: 'Migrating a Data Pack', link: '/migration' },
+          { text: 'Security Considerations', link: '/security' },
           { text: 'Roadmap', link: '/roadmap' }
         ]
       },
@@ -399,6 +408,7 @@ export default defineConfig({
           { text: 'Getting Started', link: '/install' },
           { text: '15-Minute Tutorial', link: '/tutorial' },
           { text: 'Migrating a Data Pack', link: '/migration' },
+          { text: 'Security Considerations', link: '/security' },
           { text: 'Roadmap', link: '/roadmap' }
         ]
       },

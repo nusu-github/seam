@@ -268,4 +268,5 @@ stripped.
     same-namespace function calls, and counts accurately toward the chain
     cost. It is not prevented from changing class tags
     (`tag @s remove ...`), resetting compiler-owned scores, or running a
-    method under an `execute as <selector>` of its own.
+    method under an `execute as <selector>` of its own
+    ([Security Considerations](../security.md)).
