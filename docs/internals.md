@@ -247,7 +247,7 @@ user-declared names:
 | Coroutine objectives | `<ns>.co.<fn>.pc`, `.wake`, `.<local>` | Per-entity coroutine program counter, wake timestamp, and persistent locals |
 | Event objectives | `<ns>.ev.death`, `.leave`, `.epoch`, `.<criterion with : as + and / as ->` | Scoreboard criteria and world-epoch tracking for player event handlers |
 | Trigger objectives | `<ns>.t.<name>` | `trigger` objectives for `on trigger <name>` handlers |
-| Shadow objectives | `<ns>.prev.<field>` | Previous-tick score snapshots for `on change <field>` handlers |
+| Shadow objectives | `<ns>.prev.<objective>` | Previous-tick score snapshots for `on change <field>` handlers, by the field's objective (its name, or its `in "..."` name) |
 | Field objectives | `<field>` (or `<obj>` from `in "<obj>"`) | User `score` fields on entity classes |
 | Class tags | `<ns>.<Class>` | Marks membership in `entity <Class>` |
 | Coroutine tags | `<ns>.co.<fn>` | Marks entities currently running coroutine `<fn>` |
@@ -269,7 +269,9 @@ segment (which cannot appear in a Seam identifier):
 - `#$c<val>` — constant integer operands initialized in `load` for scoreboard
   `*=` and `/=`.
 - `#$id` — monotonic counter for assigning `<ns>.id` to entities (`<ns>:_rt/id`).
-- `#<name>` — user `score` global (unless bound via `in "<holder> <obj>"`).
+- `#<name>` — user `score` global (unless bound via `in "<holder> <obj>"`,
+  which puts it in that holder and objective, or `in "<obj>"`, holder
+  `#<name>` in `<obj>`).
 - `#<fn>.<name>` — function parameter or `score` local variable.
 - `#<fn>.$t<n>` — integer/boolean temporary register.
 - `#<fn>.$f<n>` — (in storage `<ns>:seam`) float temporary.
@@ -285,7 +287,9 @@ segment (which cannot appear in a Seam identifier):
   registers for global coroutines (`this: none`).
 
 `<ns>:load` sets `gamerule max_command_sequence_length <N>` (when built with
-`--chain-limit <N>`), creates all objectives, initializes `#$c<val>` constants,
+`--chain-limit <N>`), creates all objectives (including those bound with
+`in "..."`; a pack that created one first keeps it, and its own `add` fails
+when the Seam pack loads first), initializes `#$c<val>` constants,
 advances `#$epoch` (`scoreboard players add #$epoch <ns>.seam 0` followed by
 `execute unless entity @a run scoreboard players add #$epoch <ns>.seam 1`),
 clears `<ns>:seam/stack frames` if the program has recursive cycles, initializes
@@ -394,10 +398,26 @@ entry points with staggered phases (`1 + (k mod period)` ticks).
     self-recursive call reading the caller's own parameters, all arguments are
     evaluated into caller temporaries first and then copied into the callee's
     parameter registers.
+- **`extern fn` calls (spec 3.11, D47):**
+  - `ns:path()` and `#ns:path()` lower to `function <id>` (MIR
+    `Body::Foreign { id, declared }`), with no parameter registers and no
+    guard. A call used as a value is
+    `scoreboard players set <dest> 0` and then
+    `execute store result score <dest> run function <id>`.
+  - `seam_mir::cost` counts the line `1 + N` when the declaration has
+    `cost <= N` and adds the id to `Cost::declared`, which `Display` prints as
+    `(declared: <id>, ...)`; without a bound it counts `1` and `unknown`. The
+    scans of a foreign call are unknown either way.
+  - A field or global bound with `in "..."` keeps its Seam name in the checker;
+    `FieldInfo::physical` and `VarInfo::physical` carry the objective, tag or
+    holder, and every lowering site that writes one (`Lowerer::global_score`,
+    the field arms of `value`, `place`, `provider`, the selector and guard
+    tests, `new`/`attach`, the contract checks and `on change`) reads it there.
 - **`when` guards (spec 3.5):**
   - The checker records a guard as selector tests of the executor
     (`seam_check::GuardTest`): `Score { field, low, high }` with the tests of
-    one field intersected, and `Tag { field, set }`.
+    one field intersected, and `Tag { field, set }`, where `field` is the
+    field's objective or tag (its `in "..."` name when it has one).
   - The callee's first line, ahead of the `--debug` entry checks and the
     block-return flag, is `execute unless score @s hp matches 1.. run return 0`
     for one score test, `execute unless entity @s[tag=x]` (or `if entity` for
@@ -481,11 +501,13 @@ entry points with staggered phases (`1 + (k mod period)` ticks).
   parameter's register. Both return the score to `0`, its value at rest: `enable`
   makes an unset score `0`, so unset cannot mean "nothing happened".
 - **Field change scanners (`on change <field>`):**
-  Invoked in `<ns>:tick` immediately after `_ev/scan`. One line per field and
-  watched class
-  (`execute as @e[...,tag=<ns>.<Class>,scores={<field>=-2147483648..}] unless score @s <field> = @s <ns>.prev.<field> at @s run function ...`).
-  An instance that fired runs `scoreboard players operation #$old.<field> <ns>.seam = @s <ns>.prev.<field>`
-  and `scoreboard players operation @s <ns>.prev.<field> = @s <field>`, then the
+  Invoked in `<ns>:tick` immediately after `_ev/scan`. One line per watched
+  objective and watched class; `<obj>` below is the field's objective, its name
+  unless `in "..."` binds another, so two classes whose fields share a name but
+  not an objective are scanned apart
+  (`execute as @e[...,tag=<ns>.<Class>,scores={<obj>=-2147483648..}] unless score @s <obj> = @s <ns>.prev.<obj> at @s run function ...`).
+  An instance that fired runs `scoreboard players operation #$old.<obj> <ns>.seam = @s <ns>.prev.<obj>`
+  and `scoreboard players operation @s <ns>.prev.<obj> = @s <obj>`, then the
   handlers. The single handler of a field and class holds these two lines and is
   what the line calls (`<ns>:<class>/change_<field>_<n>`); otherwise
   `<ns>:_ev/change_<class>_<field>` holds them and calls the handlers, a subclass's
