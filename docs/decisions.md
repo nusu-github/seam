@@ -1916,8 +1916,8 @@ subcommand keeps the vanilla path untouched.
 
 ## D37. Preparatory fixes for v0.3.0: spatial selector keys, `at this` on entity coroutines, storage across `await`, trailing comments (2026-11-02)
 
-Context. Four defects found by the v0.2 dogfood and by the framework test
-of D35, fixed ahead of the entry-point work of v0.3.0 (design item A2).
+Context. Four defects found by writing programs against v0.2 and by the
+framework test of D35, fixed ahead of the entry-point work of v0.3.0 (design item A2).
 The spatial selector keys `x`, `y`, `z`, `dx`, `dy`, `dz` were read as
 ranges (the game takes a single number), demanded `at` even when the
 selector gave its own origin, and emitted a `const` on the right side as

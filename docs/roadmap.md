@@ -24,7 +24,7 @@ older program needs its state carried over.
   ([#33](https://github.com/nusu-github/seam/issues/33)).
 - **World migration.** A renamed or retyped field keeps the state of an
   existing world ([#32](https://github.com/nusu-github/seam/issues/32)).
-- **Framework modules as dogfood.** Zones, dialogs over `/trigger`, items
+- **Frameworks as Seam modules.** Zones, dialogs over `/trigger`, items
   over advancement triggers and Bookshelf wrappers written as ordinary Seam
   modules plus merged JSON, and one minigame built on them
   ([#100](https://github.com/nusu-github/seam/issues/100)); random providers
