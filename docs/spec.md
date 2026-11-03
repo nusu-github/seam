@@ -775,10 +775,16 @@ the error names the call and asks for `cost <= N` on the declaration.
     objective stays `dummy`, saved with the world, whatever criterion the
     other pack gives it (a criterion cannot be changed afterwards). An
     objective the other pack counts with a criterion (`deathCount`, a
-    statistic) therefore needs that pack ordered before the Seam pack
-    (`/datapack enable "file/<pack>" before "file/<seam pack>"`); in a world
-    where Seam created it first, `scoreboard objectives remove <obj>` and
-    `/reload` let the owner create it again.
+    statistic) therefore needs that pack ordered before the Seam pack. A pack
+    in the world's `datapacks` folder is enabled when the server finds it, and
+    `datapack enable ... before ...` refuses an enabled pack ("is already
+    enabled"), so the order is changed in three steps:
+    `/datapack disable "file/<pack>"`, then, in a world where Seam already
+    created the objective, `/scoreboard objectives remove <obj>`, then
+    `/datapack enable "file/<pack>" before "file/<seam pack>"`, which reloads
+    with the owner's `load` first (`tools/scenarios/extern.txt`). The removal
+    goes between the two: `disable` reloads too, and Seam's `load` would
+    create the objective again.
   - Global `score` with `in "<holder> <obj>"` → `<holder>` in `<obj>`; with
     `in "<obj>"` → `#<name>` in `<obj>`.
   - Event handlers (`<ns>:on/<event>_<n>`, `<ns>:on/trigger_<name>`), periodic functions
@@ -878,15 +884,20 @@ an assignment operator or `(`, `.`, `[`) is a vanilla command
       function that does not `return` leaves the store untouched:
       `scoreboard players set <r> 0`, then
       `execute store result score <r> run function <id>`. `<r>` is the
-      destination itself when that is a `score` local or a temporary of the
-      function, names no other pack reads; when it is a field or a global,
-      bound or not, `<r>` is a temporary and the destination is written after
-      the call (`scoreboard players operation <dest> = <r>`, one command more),
-      so the other pack's function reads the destination's value from before
-      the assignment, as the right side of any assignment does. In an
-      expression, a field or global that the destination names is likewise not
-      written before a call of an `extern fn` on the right: `acc = 1 + ns:f()`
-      and `acc = ns:f() * ns:f()` compute into temporaries first.
+      destination itself when that is a `score` local held in the function's
+      registers (`#<fn>.<local>`) or a temporary, names no other pack reads;
+      when it is a field, a global (bound or not) or a coroutine local kept on
+      the instance across an `await`, `<r>` is a temporary and the destination
+      is written after the call (`scoreboard players operation <dest> = <r>`,
+      one command more). `<dest> = result of <command>` whose command calls a
+      `function` follows the same rule. So the other pack's function reads the
+      destination's value from before the assignment, as the right side of any
+      assignment does: in an expression, a field or global that the
+      destination names is not written before a call on the right, of an
+      `extern fn` or of a function of the program, which may reach one or
+      read the destination itself: `acc = 1 + ns:f()`,
+      `acc = ns:f() * ns:f()` and `acc = 1 + f()` compute into temporaries
+      first.
     - An `extern fn` is never `async`: `start`, `cancel` and `await` of one are
       errors, and a `schedule` inside the other pack's function is invisible to
       the coroutines of [3.8](#_3-8-multi-tick-control-flow-flat-async).
@@ -1107,7 +1118,8 @@ boundaries:
   but not an objective are scanned apart.
 - **`old(<field>)` and edge detection:** Inside an `on change <field>` body,
   `old(<field>)` (or `old(this.<field>)`) reads the register
-  `#$old.<field> <ns>.seam` that the instance copied from its shadow before
+  `#$old.<obj> <ns>.seam` (`<obj>` the field's objective) that the instance
+  copied from its shadow before
   the shadow took the new value, allowing
   rising-edge (`if x > old(x)`), falling-edge (`if hp < old(hp)`), and threshold
   (`if hp <= 5 && old(hp) > 5`) checks without manual shadow variables. It reads

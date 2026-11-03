@@ -2607,8 +2607,12 @@ Decision.
   destination only when the destination is a local or a temporary of the
   calling function; a field or a global, which the other pack's function may
   read, is written from a temporary after the call, one command more, and an
-  expression does not write its destination before an extern call on its
-  right (`Lowerer::reads`). With `cost <= N` the line costs `1 + N` and
+  expression does not write its destination before a call on its right, of
+  an extern or of a function of the program, which may reach one or read the
+  destination (`Lowerer::reads`, which also matches an unbound global now:
+  `g = h() - g` gave 0). `result of` a line that calls a `function` follows
+  the same rule, and an `int` into an `nbt` place lowers its expression once
+  (it ran a call twice). With `cost <= N` the line costs `1 + N` and
   `Cost::declared` holds the id, printed once as `(declared: <id>, ...)` after
   the formula, in `seam cost` and in every row and total of `--tick`; without it
   the line costs `1` and `?`, and the error of a budget over it names the call
@@ -2631,7 +2635,9 @@ Decision.
   objective, holder or tag reads `FieldInfo::physical` or `VarInfo::physical`;
   diagnostics keep the Seam name. `load` creates a bound objective as any
   other, as `dummy`; an objective another pack creates with a criterion must
-  come from a pack ordered first, or it stays `dummy`.
+  come from a pack ordered first, or it stays `dummy` (an installed pack is
+  reordered by `datapack disable`, `scoreboard objectives remove`, then
+  `datapack enable ... before ...`, verified on the server).
 - `on change` keys its scan, its shadow `<ns>.prev.<obj>` and `#$old.<obj>` by
   the objective, not the field name, so two classes with a field `hp` in
   different objectives are scanned apart.
@@ -2645,7 +2651,9 @@ Consequences. `seam_syntax::ast::ExternDecl`; `seam_check::ExternInfo`,
 `seam_mir::mir::Body::Foreign` and `Cost::declared`. In `seam-lower`,
 `Lowerer::global_score`, `Lowerer::reads` (a bound place is read by its
 objective), `block_may_write` with the bound objective, and
-`events::watched_objective`. No example's or probe program's output changes.
+`events::watched_objective`. No example's output changes; of the probe
+programs, `bookshelf.seam`'s `hit = result of function #bs.raycast:run ...`
+goes through a register (`bsx:probe/cast` 8 + ? to 9 + ?).
 Probe `tools/programs/extern.seam` with the hand-written pack
 `tools/packs/seam-extlib` and `tools/scenarios/extern.txt`: a plain function
 through bound registers, a function tag, a returned value, a function without
@@ -2653,8 +2661,10 @@ through bound registers, a function tag, a returned value, a function without
 `at this`, the other pack's objective and tag through the constructor, a
 guard, a selector and `on change` (also fired by a vanilla write), a function
 that reads the register its result is assigned to (alone and twice in a
-product), and the bare line; 23 of 23 expectations pass on the vanilla 26.3
-server. Spec 3.3, 3.4,
+product, through a function of the program, through `result of`), one call
+into an `nbt` global, `g = four() - g`, the bare line, and the reordering of
+the packs that lets the other pack create its `trigger` objective; 32 of 32
+expectations pass on the vanilla 26.3 server. Spec 3.3, 3.4,
 3.9, 3.10, 3.11, 3.12; syntax 1, 2, 3, 4, 5, 6, 11, 12; internals 3.1, 3.4,
 3.5; migration 4. Left for later: macro arguments and output bindings for an
 extern (#35's comment on Bookshelf), `extern score`/`extern tag` and

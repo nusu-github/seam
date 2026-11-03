@@ -406,9 +406,11 @@ entry points with staggered phases (`1 + (k mod period)` ticks).
     `execute store result score <r> run function <id>`, where `<r>` is the
     destination when it is a register of the function (`#<fn>.<local>`,
     `#<fn>.$t<n>`, `Lowerer::own_register`) and otherwise a temporary copied
-    into the destination after the call. `Lowerer::reads` counts an extern
-    call as reading every score but those registers, so an expression does not
-    write its destination before such a call.
+    into the destination after the call; `result of` a line that calls a
+    `function` does the same. `Lowerer::reads` counts a call of an extern or of
+    a declared function as reading every score but those registers, and a
+    name as reading its place (a global by `Lowerer::global_score`), so an
+    expression does not write its destination before such a call.
   - `seam_mir::cost` counts the line `1 + N` when the declaration has
     `cost <= N` and adds the id to `Cost::declared`, which `Display` prints as
     `(declared: <id>, ...)`; without a bound it counts `1` and `unknown`. The

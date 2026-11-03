@@ -650,7 +650,7 @@ per event
 
   ```text
   cost ex:run_double = 6 (declared: xl:double)
-  cost ex:run_silent = 5 + ?
+  cost ex:run_silent = 6 + ?
   ```
 
   (`tools/programs/extern.seam`: `xl:double` is declared `cost <= 2`,

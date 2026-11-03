@@ -131,10 +131,14 @@ fn boss_died() as Boss at this cost <= 35 {
   the other pack's own `scoreboard objectives add` fails. For a `dummy`
   objective that loses only the other pack's display name. For an objective
   the other pack creates with a criterion (`deathCount`, a statistic), it stays
-  `dummy` for good and never counts: order that pack before the Seam pack
-  (`/datapack enable "file/<pack>" before "file/<seam pack>"`), and in a world
-  where it is already `dummy`, `scoreboard objectives remove <obj>` and
-  `/reload`.
+  `dummy` for good and never counts. Order that pack before the Seam pack.
+  An installed pack is already enabled, and `datapack enable ... before ...`
+  refuses it, so: `/datapack disable "file/<pack>"`, then
+  `/scoreboard objectives remove <obj>` if Seam already created it, then
+  `/datapack enable "file/<pack>" before "file/<seam pack>"`, which reloads
+  with the other pack's `load` first. Removing the objective before the
+  `disable` does not work: `disable` reloads, and Seam's `load` creates it
+  again.
 
 ## 5. Lifting functions one at a time
 
