@@ -2609,8 +2609,9 @@ Decision.
   read, is written from a temporary after the call, one command more, and an
   expression does not write its destination before a call on its right, of
   an extern or of a function of the program, which may reach one or read the
-  destination (`Lowerer::reads`, which also matches an unbound global now:
-  `g = h() - g` gave 0). `result of` a line that calls a `function` follows
+  destination (`Lowerer::reads`, which also matches an unbound global and a
+  local by the place its scope gives it, such as a coroutine local kept on
+  the instance: `g = h() - g` and `k = m() - k` stored 0 in release). `result of` a line that calls a `function` follows
   the same rule, and an `int` into an `nbt` place lowers its expression once
   (it ran a call twice). With `cost <= N` the line costs `1 + N` and
   `Cost::declared` holds the id, printed once as `(declared: <id>, ...)` after
@@ -2662,8 +2663,9 @@ through bound registers, a function tag, a returned value, a function without
 guard, a selector and `on change` (also fired by a vanilla write), a function
 that reads the register its result is assigned to (alone and twice in a
 product, through a function of the program, through `result of`), one call
-into an `nbt` global, `g = four() - g`, the bare line, and the reordering of
-the packs that lets the other pack create its `trigger` objective; 32 of 32
+into an `nbt` global, `g = four() - g`, a coroutine local on the instance,
+the bare line, and the reordering of the packs that lets the other pack
+create its `trigger` objective; 33 of 33
 expectations pass on the vanilla 26.3 server. Spec 3.3, 3.4,
 3.9, 3.10, 3.11, 3.12; syntax 1, 2, 3, 4, 5, 6, 11, 12; internals 3.1, 3.4,
 3.5; migration 4. Left for later: macro arguments and output bindings for an

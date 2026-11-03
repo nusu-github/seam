@@ -409,7 +409,8 @@ entry points with staggered phases (`1 + (k mod period)` ticks).
     into the destination after the call; `result of` a line that calls a
     `function` does the same. `Lowerer::reads` counts a call of an extern or of
     a declared function as reading every score but those registers, and a
-    name as reading its place (a global by `Lowerer::global_score`), so an
+    name as reading its place (a local by its scope, `@s <ns>.co.*` for one
+    kept on a coroutine's instance; a global by `Lowerer::global_score`), so an
     expression does not write its destination before such a call.
   - `seam_mir::cost` counts the line `1 + N` when the declaration has
     `cost <= N` and adds the id to `Cost::declared`, which `Display` prints as
