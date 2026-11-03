@@ -2180,6 +2180,22 @@ fn the_tick_report_adds_up_the_entry_points_and_counts_the_scans() {
 }
 
 #[test]
+fn count_is_a_run_less_execute_the_cost_model_reads() {
+    // #187: `count` and `exists` store the same shape of line, so both
+    // cost their two modifiers, on top of the function's own one; `count`
+    // also copies its temporary.
+    let count = "score n: int\nfn f() { n = count(@e[Boss]) }\n";
+    let exists = "score b: bool\nfn f() { b = exists(@a) }\n";
+    insta::assert_snapshot!(function(count, "f").join("\n"), @"
+    execute store result score #f.$t0 t.seam if entity @e[type=zombie,tag=t.Boss]
+    scoreboard players operation #n t.seam = #f.$t0 t.seam
+    ");
+    insta::assert_snapshot!(function(exists, "f").join("\n"), @"execute store success score #b t.seam if entity @a");
+    assert_eq!(cost_of(count, "f"), "4");
+    assert_eq!(cost_of(exists, "f"), "3");
+}
+
+#[test]
 fn exists_stops_at_the_first_match() {
     // #208: one match decides `exists`, so an `@e` query takes `limit=1` and
     // drops its order, and the game walks no further than the first match.
@@ -2452,7 +2468,7 @@ fn the_tick_report_shows_the_sweep_and_the_poll() {
             .map(|line| line.trim_start()[label.len()..].trim().to_owned())
             .unwrap_or_else(|| panic!("no {label} in {report}"))
     };
-    insta::assert_snapshot!(row("_rt/sweep (5t)"), @"840 / 5   (a world scan per missing id, 32 at most)");
+    insta::assert_snapshot!(row("_rt/sweep (5t)"), @"872 / 5   (a world scan per missing id, 32 at most)");
     insta::assert_snapshot!(row("m/w.every (20t)"), @"(8 + 8*|@e[type=husk,tag=t.M,tag=t.co.m.w]|) / 20   (`poll every`; the wake while an instance runs)");
     insta::assert_snapshot!(row("scans per tick"), @"4 + 32 / 5 + 1 / 20");
 }

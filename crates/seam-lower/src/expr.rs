@@ -1532,12 +1532,10 @@ impl Lowerer<'_> {
                     return Err(self.unsupported(query.span(), "`count` of a relation"));
                 };
                 let temp = fx.temp();
-                let mut command = Command::raw(format!(
-                    "execute store result score {} if entity {selector}",
-                    temp.render()
-                ));
-                command.modifiers.clear();
-                fx.emit(command);
+                fx.emit(Command::modifiers_only(vec![
+                    Modifier::store_result(&temp),
+                    Modifier::If(Cond::Entity(selector)),
+                ]));
                 Ok(Value::Score(temp))
             }
             "exists" => Ok(Value::Test(self.test(

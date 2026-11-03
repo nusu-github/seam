@@ -130,10 +130,12 @@ impl Lowerer<'_> {
         let head = format!("{storage} ids[0]");
         let moving = format!("{storage} $sweep");
 
-        let mut test = Command::raw(format!(
-            "execute store success score {} if entity @e[scores={{{id_objective}=$(id)}},limit=1]",
-            here.render()
-        ));
+        let mut test = Command::modifiers_only(vec![
+            Modifier::store_success(&here),
+            Modifier::If(Cond::Entity(format!(
+                "@e[scores={{{id_objective}=$(id)}},limit=1]"
+            ))),
+        ]);
         test.macro_line = true;
         let test_id = self.add_function("_rt/sweep.test", Row::EMPTY);
         self.set_commands(test_id, vec![test]);

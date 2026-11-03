@@ -10,9 +10,9 @@ per tick
   boss/nap.poll           5 + 5*|@e[type=husk,tag=sw.Boss,tag=sw.co.boss.nap]|   (coroutine, while one waits on a condition)
   hero/regen.wake         5 + 9*|@a[tag=sw.Hero,tag=sw.co.hero.regen]|   (coroutine, when a wake is due)
   hero/regen.poll         5 + 9*|@a[tag=sw.Hero,tag=sw.co.hero.regen]|   (coroutine, while one waits on a condition)
-  _rt/sweep (5t)          904 / 5   (a world scan per missing id, 32 at most)
+  _rt/sweep (5t)          936 / 5   (a world scan per missing id, 32 at most)
   boss/watch.every (20t)  (8 + 23*|@e[type=husk,tag=sw.Boss,tag=sw.co.boss.watch]|) / 20   (`poll every`; the wake while an instance runs)
   hero/regen.every (20t)  (8 + 9*|@a[tag=sw.Hero,tag=sw.co.hero.regen]|) / 20   (`poll every`; the wake while an instance runs)
-  total                   30 + 18*|@a[tag=sw.Hero,tag=sw.co.hero.regen]| + 10*|@e[type=husk,tag=sw.Boss,tag=sw.co.boss.nap]| + 46*|@e[type=husk,tag=sw.Boss,tag=sw.co.boss.watch]| + 904 / 5 + (8 + 23*|@e[type=husk,tag=sw.Boss,tag=sw.co.boss.watch]|) / 20 + (8 + 9*|@a[tag=sw.Hero,tag=sw.co.hero.regen]|) / 20
+  total                   30 + 18*|@a[tag=sw.Hero,tag=sw.co.hero.regen]| + 10*|@e[type=husk,tag=sw.Boss,tag=sw.co.boss.nap]| + 46*|@e[type=husk,tag=sw.Boss,tag=sw.co.boss.watch]| + 936 / 5 + (8 + 23*|@e[type=husk,tag=sw.Boss,tag=sw.co.boss.watch]|) / 20 + (8 + 9*|@a[tag=sw.Hero,tag=sw.co.hero.regen]|) / 20
   scans per tick          4 + 32 / 5 + 1 / 20
   chain limit             65536 (the default)
