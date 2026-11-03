@@ -37,32 +37,96 @@ pub fn int(cmp: Cmp, value: i32) -> String {
     }
 }
 
-/// The range a selector key matches when `key cmp bound` holds; `None`
-/// for a strict comparison on a fraction, which the closed ranges cannot
-/// express.
-pub fn bound(cmp: Cmp, bound: Bound) -> Option<String> {
-    Some(match (cmp, bound) {
-        (Cmp::Eq, bound) => bound.to_string(),
-        (Cmp::Le, bound) => format!("..{bound}"),
-        (Cmp::Ge, bound) => format!("{bound}.."),
-        (Cmp::Lt, Bound::Int(value)) => int(Cmp::Lt, value),
-        (Cmp::Gt, Bound::Int(value)) => int(Cmp::Gt, value),
-        _ => return None,
-    })
+/// Why a range of a vanilla range key has no selector form.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum KeyRangeError {
+    /// No entity's value lies in it.
+    Empty,
+    /// An end lies outside `low..high`, the values the key takes.
+    Beyond { low: f64, high: f64 },
 }
 
-/// `low..high`, with a strict int bound moved by one. A strict fraction
-/// is taken as closed: the checker does not let one through.
-pub fn between(low: Bound, low_strict: bool, high: Bound, high_strict: bool) -> String {
-    let low = match (low_strict, low) {
-        (true, Bound::Int(value)) => Bound::Int(value + 1),
-        (_, bound) => bound,
+/// The values a rotation key takes: vanilla clamps an entity's pitch into
+/// `-90..90` (`Entity.setXRot`) and reads its yaw wrapped into `-180..180`
+/// (`Mth.wrapDegrees`).
+fn rotation_extent(key: &str) -> Option<(f64, f64)> {
+    match key {
+        "x_rotation" => Some((-90.0, 90.0)),
+        "y_rotation" => Some((-180.0, 180.0)),
+        _ => None,
+    }
+}
+
+/// The value of the vanilla range key `key` (`distance`, `level`,
+/// `x_rotation`, `y_rotation`) that passes the entities whose value lies in
+/// `low..=high`, either end open; `None` when every entity passes, and the
+/// key is left out.
+///
+/// - `distance` and `level` are never negative, and vanilla refuses to read
+///   a negative end: a negative high end leaves no value, a negative low end
+///   is raised to 0. The key stays, since `distance` keeps the selector in
+///   the execution dimension and `level` keeps it to players.
+/// - Vanilla reads a rotation's open ends as 0 and 359 and wraps both ends
+///   into `-180..180` (`createRotationPredicate`), so both are written, an
+///   open one as the end of the key's extent, and an end beyond the extent
+///   is an error. The whole extent leaves the key out: `-180..180` would
+///   wrap to `-180..-180`. A `y_rotation` range whose low end is above its
+///   high end is the arc across 180, as vanilla reads it; a pitch does not
+///   wrap.
+pub fn key_range(
+    key: &str,
+    low: Option<f64>,
+    high: Option<f64>,
+) -> Result<Option<String>, KeyRangeError> {
+    let (low, high) = match rotation_extent(key) {
+        Some((min, max)) => {
+            let beyond = |end: Option<f64>| end.is_some_and(|value| value < min || value > max);
+            if beyond(low) || beyond(high) {
+                return Err(KeyRangeError::Beyond {
+                    low: min,
+                    high: max,
+                });
+            }
+            let (low, high) = (low.unwrap_or(min), high.unwrap_or(max));
+            // Vanilla reads each end as a `float`.
+            if low as f32 == min as f32 && high as f32 == max as f32 {
+                return Ok(None);
+            }
+            if low > high && key != "y_rotation" {
+                return Err(KeyRangeError::Empty);
+            }
+            (Some(low), Some(high))
+        }
+        None => {
+            if high.is_some_and(|value| value < 0.0) {
+                return Err(KeyRangeError::Empty);
+            }
+            let low = match low {
+                Some(value) if value > 0.0 => Some(value),
+                Some(_) => Some(0.0),
+                None => high.is_none().then_some(0.0),
+            };
+            if let (Some(low), Some(high)) = (low, high)
+                && low > high
+            {
+                return Err(KeyRangeError::Empty);
+            }
+            if key == "level" && low.is_some_and(|value| value > f64::from(i32::MAX)) {
+                return Err(KeyRangeError::Empty);
+            }
+            (low, high)
+        }
     };
-    let high = match (high_strict, high) {
-        (true, Bound::Int(value)) => Bound::Int(value - 1),
-        (_, bound) => bound,
-    };
-    format!("{low}..{high}")
+    // `-0` reads as 0; write it so.
+    let number = |value: f64| format!("{}", if value == 0.0 { 0.0 } else { value });
+    Ok(Some(match (low, high) {
+        (Some(low), Some(high)) if low == high => number(low),
+        (low, high) => format!(
+            "{}..{}",
+            low.map_or(String::new(), number),
+            high.map_or(String::new(), number)
+        ),
+    }))
 }
 
 /// `low..high` with either end open, `n` when they meet. At least one end
@@ -130,16 +194,93 @@ mod tests {
         assert_eq!(int(Cmp::Lt, i32::MIN), "..-2147483649");
     }
 
+    fn range(key: &str, low: Option<f64>, high: Option<f64>) -> Option<String> {
+        key_range(key, low, high).unwrap_or_else(|e| panic!("{key} {low:?} {high:?}: {e:?}"))
+    }
+
     #[test]
-    fn fractions_keep_closed_bounds() {
-        assert_eq!(bound(Cmp::Le, Bound::Float(10.0)), Some("..10".to_owned()));
-        assert_eq!(bound(Cmp::Ge, Bound::Float(0.5)), Some("0.5..".to_owned()));
-        assert_eq!(bound(Cmp::Lt, Bound::Float(10.0)), None);
-        assert_eq!(bound(Cmp::Lt, Bound::Int(10)), Some("..9".to_owned()));
-        assert_eq!(between(Bound::Int(5), true, Bound::Int(10), true), "6..9");
+    fn distance_and_level_have_no_negative_end() {
+        assert_eq!(range("distance", None, Some(10.0)).as_deref(), Some("..10"));
         assert_eq!(
-            between(Bound::Float(0.5), false, Bound::Int(3), false),
-            "0.5..3"
+            range("distance", Some(0.5), Some(2.5)).as_deref(),
+            Some("0.5..2.5")
+        );
+        assert_eq!(
+            range("distance", Some(-1.0), Some(3.0)).as_deref(),
+            Some("0..3")
+        );
+        assert_eq!(range("distance", Some(-1.0), None).as_deref(), Some("0.."));
+        assert_eq!(range("level", Some(-5.0), None).as_deref(), Some("0.."));
+        assert_eq!(range("level", Some(5.0), Some(5.0)).as_deref(), Some("5"));
+        assert_eq!(
+            range("distance", Some(-0.0), Some(0.0)).as_deref(),
+            Some("0")
+        );
+        assert_eq!(
+            key_range("level", None, Some(-1.0)),
+            Err(KeyRangeError::Empty)
+        );
+        assert_eq!(
+            key_range("distance", Some(-3.0), Some(-1.0)),
+            Err(KeyRangeError::Empty)
+        );
+        assert_eq!(
+            key_range("distance", Some(0.6), Some(0.5)),
+            Err(KeyRangeError::Empty)
+        );
+        assert_eq!(
+            key_range("level", Some(2_147_483_648.0), None),
+            Err(KeyRangeError::Empty)
+        );
+    }
+
+    #[test]
+    fn rotations_write_both_ends_inside_their_extent() {
+        assert_eq!(
+            range("x_rotation", None, Some(0.0)).as_deref(),
+            Some("-90..0")
+        );
+        assert_eq!(
+            range("x_rotation", Some(0.0), None).as_deref(),
+            Some("0..90")
+        );
+        assert_eq!(
+            range("x_rotation", Some(45.0), Some(45.0)).as_deref(),
+            Some("45")
+        );
+        assert_eq!(
+            range("y_rotation", None, Some(0.0)).as_deref(),
+            Some("-180..0")
+        );
+        assert_eq!(
+            range("y_rotation", Some(90.0), None).as_deref(),
+            Some("90..180")
+        );
+        assert_eq!(
+            range("y_rotation", Some(170.0), Some(-170.0)).as_deref(),
+            Some("170..-170")
+        );
+        // The whole extent passes every entity.
+        assert_eq!(range("y_rotation", Some(-180.0), Some(180.0)), None);
+        assert_eq!(range("y_rotation", Some(-180.0), None), None);
+        assert_eq!(range("x_rotation", None, Some(90.0)), None);
+        assert_eq!(
+            key_range("x_rotation", Some(45.0), Some(-45.0)),
+            Err(KeyRangeError::Empty)
+        );
+        assert_eq!(
+            key_range("y_rotation", Some(0.0), Some(360.0)),
+            Err(KeyRangeError::Beyond {
+                low: -180.0,
+                high: 180.0
+            })
+        );
+        assert_eq!(
+            key_range("x_rotation", None, Some(100.0)),
+            Err(KeyRangeError::Beyond {
+                low: -90.0,
+                high: 90.0
+            })
         );
     }
 }

@@ -185,26 +185,7 @@ fn parts(selector: &str) -> Option<Parts<'_>> {
                 if scores.is_some() {
                     return None;
                 }
-                let value = value.trim().strip_prefix('{')?.strip_suffix('}')?;
-                let mut tests = Vec::new();
-                for entry in split_top_level(value) {
-                    let entry = entry.trim();
-                    if entry.is_empty() {
-                        continue;
-                    }
-                    let (objective, range) = entry.split_once('=')?;
-                    let (low, high) = crate::range::parse_int_range(range.trim())?;
-                    // Vanilla keeps the last range of an objective written
-                    // twice.
-                    let objective = objective.trim().to_owned();
-                    tests.retain(|t: &ScoreTest| t.objective != objective);
-                    tests.push(ScoreTest {
-                        objective,
-                        low,
-                        high,
-                    });
-                }
-                scores = Some(tests);
+                scores = Some(score_tests(value)?);
             }
             _ => args.push(arg),
         }
@@ -214,6 +195,38 @@ fn parts(selector: &str) -> Option<Parts<'_>> {
         args,
         scores: scores.unwrap_or_default(),
     })
+}
+
+/// The tests of a `scores` value, `{hp=1..,mp=..3}`. Vanilla reads the value
+/// into a `HashMap`, so an objective written twice keeps its last range.
+/// `None` for text that is not one.
+///
+/// ```
+/// use seam_mc::selector::score_tests;
+/// let tests = score_tests("{f=5.., g=1, f=..10}").unwrap();
+/// assert_eq!(tests.len(), 2);
+/// assert_eq!((tests[1].objective.as_str(), tests[1].low, tests[1].high), ("f", None, Some(10)));
+/// assert!(score_tests("{f=1.5}").is_none());
+/// ```
+pub fn score_tests(value: &str) -> Option<Vec<ScoreTest>> {
+    let value = value.trim().strip_prefix('{')?.strip_suffix('}')?;
+    let mut tests: Vec<ScoreTest> = Vec::new();
+    for entry in split_top_level(value) {
+        let entry = entry.trim();
+        if entry.is_empty() {
+            continue;
+        }
+        let (objective, range) = entry.split_once('=')?;
+        let (low, high) = crate::range::parse_int_range(range.trim())?;
+        let objective = objective.trim().to_owned();
+        tests.retain(|t| t.objective != objective);
+        tests.push(ScoreTest {
+            objective,
+            low,
+            high,
+        });
+    }
+    Some(tests)
 }
 
 /// Intersect `test` into `tests`; false when no score passes them, `test`

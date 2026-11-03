@@ -2399,3 +2399,161 @@ fn a_recheck_comes_before_the_arguments_a_clause_could_overwrite() {
         "{lowered:?}"
     );
 }
+
+/// The selector of `for g in @e[Grunt, <args>]` in an `at` function, or the
+/// lowering's error messages.
+fn grunt_selector(args: &str) -> Result<String, Vec<String>> {
+    let body = format!("{GRUNT}fn f() at {{ for g in @e[Grunt, {args}] {{ kill @s }} }}\n");
+    let errors = lowering_errors(&body);
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+    let line = function(&body, "f").join("\n");
+    Ok(line
+        .strip_prefix("execute as ")
+        .and_then(|rest| rest.strip_suffix(" run kill @s"))
+        .unwrap_or_else(|| panic!("{line}"))
+        .to_owned())
+}
+
+#[test]
+fn distance_and_level_have_no_negative_end() {
+    // Vanilla refuses a negative end ("Distance cannot be negative", "Level
+    // shouldn't be negative"): a negative high end leaves no entity, a
+    // negative low end is raised to 0, which keeps the key.
+    for args in ["level < 0", "distance <= -1", "-5 <= level <= -1"] {
+        let errors = grunt_selector(args).unwrap_err();
+        assert!(
+            errors
+                .iter()
+                .any(|m| m.contains("this selector matches no entity")),
+            "{args}: {errors:?}"
+        );
+    }
+    assert_eq!(
+        grunt_selector("-1 <= distance <= 3").as_deref(),
+        Ok("@e[type=husk,tag=t.Grunt,distance=0..3]")
+    );
+    assert_eq!(
+        grunt_selector("level >= -5").as_deref(),
+        Ok("@e[type=husk,tag=t.Grunt,level=0..]")
+    );
+}
+
+#[test]
+fn tests_of_one_range_key_are_one_argument() {
+    // Vanilla refuses an option written twice ("Option 'distance' isn't
+    // applicable here"), and reads one `scores`.
+    assert_eq!(
+        grunt_selector("distance <= 5, distance >= 1").as_deref(),
+        Ok("@e[type=husk,tag=t.Grunt,distance=1..5]")
+    );
+    assert_eq!(
+        grunt_selector("level >= 2, 1 <= level <= 9, level < 7").as_deref(),
+        Ok("@e[type=husk,tag=t.Grunt,level=2..6]")
+    );
+    assert_eq!(
+        grunt_selector("x_rotation >= -30, x_rotation <= 30").as_deref(),
+        Ok("@e[type=husk,tag=t.Grunt,x_rotation=-30..30]")
+    );
+    let errors = grunt_selector("distance <= 1, distance >= 2").unwrap_err();
+    assert!(
+        errors
+            .iter()
+            .any(|m| m.contains("this selector matches no entity")),
+        "{errors:?}"
+    );
+    // A yaw's range may be an arc, which a second test could cut in two.
+    let errors = grunt_selector("y_rotation >= 0, y_rotation <= 90").unwrap_err();
+    assert!(
+        errors
+            .iter()
+            .any(|m| m.contains("`y_rotation` is tested twice")),
+        "{errors:?}"
+    );
+    // A `scores` written out joins the score fields' tests.
+    assert_eq!(
+        grunt_selector("scores = {phase=1..}, hp >= 5").as_deref(),
+        Ok("@e[type=husk,tag=t.Grunt,scores={phase=1..,hp=5..}]")
+    );
+    assert_eq!(
+        grunt_selector("hp >= 5, scores = {hp=..10}").as_deref(),
+        Ok("@e[type=husk,tag=t.Grunt,scores={hp=5..10}]")
+    );
+    let errors = grunt_selector("scores = {hp=..3}, hp >= 5").unwrap_err();
+    assert!(
+        errors
+            .iter()
+            .any(|m| m.contains("this selector matches no entity")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn a_rotation_range_writes_both_ends() {
+    // Vanilla reads an open rotation end as 0 or 359 and wraps both ends
+    // into -180..180: `x_rotation=..0` matched a pitch of 0 only.
+    assert_eq!(
+        grunt_selector("x_rotation <= 0").as_deref(),
+        Ok("@e[type=husk,tag=t.Grunt,x_rotation=-90..0]")
+    );
+    assert_eq!(
+        grunt_selector("y_rotation >= 90").as_deref(),
+        Ok("@e[type=husk,tag=t.Grunt,y_rotation=90..180]")
+    );
+    assert_eq!(
+        grunt_selector("y_rotation == 180").as_deref(),
+        Ok("@e[type=husk,tag=t.Grunt,y_rotation=180]")
+    );
+    // The whole extent passes every entity: `-180..180` wraps to `-180..-180`.
+    assert_eq!(
+        grunt_selector("-180 <= y_rotation <= 180").as_deref(),
+        Ok("@e[type=husk,tag=t.Grunt]")
+    );
+    // A yaw's range from a higher to a lower end is the arc across 180; a
+    // pitch does not wrap.
+    assert_eq!(
+        grunt_selector("170 <= y_rotation <= -170").as_deref(),
+        Ok("@e[type=husk,tag=t.Grunt,y_rotation=170..-170]")
+    );
+    let errors = grunt_selector("45 <= x_rotation <= -45").unwrap_err();
+    assert!(
+        errors
+            .iter()
+            .any(|m| m.contains("this selector matches no entity")),
+        "{errors:?}"
+    );
+    let errors = grunt_selector("0 <= y_rotation <= 360").unwrap_err();
+    assert!(
+        errors
+            .iter()
+            .any(|m| m.contains("`y_rotation` lies in -180..180")),
+        "{errors:?}"
+    );
+    let errors = grunt_selector("x_rotation >= -100").unwrap_err();
+    assert!(
+        errors
+            .iter()
+            .any(|m| m.contains("`x_rotation` lies in -90..90")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn a_score_test_beyond_32_bits_is_constant() {
+    // Vanilla refuses `matches 2147483648..`; no score passes it.
+    let body = "fn f() as Boss { if hp > 2147483647 { say never }\n if !(hp < -2147483647 - 1) { say always } }\n";
+    let lowered = function(body, "f");
+    assert!(
+        lowered
+            .iter()
+            .all(|c| !c.contains("2147483648") && !c.contains("2147483649")),
+        "{lowered:?}"
+    );
+    insta::assert_snapshot!(lowered.join("\n"), @"
+    scoreboard players set #f.$t0 t.seam 0
+    execute if score #f.$t0 t.seam matches 1 run say never
+    scoreboard players set #f.$t1 t.seam 0
+    execute unless score #f.$t1 t.seam matches 1 run say always
+    ");
+}

@@ -2,12 +2,34 @@
 
 use super::*;
 use seam_mc::Bound;
+use seam_mc::range::KeyRangeError;
 use seam_mc::selector::ScoreTest;
 use seam_syntax::ast::{BinaryOp, SelValue, SelectorArg};
 
+/// A selector's arguments as they are gathered. Vanilla reads one `scores`
+/// with each objective once and refuses a range key written twice, so the
+/// tests of each are intersected into one argument.
+#[derive(Default)]
+struct Args {
+    parts: Vec<String>,
+    scores: Vec<ScoreTest>,
+    ranges: Vec<KeyRange>,
+}
+
+/// The tests of one vanilla range key so far, intersected.
+struct KeyRange {
+    key: String,
+    /// Where it was last tested.
+    span: Span,
+    /// Its place in `Args::parts`, held by an empty string until the end.
+    slot: usize,
+    low: Option<f64>,
+    high: Option<f64>,
+}
+
 impl Lowerer<'_> {
     /// `@e[Boss, enraged, hp <= 100, distance <= 10]` to
-    /// `@e[type=zombie,tag=Boss,tag=enraged,scores={hp=..100},distance=..10]`.
+    /// `@e[type=zombie,tag=Boss,tag=enraged,distance=..10,scores={hp=..100}]`.
     pub(super) fn selector(
         &mut self,
         fx: &FnLower,
@@ -24,12 +46,12 @@ impl Lowerer<'_> {
                 class = Some(id);
             }
         }
-        let mut parts: Vec<String> = Vec::new();
-        let mut scores: Vec<String> = Vec::new();
+        let mut out = Args::default();
         if let Some(class) = class
             && !symbols.class(class).builtin
         {
-            parts.extend(self.class_parts(class, matches!(var, 'e' | 'n')));
+            out.parts
+                .extend(self.class_parts(class, matches!(var, 'e' | 'n')));
         }
         let field_class = class.unwrap_or(match var {
             'a' | 'p' | 'r' => symbols.player(),
@@ -42,33 +64,37 @@ impl Lowerer<'_> {
                     if symbols.class_named(&ident.name).is_some() {
                         continue;
                     }
-                    parts.push(format!("tag={}", ident.name));
+                    out.parts.push(format!("tag={}", ident.name));
                 }
-                SelectorArg::Not(ident) => parts.push(format!("tag=!{}", ident.name)),
+                SelectorArg::Not(ident) => out.parts.push(format!("tag=!{}", ident.name)),
                 SelectorArg::Compare { key, value, .. }
                     if seam_mc::selector::POINT_KEYS.contains(&key.name.as_str()) =>
                 {
                     // `x = X0 + 16`: one number, folded (#88).
                     let value = self.selector_bound(value)?;
-                    parts.push(format!("{}={}", key.name, render_point(value)));
+                    out.parts
+                        .push(format!("{}={}", key.name, render_point(value)));
                 }
                 SelectorArg::Compare { key, op, value } => {
                     let value = self.selector_bound(value)?;
-                    let range = cmp_of(*op)
-                        .filter(|cmp| *cmp != Cmp::Ne)
-                        .and_then(|cmp| seam_mc::range::bound(cmp, value));
-                    let Some(range) = range else {
+                    let int = matches!(value, Bound::Int(_));
+                    let value = number(value);
+                    let ends = match cmp_of(*op) {
+                        Some(Cmp::Eq) => Some((Some(value), Some(value))),
+                        Some(Cmp::Le) => Some((None, Some(value))),
+                        Some(Cmp::Ge) => Some((Some(value), None)),
+                        Some(Cmp::Lt) if int => Some((None, Some(value - 1.0))),
+                        Some(Cmp::Gt) if int => Some((Some(value + 1.0), None)),
+                        _ => None,
+                    };
+                    let Some((low, high)) = ends else {
                         return Err(self.error(
                             key.span,
                             "unsupported selector comparison",
                             "here",
                         ));
                     };
-                    if symbols.field(field_class, &key.name).is_some() {
-                        scores.push(format!("{}={range}", key.name));
-                    } else {
-                        parts.push(format!("{}={range}", key.name));
-                    }
+                    self.key_test(field_class, key, low, high, &mut out)?;
                 }
                 SelectorArg::Between {
                     low,
@@ -77,38 +103,19 @@ impl Lowerer<'_> {
                     high_op,
                     high,
                 } => {
-                    let lo = self.selector_bound(low)?;
-                    let hi = self.selector_bound(high)?;
+                    let low = end(self.selector_bound(low)?, *low_op == BinaryOp::Lt, 1.0);
+                    let high = end(self.selector_bound(high)?, *high_op == BinaryOp::Lt, -1.0);
                     // Vanilla refuses to read a range whose low end is above
-                    // its high end, and the function would not load; a
-                    // rotation's range wraps instead (`FloatDegrees`).
-                    let rotation = matches!(key.name.as_str(), "x_rotation" | "y_rotation");
-                    let end = |bound: Bound, strict: bool, step: f64| match bound {
-                        Bound::Int(value) if strict => f64::from(value) + step,
-                        Bound::Int(value) => f64::from(value),
-                        Bound::Float(value) => value,
-                    };
-                    if !rotation
-                        && end(lo, *low_op == BinaryOp::Lt, 1.0)
-                            > end(hi, *high_op == BinaryOp::Lt, -1.0)
-                    {
+                    // its high end, and the function would not load; a yaw's
+                    // range is the arc across 180 instead (`FloatDegrees`).
+                    if key.name != "y_rotation" && low > high {
                         return Err(self.error(
                             key.span,
                             "this selector matches no entity",
                             "no value lies in this range",
                         ));
                     }
-                    let range = seam_mc::range::between(
-                        lo,
-                        *low_op == BinaryOp::Lt,
-                        hi,
-                        *high_op == BinaryOp::Lt,
-                    );
-                    if symbols.field(field_class, &key.name).is_some() {
-                        scores.push(format!("{}={range}", key.name));
-                    } else {
-                        parts.push(format!("{}={range}", key.name));
-                    }
+                    self.key_test(field_class, key, Some(low), Some(high), &mut out)?;
                 }
                 SelectorArg::Vanilla {
                     key,
@@ -126,45 +133,126 @@ impl Lowerer<'_> {
                             ));
                         }
                     };
-                    parts.push(format!("{}={text}", key.name));
+                    out.parts.push(format!("{}={text}", key.name));
+                }
+                SelectorArg::Vanilla {
+                    key,
+                    value: SelValue::Nbt(text),
+                } if key.name == "scores" => {
+                    // One `scores` with the score fields' tests.
+                    let Some(tests) = seam_mc::selector::score_tests(text) else {
+                        return Err(self.error(
+                            key.span,
+                            "vanilla cannot read this `scores` value",
+                            "expected `{objective=range, ...}` with int ranges",
+                        ));
+                    };
+                    out.scores.extend(tests);
                 }
                 SelectorArg::Vanilla { key, value } => {
-                    parts.push(format!("{}={}", key.name, render_value(value)));
+                    out.parts
+                        .push(format!("{}={}", key.name, render_value(value)));
                 }
             }
         }
-        if !scores.is_empty() {
-            let tests: Option<Vec<ScoreTest>> = scores
-                .iter()
-                .map(|entry| {
-                    let (objective, range) = entry.split_once('=')?;
-                    let (low, high) = seam_mc::range::parse_int_range(range)?;
-                    Some(ScoreTest {
-                        objective: objective.to_owned(),
-                        low,
-                        high,
-                    })
-                })
-                .collect();
-            // Each objective once: vanilla keeps only the last test of an
-            // objective written twice.
-            let arg = match tests {
-                Some(tests) => seam_mc::selector::scores_arg(&tests).ok_or_else(|| {
-                    self.error(
-                        span,
+        for range in std::mem::take(&mut out.ranges) {
+            let text = match seam_mc::range::key_range(&range.key, range.low, range.high) {
+                Ok(text) => text,
+                Err(KeyRangeError::Empty) => {
+                    return Err(self.error(
+                        range.span,
                         "this selector matches no entity",
-                        "its score tests leave no value",
-                    )
-                })?,
-                None => format!("scores={{{}}}", scores.join(",")),
+                        "no value lies in this range",
+                    ));
+                }
+                Err(KeyRangeError::Beyond { low, high }) => {
+                    let note = if range.key == "y_rotation" {
+                        "vanilla reads a yaw wrapped into -180..180; a range from a higher to a lower end is the arc across 180, as in `170 <= y_rotation <= -170`"
+                    } else {
+                        "the game keeps an entity's pitch in -90..90"
+                    };
+                    self.errors.push(
+                        Diagnostic::error(format!("`{}` lies in {low}..{high}", range.key))
+                            .with_label(range.span, "this range reaches beyond it")
+                            .with_note(note),
+                    );
+                    return Err(Failed);
+                }
             };
-            parts.push(arg);
+            out.parts[range.slot] =
+                text.map_or(String::new(), |text| format!("{}={text}", range.key));
         }
-        Ok(if parts.is_empty() {
+        // Each objective once: vanilla keeps only the last test of an
+        // objective written twice.
+        if !out.scores.is_empty() {
+            let arg = seam_mc::selector::scores_arg(&out.scores).ok_or_else(|| {
+                self.error(
+                    span,
+                    "this selector matches no entity",
+                    "its score tests leave no value",
+                )
+            })?;
+            out.parts.push(arg);
+        }
+        out.parts.retain(|part| !part.is_empty());
+        Ok(if out.parts.is_empty() {
             format!("@{var}")
         } else {
-            format!("@{var}[{}]", parts.join(","))
+            format!("@{var}[{}]", out.parts.join(","))
         })
+    }
+
+    /// The test `low <= key <= high`, either end open: a score field's goes
+    /// among the score tests, a vanilla range key's intersects the key's
+    /// earlier tests. A yaw's range may be an arc across 180, which two
+    /// tests could cut in two, so `y_rotation` is tested once.
+    fn key_test(
+        &mut self,
+        class: ClassId,
+        key: &Ident,
+        low: Option<f64>,
+        high: Option<f64>,
+        out: &mut Args,
+    ) -> Lowered<()> {
+        if self.checked.symbols.field(class, &key.name).is_some() {
+            // Int ends, one past the 32 bits at most.
+            out.scores.push(ScoreTest {
+                objective: key.name.clone(),
+                low: low.map(|value| value as i64),
+                high: high.map(|value| value as i64),
+            });
+            return Ok(());
+        }
+        let Some(known) = out.ranges.iter_mut().find(|range| range.key == key.name) else {
+            out.ranges.push(KeyRange {
+                key: key.name.clone(),
+                span: key.span,
+                slot: out.parts.len(),
+                low,
+                high,
+            });
+            out.parts.push(String::new());
+            return Ok(());
+        };
+        if key.name == "y_rotation" {
+            self.errors.push(
+                Diagnostic::error("`y_rotation` is tested twice")
+                    .with_label(key.span, "tested again here")
+                    .with_label(known.span, "first tested here")
+                    .with_help("write the yaw's range once, as in `-45 <= y_rotation <= 45`; a range from a higher to a lower end is the arc across 180"),
+            );
+            return Err(Failed);
+        }
+        known.span = key.span;
+        known.low = match (known.low, low) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (a, b) => a.or(b),
+        };
+        known.high = match (known.high, high) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        Ok(())
     }
 
     /// Selector arguments are compile-time constants in this version.
@@ -176,6 +264,23 @@ impl Lowerer<'_> {
             Some(expr::Value::Float(value)) => Ok(Bound::Float(value)),
             _ => Err(self.unsupported(expr.span(), "a run-time value in a selector")),
         }
+    }
+}
+
+fn number(bound: Bound) -> f64 {
+    match bound {
+        Bound::Int(value) => f64::from(value),
+        Bound::Float(value) => value,
+    }
+}
+
+/// An end of a double comparison: a strict int end moves by `step`, one
+/// inward. A strict fraction is taken as closed: the checker does not let
+/// one through.
+fn end(bound: Bound, strict: bool, step: f64) -> f64 {
+    match bound {
+        Bound::Int(_) if strict => number(bound) + step,
+        _ => number(bound),
     }
 }
 
