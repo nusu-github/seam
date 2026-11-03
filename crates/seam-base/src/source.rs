@@ -45,10 +45,19 @@ pub struct SourceFile {
 }
 
 impl SourceFile {
+    /// A file of the program, its CRLF line ends read as LF: the spans of
+    /// the module, and so its build id (spec 3.8), are the same whichever
+    /// line ends the file was saved with (#126).
     pub fn new(name: impl Into<String>, text: impl Into<String>) -> Self {
+        let text: String = text.into();
+        let text = if text.contains("\r\n") {
+            text.replace("\r\n", "\n")
+        } else {
+            text
+        };
         Self {
             name: name.into(),
-            text: text.into(),
+            text,
         }
     }
 
@@ -147,6 +156,7 @@ mod tests {
 
     #[test]
     fn line_and_column_are_one_based() {
+        assert_eq!(SourceFile::new("f", "ab\r\ncd\r\n").text, "ab\ncd\n");
         let file = SourceFile::new("f", "ab\ncd\n");
         assert_eq!(file.line_col(0), (1, 1));
         assert_eq!(file.line_col(2), (1, 3));
