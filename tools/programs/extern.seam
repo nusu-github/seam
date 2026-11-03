@@ -17,8 +17,12 @@ score lib_out: int in "$out xl.io"
 score calls: int in "xl.calls"
 // A register the other pack's `xl:inc` reads and returns, plus one.
 score acc: int in "$acc xl.io"
+// An objective the other pack creates with the criterion `trigger`.
+score trig: int in "xl.trig"
 
 // What the scenario reads back.
+nbt stored: int = 0
+score left: int
 score doubled: int
 score answer: int
 score silent: int
@@ -83,6 +87,35 @@ fn run_inc() {
 
 fn run_inc_twice() {
     acc = xl:inc() * xl:inc()
+}
+
+// One call, its result into storage.
+fn run_store() {
+    stored = xl:inc()
+}
+
+// A function of this program that calls the other pack's: `acc` is written
+// after it, as after `xl:inc()` itself.
+fn inc_of_lib() -> int {
+    return xl:inc()
+}
+
+fn run_wrapped() {
+    acc = 1 + inc_of_lib()
+}
+
+// The vanilla line, likewise.
+fn run_result() {
+    acc = result of function xl:inc
+}
+
+// An unbound global on both sides, around a call.
+fn four() -> int {
+    return 4
+}
+
+fn run_sub() {
+    left = four() - left
 }
 
 fn mark_one() {

@@ -39,6 +39,28 @@ scoreboard players set $acc xl.io 2
 function ex:run_inc_twice
 scoreboard players get $acc xl.io
 !expect has 12 [
+# One call into an `nbt` global: `xl:inc` runs once, 10 to 11, and 11 is stored
+scoreboard players set $acc xl.io 10
+function ex:run_store
+scoreboard players get $acc xl.io
+!expect has 11 [
+data get storage ex:seam g.stored
+!expect : 11
+# Through a function of this program: `xl:inc` reads 5, so 1 + 6 = 7
+scoreboard players set $acc xl.io 5
+function ex:run_wrapped
+scoreboard players get $acc xl.io
+!expect has 7 [
+# `result of function` reads 5 too, and gives 6
+scoreboard players set $acc xl.io 5
+function ex:run_result
+scoreboard players get $acc xl.io
+!expect has 6 [
+# `left = four() - left` from 1 gives 3
+scoreboard players set #left ex.seam 1
+function ex:run_sub
+scoreboard players get #left ex.seam
+!expect has 3 [
 # The bare vanilla line still runs the function
 scoreboard players set $in xl.io 5
 function ex:bare
@@ -87,3 +109,18 @@ scoreboard players set @e[type=marker,tag=ex.Probe,tag=xl.marked] xl.hp 20
 !wait 1
 scoreboard players get #changes ex.seam
 !expect has 7 [
+# The Seam pack loaded first and created `xl.trig` as `dummy`, so the other pack's `trigger` objective is not one
+scoreboard players enable #t xl.trig
+!expect trigger-objectives
+# Reordering an enabled pack fails; disable it, remove the objective, and enable it before the Seam pack
+datapack enable "file/seam-extlib" before "file/seam-extern"
+!expect already enabled
+datapack disable "file/seam-extlib"
+!wait 2
+scoreboard objectives remove xl.trig
+datapack enable "file/seam-extlib" before "file/seam-extern"
+!wait 2
+datapack list
+!expect [file/seam-extlib (world)], [file/seam-extern (world)]
+scoreboard players enable #t xl.trig
+!expect Enabled trigger

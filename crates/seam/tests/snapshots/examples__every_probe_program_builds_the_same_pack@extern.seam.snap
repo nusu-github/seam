@@ -18,6 +18,16 @@ execute as @e[type=marker,tag=ex.Probe,tag=!xl.marked,scores={xl.hp=..9}] run fu
 scoreboard players set #counted ex.seam 0
 execute as @e[type=marker,tag=ex.Probe,tag=xl.marked,scores={xl.hp=8..}] run scoreboard players add #counted ex.seam 1
 
+==> data/ex/function/four.mcfunction <==
+# ex:four  {}
+return 4
+
+==> data/ex/function/inc_of_lib.mcfunction <==
+# ex:inc_of_lib  {}
+scoreboard players set #inc_of_lib.$t0 ex.seam 0
+execute store result score #inc_of_lib.$t0 ex.seam run function xl:inc
+return run scoreboard players get #inc_of_lib.$t0 ex.seam
+
 ==> data/ex/function/load.mcfunction <==
 # ex:load  {}
 scoreboard objectives add ex.prev.xl.hp dummy
@@ -25,16 +35,20 @@ scoreboard objectives add ex.seam dummy
 scoreboard objectives add xl.calls dummy
 scoreboard objectives add xl.hp dummy
 scoreboard objectives add xl.io dummy
+scoreboard objectives add xl.trig dummy
 execute unless score $in xl.io = $in xl.io run scoreboard players set $in xl.io 0
 execute unless score $out xl.io = $out xl.io run scoreboard players set $out xl.io 0
 execute unless score #calls xl.calls = #calls xl.calls run scoreboard players set #calls xl.calls 0
 execute unless score $acc xl.io = $acc xl.io run scoreboard players set $acc xl.io 0
+execute unless score #trig xl.trig = #trig xl.trig run scoreboard players set #trig xl.trig 0
+execute unless score #left ex.seam = #left ex.seam run scoreboard players set #left ex.seam 0
 execute unless score #doubled ex.seam = #doubled ex.seam run scoreboard players set #doubled ex.seam 0
 execute unless score #answer ex.seam = #answer ex.seam run scoreboard players set #answer ex.seam 0
 execute unless score #silent ex.seam = #silent ex.seam run scoreboard players set #silent ex.seam 0
 execute unless score #bumped ex.seam = #bumped ex.seam run scoreboard players set #bumped ex.seam 0
 execute unless score #changes ex.seam = #changes ex.seam run scoreboard players set #changes ex.seam 0
 execute unless score #counted ex.seam = #counted ex.seam run scoreboard players set #counted ex.seam 0
+data modify storage ex:seam g.stored set value 0
 
 ==> data/ex/function/mark_one.mcfunction <==
 # ex:mark_one  {}
@@ -97,12 +111,37 @@ execute store result score #run_inc_twice.$t1 ex.seam run function xl:inc
 scoreboard players operation #run_inc_twice.$t0 ex.seam *= #run_inc_twice.$t1 ex.seam
 scoreboard players operation $acc xl.io = #run_inc_twice.$t0 ex.seam
 
+==> data/ex/function/run_result.mcfunction <==
+# ex:run_result  {}
+scoreboard players set #run_result.$t0 ex.seam 0
+execute store result score #run_result.$t0 ex.seam run function xl:inc
+scoreboard players operation $acc xl.io = #run_result.$t0 ex.seam
+
 ==> data/ex/function/run_silent.mcfunction <==
 # ex:run_silent  {}
 scoreboard players set #silent ex.seam 5
 scoreboard players set #run_silent.$t0 ex.seam 0
 execute store result score #run_silent.$t0 ex.seam run function xl:silent
 scoreboard players operation #silent ex.seam = #run_silent.$t0 ex.seam
+
+==> data/ex/function/run_store.mcfunction <==
+# ex:run_store  {}
+scoreboard players set #run_store.$t0 ex.seam 0
+execute store result score #run_store.$t0 ex.seam run function xl:inc
+execute store result storage ex:seam g.stored int 1 run scoreboard players get #run_store.$t0 ex.seam
+
+==> data/ex/function/run_sub.mcfunction <==
+# ex:run_sub  {}
+execute store result score #run_sub.$t0 ex.seam run function ex:four
+scoreboard players operation #run_sub.$t0 ex.seam -= #left ex.seam
+scoreboard players operation #left ex.seam = #run_sub.$t0 ex.seam
+
+==> data/ex/function/run_wrapped.mcfunction <==
+# ex:run_wrapped  {}
+scoreboard players set #run_wrapped.$t0 ex.seam 1
+execute store result score #run_wrapped.$t1 ex.seam run function ex:inc_of_lib
+scoreboard players operation #run_wrapped.$t0 ex.seam += #run_wrapped.$t1 ex.seam
+scoreboard players operation $acc xl.io = #run_wrapped.$t0 ex.seam
 
 ==> data/ex/function/spawn.0.mcfunction <==
 # ex:spawn.0  { this: Probe, at: this }
@@ -173,6 +212,14 @@ return fail
 # ex:_dbg/run_inc_twice.arith  {}
 tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"run_inc_twice: xl:inc() * xl:inc() overflowed or divided by zero; the result is 0"}]
 
+==> data/ex/function/_dbg/run_sub.arith.mcfunction <==
+# ex:_dbg/run_sub.arith  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"run_sub: four() - left overflowed or divided by zero; the result is 0"}]
+
+==> data/ex/function/_dbg/run_wrapped.arith.mcfunction <==
+# ex:_dbg/run_wrapped.arith  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"run_wrapped: 1 + inc_of_lib() overflowed or divided by zero; the result is 0"}]
+
 ==> data/ex/function/bare.mcfunction <==
 # ex:bare  {}
 function xl:double
@@ -191,6 +238,16 @@ execute if score #count_marked.$ok ex.seam matches 0 run function ex:_dbg/count_
 scoreboard players set #counted ex.seam 0
 execute as @e[type=marker,tag=ex.Probe,tag=xl.marked,scores={xl.hp=8..}] run function ex:count_marked.0
 
+==> data/ex/function/four.mcfunction <==
+# ex:four  {}
+return 4
+
+==> data/ex/function/inc_of_lib.mcfunction <==
+# ex:inc_of_lib  {}
+scoreboard players set #inc_of_lib.$t0 ex.seam 0
+execute store result score #inc_of_lib.$t0 ex.seam run function xl:inc
+return run scoreboard players get #inc_of_lib.$t0 ex.seam
+
 ==> data/ex/function/load.mcfunction <==
 # ex:load  {}
 scoreboard objectives add ex.prev.xl.hp dummy
@@ -198,16 +255,20 @@ scoreboard objectives add ex.seam dummy
 scoreboard objectives add xl.calls dummy
 scoreboard objectives add xl.hp dummy
 scoreboard objectives add xl.io dummy
+scoreboard objectives add xl.trig dummy
 execute unless score $in xl.io = $in xl.io run scoreboard players set $in xl.io 0
 execute unless score $out xl.io = $out xl.io run scoreboard players set $out xl.io 0
 execute unless score #calls xl.calls = #calls xl.calls run scoreboard players set #calls xl.calls 0
 execute unless score $acc xl.io = $acc xl.io run scoreboard players set $acc xl.io 0
+execute unless score #trig xl.trig = #trig xl.trig run scoreboard players set #trig xl.trig 0
+execute unless score #left ex.seam = #left ex.seam run scoreboard players set #left ex.seam 0
 execute unless score #doubled ex.seam = #doubled ex.seam run scoreboard players set #doubled ex.seam 0
 execute unless score #answer ex.seam = #answer ex.seam run scoreboard players set #answer ex.seam 0
 execute unless score #silent ex.seam = #silent ex.seam run scoreboard players set #silent ex.seam 0
 execute unless score #bumped ex.seam = #bumped ex.seam run scoreboard players set #bumped ex.seam 0
 execute unless score #changes ex.seam = #changes ex.seam run scoreboard players set #changes ex.seam 0
 execute unless score #counted ex.seam = #counted ex.seam run scoreboard players set #counted ex.seam 0
+data modify storage ex:seam g.stored set value 0
 
 ==> data/ex/function/mark_one.mcfunction <==
 # ex:mark_one  {}
@@ -275,12 +336,36 @@ execute store result score #run_inc_twice.$t1 ex.seam run function xl:inc
 execute store success score #run_inc_twice.$ok ex.seam store result score $acc xl.io run compute default integer {type:"minecraft:mul",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#run_inc_twice.$t0"},score:"ex.seam"},{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#run_inc_twice.$t1"},score:"ex.seam"}]}
 execute if score #run_inc_twice.$ok ex.seam matches 0 run function ex:_dbg/run_inc_twice.arith
 
+==> data/ex/function/run_result.mcfunction <==
+# ex:run_result  {}
+scoreboard players set #run_result.$t0 ex.seam 0
+execute store result score #run_result.$t0 ex.seam run function xl:inc
+scoreboard players operation $acc xl.io = #run_result.$t0 ex.seam
+
 ==> data/ex/function/run_silent.mcfunction <==
 # ex:run_silent  {}
 scoreboard players set #silent ex.seam 5
 scoreboard players set #run_silent.$t0 ex.seam 0
 execute store result score #run_silent.$t0 ex.seam run function xl:silent
 scoreboard players operation #silent ex.seam = #run_silent.$t0 ex.seam
+
+==> data/ex/function/run_store.mcfunction <==
+# ex:run_store  {}
+scoreboard players set #run_store.$t0 ex.seam 0
+execute store result score #run_store.$t0 ex.seam run function xl:inc
+execute store result storage ex:seam g.stored int 1 run scoreboard players get #run_store.$t0 ex.seam
+
+==> data/ex/function/run_sub.mcfunction <==
+# ex:run_sub  {}
+execute store result score #run_sub.$t0 ex.seam run function ex:four
+execute store success score #run_sub.$ok ex.seam store result score #left ex.seam run compute default integer {type:"minecraft:sub",left:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#run_sub.$t0"},score:"ex.seam"},right:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#left"},score:"ex.seam"}}
+execute if score #run_sub.$ok ex.seam matches 0 run function ex:_dbg/run_sub.arith
+
+==> data/ex/function/run_wrapped.mcfunction <==
+# ex:run_wrapped  {}
+execute store result score #run_wrapped.$t0 ex.seam run function ex:inc_of_lib
+execute store success score #run_wrapped.$ok ex.seam store result score $acc xl.io run compute default integer {type:"minecraft:add",inputs:[1,{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#run_wrapped.$t0"},score:"ex.seam"}]}
+execute if score #run_wrapped.$ok ex.seam matches 0 run function ex:_dbg/run_wrapped.arith
 
 ==> data/ex/function/spawn.0.mcfunction <==
 # ex:spawn.0  { this: Probe, at: this }
