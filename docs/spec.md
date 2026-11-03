@@ -504,8 +504,10 @@ Every computation-side variable or field declares where it lives:
   3.9 does not show it: the game serializes a whole player for every access
   (9 µs, plus 0.3 µs per unlocked recipe; over 500 µs with every recipe
   unlocked), any other entity in about 3 µs, and an `nbt` field goes through
-  a macro on the entity's record (2 to 6 µs per entity, more above 8 entities,
-  which miss the game's cache of 8 macro lines); a score is 0.3 µs. The checker
+  a macro on the entity's record (about 2 µs per entity, 6 µs above 8
+  entities, since a macro function caches only its 8 most recent argument
+  sets; [internals 5](internals.md#_5-lowering-cost-weights)); a score is
+  0.3 µs. The checker
   puts a price tag on these where they run every tick:
   - **Per-tick code** is a `tick` block, an `every` block of a period under
     `20t`, the condition of an `await until` (which the coroutine's `.poll`

@@ -32,7 +32,7 @@ const PLAYER_HELP: &str =
 const MOB_NOTE: &str = "the game serializes the whole entity for every read or write: about 3 µs per entity, where a score is 0.3 µs";
 const MAYBE_PLAYER_NOTE: &str =
     "this may be a player, whose NBT costs 9 µs plus 0.3 µs per unlocked recipe";
-const FIELD_NOTE: &str = "each statement that reads or writes an `nbt` field calls a macro on the entity's record: about 2 to 6 µs per entity, more above 8 entities, which miss the game's cache of 8 macro lines";
+const FIELD_NOTE: &str = "each statement that reads or writes an `nbt` field calls a macro on the entity's record: about 2 µs per entity, 6 µs above 8 entities, since a macro function caches only its 8 most recent argument sets";
 const SCORE_HELP: &str = "keep per-tick state in a `score` or `tag` field";
 
 /// The advancement triggers the game tests on every tick of a player, so

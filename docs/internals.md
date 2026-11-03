@@ -774,9 +774,24 @@ Measured on a 26.3 dedicated server using the `bench/` data pack
 | Storage write (`data modify storage`) | `0.9` | Store `nbt` globals, locals, and entity records in command storage |
 | Mob entity NBT read / write (`data get/modify entity`) | `11.0–16.3` | Never store entity fields in entity NBT; warn on per-tick mob NBT reads |
 | Player entity NBT check (`@a[nbt={...}]`, `if data entity`) | `33.0` + `1.1` per unlocked recipe (~1,850 with all recipes) | Reject player entity NBT checks in per-tick contexts; use `score`/`tag` or `if items` |
-| Macro call (cache hit, `≤ 8` args) | `6.2` | Cheap when argument sets repeat |
+| Macro call (argument set among the 8 cached) | `6.2` | Cheap when argument sets repeat |
 | Macro call (cache miss, re-parse) | `17.9` | Expected cost at miss rate `p` is `6.2(1 − p) + 17.9p`; warn on per-tick entity `nbt` field access |
 | `execute as @e[...]` fork | `0.7` per matched entity + `0.1` per loaded world entity (unless chunk-filtered by `x,y,z,distance` or `limit=1`) | Hoist `when` and `if` guards into selectors and report `scans per tick` in `seam cost --tick` |
+
+The price tags of [spec 3.4](spec.md#_3-4-values-and-locations) quote times
+measured on the Carpet server with `tools/scenarios/facts-opt-*.txt`
+(2026-11-02), not these weights. A macro function keeps up to 8
+instantiations (`MacroFunction.MAX_CACHE_ENTRIES`), keyed by the values of
+its declared arguments; a record macro declares only `$(id0)`, so each
+statement's macro misses once more than 8 entities pass through it.
+The timing runs (`facts-opt-2.txt`, `-3.txt`; the record variants of
+`tools/gen_opt_pack.py` over 100 and 5 markers) put a macro call at about
+2 µs with its argument set cached and 3.8 µs (a short line) to 6 µs (a long
+line) on a miss, and a statement on an `nbt` field that 9 or more entities
+reach in a tick at 6 µs per entity, which is the "6 µs above 8 entities" of
+the price tag.
+The bench macro above is another function (2.43 and 6.98 µs in
+`bench/results.md`).
 
 ## 6. Server verification
 

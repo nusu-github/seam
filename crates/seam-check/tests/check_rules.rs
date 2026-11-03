@@ -1550,7 +1550,7 @@ fn an_nbt_field_in_on_change_is_a_warning_once_per_field() {
        |     |              
        |     and here
        |
-       = note: each statement that reads or writes an `nbt` field calls a macro on the entity's record: about 2 to 6 µs per entity, more above 8 entities, which miss the game's cache of 8 macro lines
+       = note: each statement that reads or writes an `nbt` field calls a macro on the entity's record: about 2 µs per entity, 6 µs above 8 entities, since a macro function caches only its 8 most recent argument sets
        = note: this runs every tick: `on change hp` of `Mage`
        = help: keep per-tick state in a `score` or `tag` field
     ");
