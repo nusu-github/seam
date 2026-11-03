@@ -1,0 +1,115 @@
+// Probe: `const for`, `const if` and the folding of `float` arithmetic and
+// built-ins (#18, spec 3.4). The issue's ring of particles; the folded
+// `sin`, `cos`, `sqrt` and `pow` at 16 points of a turn against what the
+// game's providers compute at run time, both scaled and truncated to a
+// score; `round` and `%` of a `float` folded and at run time; a selector's
+// `x` per copy; `const if` on a global constant and per copy.
+// Scenario: tools/scenarios/consts.txt.
+namespace consts
+
+// Read before they are declared, and through each other (spec 3.4).
+const TAU = 2.0 * HALF_TURN
+const HALF_TURN = 3.1415927
+const STEP = TAU / 16.0
+const TAU_MILLI = int(TAU * 1000.0)
+const MODE = "ring"
+const SCALE = 1000000.0
+
+score tau_milli: int
+score mode_ok: int
+// Per built-in: the largest difference over the points between the folded
+// and the run-time score.
+score max_sin: int
+score max_cos: int
+score max_sqrt: int
+score max_pow: int
+// The same for `sin` and `cos` off the 16 points, where the game's table and
+// `f32::sin` differ by up to 1e-4.
+score max_sin_off: int
+score max_cos_off: int
+// `round` and `%`, folded (`f_`) and at run time (`r_`), times 10.
+score f_round_a: int
+score f_round_b: int
+score f_round_c: int
+score r_round_a: int
+score r_round_b: int
+score r_round_c: int
+score f_rem: int
+score r_rem: int
+score evens: int
+score markers: int
+
+// The issue's example: 16 `particle` lines, nothing at run time.
+fn ring() at {
+    const for i in 0..16 {
+        const a = float(i) * (6.2831853 / 16.0)
+        const dx = cos(a) * 3.0
+        const dz = sin(a) * 3.0
+        particle minecraft:flame ~${dx} ~0.5 ~${dz} 0 0 0 0 1
+    }
+}
+
+fn builtins() {
+    max_sin = 0
+    max_cos = 0
+    max_sqrt = 0
+    max_pow = 0
+    max_sin_off = 0
+    max_cos_off = 0
+    const for i in 0..16 {
+        const a = float(i) * STEP
+        // The same angle at run time, from a score.
+        score k = i
+        nbt t: float = float(k) * STEP
+        max_sin = max(max_sin, abs(int(sin(a) * SCALE) - int(sin(t) * SCALE)))
+        max_cos = max(max_cos, abs(int(cos(a) * SCALE) - int(cos(t) * SCALE)))
+        max_sqrt = max(max_sqrt, abs(int(sqrt(a) * SCALE) - int(sqrt(t) * SCALE)))
+        max_pow = max(max_pow, abs(int(pow(1.0 + a, 2.5) * SCALE) - int(pow(1.0 + t, 2.5) * SCALE)))
+        const b = float(i) * 0.37 + 0.01
+        nbt u: float = float(k) * 0.37 + 0.01
+        max_sin_off = max(max_sin_off, abs(int(sin(b) * SCALE) - int(sin(u) * SCALE)))
+        max_cos_off = max(max_cos_off, abs(int(cos(b) * SCALE) - int(cos(u) * SCALE)))
+    }
+}
+
+fn rounding() {
+    // A `const` folds; the same expression in a `score` would run.
+    const RA = int(round(-2.5) * 10.0)
+    const RB = int(round(2.5) * 10.0)
+    const RC = int(round(0.5) * 10.0)
+    f_round_a = RA
+    f_round_b = RB
+    f_round_c = RC
+    nbt x: float = -2.5
+    r_round_a = int(round(x) * 10.0)
+    x = 2.5
+    r_round_b = int(round(x) * 10.0)
+    x = 0.5
+    r_round_c = int(round(x) * 10.0)
+    const REM = int((-7.5 % 2.0) * 10.0)
+    f_rem = REM
+    nbt y: float = -7.5
+    r_rem = int((y % 2.0) * 10.0)
+}
+
+fn copies() at {
+    tau_milli = TAU_MILLI
+    const if MODE == "ring" {
+        mode_ok = 1
+    } else {
+        mode_ok = 2
+    }
+    evens = 0
+    const for i in 0..8 {
+        const if i % 2 == 0 {
+            evens += i
+        }
+    }
+    // Markers at x = 0, 16, 32 and 48 (the scenario summons them).
+    markers = 0
+    const for i in 0..4 {
+        if exists(@e[type = minecraft:marker, x = i * 16, y = -60, z = 0, distance <= 0.5]) {
+            markers += 1
+        }
+    }
+}
