@@ -583,7 +583,19 @@ impl Lowerer<'_> {
 
     /// A value as a score, materializing constants and conditions.
     pub(super) fn score(&mut self, fx: &mut FnLower, expr: &Expr) -> Lowered<Score> {
-        match self.value(fx, expr)? {
+        let value = self.value(fx, expr)?;
+        self.value_score(fx, value, expr.span())
+    }
+
+    /// A lowered `int` or `bool` value in a score: a register, or a
+    /// temporary that holds it.
+    pub(super) fn value_score(
+        &mut self,
+        fx: &mut FnLower,
+        value: Value,
+        span: Span,
+    ) -> Lowered<Score> {
+        match value {
             Value::Score(score) => Ok(score),
             Value::Const(value) => {
                 let temp = fx.temp();
@@ -597,7 +609,7 @@ impl Lowerer<'_> {
             }
             Value::Nbt(place, Ty::Int | Ty::Bool) => Ok(self.nbt_into_score(fx, &place)),
             Value::Nbt(..) | Value::Float(_) | Value::Str(_) => {
-                Err(self.error(expr.span(), "not an `int` or `bool` value", "here"))
+                Err(self.error(span, "not an `int` or `bool` value", "here"))
             }
         }
     }
