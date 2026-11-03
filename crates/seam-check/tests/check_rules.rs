@@ -1376,3 +1376,140 @@ fn a_guard_is_what_a_selector_can_test() {
     rejects("  fn f() when hp > 0 && alive { }\n", "", "`alive`");
     rejects("  fn f() when hp { }\n", "", "`when` needs `bool`");
 }
+
+/// The errors and the warnings of a program, rendered; a program with
+/// errors has no warnings to show.
+fn diagnosed(body: &str) -> String {
+    let source = format!("{BOSS}{body}");
+    let file = SourceFile::new("t.seam", source);
+    let module = parse(&file).unwrap_or_else(|d| panic!("parse: {}", diag::render(&file, &d)));
+    match check(&module) {
+        Ok(checked) => diag::render(&file, &checked.warnings),
+        Err(diagnostics) => diag::render(&file, &diagnostics),
+    }
+}
+
+#[test]
+fn a_player_selector_with_nbt_in_tick_is_an_error() {
+    // #96 (D46): the game serializes every player the selector tests.
+    insta::assert_snapshot!(diagnosed("tick { for p in @a[nbt = {SelectedItem:{}}] { } }\n"), @"
+    error: a player's NBT is serialized every tick here
+      --> t.seam:9:20
+      |
+    9 | tick { for p in @a[nbt = {SelectedItem:{}}] { } }
+      |                    ^^^ serializes the player
+      |
+      = note: the game serializes the whole player for every read or write: 9 µs, plus 0.3 µs per unlocked recipe (over 500 µs with every recipe unlocked)
+      = note: this runs every tick: `tick`
+      = help: keep the value in a `score` or `tag` field, or test items with `execute if items`
+    ");
+}
+
+#[test]
+fn a_player_nbt_read_reached_from_tick_is_an_error() {
+    // Through a call, and through a `function` line under `execute as @a`.
+    insta::assert_snapshot!(diagnosed(
+        "entity Hero : Player { fn held() { data get entity @s SelectedItem } }\ntick { for h in @a[Hero] { h.held() } }\n"
+    ), @"
+    error: a player's NBT is serialized every tick here
+      --> t.seam:9:52
+      |
+    9 | entity Hero : Player { fn held() { data get entity @s SelectedItem } }
+      |                                                    ^^ serializes the player
+      |
+      = note: the game serializes the whole player for every read or write: 9 µs, plus 0.3 µs per unlocked recipe (over 500 µs with every recipe unlocked)
+      = note: this runs every tick: `tick` → `Hero.held`
+      = help: keep the value in a `score` or `tag` field, or test items with `execute if items`
+    ");
+    insta::assert_snapshot!(diagnosed(
+        "fn look() { execute as @a if data entity @s SelectedItem run say held }\nfn update() { look() }\ntick { update() }\n"
+    ), @"
+    error: a player's NBT is serialized every tick here
+      --> t.seam:9:42
+      |
+    9 | fn look() { execute as @a if data entity @s SelectedItem run say held }
+      |                                          ^^ serializes the player
+      |
+      = note: the game serializes the whole player for every read or write: 9 µs, plus 0.3 µs per unlocked recipe (over 500 µs with every recipe unlocked)
+      = note: this runs every tick: `tick` → `update` → `look`
+      = help: keep the value in a `score` or `tag` field, or test items with `execute if items`
+    ");
+}
+
+#[test]
+fn every_second_or_slower_turns_the_player_error_into_a_warning() {
+    insta::assert_snapshot!(diagnosed(
+        "every 1s { execute as @a if data entity @s SelectedItem run say held }\n"
+    ), @"
+    warning: a player's NBT is serialized periodically here
+      --> t.seam:9:41
+      |
+    9 | every 1s { execute as @a if data entity @s SelectedItem run say held }
+      |                                         ^^ serializes the player
+      |
+      = note: the game serializes the whole player for every read or write: 9 µs, plus 0.3 µs per unlocked recipe (over 500 µs with every recipe unlocked)
+      = note: this runs periodically: `every 1s`
+      = note: an `every` of 20 ticks or more runs at most once a second, so this is a warning and not an error
+      = help: keep the value in a `score` or `tag` field, or test items with `execute if items`
+    ");
+    assert!(
+        diagnosed("every 5t { execute as @a if data entity @s SelectedItem run say held }\n")
+            .starts_with("error: a player's NBT is serialized every tick here"),
+    );
+}
+
+#[test]
+fn an_nbt_field_in_on_change_is_a_warning_once_per_field() {
+    insta::assert_snapshot!(diagnosed(
+        "entity Mage : minecraft:evoker {\n  score hp: int\n  nbt mana: float\n  on change hp { mana += 1.0\n if mana > 10.0 { mana = 0.0 } }\n}\n"
+    ), @"
+    warning: the `nbt` field `mana` is accessed every tick through a macro
+       --> t.seam:12:18
+       |
+    12 |   on change hp { mana += 1.0
+       |                  ^^^^ a macro call on the entity's record
+    13 |  if mana > 10.0 { mana = 0.0 } }
+       |     ----          ---- and here
+       |     |              
+       |     and here
+       |
+       = note: each statement that reads or writes an `nbt` field calls a macro on the entity's record: about 2 to 6 µs per entity, more above 8 entities, which miss the game's cache of 8 macro lines
+       = note: this runs every tick: `on change hp` of `Mage`
+       = help: keep per-tick state in a `score` or `tag` field
+    ");
+}
+
+#[test]
+fn a_mob_nbt_read_in_an_await_until_condition_is_a_warning() {
+    insta::assert_snapshot!(diagnosed(
+        "fn low() -> bool as Boss { return success of execute if data entity @s {Health:5f} }\nasync fn wait_low() as Boss { await until low() }\n"
+    ), @"
+    warning: an entity's NBT is serialized every tick here
+      --> t.seam:9:69
+      |
+    9 | fn low() -> bool as Boss { return success of execute if data entity @s {Health:5f} }
+      |                                                                     ^^ serializes the entity
+      |
+      = note: the game serializes the whole entity for every read or write: about 3 µs per entity, where a score is 0.3 µs
+      = note: this runs every tick: the `await until` condition of `wait_low` → `low`
+      = help: keep per-tick state in a `score` or `tag` field
+    ");
+}
+
+#[test]
+fn nbt_outside_per_tick_code_has_no_price_tag() {
+    // An advancement handler, `load`, a function no per-tick unit calls, an
+    // unchecked line, an `nbt` local, and a coroutine only started.
+    let quiet = [
+        "on Player.kill of Boss { data get entity @s SelectedItem }\n",
+        "load { execute as @a if data entity @s SelectedItem run say held }\n",
+        "fn f() as Player { data get entity @s SelectedItem }\n",
+        "tick { for p in @a { `data get entity @s SelectedItem` } }\n",
+        "tick { nbt x: float = 1.0\n x = x * 2.0 }\n",
+        "entity Hero : Player { async fn g() { data get entity @s SelectedItem\n await 1t } }\ntick { for h in @a[Hero] { start h.g() } }\n",
+        "on Player.death { data get entity @s SelectedItem }\n",
+    ];
+    for body in quiet {
+        assert_eq!(diagnosed(body), "", "{body}");
+    }
+}

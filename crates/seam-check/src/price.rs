@@ -1,0 +1,353 @@
+//! The price tags of NBT in per-tick code (spec 3.4, #96, D46). Reading or
+//! writing NBT costs far more than a score: the game serializes a player
+//! for every read (9 µs, plus 0.3 µs per unlocked recipe, over 500 µs with
+//! every recipe), another entity in about 3 µs, and an `nbt` field goes
+//! through a macro on the entity's record (2 to 6 µs). In code that runs
+//! every tick, a player's NBT is an error and the rest are warnings.
+//!
+//! The walk records every access and every call with the unit it runs in;
+//! this pass then follows the calls from the units that run every tick:
+//! `tick`, `every` under 20 ticks, the condition of an `await until`, and
+//! the handlers that can fire on consecutive ticks (`on change`, `stat`).
+//! An `every` of 20 ticks or more runs at most once a second, and what it
+//! reaches gets a warning even for a player.
+
+use std::collections::{HashMap, VecDeque};
+
+use seam_base::ctx::{ClassId, This};
+use seam_base::diag::Diagnostic;
+use seam_base::source::Span;
+use seam_base::types::Ty;
+use seam_mc::command::{NbtAccess, NbtTarget};
+use seam_syntax::ast::{FieldKind, SelValue, SelectorArg};
+
+use crate::symbols::{FieldInfo, HandlerTarget};
+use crate::{Checker, FnCtx, FnRef, Price, PriceSite, Unit};
+
+const PLAYER_NOTE: &str = "the game serializes the whole player for every read or write: 9 µs, plus 0.3 µs per unlocked recipe (over 500 µs with every recipe unlocked)";
+const PLAYER_HELP: &str =
+    "keep the value in a `score` or `tag` field, or test items with `execute if items`";
+const MOB_NOTE: &str = "the game serializes the whole entity for every read or write: about 3 µs per entity, where a score is 0.3 µs";
+const MAYBE_PLAYER_NOTE: &str =
+    "this may be a player, whose NBT costs 9 µs plus 0.3 µs per unlocked recipe";
+const FIELD_NOTE: &str = "each statement that reads or writes an `nbt` field calls a macro on the entity's record: about 2 to 6 µs per entity, more above 8 entities, which miss the game's cache of 8 macro lines";
+const SCORE_HELP: &str = "keep per-tick state in a `score` or `tag` field";
+
+/// How often a unit runs, as far as the price tags care.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Heat {
+    /// Every tick.
+    Hot,
+    /// At most once a second: an `every` of 20 ticks or more.
+    Warm,
+}
+
+impl Checker {
+    /// An access of NBT at `span`, in the current unit.
+    fn price(&mut self, cx: &FnCtx, price: Price, span: Span, field: Option<String>) {
+        if cx.unit == Unit::Other {
+            return;
+        }
+        self.price_sites.push(PriceSite {
+            unit: cx.unit,
+            price,
+            span,
+            field,
+        });
+    }
+
+    /// A read or write of a field: an `nbt` one has a price.
+    pub(crate) fn note_field(&mut self, cx: &FnCtx, field: &FieldInfo, span: Span) {
+        if field.kind == FieldKind::Nbt {
+            self.price(cx, Price::Field, span, Some(field.name.clone()));
+        }
+    }
+
+    /// A call that runs the callee as part of the current unit.
+    pub(crate) fn note_call(&mut self, cx: &FnCtx, callee: FnRef) {
+        if cx.unit != Unit::Other {
+            self.call_edges.push((cx.unit, callee));
+        }
+    }
+
+    /// What reading `class`'s NBT costs.
+    fn class_price(&self, class: ClassId) -> Price {
+        if self
+            .symbols
+            .classes
+            .is_subclass(class, self.symbols.player())
+        {
+            Price::Player
+        } else {
+            Price::Mob {
+                maybe_player: class == self.symbols.entity(),
+            }
+        }
+    }
+
+    /// A selector of the language with `nbt = ...` (`@a[nbt = {...}]`):
+    /// its class, or its `type`, says whose NBT the game reads.
+    pub(crate) fn selector_nbt(
+        &mut self,
+        cx: &FnCtx,
+        class: ClassId,
+        args: &[SelectorArg],
+        span: Span,
+    ) {
+        let mut price = self.class_price(class);
+        if price == (Price::Mob { maybe_player: true }) {
+            for arg in args {
+                if let SelectorArg::Vanilla { key, value } = arg
+                    && key.name == "type"
+                {
+                    price = match value {
+                        SelValue::Resource(resource) if resource.render() == "minecraft:player" => {
+                            Price::Player
+                        }
+                        SelValue::Name(name) if name.name == "player" => Price::Player,
+                        SelValue::Resource(_) | SelValue::Name(_) => Price::Mob {
+                            maybe_player: false,
+                        },
+                        _ => price,
+                    };
+                }
+            }
+        }
+        self.price(cx, price, span, None);
+    }
+
+    /// The NBT accesses of a vanilla line. `row_this` is the function's
+    /// executor; `spliced` gives the type of the splice a range of the line
+    /// stands for, if it is one.
+    pub(crate) fn command_nbt(
+        &mut self,
+        cx: &FnCtx,
+        row_this: This,
+        line: &str,
+        accesses: &[NbtAccess],
+        spliced: impl Fn(&std::ops::Range<usize>) -> Option<Ty>,
+        span_of: impl Fn(&std::ops::Range<usize>) -> Span,
+    ) {
+        for access in accesses {
+            let price = match &access.target {
+                NbtTarget::Executor => match row_this {
+                    This::Entity(class) => self.class_price(class),
+                    This::None => continue,
+                },
+                NbtTarget::Selector(range) => match spliced(range) {
+                    Some(Ty::Entity(class, _)) => self.class_price(class),
+                    Some(_) => Price::Mob { maybe_player: true },
+                    None => match seam_mc::selector::selects_players(&line[range.clone()]) {
+                        Some(true) => Price::Player,
+                        Some(false) => Price::Mob {
+                            maybe_player: false,
+                        },
+                        None => Price::Mob { maybe_player: true },
+                    },
+                },
+                NbtTarget::Unknown => Price::Mob { maybe_player: true },
+            };
+            self.price(cx, price, span_of(&access.range), None);
+        }
+    }
+
+    /// The pass: which units run every tick, and the diagnostic of each
+    /// access in them.
+    pub(crate) fn per_tick_nbt(&mut self) {
+        let sites = std::mem::take(&mut self.price_sites);
+        let edges = std::mem::take(&mut self.call_edges);
+        if sites.is_empty() {
+            return;
+        }
+        let mut callees: HashMap<Unit, Vec<Unit>> = HashMap::new();
+        let mut units: Vec<Unit> = Vec::new();
+        for (from, to) in &edges {
+            callees.entry(*from).or_default().push(Unit::Fn(*to));
+            units.push(*from);
+        }
+        units.extend(sites.iter().map(|site| site.unit));
+        // Each unit once, in the order first seen, so that the paths and
+        // the diagnostics do not depend on hashing.
+        let mut seen = std::collections::HashSet::new();
+        units.retain(|unit| seen.insert(*unit));
+        // What reaches each unit, hot roots first, so that a unit both hot
+        // and warm is hot; the first path found is the one shown.
+        let mut reached: HashMap<Unit, (Heat, Option<Unit>)> = HashMap::new();
+        for heat in [Heat::Hot, Heat::Warm] {
+            let mut queue: VecDeque<Unit> = VecDeque::new();
+            for unit in &units {
+                if self.root_heat(*unit) == Some(heat) && !reached.contains_key(unit) {
+                    reached.insert(*unit, (heat, None));
+                    queue.push_back(*unit);
+                }
+            }
+            while let Some(unit) = queue.pop_front() {
+                for callee in callees.get(&unit).into_iter().flatten() {
+                    if !reached.contains_key(callee) {
+                        reached.insert(*callee, (heat, Some(unit)));
+                        queue.push_back(*callee);
+                    }
+                }
+            }
+        }
+        // The accesses of one field in one unit make one diagnostic.
+        let mut groups: Vec<(PriceSite, Vec<Span>)> = Vec::new();
+        let mut sorted = sites;
+        sorted.sort_by_key(|site| (site.span.start, site.span.end));
+        for site in sorted {
+            if let Some(field) = &site.field
+                && let Some((_, more)) = groups.iter_mut().find(|(first, _)| {
+                    first.unit == site.unit && first.field.as_ref() == Some(field)
+                })
+            {
+                if !more.contains(&site.span) {
+                    more.push(site.span);
+                }
+                continue;
+            }
+            groups.push((site, Vec::new()));
+        }
+        for (site, more) in groups {
+            let Some((heat, _)) = reached.get(&site.unit).copied() else {
+                continue;
+            };
+            let path = self.path_to(site.unit, &reached);
+            let mut diagnostic = self.price_diagnostic(&site, heat);
+            for span in more {
+                diagnostic = diagnostic.with_label(span, "and here");
+            }
+            diagnostic = diagnostic.with_note(path);
+            if heat == Heat::Warm && site.price == Price::Player {
+                diagnostic = diagnostic.with_note(
+                    "an `every` of 20 ticks or more runs at most once a second, so this is a warning and not an error",
+                );
+            }
+            if diagnostic.is_error() {
+                self.error(diagnostic);
+            } else {
+                self.warn(diagnostic);
+            }
+        }
+    }
+
+    fn price_diagnostic(&self, site: &PriceSite, heat: Heat) -> Diagnostic {
+        let when = match heat {
+            Heat::Hot => "every tick",
+            Heat::Warm => "periodically",
+        };
+        match site.price {
+            Price::Player => {
+                let message = format!("a player's NBT is serialized {when} here");
+                let diagnostic = if heat == Heat::Hot {
+                    Diagnostic::error(message)
+                } else {
+                    Diagnostic::warning(message)
+                };
+                diagnostic
+                    .with_label(site.span, "serializes the player")
+                    .with_note(PLAYER_NOTE)
+                    .with_help(PLAYER_HELP)
+            }
+            Price::Mob { maybe_player } => {
+                let mut diagnostic =
+                    Diagnostic::warning(format!("an entity's NBT is serialized {when} here"))
+                        .with_label(site.span, "serializes the entity")
+                        .with_note(MOB_NOTE);
+                if maybe_player {
+                    diagnostic = diagnostic.with_note(MAYBE_PLAYER_NOTE);
+                }
+                diagnostic.with_help(SCORE_HELP)
+            }
+            Price::Field => {
+                let name = site.field.as_deref().unwrap_or("");
+                Diagnostic::warning(format!(
+                    "the `nbt` field `{name}` is accessed {when} through a macro"
+                ))
+                .with_label(site.span, "a macro call on the entity's record")
+                .with_note(FIELD_NOTE)
+                .with_help(SCORE_HELP)
+            }
+        }
+    }
+
+    /// Whether a unit runs every tick or every second of its own, before
+    /// any call reaches it.
+    fn root_heat(&self, unit: Unit) -> Option<Heat> {
+        match unit {
+            Unit::Tick | Unit::Poll(_) => Some(Heat::Hot),
+            Unit::Every(ticks) if ticks < 20 => Some(Heat::Hot),
+            Unit::Every(_) => Some(Heat::Warm),
+            // A handler the tick fires whenever its value moves: `on
+            // change`, and `stat`, which can count on every tick (walking).
+            // The other scanned events happen once per death, join, leave
+            // or `/trigger`.
+            Unit::Fn(FnRef::Handler(index)) => {
+                match self
+                    .symbols
+                    .handler_meta
+                    .get(index)
+                    .map(|meta| &meta.target)
+                {
+                    Some(HandlerTarget::Change { .. } | HandlerTarget::Criterion(_)) => {
+                        Some(Heat::Hot)
+                    }
+                    _ => None,
+                }
+            }
+            Unit::Fn(_) | Unit::Other => None,
+        }
+    }
+
+    /// The note that says how a unit comes to run every tick: the root and
+    /// the calls from it.
+    fn path_to(&self, unit: Unit, reached: &HashMap<Unit, (Heat, Option<Unit>)>) -> String {
+        let mut chain = vec![unit];
+        let mut at = unit;
+        while let Some((_, Some(caller))) = reached.get(&at) {
+            if chain.contains(caller) {
+                break;
+            }
+            chain.push(*caller);
+            at = *caller;
+        }
+        chain.reverse();
+        let names: Vec<String> = chain.iter().map(|unit| self.unit_name(*unit)).collect();
+        let heat = reached.get(&unit).map_or(Heat::Hot, |(heat, _)| *heat);
+        let when = match heat {
+            Heat::Hot => "this runs every tick",
+            Heat::Warm => "this runs periodically",
+        };
+        format!("{when}: {}", names.join(" → "))
+    }
+
+    fn unit_name(&self, unit: Unit) -> String {
+        match unit {
+            Unit::Tick => "`tick`".to_owned(),
+            Unit::Every(ticks) if ticks % 20 == 0 => format!("`every {}s`", ticks / 20),
+            Unit::Every(ticks) => format!("`every {ticks}t`"),
+            Unit::Poll(reference) => format!(
+                "the `await until` condition of `{}`",
+                self.fn_name(reference)
+            ),
+            Unit::Fn(reference) => format!("`{}`", self.fn_name(reference)),
+            Unit::Other => "`load`".to_owned(),
+        }
+    }
+
+    fn fn_name(&self, reference: FnRef) -> String {
+        if let FnRef::Handler(index) = reference
+            && let Some(meta) = self.symbols.handler_meta.get(index)
+        {
+            let class = self.class_name(meta.class);
+            return match &meta.target {
+                HandlerTarget::Change { field } => format!("on change {field}` of `{class}"),
+                _ => format!("on {class}.{}", meta.event),
+            };
+        }
+        let info = self.symbols.function(reference);
+        match info.class {
+            Some(class) => format!("{}.{}", self.class_name(class), info.name),
+            None => info.name.clone(),
+        }
+    }
+}

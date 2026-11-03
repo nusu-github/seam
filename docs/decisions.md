@@ -2505,3 +2505,67 @@ across 180 could not be written, and "matches no entity" would be false of a
 range vanilla matches. Intersecting rotation ranges as arcs, or the pitch's
 plain ranges only: the result can be two arcs, and one test of each rotation
 key costs a user nothing.
+
+## D46. Price tags on NBT in per-tick code (2026-11-03)
+
+Context. [#96](https://github.com/nusu-github/seam/issues/96). Measured on
+2026-11-02 (`tools/scenarios/facts-opt-*`): one NBT test on a player costs 9 µs
+plus 0.3 µs per unlocked recipe, over 500 µs with every recipe unlocked, the
+same in a tick function and in a `tick`-trigger predicate; another entity's NBT
+about 3 µs; a statement on an `nbt` field 2 to 6 µs per entity through the
+macro of its record, more above 8 entities; a score 0.3 µs. The chain cost of
+3.9 counts each of these as one command, so the thinness test of D35 needs
+another way to make them visible where they repeat.
+
+Decision.
+
+- The checker records, during its walk, every access of NBT and every call
+  with the unit it runs in (a function, `tick`, an `every` block by its period,
+  the condition of an `await until`), then follows the calls from the units
+  that run every tick: `tick`, `every` under `20t`, every `await until`
+  condition (the `.poll` tests it each tick), and the handlers that can fire on
+  consecutive ticks, `on change` and `on Player.stat`. A call, an `await f()`
+  and a `function` line (with `schedule function`) are edges; `start f()` is
+  not, since the coroutine runs in chains of its own. `every` of `20t` or more
+  is a root of its own, which runs at most once a second.
+- An access is a selector with `nbt = ...`, the entity target of `data
+  get|merge|modify|remove entity`, `data modify ... from entity`, `execute
+  if|unless data entity` and `execute store result|success entity`, and a read
+  or write of an `nbt` field. `execute store ... entity` is included because
+  `ExecuteCommand.storeData` calls `DataAccessor.getData` and `setData`, a
+  serialization and a load of the whole entity, like `data modify`.
+- Whose NBT it is: `@a`, `@p`, `@r` and `type=player` (or a class derived from
+  `Player`) are players; another `type` or class is not; `@s` is the executor's
+  class, or the selector of the `execute as` it follows; `@e` with no `type`,
+  the root `Entity` class and the executor after `execute on` or `summon` may be
+  either.
+- A player's NBT in per-tick code is an error; reached only from an `every` of
+  `20t` or more it is a warning. Any other access is a warning, with a note when
+  the entity may be a player. The accesses of one `nbt` field in one unit make
+  one warning, with the other sites as labels. Each diagnostic ends with the
+  chain of calls from its root, ``this runs every tick: `tick` → `update` →
+  `Bird.fly` ``.
+- An unchecked line is not parsed, so it has no price tag: the escape hatch the
+  design asked for. No syntax, AST node or lowering changes, so no build id
+  and no pack does.
+
+Consequences. `seam_mc::command::Needs` gains `nbt: Vec<NbtAccess>`, read by a
+walk that follows `execute as`, `on` and `summon`; `seam_mc::selector` gains
+`has_nbt` and `selects_players`. The pass is `seam-check`'s `price.rs`
+(`per_tick_nbt`), after `async_cycles`; `FnCtx` carries the `Unit`. Three
+examples now warn, as they should: `03_slime_king` reads a slime's `Health`
+and merges its `Size` from `tick`, `05_wisp` turns its `nbt` angle every tick
+(one warning, five sites), and `10_boids` writes `Pos` with `execute store` per
+bird per tick. Spec 3.4, 3.9, 3.12; syntax 6.1. Left for later: a coroutine
+whose loop awaits `1t` runs a segment every tick, which no root covers; a write
+to a player's NBT, which vanilla refuses in any context ("Unable to modify
+player data"), could be an error everywhere.
+
+Alternatives. The check in the lowering, whose call graph exists: it has no
+warnings channel, lowers each program twice in the tests, and has no node for
+`tick` or `every`. The literal "handlers of `_ev/scan`" of the design as roots:
+`death`, `join`, `leave` and `on trigger` fire once per occurrence, and only
+`on change` and `stat` can fire on consecutive ticks. Leaving out `execute
+store ... entity` to keep `10_boids` quiet: the store serializes the bird three
+times a tick, which is what the warning is for. One warning per site: `05_wisp`
+would print five for one field.

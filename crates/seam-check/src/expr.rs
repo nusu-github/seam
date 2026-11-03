@@ -334,6 +334,7 @@ impl Checker {
         if let This::Entity(class) = row.this
             && let Some(field) = self.symbols.field(class, &ident.name).cloned()
         {
+            self.note_field(cx, &field, ident.span);
             return Some(field.ty);
         }
         if let Some(global) = self.symbols.global_named(&ident.name).cloned() {
@@ -478,7 +479,10 @@ impl Checker {
             return None;
         }
         match self.symbols.field(class, &name.name).cloned() {
-            Some(field) => Some(field.ty),
+            Some(field) => {
+                self.note_field(cx, &field, name.span);
+                Some(field.ty)
+            }
             None => {
                 let class_name = self.class_name(class);
                 self.error_at(
@@ -592,6 +596,11 @@ impl Checker {
             }
         };
         self.calls.insert(span, CallTarget::Fn(reference));
+        // A started coroutine runs on later ticks, in its own chains; its
+        // `await until` conditions are units of their own.
+        if matches!(mode, CallMode::Plain | CallMode::Await) {
+            self.note_call(cx, reference);
+        }
         let info = self.symbols.function(reference).clone();
         match mode {
             CallMode::Plain if info.is_async => {
@@ -1088,6 +1097,7 @@ impl Checker {
                             needs_at.get_or_insert("`sort=nearest` and `sort=furthest` measure from the executor's position");
                         }
                     }
+                    "nbt" => self.selector_nbt(cx, class, args, key.span),
                     other if VANILLA_KEYS.contains(&other) => {}
                     other if POINT_KEYS.contains(&other) => {
                         // `x = 0`, `x = -32.5`, `x = X0`: a literal, or a
@@ -1428,6 +1438,13 @@ impl Checker {
                 };
                 self.command_needs(cx, row, &command.text, &needs, span_of);
                 self.command_calls(cx, row, &text, &needs.calls, span_of);
+                let spliced_type = |range: &std::ops::Range<usize>| {
+                    placed
+                        .iter()
+                        .position(|(new, _)| new.start <= range.start && range.end <= new.end)
+                        .and_then(|index| types[index].clone())
+                };
+                self.command_nbt(cx, row.this, &text, &needs.nbt, spliced_type, span_of);
                 self.text_forms(cx, command, &text, &parsed, &placed, span_of);
                 // The line moved the executor (#20): the statements after
                 // it, in every enclosing block whose position is the
@@ -1625,6 +1642,7 @@ impl Checker {
                 self.error(diagnostic);
                 continue;
             };
+            self.note_call(cx, reference);
             let callee = self.symbols.function(reference);
             let callee_row = callee.row.clone();
             let shown = match callee.class {

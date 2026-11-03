@@ -115,6 +115,73 @@ pub fn scans_world(selector: &str) -> bool {
     true
 }
 
+/// Whether a selector tests its entities' NBT with an `nbt=` argument
+/// (spec 3.4, #96): the game serializes each candidate to compare it.
+///
+/// ```
+/// use seam_mc::selector::has_nbt;
+/// assert!(has_nbt("@a[nbt={SelectedItem:{}}]"));
+/// assert!(has_nbt("@e[type=zombie, nbt = !{NoAI:1b}]"));
+/// assert!(!has_nbt("@e[tag=x,name=\"nbt=\"]"));
+/// assert!(!has_nbt("@a"));
+/// ```
+pub fn has_nbt(selector: &str) -> bool {
+    selector_args(selector).is_some_and(|args| {
+        args.iter().any(|arg| {
+            arg.split_once('=')
+                .is_some_and(|(key, _)| key.trim() == "nbt")
+        })
+    })
+}
+
+/// Whether a selector names players only (`Some(true)`: `@a`, `@p`, `@r`,
+/// or `type=player`), no player (`Some(false)`: another `type`), or may
+/// name either (`None`: `@e` or `@n` with no `type`, a negated `type`, or
+/// `@s`, which is whoever the executor is).
+///
+/// ```
+/// use seam_mc::selector::selects_players;
+/// assert_eq!(selects_players("@a[nbt={}]"), Some(true));
+/// assert_eq!(selects_players("@e[type=minecraft:player]"), Some(true));
+/// assert_eq!(selects_players("@e[type=zombie,nbt={}]"), Some(false));
+/// assert_eq!(selects_players("@n[type=!zombie]"), None);
+/// assert_eq!(selects_players("@e"), None);
+/// assert_eq!(selects_players("@s"), None);
+/// ```
+pub fn selects_players(selector: &str) -> Option<bool> {
+    let variable = selector.strip_prefix('@')?.chars().next()?;
+    match variable {
+        'a' | 'p' | 'r' => return Some(true),
+        'e' | 'n' => {}
+        _ => return None,
+    }
+    for arg in selector_args(selector).unwrap_or_default() {
+        let Some((key, value)) = arg.split_once('=') else {
+            continue;
+        };
+        if key.trim() != "type" {
+            continue;
+        }
+        let value = value.trim();
+        if value.starts_with('!') || value.starts_with('#') {
+            return None;
+        }
+        return Some(value == "player" || value == "minecraft:player");
+    }
+    None
+}
+
+/// The arguments of a selector between its brackets, split at the commas
+/// outside quotes and nesting; `None` when it has no brackets.
+fn selector_args(selector: &str) -> Option<Vec<&str>> {
+    let rest = selector.strip_prefix('@')?;
+    let open = rest.find('[')?;
+    let inside = rest[open + 1..]
+        .strip_suffix(']')
+        .unwrap_or(&rest[open + 1..]);
+    Some(split_top_level(inside))
+}
+
 /// The selectors in a command's text, `@e[...]` with its brackets, those in
 /// quotes included: a macro or a text component may hold one.
 pub fn selectors_in(text: &str) -> Vec<&str> {

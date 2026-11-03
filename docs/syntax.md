@@ -251,7 +251,7 @@ command tree:
 - **Stale position warning after moving `@s`:**
   Moving the executor (`tp @s`, `teleport @s`, `ride @s mount`, `spreadplayers` on `@s`) inside an `at this` context leaves Minecraft's execution position at the old coordinates. Using `~`, `^`, `@p`, `distance`, or calling an `at` function afterwards emits a compile-time warning; wrap subsequent statements in `at this { ... }` to re-anchor at the new position, or `positioned ~ ~ ~ { ... }` to intentionally keep the old position.
 - **Per-tick NBT diagnostics:**
-  In per-tick contexts (`tick`, `every` with period `< 20t`, criteria/trigger handlers, `on change` bodies, `await until`), testing or reading player entity NBT (`@a[nbt={...}]`, `data get entity @s`, `if data entity @s` on `Player`) is a compile error, and accessing entity `nbt` fields or mob entity NBT emits a warning ([spec 3.4](spec.md#_3-4-values-and-locations)).
+  In per-tick code (`tick`, `every` with a period under `20t`, `on change` and `on Player.stat` handlers, `await until` conditions, and every function they call), a player's entity NBT (`@a[nbt={...}]`, `data get entity @s` as a `Player`, `execute as @a if data entity @s ...`, `execute store ... entity` on a player) is a compile error, and an entity `nbt` field or another entity's NBT is a warning. Code reached only from an `every` of `20t` or more gets a warning for a player too. Each diagnostic names the chain of calls from the per-tick entry ([spec 3.4](spec.md#_3-4-values-and-locations)).
 - **Automatic record cleanup on `kill`:**
   A whole-statement `kill`, `kill @s`, `kill ${this}`, or `kill ${b}` (where `b` is the executor) on a non-player class with `nbt` fields automatically drops the entity's `<ns>:seam/e/<id>` storage record before running `kill`.
 

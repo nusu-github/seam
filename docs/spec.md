@@ -379,21 +379,44 @@ Every computation-side variable or field declares where it lives:
   individual storage record keyed by the entity's runtime ID score, so every
   statement that reads or writes an entity's `nbt` field compiles to a
   statement-level macro call.
-  Because NBT serialization and macro dispatches carry significant server cost
-  compared to scoreboards, the checker enforces two rules in per-tick execution
-  contexts (`tick`, `every` with period `< 20t`, criteria/trigger handlers,
-  `on change` bodies, `await until` conditions, and functions transitively
-  called from them):
-  - **Player entity NBT is a compile error:** Selector filters `@a[nbt={...}]`
-    and vanilla commands `data get entity @s` / `if data entity @s` targeting a
-    player are rejected in per-tick contexts because the server serializes the
-    entire player entity (including all unlocked recipes) on every check. Use a
-    `score` or `tag` field, or test inventory items with `execute if items`.
-  - **Entity `nbt` fields and mob NBT emit a warning:** Reading or writing an
-    entity `nbt` field (macro storage access) or reading a mob's entity NBT in a
-    per-tick context emits a warning recommending a `score` or `tag` field for
-    per-tick state. (For raw vanilla commands, the diagnostic can be bypassed
-    with an unchecked backtick block.)
+  Reading or writing NBT costs far more than a score, and the chain cost of
+  3.9 does not show it: the game serializes a whole player for every access
+  (9 µs, plus 0.3 µs per unlocked recipe; over 500 µs with every recipe
+  unlocked), any other entity in about 3 µs, and an `nbt` field goes through
+  a macro on the entity's record (2 to 6 µs per entity, more above 8 entities,
+  which miss the game's cache of 8 macro lines); a score is 0.3 µs. The checker
+  puts a price tag on these where they run every tick:
+  - **Per-tick code** is a `tick` block, an `every` block of a period under
+    `20t`, the condition of an `await until` (which the coroutine's `.poll`
+    tests every tick while an instance waits), an `on change` handler and an
+    `on Player.stat` handler (which can fire on consecutive ticks), and every
+    function they call, directly, through `await f()`, or through a `function`
+    line of a vanilla command (`schedule function` included). A `start f()`
+    is not a call: the coroutine runs in chains of its own. Action handlers,
+    `death`, `join`, `leave`, `on trigger` and `load` run once per occurrence
+    and have no price tags.
+  - **An access of NBT** is a selector with `nbt = ...` (of the language or
+    of a vanilla line), the entity target of `data get|merge|modify|remove
+    entity`, of `data modify ... from entity`, of `execute if|unless data
+    entity`, and of `execute store result|success entity`, and a read or write
+    of an `nbt` field. Whose NBT it is comes from the selector (`@a`, `@p`,
+    `@r` or `type=player` are players; another `type` or class is not), from
+    the executor's class for `@s`, and from the `execute as` selector that
+    `@s` stands for after one.
+  - **A player's NBT in per-tick code is a compile error**, with the help to
+    keep the value in a `score` or `tag` field or to test items with `execute
+    if items`. Reached only from an `every` of `20t` or more, which runs at
+    most once a second, it is a warning instead.
+  - **Another entity's NBT and an `nbt` field in per-tick code are warnings.**
+    An entity that may be a player (`@e` with no `type`, the root `Entity`
+    class, the executor after `execute on` or `summon`) gets the warning, with
+    a note that a player would cost more. The accesses of one `nbt` field in
+    one function make one warning.
+  - Each diagnostic names how the access comes to run every tick, as in
+    ``this runs every tick: `tick` → `update` → `Bird.fly` ``. An unchecked
+    line ([syntax 6.2](syntax.md#_6-2-unchecked-commands)) is not read, so it
+    has no price tag. Coroutine segments that run every tick because their
+    loop awaits `1t` are not detected.
 
 ### 3.5 Functions, calls and forks
 
@@ -616,6 +639,11 @@ The compiler tracks two cost metrics:
   ([Compiler Internals & Game Model](internals.md#_5-lowering-cost-weights))
   that the compiler uses to choose between scoreboard operations and inline
   providers/predicates.
+
+Neither metric is a time: a chain counts commands, and one command may cost
+0.3 µs (a score) or 500 µs (a player's NBT). `seam cost` prints no time
+column; the commands whose time the chain hides are the ones with a price tag
+in per-tick code ([3.4](#_3-4-values-and-locations)).
 
 Chain costs are symbolic in selector cardinalities and loop bounds, e.g.
 `cost ns:pulse = 3 + 5*|@e[type=zombie,tag=ns.Boss,distance=..10]|`. Any
@@ -1034,3 +1062,6 @@ A top-level `every <time> { ... }` block runs periodically with context row
 - **Row and order:** The row is `tick`'s, and `await` is an error; `start f()`
   starts a coroutine. Scheduled functions run after `#minecraft:tick` in the same
   server tick (spec 3.10). The `cost` of a block is one firing, `1 + body`.
+- **Per-tick NBT:** A block of a period under `20t` is per-tick code for the
+  price tags of NBT ([3.4](#_3-4-values-and-locations)); one of `20t` or more
+  turns the error on a player's NBT into a warning.
