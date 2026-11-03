@@ -260,12 +260,28 @@ pub fn tick_report(program: &Program) -> String {
     }
     if !program.events.is_empty() {
         out.push_str("per event\n");
+        let mut warnings = String::new();
         for (id, label) in &program.events {
-            out.push_str(&format!(
-                "  {label:<width$}  {}\n",
-                show(&chain_cost(program, *id))
-            ));
+            let cost = chain_cost(program, *id);
+            out.push_str(&format!("  {label:<width$}  {}\n", show(&cost)));
+            // An action handler's reward is a chain of its own, which the
+            // limit cuts short after the game action is done (spec 3.12).
+            match cost {
+                Ok(cost) => {
+                    let bound = cost.substitute(&program.assumes);
+                    if bound.constant > limit {
+                        warnings.push_str(&format!(
+                            "warning: {label}: {} commands in one occurrence is above the chain limit of {limit}\n",
+                            bound.constant
+                        ));
+                    }
+                }
+                Err(_) => warnings.push_str(&format!(
+                    "note: {label}: one occurrence has no bound, so the chain limit of {limit} may cut it short\n"
+                )),
+            }
         }
+        out.push_str(&warnings);
     }
     out
 }

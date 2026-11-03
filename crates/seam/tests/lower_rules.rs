@@ -2501,6 +2501,30 @@ fn the_chain_limit_is_a_function_first_in_the_load_tag() {
 }
 
 #[test]
+fn an_event_above_the_chain_limit_is_a_warning() {
+    // #181: an action handler's reward is a chain of its own, which the
+    // limit cuts short after the game action is done.
+    let body = "score n: int\non Player.kill of Boss {\n  n = 1\n  n = 2\n  n = 3\n  n = 4\n}\non Player.death { n = 5 }\non Player.sleep { while n > 0 { n -= 1 } }\n";
+    let source = format!("{HEADER}{body}");
+    let file = SourceFile::new("t.seam", source);
+    let module = parse(&file).unwrap_or_else(|d| panic!("{}", diag::render(&file, &d)));
+    let checked = check(&module).unwrap_or_else(|d| panic!("{}", diag::render(&file, &d)));
+    let mut program = lower(&module, &checked, Profile::Release)
+        .unwrap_or_else(|d| panic!("{}", diag::render(&file, &d)));
+    program.set_chain_limit(5);
+    let report = seam::tick::tick_report(&program);
+    let tail = &report[report.find("per event").unwrap()..];
+    insta::assert_snapshot!(tail, @"
+    per event
+      on Player.kill of Boss  6
+      on Player.death         3
+      on Player.sleep         unbounded
+    warning: on Player.kill of Boss: 6 commands in one occurrence is above the chain limit of 5
+    note: on Player.sleep: one occurrence has no bound, so the chain limit of 5 may cut it short
+    ");
+}
+
+#[test]
 fn a_clause_the_report_cannot_read_is_no_error_without_a_cost_clause() {
     // `seam cost --tick` reads every `assume`; only `cost <= N` needs one.
     let errors = lowering_errors("fn f(n: int) assume count(@e[Boss, hp <= n]) <= 5 { say a }\n");

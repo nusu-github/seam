@@ -904,6 +904,8 @@ the error names the call and asks for `cost <= N` on the declaration.
   - **`per event`:** lists the chain of one occurrence of each handler. An action
     handler is paid only there; a scanned handler's or `on change` handler's cost
     is already in its row of `per tick`, multiplied by the selector that fires it.
+    A handler whose one occurrence, with `assume` bounds substituted, is above the
+    chain limit is a warning; an `unbounded` one gets a note.
 - **`seam build --chain-limit <N>`** emits `gamerule max_command_sequence_length <N>`
   in `<ns>:_rt/chain_limit`, first in `#minecraft:load`: a chain reads the limit when
   it starts and each function of the tag is a chain, so `<ns>:load` runs under it too.
@@ -920,8 +922,9 @@ the error names the call and asks for `cost <= N` on the declaration.
   right before the `kill` it belongs to. A
   scanned event settles its score before its handlers run instead (the reset, the
   generation and `leave`, the `on change` shadow), so that a body that kills the
-  player or is cut short does not run again on the next tick. User statement order
-  is never rearranged.
+  player or is cut short does not run again on the next tick. An action handler
+  revokes its advancement first and then runs the user's statements in order;
+  it has no generated commit to move. User statement order is never rearranged.
 
 ### 3.10 Entry points and pack boundaries
 
@@ -1229,7 +1232,11 @@ advancement under `data/<ns>/advancement/on/<event>_<n>.json` whose reward
 function `<ns>:on/<event>_<n>` immediately revokes the advancement
 (`advancement revoke @s only <ns>:on/<event>_<n>`) and runs the handler body.
 Nothing runs on ticks when the action does not occur; the chain cost is
-`1 + body` per occurrence.
+`1 + body` per occurrence. The reward is a chain of its own: when
+`max_command_sequence_length` cuts it short, the game action that fired it (the
+kill, the hit, the item use) is already done and stays done, and the handler's
+writes up to the cut stay. The revoke, which comes first, keeps the next
+occurrence firing.
 
 | Event | Advancement trigger | Filter | Other entity in body |
 |---|---|---|---|
