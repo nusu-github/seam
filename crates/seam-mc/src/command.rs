@@ -73,8 +73,10 @@ pub enum NbtTarget {
     /// as written, or the selector of an `execute as` that `@s` stands for.
     /// It may be a spliced range, which the checker knows the type of.
     Selector(Range<usize>),
-    /// An entity an `execute on` or `execute summon` made the executor.
+    /// An entity an `execute on` made the executor: it may be a player.
     Unknown,
+    /// The entity an `execute summon` made the executor, never a player.
+    Summoned,
 }
 
 /// A command that moves the executor: `tp` and `teleport` with `@s` or no
@@ -336,9 +338,22 @@ fn key_before(word: &str, quote: usize) -> Option<&str> {
 /// byte ranges of the line that stand for `${...}` splices: their
 /// placeholders say nothing about the row and are not read.
 pub fn needs_in(line: &str, parsed: &Parsed, spliced: &[Range<usize>]) -> Needs {
+    needs_with_entities(line, parsed, spliced, spliced)
+}
+
+/// [`needs_in`], where `entities` are the splices that stand for entities
+/// of the language. The NBT scan reads every other splice's text as the
+/// line's own: a constant spliced into a selector is that selector.
+pub fn needs_with_entities(
+    line: &str,
+    parsed: &Parsed,
+    spliced: &[Range<usize>],
+    entities: &[Range<usize>],
+) -> Needs {
     let mut scan = Scan {
         line,
         spliced,
+        entities,
         needs: Needs::default(),
     };
     scan.parts(&parsed.parts, Provided::default());
@@ -358,6 +373,9 @@ pub fn needs(line: &str) -> Needs {
 struct Scan<'a> {
     line: &'a str,
     spliced: &'a [Range<usize>],
+    /// The splices that stand for entities, whose placeholder text says
+    /// nothing of the entity.
+    entities: &'a [Range<usize>],
     needs: Needs,
 }
 
@@ -516,14 +534,15 @@ impl Scan<'_> {
                     (sub.keyword(), sub.second()),
                     ("if" | "unless", Some("data")) | ("store", _)
                 );
-                self.nbt_args(sub.parts, &executor, reads_entity);
+                self.nbt_args(sub.parts, &executor, reads_entity, false);
                 match sub.keyword() {
                     "as" => {
                         if let Some(arg) = sub.args().next() {
                             executor = self.whose(arg.range.clone(), &executor);
                         }
                     }
-                    "on" | "summon" => executor = NbtTarget::Unknown,
+                    "on" => executor = NbtTarget::Unknown,
+                    "summon" => executor = NbtTarget::Summoned,
                     _ => {}
                 }
             }
@@ -532,13 +551,31 @@ impl Scan<'_> {
             }
             return;
         }
-        let data = parts.first().and_then(Part::literal) == Some("data");
-        self.nbt_args(parts, &executor, data);
+        // `return run <command>` is the command, as after `execute run`.
+        if parts.first().and_then(Part::literal) == Some("return")
+            && parts.get(1).and_then(Part::literal) == Some("run")
+        {
+            self.nbt(&parts[2..], executor);
+            return;
+        }
+        // `data ... entity <target>`, and `function <id> with entity
+        // <target>`, whose macro arguments are the entity's NBT.
+        let first = parts.first().and_then(Part::literal);
+        let reads_entity = matches!(first, Some("data" | "function"));
+        // NBT the game loads into a block or an entity resolves the
+        // components it holds (a sign's `messages`, a text display's
+        // `text`); NBT kept in storage or passed to a macro does not.
+        let loads = match first {
+            Some("function") => false,
+            Some("data") => parts.get(2).and_then(Part::literal) != Some("storage"),
+            _ => true,
+        };
+        self.nbt_args(parts, &executor, reads_entity, loads);
     }
 
     /// The accesses among some parts: each selector with `nbt=`, and, when
     /// `reads_entity`, the entity argument after an `entity` literal.
-    fn nbt_args(&mut self, parts: &[Part], executor: &NbtTarget, reads_entity: bool) {
+    fn nbt_args(&mut self, parts: &[Part], executor: &NbtTarget, reads_entity: bool, loads: bool) {
         let mut after_entity = false;
         for part in parts {
             let Some(arg) = part.arg() else {
@@ -546,6 +583,41 @@ impl Scan<'_> {
                 continue;
             };
             let target_arg = std::mem::take(&mut after_entity);
+            // The selectors a message or a text component resolves, as the
+            // position scan reads them.
+            let start = arg.range.start;
+            let text = &self.line[arg.range.clone()];
+            let pieces: Vec<(usize, &str)> = match arg.parser.as_str() {
+                // Every `@` of a message starts a selector when one parses
+                // there, as `MessageArgument` reads it.
+                "minecraft:message" => crate::selector::selectors_in(text)
+                    .into_iter()
+                    .filter(|piece| {
+                        matches!(
+                            piece.as_bytes().get(1),
+                            Some(b'a' | b'e' | b'p' | b'r' | b's' | b'n')
+                        )
+                    })
+                    .map(|piece| (piece.as_ptr() as usize - text.as_ptr() as usize, piece))
+                    .collect(),
+                "minecraft:component" => visible(text, true),
+                "minecraft:nbt_compound_tag" | "minecraft:nbt_tag" | "minecraft:block_state"
+                    if loads =>
+                {
+                    visible(text, true)
+                }
+                _ => Vec::new(),
+            };
+            for (offset, piece) in pieces {
+                let range = start + offset..start + offset + piece.len();
+                if piece.starts_with('@')
+                    && !self.is_splice(&range)
+                    && crate::selector::has_nbt(piece)
+                {
+                    let target = self.whose(range.clone(), executor);
+                    self.needs.nbt.push(NbtAccess { range, target });
+                }
+            }
             if !matches!(
                 arg.parser.as_str(),
                 "minecraft:entity" | "minecraft:score_holder" | "minecraft:game_profile"
@@ -554,7 +626,9 @@ impl Scan<'_> {
             }
             let range = arg.range.clone();
             let text = &self.line[range.clone()];
-            let spliced = self.is_spliced(&range);
+            // A selector that holds a splice in its `nbt=` value still
+            // tests NBT; one that is a splice says nothing of its own.
+            let spliced = self.is_splice(&range);
             if (reads_entity && target_arg) || (!spliced && crate::selector::has_nbt(text)) {
                 let target = self.whose(range.clone(), executor);
                 self.needs.nbt.push(NbtAccess { range, target });
@@ -566,17 +640,24 @@ impl Scan<'_> {
     /// the selector itself.
     fn whose(&self, range: Range<usize>, executor: &NbtTarget) -> NbtTarget {
         let text = &self.line[range.clone()];
-        if !self.is_spliced(&range) && (text == "@s" || text.starts_with("@s[")) {
+        // `${b}[...]` stands for `b`, whose placeholder is `@s` too.
+        let spliced = self
+            .entities
+            .iter()
+            .any(|s| s.start <= range.start && range.start < s.end);
+        if !spliced && (text == "@s" || text.starts_with("@s[")) {
             executor.clone()
         } else {
             NbtTarget::Selector(range)
         }
     }
 
-    fn is_spliced(&self, range: &Range<usize>) -> bool {
-        self.spliced
+    /// Whether a range is all splice: a placeholder for a value of the
+    /// language.
+    fn is_splice(&self, range: &Range<usize>) -> bool {
+        self.entities
             .iter()
-            .any(|s| s.start < range.end && range.start < s.end)
+            .any(|s| s.start <= range.start && range.end <= s.end)
     }
 
     fn piece(&mut self, start: usize, piece: &str, provided: Provided) {
@@ -741,6 +822,12 @@ mod tests {
         assert_eq!(nbt(line), [("@s", selector(line, "@a"))]);
         let line = "execute on attacker run data get entity @s Health";
         assert_eq!(nbt(line), [("@s", NbtTarget::Unknown)]);
+        let line = "execute summon minecraft:zombie run data merge entity @s {NoAI:1b}";
+        assert_eq!(nbt(line), [("@s", NbtTarget::Summoned)]);
+        let line = "execute if entity @s run return run data get entity @s Health";
+        assert_eq!(nbt(line), [("@s", NbtTarget::Executor)]);
+        let line = "function a:b with entity @s SelectedItem";
+        assert_eq!(nbt(line), [("@s", NbtTarget::Executor)]);
         let line =
             "execute store result entity @s Pos[1] double 0.1 run scoreboard players get #y t";
         assert_eq!(nbt(line), [("@s", NbtTarget::Executor)]);
