@@ -2621,6 +2621,42 @@ fn a_declared_extern_cost_counts_its_bound() {
 }
 
 #[test]
+fn an_extern_result_reaches_a_field_or_a_global_after_the_call() {
+    // The other pack may read the place: it is written after the call, from
+    // a register zeroed before it; a local is that register itself.
+    let header =
+        "score acc: int in \"$acc xl.io\"\nscore g: int\nextern fn xl:inc() -> int cost <= 2\n";
+    insta::assert_snapshot!(
+        function(
+            &format!("{header}fn f() {{\n acc = xl:inc()\n g = xl:inc()\n score r = xl:inc()\n acc = xl:inc() * xl:inc()\n acc = 1 + xl:inc()\n}}\n"),
+            "f"
+        )
+        .join("\n"),
+        @"
+    scoreboard players set #f.$t0 t.seam 0
+    execute store result score #f.$t0 t.seam run function xl:inc
+    scoreboard players operation $acc xl.io = #f.$t0 t.seam
+    scoreboard players set #f.$t1 t.seam 0
+    execute store result score #f.$t1 t.seam run function xl:inc
+    scoreboard players operation #g t.seam = #f.$t1 t.seam
+    scoreboard players set #f.r t.seam 0
+    execute store result score #f.r t.seam run function xl:inc
+    scoreboard players set #f.$t2 t.seam 0
+    execute store result score #f.$t2 t.seam run function xl:inc
+    scoreboard players set #f.$t3 t.seam 0
+    execute store result score #f.$t3 t.seam run function xl:inc
+    scoreboard players operation #f.$t2 t.seam *= #f.$t3 t.seam
+    scoreboard players operation $acc xl.io = #f.$t2 t.seam
+    scoreboard players set #f.$t4 t.seam 1
+    scoreboard players set #f.$t5 t.seam 0
+    execute store result score #f.$t5 t.seam run function xl:inc
+    scoreboard players operation #f.$t4 t.seam += #f.$t5 t.seam
+    scoreboard players operation $acc xl.io = #f.$t4 t.seam
+    "
+    );
+}
+
+#[test]
 fn the_tick_report_names_declared_bounds_once_at_the_end() {
     let body = "extern fn o:x() cost <= 5\nextern fn o:z() cost <= 7\ntick { o:x() }\nevery 20t { o:z() }\n";
     let source = format!("{HEADER}{body}");
@@ -2639,6 +2675,23 @@ fn the_tick_report_names_declared_bounds_once_at_the_end() {
       scans per tick    2 + ? + (0 + ?) / 20
       chain limit       65536 (the default)
     ");
+}
+
+#[test]
+fn a_budget_names_an_extern_in_a_splice() {
+    let externs = "extern fn o:u() -> int\n";
+    assert_eq!(
+        lowering_errors(&format!(
+            "{externs}fn f() cost <= 50 {{ say ${{o:u()}} }}\n"
+        )),
+        ["the cost of `f` is unknown: `o:u` is declared without `cost <= N`"]
+    );
+    assert_eq!(
+        lowering_errors(&format!(
+            "{externs}fn f() cost <= 50 {{ score r = result of scoreboard players add ${{o:u()}} 1 }}\n"
+        )),
+        ["the cost of `f` is unknown: `o:u` is declared without `cost <= N`"]
+    );
 }
 
 #[test]

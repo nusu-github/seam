@@ -136,24 +136,27 @@ impl Lowerer<'_> {
     fn opaque_in_block(&self, stmts: &[Stmt]) -> Option<Opaque> {
         for stmt in stmts {
             let found = match stmt {
-                Stmt::Command(command, span) => self
-                    .foreign_call(&command.text)
-                    .map(|what| Opaque::Command(what, *span)),
+                Stmt::Command(command, span) => self.opaque_command_text(command, *span),
                 Stmt::Unchecked(lines, span) => lines
                     .iter()
                     .find_map(|line| opaque_text(line))
                     .map(|what| Opaque::Command(what, *span)),
-                Stmt::Expr(expr) | Stmt::Local { init: expr, .. } => self.opaque_extern(expr),
-                Stmt::Assign { place, value, .. } => self
-                    .opaque_extern(place)
-                    .or_else(|| self.opaque_extern(value)),
-                Stmt::Return(Some(expr), _) => self.opaque_extern(expr),
+                Stmt::Expr(expr)
+                | Stmt::Local { init: expr, .. }
+                | Stmt::AwaitUntil(expr)
+                | Stmt::AwaitCall(expr)
+                | Stmt::Start(expr)
+                | Stmt::Cancel(expr) => self.opaque_expr(expr),
+                Stmt::Assign { place, value, .. } => {
+                    self.opaque_expr(place).or_else(|| self.opaque_expr(value))
+                }
+                Stmt::Return(Some(expr), _) => self.opaque_expr(expr),
                 Stmt::If {
                     cond,
                     then,
                     otherwise,
                 } => self
-                    .opaque_extern(cond)
+                    .opaque_expr(cond)
                     .or_else(|| self.opaque_in_block(&then.stmts))
                     .or_else(|| {
                         otherwise
@@ -161,23 +164,32 @@ impl Lowerer<'_> {
                             .and_then(|block| self.opaque_in_block(&block.stmts))
                     }),
                 Stmt::IfLet {
-                    then, otherwise, ..
-                } => self.opaque_in_block(&then.stmts).or_else(|| {
-                    otherwise
-                        .as_ref()
-                        .and_then(|block| self.opaque_in_block(&block.stmts))
-                }),
+                    value,
+                    then,
+                    otherwise,
+                    ..
+                } => self
+                    .opaque_expr(value)
+                    .or_else(|| self.opaque_in_block(&then.stmts))
+                    .or_else(|| {
+                        otherwise
+                            .as_ref()
+                            .and_then(|block| self.opaque_in_block(&block.stmts))
+                    }),
+                Stmt::ForRange { from, to, body, .. } => self
+                    .opaque_expr(from)
+                    .or_else(|| self.opaque_expr(to))
+                    .or_else(|| self.opaque_in_block(&body.stmts)),
                 Stmt::Match {
                     scrutinee, arms, ..
-                } => self.opaque_extern(scrutinee).or_else(|| {
+                } => self.opaque_expr(scrutinee).or_else(|| {
                     arms.iter()
                         .find_map(|arm| self.opaque_in_block(&arm.body.stmts))
                 }),
                 Stmt::While { cond, body } => self
-                    .opaque_extern(cond)
+                    .opaque_expr(cond)
                     .or_else(|| self.opaque_in_block(&body.stmts)),
                 Stmt::ForQuery { body, .. }
-                | Stmt::ForRange { body, .. }
                 | Stmt::AtThis(body)
                 | Stmt::Positioned(_, body)
                 | Stmt::In(_, body)
@@ -194,10 +206,24 @@ impl Lowerer<'_> {
         None
     }
 
+    /// A vanilla line: a call in a splice, which runs first, or the line's
+    /// own `function` of another pack.
+    fn opaque_command_text(&self, command: &CommandText, span: Span) -> Option<Opaque> {
+        command
+            .splices
+            .iter()
+            .find_map(|splice| self.opaque_expr(&splice.expr))
+            .or_else(|| {
+                self.foreign_call(&command.text)
+                    .map(|what| Opaque::Command(what, span))
+            })
+    }
+
     /// The first call in an expression of an `extern fn` declared without
-    /// `cost <= N`.
-    fn opaque_extern(&self, expr: &Expr) -> Option<Opaque> {
+    /// `cost <= N`, or the first `result of` a line whose cost is unknown.
+    fn opaque_expr(&self, expr: &Expr) -> Option<Opaque> {
         match expr {
+            Expr::CommandResult { command, span, .. } => self.opaque_command_text(command, *span),
             Expr::Call { callee, args, span } => {
                 if let Some(info) = self.checked.extern_at(*span)
                     && info.cost.is_none()
@@ -208,18 +234,18 @@ impl Lowerer<'_> {
                         declared: info.span,
                     });
                 }
-                self.opaque_extern(callee)
-                    .or_else(|| args.iter().find_map(|arg| self.opaque_extern(arg)))
+                self.opaque_expr(callee)
+                    .or_else(|| args.iter().find_map(|arg| self.opaque_expr(arg)))
             }
-            Expr::Field { base, .. } => self.opaque_extern(base),
-            Expr::Index { base, index, .. } => self
-                .opaque_extern(base)
-                .or_else(|| self.opaque_extern(index)),
+            Expr::Field { base, .. } => self.opaque_expr(base),
+            Expr::Index { base, index, .. } => {
+                self.opaque_expr(base).or_else(|| self.opaque_expr(index))
+            }
             Expr::Unary { expr, .. } | Expr::Old(expr, _) | Expr::Dyn(expr, _) => {
-                self.opaque_extern(expr)
+                self.opaque_expr(expr)
             }
             Expr::Binary { lhs, rhs, .. } => {
-                self.opaque_extern(lhs).or_else(|| self.opaque_extern(rhs))
+                self.opaque_expr(lhs).or_else(|| self.opaque_expr(rhs))
             }
             _ => None,
         }

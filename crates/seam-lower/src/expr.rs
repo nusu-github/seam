@@ -443,13 +443,25 @@ impl Lowerer<'_> {
             Expr::Binary { lhs, rhs, .. } => {
                 self.reads(fx, lhs, score) || self.reads(fx, rhs, score)
             }
-            Expr::Call { args, .. } => args.iter().any(|arg| self.reads(fx, arg, score)),
+            // Another pack's function may read any score but the
+            // registers of this function (D47).
+            Expr::Call { args, span, .. } => {
+                (self.checked.extern_at(*span).is_some() && !self.own_register(fx, score))
+                    || args.iter().any(|arg| self.reads(fx, arg, score))
+            }
             Expr::Index { base, index, .. } => {
                 self.reads(fx, base, score) || self.reads(fx, index, score)
             }
             Expr::CommandResult { .. } | Expr::Selector { .. } => true,
             _ => false,
         }
+    }
+
+    /// Whether `score` is a register of the function being lowered, a
+    /// local or a temporary: a name of the compiler that no other pack
+    /// reads (spec 3.10).
+    fn own_register(&self, fx: &FnLower, score: &Score) -> bool {
+        score.objective == self.objective && score.holder.starts_with(&format!("#{}.", fx.prefix))
     }
 
     /// The score of a `score` global: its `in "..."` binding (D47), or
@@ -1202,16 +1214,26 @@ impl Lowerer<'_> {
         if let Some(info) = self.checked.extern_at(span) {
             // `function <id>`, stored when its result is used. A function
             // that does not `return` leaves the store untouched, so the
-            // target is zeroed first (spec 3.11, D47).
+            // store's target is zeroed first. The other pack's function may
+            // read any score, so the target is a register of this function
+            // (a local or a temporary) and never a field or a global, which
+            // gets the value after the call (spec 3.11, D47).
             let mut command = Command::new(Body::Foreign {
                 id: info.id.clone(),
                 declared: info.cost,
             });
-            if let Some(target) = store {
-                fx.emit(set(target, 0));
-                command.modifiers.push(Modifier::store_result(target));
-            }
+            let Some(target) = store else {
+                fx.emit(command);
+                return Ok(None);
+            };
+            let own = self.own_register(fx, target);
+            let register = if own { target.clone() } else { fx.temp() };
+            fx.emit(set(&register, 0));
+            command.modifiers.push(Modifier::store_result(&register));
             fx.emit(command);
+            if !own {
+                fx.emit(operation(target, "=", &register));
+            }
             return Ok(None);
         }
         let symbols = self.checked.symbols.clone();
