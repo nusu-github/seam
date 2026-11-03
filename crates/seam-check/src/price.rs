@@ -22,7 +22,7 @@ use seam_mc::command::{NbtAccess, NbtTarget};
 use seam_syntax::ast::{FieldKind, SelValue, SelectorArg};
 
 use crate::symbols::{FieldInfo, HandlerTarget};
-use crate::{Checker, FnCtx, FnRef, Price, PriceSite, Unit};
+use crate::{CallEdge, Checker, FnCtx, FnRef, Price, PriceSite, Unit};
 
 const PLAYER_NOTE: &str = "the game serializes the whole player for every read or write: 9 µs, plus 0.3 µs per unlocked recipe (over 500 µs with every recipe unlocked)";
 const PLAYER_HELP: &str =
@@ -32,6 +32,20 @@ const MAYBE_PLAYER_NOTE: &str =
     "this may be a player, whose NBT costs 9 µs plus 0.3 µs per unlocked recipe";
 const FIELD_NOTE: &str = "each statement that reads or writes an `nbt` field calls a macro on the entity's record: about 2 to 6 µs per entity, more above 8 entities, which miss the game's cache of 8 macro lines";
 const SCORE_HELP: &str = "keep per-tick state in a `score` or `tag` field";
+
+/// The advancement triggers the game tests on every tick of a player, so
+/// that a handler on one of them, which revokes itself, can run on
+/// consecutive ticks: `tick`, the position (`location`), using an item,
+/// standing in a block, sliding down one, levitating, riding in lava.
+const TICKING_TRIGGERS: &[&str] = &[
+    "minecraft:tick",
+    "minecraft:location",
+    "minecraft:using_item",
+    "minecraft:enter_block",
+    "minecraft:slide_down_block",
+    "minecraft:levitation",
+    "minecraft:ride_entity_in_lava",
+];
 
 /// How often a unit runs, as far as the price tags care.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,7 +58,7 @@ enum Heat {
 
 impl Checker {
     /// An access of NBT at `span`, in the current unit.
-    fn price(&mut self, cx: &FnCtx, price: Price, span: Span, field: Option<String>) {
+    fn price(&mut self, cx: &FnCtx, price: Price, span: Span, field: Option<(String, Span)>) {
         if cx.unit == Unit::Other {
             return;
         }
@@ -59,14 +73,25 @@ impl Checker {
     /// A read or write of a field: an `nbt` one has a price.
     pub(crate) fn note_field(&mut self, cx: &FnCtx, field: &FieldInfo, span: Span) {
         if field.kind == FieldKind::Nbt {
-            self.price(cx, Price::Field, span, Some(field.name.clone()));
+            self.price(
+                cx,
+                Price::Field,
+                span,
+                Some((field.name.clone(), field.span)),
+            );
         }
     }
 
-    /// A call that runs the callee as part of the current unit.
-    pub(crate) fn note_call(&mut self, cx: &FnCtx, callee: FnRef) {
+    /// A call that runs the callee as part of the current unit, or, for a
+    /// `start`, the callee's first segment.
+    pub(crate) fn note_call(&mut self, cx: &FnCtx, callee: FnRef, span: Span, start: bool) {
         if cx.unit != Unit::Other {
-            self.call_edges.push((cx.unit, callee));
+            self.call_edges.push(CallEdge {
+                from: cx.unit,
+                to: callee,
+                span,
+                start,
+            });
         }
     }
 
@@ -146,6 +171,9 @@ impl Checker {
                     },
                 },
                 NbtTarget::Unknown => Price::Mob { maybe_player: true },
+                NbtTarget::Summoned => Price::Mob {
+                    maybe_player: false,
+                },
             };
             self.price(cx, price, span_of(&access.range), None);
         }
@@ -159,11 +187,28 @@ impl Checker {
         if sites.is_empty() {
             return;
         }
+        // Whether a span of `function` lies in its first segment.
+        let first = |function: FnRef, span: Span| {
+            self.first_wait
+                .get(&function)
+                .is_none_or(|wait| span.start < *wait)
+        };
         let mut callees: HashMap<Unit, Vec<Unit>> = HashMap::new();
         let mut units: Vec<Unit> = Vec::new();
-        for (from, to) in &edges {
-            callees.entry(*from).or_default().push(Unit::Fn(*to));
-            units.push(*from);
+        for edge in &edges {
+            let to = if edge.start {
+                Unit::Start(edge.to)
+            } else {
+                Unit::Fn(edge.to)
+            };
+            callees.entry(edge.from).or_default().push(to);
+            // What a coroutine calls in its first segment, `start` runs too.
+            if let Unit::Fn(function) = edge.from
+                && first(function, edge.span)
+            {
+                callees.entry(Unit::Start(function)).or_default().push(to);
+            }
+            units.push(edge.from);
         }
         units.extend(sites.iter().map(|site| site.unit));
         // Each unit once, in the order first seen, so that the paths and
@@ -190,28 +235,45 @@ impl Checker {
                 }
             }
         }
+        // The unit through which a site runs hottest: its own, or, in a
+        // coroutine's first segment, the `start` of it.
+        let via = |site: &PriceSite| -> Option<(Heat, Unit)> {
+            let own = reached.get(&site.unit).map(|(heat, _)| (*heat, site.unit));
+            let started = match site.unit {
+                Unit::Fn(function) if first(function, site.span) => {
+                    let unit = Unit::Start(function);
+                    reached.get(&unit).map(|(heat, _)| (*heat, unit))
+                }
+                _ => None,
+            };
+            match (own, started) {
+                (Some((Heat::Warm, _)), Some(started @ (Heat::Hot, _))) => Some(started),
+                (Some(own), _) => Some(own),
+                (None, started) => started,
+            }
+        };
         // The accesses of one field in one unit make one diagnostic.
-        let mut groups: Vec<(PriceSite, Vec<Span>)> = Vec::new();
+        let mut groups: Vec<(PriceSite, Heat, Unit, Vec<Span>)> = Vec::new();
         let mut sorted = sites;
         sorted.sort_by_key(|site| (site.span.start, site.span.end));
         for site in sorted {
+            let Some((heat, unit)) = via(&site) else {
+                continue;
+            };
             if let Some(field) = &site.field
-                && let Some((_, more)) = groups.iter_mut().find(|(first, _)| {
-                    first.unit == site.unit && first.field.as_ref() == Some(field)
-                })
+                && let Some((_, _, _, more)) = groups
+                    .iter_mut()
+                    .find(|(first, _, at, _)| *at == unit && first.field.as_ref() == Some(field))
             {
                 if !more.contains(&site.span) {
                     more.push(site.span);
                 }
                 continue;
             }
-            groups.push((site, Vec::new()));
+            groups.push((site, heat, unit, Vec::new()));
         }
-        for (site, more) in groups {
-            let Some((heat, _)) = reached.get(&site.unit).copied() else {
-                continue;
-            };
-            let path = self.path_to(site.unit, &reached);
+        for (site, heat, unit, more) in groups {
+            let path = self.path_to(unit, heat, &reached);
             let mut diagnostic = self.price_diagnostic(&site, heat);
             for span in more {
                 diagnostic = diagnostic.with_label(span, "and here");
@@ -259,7 +321,7 @@ impl Checker {
                 diagnostic.with_help(SCORE_HELP)
             }
             Price::Field => {
-                let name = site.field.as_deref().unwrap_or("");
+                let name = site.field.as_ref().map_or("", |(name, _)| name.as_str());
                 Diagnostic::warning(format!(
                     "the `nbt` field `{name}` is accessed {when} through a macro"
                 ))
@@ -282,25 +344,25 @@ impl Checker {
             // The other scanned events happen once per death, join, leave
             // or `/trigger`.
             Unit::Fn(FnRef::Handler(index)) => {
-                match self
-                    .symbols
-                    .handler_meta
-                    .get(index)
-                    .map(|meta| &meta.target)
-                {
-                    Some(HandlerTarget::Change { .. } | HandlerTarget::Criterion(_)) => {
-                        Some(Heat::Hot)
-                    }
+                let meta = self.symbols.handler_meta.get(index)?;
+                match &meta.target {
+                    HandlerTarget::Change { .. } | HandlerTarget::Criterion(_) => Some(Heat::Hot),
+                    _ if TICKING_TRIGGERS.contains(&meta.trigger.as_str()) => Some(Heat::Hot),
                     _ => None,
                 }
             }
-            Unit::Fn(_) | Unit::Other => None,
+            Unit::Fn(_) | Unit::Start(_) | Unit::Other => None,
         }
     }
 
     /// The note that says how a unit comes to run every tick: the root and
     /// the calls from it.
-    fn path_to(&self, unit: Unit, reached: &HashMap<Unit, (Heat, Option<Unit>)>) -> String {
+    fn path_to(
+        &self,
+        unit: Unit,
+        heat: Heat,
+        reached: &HashMap<Unit, (Heat, Option<Unit>)>,
+    ) -> String {
         let mut chain = vec![unit];
         let mut at = unit;
         while let Some((_, Some(caller))) = reached.get(&at) {
@@ -312,7 +374,6 @@ impl Checker {
         }
         chain.reverse();
         let names: Vec<String> = chain.iter().map(|unit| self.unit_name(*unit)).collect();
-        let heat = reached.get(&unit).map_or(Heat::Hot, |(heat, _)| *heat);
         let when = match heat {
             Heat::Hot => "this runs every tick",
             Heat::Warm => "this runs periodically",
@@ -330,6 +391,7 @@ impl Checker {
                 self.fn_name(reference)
             ),
             Unit::Fn(reference) => format!("`{}`", self.fn_name(reference)),
+            Unit::Start(reference) => format!("`start {}`", self.fn_name(reference)),
             Unit::Other => "`load`".to_owned(),
         }
     }
@@ -341,6 +403,10 @@ impl Checker {
             let class = self.class_name(meta.class);
             return match &meta.target {
                 HandlerTarget::Change { field } => format!("on change {field}` of `{class}"),
+                HandlerTarget::Criterion(criterion) => format!("on {class}.stat {criterion}"),
+                HandlerTarget::Advancement { trigger, .. } => {
+                    format!("on {class}.advancement {trigger}")
+                }
                 _ => format!("on {class}.{}", meta.event),
             };
         }

@@ -218,6 +218,7 @@ pub fn check(module: &Module) -> Result<Checked, Vec<Diagnostic>> {
         await_edges: Vec::new(),
         price_sites: Vec::new(),
         call_edges: Vec::new(),
+        first_wait: HashMap::new(),
     };
     checker.module(module);
     checker.async_cycles();
@@ -257,8 +258,23 @@ struct Checker {
     /// Every read or write of NBT that has a price per tick (spec 3.4).
     price_sites: Vec<PriceSite>,
     /// Every call that runs the callee in the caller's tick: a call, an
-    /// `await f()`, a `function` line.
-    call_edges: Vec<(Unit, FnRef)>,
+    /// `await f()`, a `function` line, and a `start`, which runs the
+    /// coroutine's first segment.
+    call_edges: Vec<CallEdge>,
+    /// Where the first segment of each coroutine ends: the start of the
+    /// first `await <time>` of its body that no condition or loop holds.
+    first_wait: HashMap<FnRef, u32>,
+}
+
+/// A call, for the price tags: from a unit, to a function, where it is
+/// written (which segment of a coroutine makes it), and whether it is a
+/// `start`.
+#[derive(Clone, Copy, Debug)]
+struct CallEdge {
+    from: Unit,
+    to: FnRef,
+    span: Span,
+    start: bool,
 }
 
 /// What a statement runs as part of, for the price tags of NBT in per-tick
@@ -272,6 +288,9 @@ enum Unit {
     /// The condition of an `await until` in a coroutine, which its `.poll`
     /// evaluates every tick while an instance waits.
     Poll(FnRef),
+    /// The first segment of a coroutine, which `start` runs in its own
+    /// chain: what comes before the coroutine's first wait.
+    Start(FnRef),
     /// `load`, a contract clause, an initializer: never per tick.
     Other,
 }
@@ -294,7 +313,8 @@ struct PriceSite {
     unit: Unit,
     price: Price,
     span: Span,
-    field: Option<String>,
+    /// A field's name and the span of its declaration.
+    field: Option<(String, Span)>,
 }
 
 /// What a name in scope refers to.
@@ -742,6 +762,14 @@ impl Checker {
         );
         cx.reference = Some(reference);
         cx.unit = Unit::Fn(reference);
+        if info.is_async
+            && let Some(wait) = decl.body.stmts.iter().find_map(|stmt| match stmt {
+                Stmt::AwaitTime(ticks, span) if *ticks > 0 => Some(span.start),
+                _ => None,
+            })
+        {
+            self.first_wait.insert(reference, wait);
+        }
         for (name, ty) in &info.params {
             cx.declare(
                 name,

@@ -596,10 +596,12 @@ impl Checker {
             }
         };
         self.calls.insert(span, CallTarget::Fn(reference));
-        // A started coroutine runs on later ticks, in its own chains; its
-        // `await until` conditions are units of their own.
-        if matches!(mode, CallMode::Plain | CallMode::Await) {
-            self.note_call(cx, reference);
+        // `start` runs the coroutine up to its first wait in this chain;
+        // `cancel` runs none of it.
+        match mode {
+            CallMode::Plain | CallMode::Await => self.note_call(cx, reference, span, false),
+            CallMode::Start => self.note_call(cx, reference, span, true),
+            CallMode::Cancel => {}
         }
         let info = self.symbols.function(reference).clone();
         match mode {
@@ -1274,6 +1276,16 @@ impl Checker {
                 );
                 return;
             }
+            if field.kind == FieldKind::Nbt {
+                self.error(
+                    Diagnostic::error(format!(
+                        "`{name}` is an `nbt` field, which a selector cannot test"
+                    ))
+                    .with_label(key.span, "kept in the entity's record, not in a score")
+                    .with_help(format!("test it in the body: `if b.{name} ... {{ }}`")),
+                );
+                return;
+            }
             if op == Some(BinaryOp::Ne) {
                 self.error_at(
                     key.span,
@@ -1642,7 +1654,7 @@ impl Checker {
                 self.error(diagnostic);
                 continue;
             };
-            self.note_call(cx, reference);
+            self.note_call(cx, reference, span, false);
             let callee = self.symbols.function(reference);
             let callee_row = callee.row.clone();
             let shown = match callee.class {

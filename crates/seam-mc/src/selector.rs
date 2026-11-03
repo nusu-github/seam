@@ -123,6 +123,8 @@ pub fn scans_world(selector: &str) -> bool {
 /// assert!(has_nbt("@a[nbt={SelectedItem:{}}]"));
 /// assert!(has_nbt("@e[type=zombie, nbt = !{NoAI:1b}]"));
 /// assert!(!has_nbt("@e[tag=x,name=\"nbt=\"]"));
+/// assert!(!has_nbt("@a[name='a,nbt=1']"));
+/// assert!(has_nbt("@a[name='{',nbt={a:1b}]"));
 /// assert!(!has_nbt("@a"));
 /// ```
 pub fn has_nbt(selector: &str) -> bool {
@@ -441,14 +443,18 @@ pub fn narrows(narrow: &str, base: &str) -> bool {
 fn split_top_level(text: &str) -> Vec<&str> {
     let mut parts = Vec::new();
     let mut depth = 0i32;
-    let mut quoted = false;
+    // The quote the current string opened with: a selector's strings take
+    // either, as `StringReader.readString` reads them.
+    let mut quote: Option<u8> = None;
     let mut start = 0;
     let bytes = text.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
+        let quoted = quote.is_some();
         match bytes[i] {
             b'\\' if quoted => i += 1,
-            b'"' => quoted = !quoted,
+            b'"' | b'\'' if quote == Some(bytes[i]) => quote = None,
+            b'"' | b'\'' if !quoted => quote = Some(bytes[i]),
             b'{' | b'[' if !quoted => depth += 1,
             b'}' | b']' if !quoted => depth -= 1,
             b',' if !quoted && depth == 0 => {

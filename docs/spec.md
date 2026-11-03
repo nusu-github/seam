@@ -392,31 +392,47 @@ Every computation-side variable or field declares where it lives:
     `on Player.stat` handler (which can fire on consecutive ticks), and every
     function they call, directly, through `await f()`, or through a `function`
     line of a vanilla command (`schedule function` included). A `start f()`
-    is not a call: the coroutine runs in chains of its own. Action handlers,
-    `death`, `join`, `leave`, `on trigger` and `load` run once per occurrence
-    and have no price tags.
+    runs the coroutine's first segment, up to the first `await <time>` of its
+    body that no condition or loop holds, in the caller's chain, so that
+    segment is per-tick code when the `start` is; its later segments run in
+    chains of their own. An action handler on a trigger the game tests on every
+    tick of a player (`minecraft:tick`, `location`, `using_item`,
+    `enter_block`, `slide_down_block`, `levitation`, `ride_entity_in_lava`)
+    is per-tick code too, since it revokes itself and fires again on the next
+    matching tick. The other action handlers, `death`, `join`, `leave`,
+    `on trigger` and `load` run once per occurrence and have no price tags.
   - **An access of NBT** is a selector with `nbt = ...` (of the language or
     of a vanilla line), the entity target of `data get|merge|modify|remove
     entity`, of `data modify ... from entity`, of `execute if|unless data
-    entity`, and of `execute store result|success entity`, and a read or write
-    of an `nbt` field. Whose NBT it is comes from the selector (`@a`, `@p`,
+    entity`, of `execute store result|success entity` and of `function <id>
+    with entity` (whose macro arguments are the entity's NBT), and a read or
+    write of an `nbt` field. A selector keeps its price when a `${...}` splice
+    stands inside its `nbt=` value. Whose NBT it is comes from the selector (`@a`, `@p`,
     `@r` or `type=player` are players; another `type` or class is not), from
     the executor's class for `@s`, and from the `execute as` selector that
-    `@s` stands for after one.
+    `@s` stands for after one; the entity of an `execute summon` is never a
+    player.
   - **A player's NBT in per-tick code is a compile error**, with the help to
     keep the value in a `score` or `tag` field or to test items with `execute
     if items`. Reached only from an `every` of `20t` or more, which runs at
     most once a second, it is a warning instead.
   - **Another entity's NBT and an `nbt` field in per-tick code are warnings.**
     An entity that may be a player (`@e` with no `type`, the root `Entity`
-    class, the executor after `execute on` or `summon`) gets the warning, with
-    a note that a player would cost more. The accesses of one `nbt` field in
+    class, the executor after `execute on`) gets the warning, with a note that
+    a player would cost more. A name bound by `for p in @e[type = player]` is
+    of the root `Entity` class, so its NBT gets this warning and not the
+    error. The accesses of one `nbt` field in
     one function make one warning.
   - Each diagnostic names how the access comes to run every tick, as in
     ``this runs every tick: `tick` → `update` → `Bird.fly` ``. An unchecked
     line ([syntax 6.2](syntax.md#_6-2-unchecked-commands)) is not read, so it
-    has no price tag. Coroutine segments that run every tick because their
-    loop awaits `1t` are not detected.
+    has no price tag. Not detected: later coroutine segments that run every
+    tick because their loop awaits `1t`, a function that reschedules itself
+    every tick with `schedule function`, and NBT that a text component reads
+    (`{"nbt": ..., "entity": ...}`). A `let` of a selector with `nbt = ...` is
+    priced where it is written, whether or not the query is used.
+  - An `nbt` field cannot be tested in a selector (`@e[Mage, mana > 1]` is an
+    error): it lives in the entity's record, not in a score.
 
 ### 3.5 Functions, calls and forks
 

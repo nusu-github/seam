@@ -1506,10 +1506,63 @@ fn nbt_outside_per_tick_code_has_no_price_tag() {
         "fn f() as Player { data get entity @s SelectedItem }\n",
         "tick { for p in @a { `data get entity @s SelectedItem` } }\n",
         "tick { nbt x: float = 1.0\n x = x * 2.0 }\n",
-        "entity Hero : Player { async fn g() { data get entity @s SelectedItem\n await 1t } }\ntick { for h in @a[Hero] { start h.g() } }\n",
+        "entity Hero : Player { async fn g() { await 1t\n data get entity @s SelectedItem } }\ntick { for h in @a[Hero] { start h.g() } }\n",
         "on Player.death { data get entity @s SelectedItem }\n",
+        "tick { execute if entity @a[name='a,nbt=1'] run say x }\n",
     ];
     for body in quiet {
         assert_eq!(diagnosed(body), "", "{body}");
     }
+}
+
+#[test]
+fn a_started_coroutine_pays_for_its_first_segment_in_the_caller() {
+    // `start` runs the coroutine up to its first wait in the caller's chain.
+    insta::assert_snapshot!(diagnosed(
+        "entity Hero : Player { async fn g() { data get entity @s SelectedItem\n await 1t\n data get entity @s Inventory } }\ntick { for h in @a[Hero] { start h.g() } }\n"
+    ), @"
+    error: a player's NBT is serialized every tick here
+      --> t.seam:9:55
+      |
+    9 | entity Hero : Player { async fn g() { data get entity @s SelectedItem
+      |                                                       ^^ serializes the player
+      |
+      = note: the game serializes the whole player for every read or write: 9 µs, plus 0.3 µs per unlocked recipe (over 500 µs with every recipe unlocked)
+      = note: this runs every tick: `tick` → `start Hero.g`
+      = help: keep the value in a `score` or `tag` field, or test items with `execute if items`
+    ");
+}
+
+#[test]
+fn the_forms_that_serialize_a_player_in_per_tick_code() {
+    let error = "error: a player's NBT is serialized every tick here";
+    for body in [
+        "entity Hero : Player { fn f() { execute if entity @s run return run data get entity @s SelectedItem } }\ntick { for h in @a[Hero] { h.f() } }\n",
+        "fn show() { say hi }\nentity Hero : Player { fn f() { function t:show with entity @s SelectedItem } }\ntick { for h in @a[Hero] { h.f() } }\n",
+        "const N: int = 3\ntick { execute as @a[nbt={foodLevel:${N}}] run say hi }\n",
+        "tick { execute if entity @a[name='{',nbt={a:1b}] run say x }\n",
+        "fn look() as Player { data get entity @s SelectedItem }\non Player.advancement minecraft:using_item { look() }\n",
+    ] {
+        assert!(
+            diagnosed(body).starts_with(error),
+            "{body}\n{}",
+            diagnosed(body)
+        );
+    }
+    // A summoned entity is never a player.
+    let summoned = diagnosed(
+        "tick { execute positioned 0 64 0 summon minecraft:zombie run data merge entity @s {NoAI:1b} }\n",
+    );
+    assert!(
+        summoned.starts_with("warning: an entity's NBT") && !summoned.contains("may be a player"),
+        "{summoned}"
+    );
+}
+
+#[test]
+fn an_nbt_field_cannot_be_tested_by_a_selector() {
+    rejects(
+        "entity Mage : minecraft:evoker { nbt mana: int }\ntick { for m in @e[Mage, mana > 1] { say hi } }\n",
+        "`mana` is an `nbt` field, which a selector cannot test",
+    );
 }

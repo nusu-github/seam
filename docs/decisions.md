@@ -2524,21 +2524,29 @@ Decision.
   the condition of an `await until`), then follows the calls from the units
   that run every tick: `tick`, `every` under `20t`, every `await until`
   condition (the `.poll` tests it each tick), and the handlers that can fire on
-  consecutive ticks, `on change` and `on Player.stat`. A call, an `await f()`
-  and a `function` line (with `schedule function`) are edges; `start f()` is
-  not, since the coroutine runs in chains of its own. `every` of `20t` or more
-  is a root of its own, which runs at most once a second.
+  consecutive ticks, `on change`, `on Player.stat`, and the action handlers on
+  triggers the game tests every tick (`minecraft:tick`, `location`,
+  `using_item`, `enter_block`, `slide_down_block`, `levitation`,
+  `ride_entity_in_lava`), which revoke themselves and fire again. A call, an
+  `await f()` and a `function` line (with `schedule function`) are edges. A
+  `start f()` is an edge to the coroutine's first segment, the code before the
+  first `await <time>` of its body that no condition or loop holds, which the
+  start function runs in the caller's chain. `every` of `20t` or more is a root
+  of its own, which runs at most once a second.
 - An access is a selector with `nbt = ...`, the entity target of `data
   get|merge|modify|remove entity`, `data modify ... from entity`, `execute
-  if|unless data entity` and `execute store result|success entity`, and a read
-  or write of an `nbt` field. `execute store ... entity` is included because
+  if|unless data entity`, `execute store result|success entity` and
+  `function <id> with entity`, and a read or write of an `nbt` field. The scan
+  follows `execute ... run` and `return run`, and reads a selector whose `nbt=`
+  value holds a `${...}` splice; selector strings in single quotes are read as
+  vanilla reads them (`StringReader.readString`). `execute store ... entity` is included because
   `ExecuteCommand.storeData` calls `DataAccessor.getData` and `setData`, a
   serialization and a load of the whole entity, like `data modify`.
 - Whose NBT it is: `@a`, `@p`, `@r` and `type=player` (or a class derived from
   `Player`) are players; another `type` or class is not; `@s` is the executor's
   class, or the selector of the `execute as` it follows; `@e` with no `type`,
-  the root `Entity` class and the executor after `execute on` or `summon` may be
-  either.
+  the root `Entity` class and the executor after `execute on` may be either;
+  the entity of `execute summon` is not a player.
 - A player's NBT in per-tick code is an error; reached only from an `every` of
   `20t` or more it is a warning. Any other access is a warning, with a note when
   the entity may be a player. The accesses of one `nbt` field in one unit make
@@ -2548,6 +2556,10 @@ Decision.
 - An unchecked line is not parsed, so it has no price tag: the escape hatch the
   design asked for. No syntax, AST node or lowering changes, so no build id
   and no pack does.
+- An `nbt` field in a selector comparison (`@e[Mage, mana > 1]`) is an error.
+  It used to compile to a score test of an objective that does not exist,
+  which matches no entity, and it was the one read of a field the price tags
+  could not see.
 
 Consequences. `seam_mc::command::Needs` gains `nbt: Vec<NbtAccess>`, read by a
 walk that follows `execute as`, `on` and `summon`; `seam_mc::selector` gains
@@ -2557,15 +2569,24 @@ examples now warn, as they should: `03_slime_king` reads a slime's `Health`
 and merges its `Size` from `tick`, `05_wisp` turns its `nbt` angle every tick
 (one warning, five sites), and `10_boids` writes `Pos` with `execute store` per
 bird per tick. Spec 3.4, 3.9, 3.12; syntax 6.1. Left for later: a coroutine
-whose loop awaits `1t` runs a segment every tick, which no root covers; a write
-to a player's NBT, which vanilla refuses in any context ("Unable to modify
-player data"), could be an error everywhere.
+whose loop awaits `1t` runs a later segment every tick, which no root covers,
+nor a function that reschedules itself every tick; a text component that
+reads NBT; `for p in @e[type = player]` binds the root `Entity` class, so its
+NBT gets the warning and not the error; a `let` of an `nbt=` selector is priced
+where it is written, used or not; a write to a player's NBT, which vanilla
+refuses in any context ("Unable to modify player data"), could be an error
+everywhere.
 
 Alternatives. The check in the lowering, whose call graph exists: it has no
 warnings channel, lowers each program twice in the tests, and has no node for
 `tick` or `every`. The literal "handlers of `_ev/scan`" of the design as roots:
 `death`, `join`, `leave` and `on trigger` fire once per occurrence, and only
-`on change` and `stat` can fire on consecutive ticks. Leaving out `execute
+`on change` and `stat` can fire on consecutive ticks. `start f()` as no edge:
+the start function runs the first segment in the caller's chain, which the
+review of this item showed with a player's NBT read on every tick unflagged.
+`stat` roots by criterion (a death count fires once per death): a criterion
+that counts kills or deaths can still count on consecutive ticks, and the
+rule stays one line. Leaving out `execute
 store ... entity` to keep `10_boids` quiet: the store serializes the bird three
 times a tick, which is what the warning is for. One warning per site: `05_wisp`
 would print five for one field.
