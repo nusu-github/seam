@@ -13,23 +13,54 @@
         CARPET_PLAYERS fake players. The first `run` lets the launcher
         fetch the vanilla server jar. The shipped pack stays vanilla.
 
-    mcserver.py run <server-dir> <scenario.txt> [--pack <dir>]... [--report <base>] [--fresh-world]
+    mcserver.py run <server-dir> <scenario.txt> [--pack <dir>]... [--report <base>] [--fresh-world] [--allow-warn]
         Install the packs into world/datapacks (replacing earlier seam-*
-        packs), start the server, send the scenario's commands one by one,
-        record every console line, stop the server, and write
+        packs; a pack directory must be named seam-*), start the server,
+        send the scenario's commands one by one, record every console
+        line, stop the server, and write
         <base>.md (commands with their output and PASS/FAIL marks) and
-        <base>.log (the whole console). --fresh-world deletes world/ first,
-        for scenarios about a player's first join or a world's first load.
+        <base>.log (the whole console). While the server runs, its JVM's
+        process id is in <server-dir>/mcserver.pid. <base> defaults to
+        <server-dir>/reports/<scenario name without .txt>, inside the
+        ignored server directory. --fresh-world deletes world/ first, for
+        scenarios about a player's first join or a world's first load.
+        The run fails on a failed expectation and on any console ERROR or
+        WARN line outside BASELINE_CONSOLE (a function that does not load,
+        say); --allow-warn lets extra WARN lines pass.
+
+    mcserver.py kill <server-dir>
+        Kill the JVM that `run` started for this server directory and
+        left behind (the driver was killed or timed out), by the process
+        id in <server-dir>/mcserver.pid, and no other Java process.
 
 Scenario lines: a command; `# text` (kept as a heading); `!wait <seconds>`;
-`!expect <text>` (passes when the previous command's output contains it);
-`!client <name> <verb>` (a real player, see mcclient.py).
+`!expect <text>`; `!client <name> <verb>` (a real player, see mcclient.py);
+`!sprint-timeout <seconds>` (for the sprints after it, default SPRINT_TIMEOUT);
+`!allow-console <text>` (console lines that contain <text> are expected
+in this scenario, anywhere in it, even a function that does not load).
+
+A `tick sprint <time>` that has not reported "Sprint completed" when the
+next command, `!client` or `!expect` comes (or the scenario ends) is
+waited for, and its report goes under it; the next command would cut it
+short and its ms per tick would average in whatever ran after it. One
+that does not finish within the timeout is stopped and counts as a FAIL.
+`tick sprint stop` is sent without waiting. A sprint started by a
+function is not seen.
+
+Output goes to the step that collects it. A command or `!client` line
+collects the console lines from when it is sent until none arrives for
+0.4 s; a `!wait` collects what arrives while it waits. `!expect <text>`
+passes when a line of the latest such block contains <text>, so output
+that comes later (`schedule`d work, a `tick` or `every` entry, an
+`await`) is checked by a `!wait` long enough for it and an `!expect`
+after the wait; a command sent before then would collect it instead.
 """
 
 import hashlib
 import os
 import pathlib
 import queue
+import re
 import shutil
 import subprocess
 import sys
@@ -41,6 +72,48 @@ import mcclient
 MANIFEST = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
 VERSION = "26.3"
 PORT = 25599
+# `run` installs only packs whose directory has this prefix, and removes
+# every such pack of an earlier run first.
+PACK_PREFIX = "seam-"
+# A `tick sprint` reports its ms per tick only when it finishes; `run`
+# waits this long for that before the next step, then stops it as a FAIL.
+SPRINT_START = "The game is sprinting"
+SPRINT_DONE = "Sprint completed"
+SPRINT_TIMEOUT = 600.0
+# Console lines at WARN or above, and the JVM's own warnings, which it
+# prints before the logger starts.
+CONSOLE_PROBLEM = re.compile(r"^\[[^\]]*\] \[[^\]]*/(WARN|ERROR|FATAL)\]: |^WARNING: |^ERROR: ")
+# What a clean run prints whatever the packs, on the vanilla `server` and
+# the Carpet `server-carpet` (26.3, JDK 25, Windows): the JVM's notices on
+# native access (JNA) and `sun.misc.Unsafe` (JOML), the Windows
+# performance-counter lookup, the world loader's empty key layers, the
+# offline-mode banner, and a pack of an earlier run that is gone.
+BASELINE_CONSOLE = [
+    re.compile(pattern)
+    for pattern in (
+        r"^WARNING: A restricted method in java\.lang\.System has been called$",
+        r"^WARNING: java\.lang\.System::load has been called by com\.sun\.jna\.Native ",
+        r"^WARNING: Use --enable-native-access=ALL-UNNAMED to avoid a warning ",
+        r"^WARNING: Restricted methods will be blocked in a future release ",
+        r"^WARNING: A terminally deprecated method in sun\.misc\.Unsafe has been called$",
+        r"^WARNING: sun\.misc\.Unsafe::objectFieldOffset has been called by org\.joml\.",
+        r"^WARNING: Please consider reporting this to the maintainers of class org\.joml\.",
+        r"^WARNING: sun\.misc\.Unsafe::objectFieldOffset will be removed in a future release$",
+        r"/(ERROR|WARN)\]: Unable to locate English counter names in registry Perflib ",
+        r"/ERROR\]: No key layers in MapLike\[\{\}\]$",
+        r"/WARN\]: \*\*\*\* SERVER IS RUNNING IN OFFLINE/INSECURE MODE!$",
+        r"/WARN\]: The server will make no attempt to authenticate usernames\. ",
+        r"/WARN\]: While this makes the game possible to play without internet access, ",
+        r'/WARN\]: To change this, set "online-mode" to "true" in the server\.properties file\.$',
+        r"/WARN\]: Missing data pack file/",
+    )
+]
+# A function or data pack that does not load is never baseline.
+LOAD_FAILURE = re.compile(
+    r"Failed to load function |Failed to (re)?load data ?packs?|Couldn't (load|parse) "
+)
+# The process id of the server JVM while `run` drives it.
+PID_FILE = "mcserver.pid"
 PLAYERS = 2
 
 # The second test server (Fabric + Carpet): fake players for the facts about
@@ -243,6 +316,8 @@ class Server:
             errors="replace",
             bufsize=1,
         )
+        self.pid_file = server / PID_FILE
+        self.pid_file.write_text(f"{self.proc.pid}\n", encoding="utf-8", newline="\n")
         self.lines: queue.Queue[str | None] = queue.Queue()
         self.log: list[str] = []
         threading.Thread(target=self._pump, daemon=True).start()
@@ -268,7 +343,10 @@ class Server:
             self.log.append(line)
         return out
 
-    def wait_for(self, text: str, timeout: float) -> str:
+    def until(self, text: str, timeout: float) -> tuple[list[str], bool]:
+        """Lines up to the first that contains `text`, and whether it came
+        within `timeout` seconds."""
+        out: list[str] = []
         deadline = time.time() + timeout
         while time.time() < deadline:
             try:
@@ -278,9 +356,16 @@ class Server:
             if line is None:
                 raise RuntimeError("the server exited")
             self.log.append(line)
+            out.append(line)
             if text in line:
-                return line
-        raise TimeoutError(f"no {text!r} within {timeout}s")
+                return out, True
+        return out, False
+
+    def wait_for(self, text: str, timeout: float) -> str:
+        out, found = self.until(text, timeout)
+        if not found:
+            raise TimeoutError(f"no {text!r} within {timeout}s")
+        return out[-1]
 
     def send(self, command: str) -> None:
         assert self.proc.stdin is not None
@@ -293,7 +378,51 @@ class Server:
             self.proc.wait(timeout=120)
         except (OSError, ValueError, subprocess.TimeoutExpired):
             self.proc.kill()
+            self.proc.wait()
+        self.pid_file.unlink(missing_ok=True)
         self.drain(settle=0.5, limit=5)
+
+
+def recorded_jvm(server: pathlib.Path) -> int | None:
+    """The pid in <server>/mcserver.pid when that process is a live Java
+    process; a pid file of a process that is gone is removed."""
+    pid_file = server / PID_FILE
+    try:
+        pid = int(pid_file.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return None
+    if os.name == "nt":
+        out = subprocess.run(
+            ["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
+            capture_output=True,
+            text=True,
+        ).stdout
+        alive = out.lower().startswith('"java')
+    else:
+        out = subprocess.run(
+            ["ps", "-p", str(pid), "-o", "comm="], capture_output=True, text=True
+        ).stdout
+        alive = "java" in out
+    if not alive:
+        pid_file.unlink(missing_ok=True)
+        return None
+    return pid
+
+
+def kill(server: pathlib.Path) -> int:
+    pid = recorded_jvm(server)
+    if pid is None:
+        print(f"no server JVM recorded in {server / PID_FILE} is running")
+        return 0
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], check=True)
+    else:
+        import signal
+
+        os.kill(pid, signal.SIGKILL)
+    (server / PID_FILE).unlink(missing_ok=True)
+    print(f"killed the server JVM {pid} of {server}")
+    return 0
 
 
 def server_port(server: pathlib.Path) -> int:
@@ -314,20 +443,59 @@ def strip_prefix(line: str) -> str:
     return line
 
 
+def console_problems(
+    log: list[str], allowed: list[str]
+) -> tuple[list[tuple[str, bool]], list[str], list[str]]:
+    """The console's problem lines as (extra lines with whether each is an
+    error, lines a scenario allowed, baseline lines). A line's first
+    continuation (an exception's message) is kept with it."""
+    extra: list[tuple[str, bool]] = []
+    allowed_lines: list[str] = []
+    baseline: list[str] = []
+    for i, line in enumerate(log):
+        problem = CONSOLE_PROBLEM.match(line)
+        if not problem:
+            continue
+        text = line
+        following = log[i + 1].strip() if i + 1 < len(log) else ""
+        if following and not log[i + 1].startswith("[") and not CONSOLE_PROBLEM.match(log[i + 1]):
+            text += " | " + following
+        if any(a in text for a in allowed):
+            allowed_lines.append(text)
+        elif not LOAD_FAILURE.search(line) and any(b.search(line) for b in BASELINE_CONSOLE):
+            baseline.append(text)
+        else:
+            error = problem.group(1) in ("ERROR", "FATAL") or line.startswith("ERROR: ")
+            extra.append((text, error))
+    return extra, allowed_lines, baseline
+
+
 def run(
     server: pathlib.Path,
     scenario: pathlib.Path,
     packs: list[pathlib.Path],
     report: pathlib.Path,
     fresh_world: bool = False,
+    allow_warn: bool = False,
 ) -> int:
+    pid = recorded_jvm(server)
+    if pid is not None:
+        print(
+            f"the server JVM {pid} of an earlier run is still alive; stop it with"
+            f" `python tools/mcserver.py kill {server}`",
+            file=sys.stderr,
+        )
+        return 1
     if fresh_world and (server / "world").exists():
         shutil.rmtree(server / "world")
     datapacks = server / "world" / "datapacks"
     datapacks.mkdir(parents=True, exist_ok=True)
     for old in datapacks.iterdir():
-        if old.name.startswith("seam-"):
-            shutil.rmtree(old)
+        if old.name.startswith(PACK_PREFIX):
+            if old.is_dir():
+                shutil.rmtree(old)
+            else:
+                old.unlink()
     for pack in packs:
         shutil.copytree(pack, datapacks / pack.name)
     started = time.time()
@@ -346,6 +514,37 @@ def run(
         srv.drain(settle=0.3, limit=2)
         last: list[str] = []
         clients: dict[str, mcclient.Client] = {}
+        # The command and output block of a `tick sprint` that has not
+        # reported yet.
+        sprint: tuple[str, list[str]] | None = None
+        sprint_timeout = SPRINT_TIMEOUT
+        allowed: list[str] = []
+
+        def collected(block: list[str]) -> None:
+            nonlocal sprint
+            if sprint is not None and any(SPRINT_DONE in output for output in block):
+                sprint = None
+
+        def finish_sprint() -> None:
+            nonlocal sprint, failures
+            if sprint is None:
+                return
+            command, block = sprint
+            sprint = None
+            started = time.time()
+            got, done = srv.until(SPRINT_DONE, sprint_timeout)
+            if done:
+                block.append(
+                    f"(the runner waited {time.time() - started:.0f}s for the sprint to finish)"
+                )
+                block.extend(strip_prefix(output) for output in got)
+                return
+            block.extend(strip_prefix(output) for output in got)
+            srv.send("tick sprint stop")
+            block.extend(strip_prefix(output) for output in srv.drain())
+            failures += 1
+            results.append(("sprint", command, sprint_timeout))
+
         for raw in scenario.read_text(encoding="utf-8").splitlines():
             line = raw.strip()
             if not line:
@@ -355,21 +554,40 @@ def run(
             elif line.startswith("!wait"):
                 seconds = float(line.split()[1])
                 time.sleep(seconds)
-                srv.drain(settle=0.2, limit=1)
-                results.append(("wait", seconds))
+                last = [strip_prefix(output) for output in srv.drain(settle=0.2)]
+                collected(last)
+                results.append(("wait", seconds, last))
+            elif line.startswith("!allow-console"):
+                allowed.append(line[len("!allow-console") :].strip())
+            elif line.startswith("!sprint-timeout"):
+                sprint_timeout = float(line.split()[1])
             elif line.startswith("!expect"):
+                finish_sprint()
                 text = line[len("!expect") :].strip()
                 ok = any(text in output for output in last)
                 failures += not ok
                 results.append(("expect", text, ok))
             elif line.startswith("!client"):
+                finish_sprint()
                 said = mcclient.scenario_line(clients, server_port(server), line)
                 last = said + [strip_prefix(output) for output in srv.drain()]
+                collected(last)
                 results.append(("cmd", line, last))
             else:
+                if line.startswith("tick sprint stop"):
+                    sprint = None
+                else:
+                    finish_sprint()
                 srv.send(line)
                 last = [strip_prefix(output) for output in srv.drain()]
+                collected(last)
                 results.append(("cmd", line, last))
+                if re.match(r"tick sprint \d", line) and any(
+                    SPRINT_START in output for output in last
+                ):
+                    sprint = (line, last)
+                    collected(last)
+        finish_sprint()
     except (RuntimeError, TimeoutError, OSError, ValueError, IndexError) as error:
         results.append(("#", f"ABORTED: {error!r}"))
         failures += 1
@@ -383,23 +601,41 @@ def run(
         if item[0] == "#":
             lines += [f"## {item[1]}", ""]
         elif item[0] == "wait":
-            lines += [f"(wait {item[1]}s)", ""]
+            lines += [f"(wait {item[1]}s)"]
+            lines += [f"    {output}" for output in item[2]]
+            lines += [""]
         elif item[0] == "expect":
             lines += [f"{'PASS' if item[2] else 'FAIL'}: expected `{item[1]}`", ""]
+        elif item[0] == "sprint":
+            lines += [
+                f"FAIL: `{item[1]}` did not finish within {item[2]:.0f}s and was"
+                " stopped; its ms per tick is invalid",
+                "",
+            ]
         else:
             lines += [f"> {item[1]}"]
             lines += [f"    {output}" for output in item[2]] or ["    (no output)"]
             lines += [""]
-    errors = [l for l in srv.log if "ERROR" in l or "WARN" in l]
-    lines += (
-        ["## Console errors and warnings", ""] + [f"    {l}" for l in errors] + [""]
+    extra, allowed_lines, baseline = console_problems(srv.log, allowed)
+    errors = sum(1 for _, error in extra if error)
+    warnings = len(extra) - errors
+    console_failures = errors + (0 if allow_warn else warnings)
+    lines += ["## Console errors and warnings", ""]
+    if extra:
+        lines += ["Not in the baseline:", ""]
+        lines += [f"    {'ERROR' if error else 'WARN '} {text}" for text, error in extra]
+        lines += [""]
+    if allowed_lines:
+        lines += ["Allowed by the scenario:", ""]
+        lines += [f"    {text}" for text in allowed_lines] + [""]
+    lines += [f"{len(baseline)} baseline line(s) (BASELINE_CONSOLE), in the .log", ""]
+    summary = (
+        f"{failures} failed expectation(s); {errors} console error(s) and"
+        f" {warnings} warning(s) not in the baseline"
+        + (" (warnings allowed)" if allow_warn and warnings else "")
+        + f"; {len(allowed_lines)} allowed, {len(baseline)} baseline"
     )
-    lines += [
-        "## Summary",
-        "",
-        f"{failures} failed expectation(s); {len(errors)} console error/warning line(s)",
-        "",
-    ]
+    lines += ["## Summary", "", summary, ""]
     report.with_suffix(".md").write_text(
         "\n".join(lines), encoding="utf-8", newline="\n"
     )
@@ -407,13 +643,16 @@ def run(
         "\n".join(srv.log) + "\n", encoding="utf-8", newline="\n"
     )
     print(f"report: {report.with_suffix('.md')}")
-    print(
-        f"{failures} failed expectation(s); {len(errors)} console error/warning line(s)"
-    )
+    print(summary)
     for item in results:
         if item[0] == "expect" and not item[2]:
             print(f"FAIL: {item[1]}")
-    return 1 if failures else 0
+        elif item[0] == "sprint":
+            print(f"FAIL: `{item[1]}` did not finish within {item[2]:.0f}s")
+    for text, error in extra:
+        if error or not allow_warn:
+            print(f"FAIL: console {'ERROR' if error else 'WARN'}: {text}")
+    return 1 if failures or console_failures else 0
 
 
 def main(argv: list[str]) -> int:
@@ -423,13 +662,16 @@ def main(argv: list[str]) -> int:
     if len(argv) >= 3 and argv[1] == "setup-carpet":
         setup_carpet(pathlib.Path(argv[2]))
         return 0
+    if len(argv) >= 3 and argv[1] == "kill":
+        return kill(pathlib.Path(argv[2]))
     if len(argv) >= 4 and argv[1] == "run":
         server = pathlib.Path(argv[2])
         scenario = pathlib.Path(argv[3])
         packs: list[pathlib.Path] = []
-        report = pathlib.Path(argv[3]).with_suffix("")
+        report = server / "reports" / scenario.stem
         rest = argv[4:]
         fresh_world = False
+        allow_warn = False
         while rest:
             flag = rest.pop(0)
             if flag == "--pack":
@@ -438,9 +680,20 @@ def main(argv: list[str]) -> int:
                 report = pathlib.Path(rest.pop(0))
             elif flag == "--fresh-world":
                 fresh_world = True
+            elif flag == "--allow-warn":
+                allow_warn = True
             else:
                 sys.exit(f"unknown flag {flag}")
-        return run(server, scenario, packs, report, fresh_world)
+        for pack in packs:
+            if not pack.name.startswith(PACK_PREFIX):
+                sys.exit(
+                    f"--pack {pack}: the directory must be named {PACK_PREFIX}*, so that"
+                    f" the next run replaces it; copy or build it as"
+                    f" {pack.parent / (PACK_PREFIX + pack.name)}"
+                )
+            if not pack.is_dir():
+                sys.exit(f"--pack {pack}: not a directory")
+        return run(server, scenario, packs, report, fresh_world, allow_warn)
     print(__doc__)
     return 2
 

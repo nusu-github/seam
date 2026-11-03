@@ -1,4 +1,4 @@
-# Chain cost of lowering variants (cost = 998 - #c under max_command_sequence_length 1000)
+# Chain cost of lowering variants (cost = 997 - #c under max_command_sequence_length 1000)
 # Server: Carpet (`setup-carpet`). Pack: `python tools/gen_opt_pack.py` then `--pack tools/packs/seam-test-opt`
 forceload add -32 -32 32 32
 !wait 2

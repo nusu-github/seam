@@ -6,6 +6,8 @@
 # packs are appended by name; a pack already listed in level.dat keeps its
 # place), so `datapack list` is printed and the load order is recorded,
 # not expected.
+# On a world of an earlier run the server warns that Bookshelf's entities at x -29999999.5 already exist
+!allow-console UUID of added entity already exists
 forceload add -32 -32 32 32
 !wait 1
 datapack list
