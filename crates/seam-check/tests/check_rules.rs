@@ -2093,3 +2093,11 @@ fn awaits_of_this_and_exits_from_attach_and_summon_are_followed() {
         );
     }
 }
+
+#[test]
+fn a_const_if_is_followed_like_an_if_for_the_first_segment() {
+    // D46 with D48: a `const if` whose branches all return ends the first
+    // segment as an `if` with an `else` does.
+    let body = "const FAST = 1\nentity Hero : Player { score c: int\n async fn g() { const if FAST > 0 { return } else { return }\n data get entity @s SelectedItem } }\ntick { for h in @a[Hero] { start h.g() } }\n";
+    assert_eq!(diagnosed(body), "", "{body}");
+}
