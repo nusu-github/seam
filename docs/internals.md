@@ -245,6 +245,7 @@ user-declared names:
 | Primary objective | `<ns>.seam` | Globals, parameters, locals, temporaries, constants, and control flags |
 | Entity ID objective | `<ns>.id` | Per-entity unique integer ID (allocated from `#$id` in `<ns>.seam`) |
 | Coroutine objectives | `<ns>.co.<fn>.pc`, `.wake`, `.<local>` | Per-entity coroutine program counter, wake timestamp, and persistent locals |
+| Poll generation objective | `<ns>.co.<fn>` | Per entity, the generation (`#<fn>.$gen`) in which its instance of a `poll every` coroutine was counted; named like the coroutine tag, which no local's objective can be |
 | Event objectives | `<ns>.ev.death`, `.leave`, `.epoch`, `.<criterion with : as + and / as ->` | Scoreboard criteria and world-epoch tracking for player event handlers |
 | Trigger objectives | `<ns>.t.<name>` | `trigger` objectives for `on trigger <name>` handlers |
 | Shadow objectives | `<ns>.prev.<field>` | Previous-tick score snapshots for `on change <field>` handlers |
@@ -252,9 +253,8 @@ user-declared names:
 | Class tags | `<ns>.<Class>` | Marks membership in `entity <Class>` |
 | Coroutine tags | `<ns>.co.<fn>` | Marks entities currently running coroutine `<fn>` |
 | Capture target tags | `<ns>.sel<n>` | Temporary tag used for one command when splicing a captured entity `${me}` |
-| Sweep index tag | `<ns>.sweep.in` | Marks an entity whose id is in `<ns>:seam ids`, so that a second `attach` does not append it again |
 | Field tags | `<field>` (or `<tag>` from `in "<tag>"`) | User `tag` fields on entity classes |
-| Value storage | `<ns>:seam` | Globals at `g.<name>`, locals/params at `f.<fn>.<name>`, float temps at `f.<fn>.$f<n>`, return values at `f.<fn>.$ret`, `old()` snapshots at `f.<fn>.$old.<name>`, record ids indexed for `sweep every` at `ids` (entries `{id: n}`, with a game-time stamp `miss` while the entity is missing), build hash at `$build` |
+| Value storage | `<ns>:seam` | Globals at `g.<name>`, locals/params at `f.<fn>.<name>`, float temps at `f.<fn>.$f<n>`, return values at `f.<fn>.$ret`, `old()` snapshots at `f.<fn>.$old.<name>`, record ids indexed for `sweep every` at `ids` (entries `{id: n}`, with a game-time stamp `miss` while the entity is missing), the entry `_rt/sweep` is moving at `$sweep`, build hash at `$build` |
 | Macro arg storage | `<ns>:seam/args` | Per-macro argument compound at `<fn>.m<n>` |
 | Recursion stack | `<ns>:seam/stack` | List `frames` (`frames[-1]` is the top frame) |
 | Entity records | `<ns>:seam/e/<id>` | Per-entity NBT storage record, one storage ID per entity ID |
@@ -283,8 +283,8 @@ segment (which cannot appear in a Seam identifier):
 - `#<fn>.$ok` — success flag for watched arithmetic in debug builds.
 - `#<fn>.$old.<name>` — entry snapshot for `old(expr)` in `ensures`.
 - `#<fn>.$cap<n>` — captured entity's `<ns>.id` value.
-- `#<fn>.$active` — active instance counter for entity coroutines declaring
-  `poll every <time>`.
+- `#<fn>.$active`, `#<fn>.$gen` — counted instances and generation of an
+  entity coroutine declaring `poll every <time>`.
 - `#<fn>.$pc`, `#<fn>.$wake`, `#<fn>.$running`, `#<fn>.$bound.<name>` — state
   registers for global coroutines (`this: none`).
 
@@ -316,9 +316,12 @@ which may return early or run out of chain.
     `<ns>:boss/new` adds `<ns>.Boss` and all ancestor class tags, sets every
     `score` field to its default, and—if the class has `nbt` fields—calls `<ns>:_rt/id` and
     `<ns>:boss/new.m0` to write initial `nbt` field values into
-    `<ns>:seam/e/$(id0)`. With `sweep every`, on a non-player class, `new.m0`
-    also appends `{id: n}` to `<ns>:seam ids` and tags the entity
-    `<ns>.sweep.in`; `attach.m0` does the same unless the tag is there.
+    `<ns>:seam/e/$(id0)`. With `sweep every`, on a class whose instance cannot
+    be a player, every macro that writes a record (`new.m0`, `attach.m0`, and
+    the macro of any statement that assigns an `nbt` field) starts with
+    `$execute unless data storage <ns>:seam/e/$(k) $ix store success storage <ns>:seam/e/$(k) $ix byte 1 run data modify storage <ns>:seam ids append value {id:$(k)}`:
+    the record's `$ix` says its id is in the index, and the sweep and the drop
+    remove it with the fields.
   - `attach Boss { ... }` lowers to
     `execute if entity @s[type=zombie] unless entity @s[tag=<ns>.Boss] run ...`,
     calling `<ns>:boss/attach`, which adds the class tags, initializes only
@@ -336,19 +339,26 @@ which may return early or run out of chain.
     `<ns>:<class>/drop.m0`, which executes
     `$data remove storage <ns>:seam/e/$(id0) <field>` for every `nbt` field in
     the class hierarchy. With `sweep every`, it removes every `nbt` field of
-    every non-player class and the index entry
+    every class whose instance cannot be a player, `$ix`, and the index entry
     (`$data remove storage <ns>:seam ids[{id:$(id0)}]`).
   - When `sweep every <period> [grace <grace>]` is declared, `<ns>:_rt/sweep`
-    reschedules itself, reads `#$now` and the length of `ids` into
+    reschedules itself, puts a leftover `$sweep` back through the macro
+    `_rt/sweep.heal` (`$execute unless data storage <ns>:seam ids[{id:$(id)}] run ... append from storage <ns>:seam $sweep`,
+    then removes `$sweep`), reads `#$now` and the length of `ids` into
     `#$sweep.n`, and calls `_rt/sweep.one` 32 times (unrolled, so the cost of a
     run is a constant), each guarded by `#$sweep.n matches 1..`. A call takes
     the first entry: the macro `_rt/sweep.test` stores into `#$sweep.here`
     whether `@e[scores={<ns>.id=$(id)},limit=1]` finds it. Found, the entry
     loses its `miss` stamp; missing (`_rt/sweep.miss`), it gets `miss = #$now`
-    if it has none, and when `miss - #$now <= -grace`, the macro
-    `_rt/sweep.drop` removes every `nbt` field of every non-player class from
-    `<ns>:seam/e/$(id)` and the entry. An entry that stays moves to the back
-    of `ids`, so the next run takes the next 32.
+    if it has none; `#$sweep.age = miss - #$now`, less 2147483647 when positive
+    (a stamp from before the game time wrapped), and when it is `..-grace`,
+    the macro `_rt/sweep.drop` removes every `nbt` field of every class whose
+    instance cannot be a player, and `$ix`, from `<ns>:seam/e/$(id)`, and the
+    entry. An entry that stays moves to the back of `ids` in four commands,
+    `$sweep` set from `ids[0]`, `ids[0]` removed, `$sweep` appended, `$sweep`
+    removed, so the next run takes the next 32; a cut at any point between
+    them leaves the entry in `ids`, in `$sweep`, or both, and the heal at the
+    start of the next run keeps one.
 - **Captures:**
   When `let me = this` is used inside an inner entity binding:
   1. Before entering the fork, the outer executor is assigned an ID if needed
@@ -554,12 +564,16 @@ An `async fn` compiles to a game-time-driven state machine:
   `<fn>.poll` with `1t replace` (so a single poll per tick serves all polling
   instances). Both `.wake` and `.poll` read `time query gametime` into `#$now`
   and resume every active instance whose `wake <= #$now`.
-- **`poll every <period>`:** The start adds one to `#<fn>.$active` unless the
-  entity already has the coroutine's tag, and the end of the instance becomes
-  `function <fn>.end`, which removes one when the tag is there (and the count
-  is above 0), then the tag. `cancel` and a whole-statement `kill` of an owner
-  of a related non-player class call `<fn>.end` too; `_rt/rebuild` sets the
-  count to 0. The periodic entry `<fn>.every` is
+- **`poll every <period>`:** The start adds one to `#<fn>.$active` unless
+  `@s <ns>.co.<fn>` equals `#<fn>.$gen`, then copies the generation into it.
+  The end of the instance becomes `function <fn>.end`, which removes one when
+  the two are equal, resets `@s <ns>.co.<fn>` and removes the tag. `cancel`
+  calls `<fn>.end`; a whole-statement `kill` of the executor calls it for
+  every `poll every` coroutine whose owner cannot be a player and whose
+  vanilla type is the executor class's, or the executor class has none.
+  `_rt/rebuild` sets the count to 0 and adds one to `#<fn>.$gen` (the first
+  load of a build runs it, so the generation is set before any start). The
+  periodic entry `<fn>.every` is
   `schedule function <ns>:<fn>.every <period> replace` followed by
   `execute if score #<fn>.$active <ns>.seam matches 1.. run function <ns>:<fn>.wake`.
   `.wake` is never rescheduled with `replace`: the game keys a pending

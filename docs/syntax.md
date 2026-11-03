@@ -70,7 +70,7 @@ import "lib/zone"       // lib/zone.seam (inherits namespace `arena`)
 |---|---|---|
 | **Import** | `import "<path>"` | Includes another `.seam` file relative to the current file (`.seam` extension optional). Placed at the top of the file after `namespace`. |
 | **Entity class** | `entity Name [: Parent] { ... }` | Declares an entity class with fields, invariants, `on change` handlers, and methods ([Section 3](#_3-entities)). |
-| **Function** | `[async] fn name(...) [-> type] [when expr] [row] [poll every <time>] { ... }` | Declares a free function or coroutine ([Section 4](#_4-functions)). |
+| **Function** | `[async] fn name(...) [-> type] [when expr] [row] [clauses, poll every <time>] { ... }` | Declares a free function or coroutine ([Section 4](#_4-functions)). |
 | **External function** | `extern fn [#]ns:path() [-> int] [row] [cost <= N]` | Declares a function or `#function_tag` from another data pack ([Section 4](#_4-functions)). |
 | **Global variable** | `score x: int [in "..."] = 0`<br>`nbt s: string = "hi"` | Declares a pack-wide scoreboard or storage variable ([Section 5](#_5-globals-and-constants)). |
 | **Constant** | `const NAME [: type] = expr` | Declares a compile-time constant ([Section 5](#_5-globals-and-constants)). |
@@ -143,7 +143,7 @@ extern fn #bs.math:sin() cost <= 18
 ### Signature syntax
 
 ```ebnf
-[ async ] fn name ( [ param, ... ] ) [ -> type ] [ when expr ] [ row ] [ poll every TIME ] { clause } block
+[ async ] fn name ( [ param, ... ] ) [ -> type ] [ when expr ] [ row ] { clause | poll every TIME } block
 extern fn [ "#" ] resource ( ) [ -> "int" ] [ row ] [ "cost" "<=" INT ]
 ```
 
@@ -155,8 +155,8 @@ extern fn [ "#" ] resource ( ) [ -> "int" ] [ row ] [ "cost" "<=" INT ]
    - `at` or `at this` — Required execution position (`at` requires any valid position; `at this` requires the current executor's own position and rotation, and is supported on both synchronous functions and entity `async fn` coroutines).
    - `in <dimension>` — Required dimension (e.g. `in minecraft:the_nether`; not allowed on `async fn`).
    - Omitting the row requires no context (`{ this: none, at: none, in: any }`). `tick`, `load`, and `every` cannot declare a row.
-5. **Unloaded coroutine polling (`poll every <time>`):** Optional on an entity `async fn` that awaits ([spec 3.8](spec.md#_3-8-multi-tick-control-flow-flat-async)); an error on a synchronous function and on a global coroutine. A periodic function `<fn>.every` calls the wake dispatcher every `<time>` while `#<fn>.$active` (the running instances) is above 0, so an instance whose wake passed while it was unloaded resumes within `<time>` of being loaded again. `.wake` itself keeps its `append` schedule.
-6. **Contract & cost clauses ([spec 3.7](spec.md#_3-7-contracts)):** Follow the row in any order:
+5. **Unloaded coroutine polling (`poll every <time>`):** Optional on an entity `async fn` that awaits ([spec 3.8](spec.md#_3-8-multi-tick-control-flow-flat-async)), once, anywhere among the clauses of item 6; an error on a synchronous function and on a global coroutine, and a warning where a coroutine without it awaits one with it (the awaited body is inlined into the caller's instance). A periodic function `<fn>.every` calls the wake dispatcher every `<time>` while `#<fn>.$active` (the running instances) is above 0, so an instance whose wake passed while it was unloaded resumes within `<time>` of being loaded again. `.wake` itself keeps its `append` schedule.
+6. **Contract & cost clauses ([spec 3.7](spec.md#_3-7-contracts)):** Follow the row in any order, `poll every` among them:
 
 | Clause | Allowed on | Meaning |
 |---|---|---|
@@ -513,8 +513,8 @@ field       = "score" ident [ ":" ( "int" | "bool" | ident ) ] [ "in" STRING ] [
 change_hdl  = "on" "change" ident [ "at" "this" ] [ "cost" "<=" INT ] block ;
 
 function    = [ "async" ] "fn" ident "(" [ param { "," param } ] ")"
-              [ "->" type ] [ "when" expr ] [ row ] [ "poll" "every" TIME ]
-              { clause } block ;
+              [ "->" type ] [ "when" expr ] [ row ]
+              { clause | "poll" "every" TIME } block ;
 extern_fn   = "extern" "fn" [ "#" ] resource "(" ")"
               [ "->" "int" ] [ row ] [ "cost" "<=" INT ] NL ;
 param       = ident ":" type ;
