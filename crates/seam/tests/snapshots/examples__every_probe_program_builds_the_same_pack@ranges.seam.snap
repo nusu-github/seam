@@ -1,0 +1,282 @@
+---
+source: crates/seam/tests/examples.rs
+expression: packs(path)
+input_file: tools/programs/ranges.seam
+---
+######## release
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "rg:load"
+  ]
+}
+
+==> data/rg/function/beyond.mcfunction <==
+# rg:beyond  {}
+scoreboard players set #n rg.seam 0
+scoreboard players set #beyond.$t0 rg.seam 0
+execute if score #beyond.$t0 rg.seam matches 1 run scoreboard players add #n rg.seam 1
+scoreboard players set #beyond.$t1 rg.seam 0
+execute unless score #beyond.$t1 rg.seam matches 1 run scoreboard players add #n rg.seam 10
+
+==> data/rg/function/dir/attach.mcfunction <==
+# rg:dir/attach  { this: Dir }
+tag @s add rg.Dir
+
+==> data/rg/function/dir/new.mcfunction <==
+# rg:dir/new  { this: Dir, at: this }
+tag @s add rg.Dir
+
+==> data/rg/function/here.mcfunction <==
+# rg:here  { at }
+execute store result score #here.$t0 rg.seam if entity @e[type=marker,tag=rg.Spot,distance=0..]
+scoreboard players operation #n rg.seam = #here.$t0 rg.seam
+
+==> data/rg/function/joined.mcfunction <==
+# rg:joined  {}
+execute store result score #joined.$t0 rg.seam if entity @e[type=marker,tag=rg.Spot,scores={f=1..,g=2..}]
+scoreboard players operation #n rg.seam = #joined.$t0 rg.seam
+
+==> data/rg/function/joined_blank.mcfunction <==
+# rg:joined_blank  {}
+execute store result score #joined_blank.$t0 rg.seam if entity @e[type=marker,tag=rg.Spot,scores={f=1..,g=..2147483647}]
+scoreboard players operation #n rg.seam = #joined_blank.$t0 rg.seam
+
+==> data/rg/function/levels.mcfunction <==
+# rg:levels  {}
+execute store result score #levels.$t0 rg.seam if entity @a[level=0..10]
+scoreboard players operation #n rg.seam = #levels.$t0 rg.seam
+
+==> data/rg/function/load.mcfunction <==
+# rg:load  {}
+scoreboard objectives add f dummy
+scoreboard objectives add g dummy
+scoreboard objectives add rg.seam dummy
+execute unless score #n rg.seam = #n rg.seam run scoreboard players set #n rg.seam 0
+execute unless score #big rg.seam = #big rg.seam run scoreboard players set #big rg.seam 0
+
+==> data/rg/function/near.mcfunction <==
+# rg:near  { at }
+execute store result score #near.$t0 rg.seam if entity @e[type=marker,tag=rg.Spot,distance=0..3]
+scoreboard players operation #n rg.seam = #near.$t0 rg.seam
+
+==> data/rg/function/pitch_band.mcfunction <==
+# rg:pitch_band  {}
+execute store result score #pitch_band.$t0 rg.seam if entity @e[type=marker,tag=rg.Dir,x_rotation=-50..40]
+scoreboard players operation #n rg.seam = #pitch_band.$t0 rg.seam
+
+==> data/rg/function/pitch_down.mcfunction <==
+# rg:pitch_down  {}
+execute store result score #pitch_down.$t0 rg.seam if entity @e[type=marker,tag=rg.Dir,x_rotation=0..90]
+scoreboard players operation #n rg.seam = #pitch_down.$t0 rg.seam
+
+==> data/rg/function/pitch_steep.mcfunction <==
+# rg:pitch_steep  {}
+execute store result score #pitch_steep.$t0 rg.seam if entity @e[type=marker,tag=rg.Dir,x_rotation=45..-45]
+scoreboard players operation #n rg.seam = #pitch_steep.$t0 rg.seam
+
+==> data/rg/function/pitch_up.mcfunction <==
+# rg:pitch_up  {}
+execute store result score #pitch_up.$t0 rg.seam if entity @e[type=marker,tag=rg.Dir,x_rotation=-90..0]
+scoreboard players operation #n rg.seam = #pitch_up.$t0 rg.seam
+
+==> data/rg/function/ring.mcfunction <==
+# rg:ring  { at }
+execute store result score #ring.$t0 rg.seam if entity @e[type=marker,tag=rg.Spot,distance=1..5]
+scoreboard players operation #n rg.seam = #ring.$t0 rg.seam
+
+==> data/rg/function/spot/attach.mcfunction <==
+# rg:spot/attach  { this: Spot }
+tag @s add rg.Spot
+execute unless score @s f = @s f run scoreboard players set @s f 0
+execute unless score @s g = @s g run scoreboard players set @s g 0
+
+==> data/rg/function/spot/new.mcfunction <==
+# rg:spot/new  { this: Spot, at: this }
+tag @s add rg.Spot
+scoreboard players set @s f 0
+scoreboard players set @s g 0
+
+==> data/rg/function/yaw_all.mcfunction <==
+# rg:yaw_all  {}
+execute store result score #yaw_all.$t0 rg.seam if entity @e[type=marker,tag=rg.Dir]
+scoreboard players operation #n rg.seam = #yaw_all.$t0 rg.seam
+
+==> data/rg/function/yaw_east.mcfunction <==
+# rg:yaw_east  {}
+execute store result score #yaw_east.$t0 rg.seam if entity @e[type=marker,tag=rg.Dir,y_rotation=-180..0]
+scoreboard players operation #n rg.seam = #yaw_east.$t0 rg.seam
+
+==> data/rg/function/yaw_north.mcfunction <==
+# rg:yaw_north  {}
+execute store result score #yaw_north.$t0 rg.seam if entity @e[type=marker,tag=rg.Dir,y_rotation=170..-170]
+scoreboard players operation #n rg.seam = #yaw_north.$t0 rg.seam
+
+==> data/rg/function/yaw_west.mcfunction <==
+# rg:yaw_west  {}
+execute store result score #yaw_west.$t0 rg.seam if entity @e[type=marker,tag=rg.Dir,y_rotation=90..180]
+scoreboard players operation #n rg.seam = #yaw_west.$t0 rg.seam
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "rg (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}
+
+######## debug
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "rg:load"
+  ]
+}
+
+==> data/rg/function/_dbg/beyond.arith.1.mcfunction <==
+# rg:_dbg/beyond.arith.1  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"beyond: n + 10 overflowed or divided by zero; the result is 0"}]
+
+==> data/rg/function/_dbg/beyond.arith.mcfunction <==
+# rg:_dbg/beyond.arith  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"beyond: n + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/rg/function/beyond.0.mcfunction <==
+# rg:beyond.0  {}
+execute store success score #beyond.$ok rg.seam store result score #n rg.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#n"},score:"rg.seam"},1]}
+execute if score #beyond.$ok rg.seam matches 0 run function rg:_dbg/beyond.arith
+
+==> data/rg/function/beyond.1.mcfunction <==
+# rg:beyond.1  {}
+execute store success score #beyond.$ok rg.seam store result score #n rg.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#n"},score:"rg.seam"},10]}
+execute if score #beyond.$ok rg.seam matches 0 run function rg:_dbg/beyond.arith.1
+
+==> data/rg/function/beyond.mcfunction <==
+# rg:beyond  {}
+scoreboard players set #n rg.seam 0
+scoreboard players set #beyond.$t0 rg.seam 0
+execute if score #beyond.$t0 rg.seam matches 1 run function rg:beyond.0
+scoreboard players set #beyond.$t1 rg.seam 0
+execute unless score #beyond.$t1 rg.seam matches 1 run function rg:beyond.1
+
+==> data/rg/function/dir/attach.mcfunction <==
+# rg:dir/attach  { this: Dir }
+tag @s add rg.Dir
+
+==> data/rg/function/dir/new.mcfunction <==
+# rg:dir/new  { this: Dir, at: this }
+tag @s add rg.Dir
+
+==> data/rg/function/here.mcfunction <==
+# rg:here  { at }
+execute store result score #here.$t0 rg.seam if entity @e[type=marker,tag=rg.Spot,distance=0..]
+scoreboard players operation #n rg.seam = #here.$t0 rg.seam
+
+==> data/rg/function/joined.mcfunction <==
+# rg:joined  {}
+execute store result score #joined.$t0 rg.seam if entity @e[type=marker,tag=rg.Spot,scores={f=1..,g=2..}]
+scoreboard players operation #n rg.seam = #joined.$t0 rg.seam
+
+==> data/rg/function/joined_blank.mcfunction <==
+# rg:joined_blank  {}
+execute store result score #joined_blank.$t0 rg.seam if entity @e[type=marker,tag=rg.Spot,scores={f=1..,g=..2147483647}]
+scoreboard players operation #n rg.seam = #joined_blank.$t0 rg.seam
+
+==> data/rg/function/levels.mcfunction <==
+# rg:levels  {}
+execute store result score #levels.$t0 rg.seam if entity @a[level=0..10]
+scoreboard players operation #n rg.seam = #levels.$t0 rg.seam
+
+==> data/rg/function/load.mcfunction <==
+# rg:load  {}
+scoreboard objectives add f dummy
+scoreboard objectives add g dummy
+scoreboard objectives add rg.seam dummy
+execute unless score #n rg.seam = #n rg.seam run scoreboard players set #n rg.seam 0
+execute unless score #big rg.seam = #big rg.seam run scoreboard players set #big rg.seam 0
+
+==> data/rg/function/near.mcfunction <==
+# rg:near  { at }
+execute store result score #near.$t0 rg.seam if entity @e[type=marker,tag=rg.Spot,distance=0..3]
+scoreboard players operation #n rg.seam = #near.$t0 rg.seam
+
+==> data/rg/function/pitch_band.mcfunction <==
+# rg:pitch_band  {}
+execute store result score #pitch_band.$t0 rg.seam if entity @e[type=marker,tag=rg.Dir,x_rotation=-50..40]
+scoreboard players operation #n rg.seam = #pitch_band.$t0 rg.seam
+
+==> data/rg/function/pitch_down.mcfunction <==
+# rg:pitch_down  {}
+execute store result score #pitch_down.$t0 rg.seam if entity @e[type=marker,tag=rg.Dir,x_rotation=0..90]
+scoreboard players operation #n rg.seam = #pitch_down.$t0 rg.seam
+
+==> data/rg/function/pitch_steep.mcfunction <==
+# rg:pitch_steep  {}
+execute store result score #pitch_steep.$t0 rg.seam if entity @e[type=marker,tag=rg.Dir,x_rotation=45..-45]
+scoreboard players operation #n rg.seam = #pitch_steep.$t0 rg.seam
+
+==> data/rg/function/pitch_up.mcfunction <==
+# rg:pitch_up  {}
+execute store result score #pitch_up.$t0 rg.seam if entity @e[type=marker,tag=rg.Dir,x_rotation=-90..0]
+scoreboard players operation #n rg.seam = #pitch_up.$t0 rg.seam
+
+==> data/rg/function/ring.mcfunction <==
+# rg:ring  { at }
+execute store result score #ring.$t0 rg.seam if entity @e[type=marker,tag=rg.Spot,distance=1..5]
+scoreboard players operation #n rg.seam = #ring.$t0 rg.seam
+
+==> data/rg/function/spot/attach.mcfunction <==
+# rg:spot/attach  { this: Spot }
+tag @s add rg.Spot
+execute unless score @s f = @s f run scoreboard players set @s f 0
+execute unless score @s g = @s g run scoreboard players set @s g 0
+
+==> data/rg/function/spot/new.mcfunction <==
+# rg:spot/new  { this: Spot, at: this }
+tag @s add rg.Spot
+scoreboard players set @s f 0
+scoreboard players set @s g 0
+
+==> data/rg/function/yaw_all.mcfunction <==
+# rg:yaw_all  {}
+execute store result score #yaw_all.$t0 rg.seam if entity @e[type=marker,tag=rg.Dir]
+scoreboard players operation #n rg.seam = #yaw_all.$t0 rg.seam
+
+==> data/rg/function/yaw_east.mcfunction <==
+# rg:yaw_east  {}
+execute store result score #yaw_east.$t0 rg.seam if entity @e[type=marker,tag=rg.Dir,y_rotation=-180..0]
+scoreboard players operation #n rg.seam = #yaw_east.$t0 rg.seam
+
+==> data/rg/function/yaw_north.mcfunction <==
+# rg:yaw_north  {}
+execute store result score #yaw_north.$t0 rg.seam if entity @e[type=marker,tag=rg.Dir,y_rotation=170..-170]
+scoreboard players operation #n rg.seam = #yaw_north.$t0 rg.seam
+
+==> data/rg/function/yaw_west.mcfunction <==
+# rg:yaw_west  {}
+execute store result score #yaw_west.$t0 rg.seam if entity @e[type=marker,tag=rg.Dir,y_rotation=90..180]
+scoreboard players operation #n rg.seam = #yaw_west.$t0 rg.seam
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "rg (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}

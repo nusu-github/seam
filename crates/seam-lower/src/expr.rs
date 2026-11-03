@@ -917,9 +917,7 @@ impl Lowerer<'_> {
             return Ok(if value != 0 {
                 Test::default()
             } else {
-                let temp = fx.temp();
-                fx.emit(set(&temp, 0));
-                Test::single(matches(&temp, "1"))
+                never(fx)
             });
         }
         match expr {
@@ -1032,9 +1030,7 @@ impl Lowerer<'_> {
                     Value::Const(value) => Ok(if value != 0 {
                         Test::default()
                     } else {
-                        let temp = fx.temp();
-                        fx.emit(set(&temp, 0));
-                        Test::single(matches(&temp, "1"))
+                        never(fx)
                     }),
                     Value::Nbt(..) | Value::Float(_) | Value::Str(_) => {
                         unreachable!("normalized above")
@@ -1111,9 +1107,9 @@ impl Lowerer<'_> {
             other => other,
         };
         match (left, right) {
-            (Value::Score(score), Value::Const(value)) => Ok(range_test(&score, op, value)),
+            (Value::Score(score), Value::Const(value)) => Ok(range_test(fx, &score, op, value)),
             (Value::Const(value), Value::Score(score)) => {
-                Ok(range_test(&score, flipped(op), value))
+                Ok(range_test(fx, &score, flipped(op), value))
             }
             (Value::Score(a), Value::Score(b)) => Ok(match op {
                 BinaryOp::Ne => Test {
@@ -1134,7 +1130,7 @@ impl Lowerer<'_> {
             (Value::Const(a), Value::Const(b)) => {
                 let temp = fx.temp();
                 fx.emit(set(&temp, a));
-                Ok(range_test(&temp, op, b))
+                Ok(range_test(fx, &temp, op, b))
             }
             _ => Err(Failed),
         }
@@ -1429,8 +1425,22 @@ impl Lowerer<'_> {
     }
 }
 
-fn range_test(score: &Score, op: BinaryOp, value: i32) -> Test {
+/// A test that never holds, and whose negation always does: a temporary
+/// set to 0, tested for 1.
+fn never(fx: &mut FnLower) -> Test {
+    let temp = fx.temp();
+    fx.emit(set(&temp, 0));
+    Test::single(matches(&temp, "1"))
+}
+
+/// `score op value` as `score ... matches`. No score lies beyond the 32 bits,
+/// and vanilla refuses to read a range that does, so `hp > 2147483647` and
+/// `hp < -2147483648` never hold.
+fn range_test(fx: &mut FnLower, score: &Score, op: BinaryOp, value: i32) -> Test {
     let cmp = cmp_of(op).unwrap_or(Cmp::Ge);
+    if matches!((cmp, value), (Cmp::Gt, i32::MAX) | (Cmp::Lt, i32::MIN)) {
+        return never(fx);
+    }
     Test {
         conds: vec![(
             matches(score, seam_mc::range::int(cmp, value)),

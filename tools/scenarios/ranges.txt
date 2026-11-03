@@ -1,0 +1,101 @@
+# Selector ranges (D45) on the vanilla server: six markers of `Dir` at known yaws and pitches, four of `Spot` at 0, 2, 4 and 6 blocks. The old forms vanilla refuses or reads otherwise, then the forms the compiler writes now.
+# Server: vanilla (`setup`). Pack: `cargo run -p seam-cli -- build tools/programs/ranges.seam -o target/seam-rg`, then `--pack target/seam-rg`; run with `--fresh-world`.
+forceload add -32 -32 32 32
+!wait 2
+kill @e[type=!player]
+summon marker 0 -60 20 {Tags:["rg.Dir"],Rotation:[0f,-45f]}
+summon marker 0 -60 20 {Tags:["rg.Dir"],Rotation:[90f,0f]}
+summon marker 0 -60 20 {Tags:["rg.Dir"],Rotation:[175f,30f]}
+summon marker 0 -60 20 {Tags:["rg.Dir"],Rotation:[-175f,60f]}
+summon marker 0 -60 20 {Tags:["rg.Dir"],Rotation:[-90f,90f]}
+summon marker 0 -60 20 {Tags:["rg.Dir"],Rotation:[180f,-90f]}
+summon marker 0 -60 0 {Tags:["rg.Spot","s0"]}
+summon marker 2 -60 0 {Tags:["rg.Spot","s2"]}
+summon marker 4 -60 0 {Tags:["rg.Spot","s4"]}
+summon marker 6 -60 0 {Tags:["rg.Spot","s6"]}
+!wait 1
+execute if entity @e[type=marker,tag=rg.Dir]
+!expect Count: 6
+scoreboard players set @e[tag=s0] f 1
+scoreboard players set @e[tag=s0] g 2
+scoreboard players set @e[tag=s2] f 1
+scoreboard players set @e[tag=s2] g 1
+scoreboard players set @e[tag=s4] f 0
+scoreboard players set @e[tag=s4] g 5
+scoreboard players set @e[tag=s6] f 3
+scoreboard players set @e[tag=s6] g 3
+# Old forms: an open rotation end reads as 0 or 359, and -180..180 wraps to -180..-180
+execute if entity @e[type=marker,tag=rg.Dir,x_rotation=..0]
+!expect Count: 1
+execute if entity @e[type=marker,tag=rg.Dir,x_rotation=0..]
+!expect Count: 6
+execute if entity @e[type=marker,tag=rg.Dir,y_rotation=-180..180]
+!expect Count: 1
+# Old forms vanilla refuses: a key written twice, a negative distance or level, a score range beyond 32 bits
+execute if entity @e[type=marker,distance=..5,distance=1..]
+!expect isn't applicable here
+execute if entity @e[type=marker,x_rotation=-30..,x_rotation=..30]
+!expect isn't applicable here
+execute if entity @e[type=marker,scores={f=1..},scores={g=2..}]
+!expect isn't applicable here
+execute if entity @e[type=marker,distance=-1..3]
+!expect Distance cannot be negative
+execute if entity @a[level=..-1]
+!expect Level shouldn't be negative
+execute if score #n rg.seam matches 2147483648..
+!expect 2147483648
+# Rotations: both ends written, the whole yaw extent left out, the arc across 180
+function rg:pitch_up
+scoreboard players get #n rg.seam
+!expect has 3
+function rg:pitch_down
+scoreboard players get #n rg.seam
+!expect has 4
+function rg:yaw_all
+scoreboard players get #n rg.seam
+!expect has 6
+function rg:yaw_west
+scoreboard players get #n rg.seam
+!expect has 3
+function rg:yaw_east
+scoreboard players get #n rg.seam
+!expect has 4
+function rg:yaw_north
+scoreboard players get #n rg.seam
+!expect has 3
+function rg:pitch_band
+scoreboard players get #n rg.seam
+!expect has 3
+# The pitch's arc across 180: steeper than 45 up or down
+function rg:pitch_steep
+scoreboard players get #n rg.seam
+!expect has 4
+# Distance: a negative low end raised to 0, two tests as one range
+execute positioned 0 -60 0 run function rg:near
+scoreboard players get #n rg.seam
+!expect has 2
+execute positioned 0 -60 0 run function rg:ring
+scoreboard players get #n rg.seam
+!expect has 2
+execute positioned 0 -60 0 run function rg:here
+scoreboard players get #n rg.seam
+!expect has 4
+# Level: `level=0..10` loads (no player is on)
+scoreboard players set #n rg.seam 7
+function rg:levels
+scoreboard players get #n rg.seam
+!expect has 0
+# A `scores` written out joins the score field's test: s0 (1, 2) and s6 (3, 3) pass
+function rg:joined
+scoreboard players get #n rg.seam
+!expect has 2
+# Blanks for commas and an end beyond 32 bits, read as vanilla reads them: s0, s2 and s6 have f >= 1
+function rg:joined_blank
+scoreboard players get #n rg.seam
+!expect has 3
+execute if entity @e[type=marker,scores={ f=1.. g=2.. }]
+!expect Count: 2
+# Score tests beyond 32 bits in a body: never, and its negation always
+function rg:beyond
+scoreboard players get #n rg.seam
+!expect has 10

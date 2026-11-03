@@ -213,6 +213,16 @@ Java Edition 26.3 server mechanics:
     persist.
   - Selector ranges (`distance=..10`) are closed intervals; `x`, `y`, `z`, `dx`,
     `dy`, `dz` take single floating-point numbers rather than ranges.
+  - A selector takes each of `distance`, `level`, `x_rotation`, `y_rotation`
+    and `scores` once ("Option 'distance' isn't applicable here"), and
+    `scores={...}` keeps the last range of an objective written twice.
+    `distance` and `level` refuse a negative end. The rotation keys read their
+    ends as `float`, an open low end as 0 and an open high end as 359, and wrap
+    both ends and the entity's angle with `Mth.wrapDegrees` into -180..180; a
+    low end above the high end is the arc across ±180, so `x_rotation=..0`
+    matches a pitch of 0 only and `y_rotation=-180..180` a yaw of -180 only
+    (`EntitySelectorParser.createRotationPredicate`). The pitch itself stays in
+    -90..90 (`Entity.setXRot`).
   - Selectors with `distance`, `dx`/`dy`/`dz`, or `x`/`y`/`z` match only
     entities in the current execution dimension. `@n`, `sort`, `limit`, and
     rotation keys do not filter by dimension, comparing raw coordinates across

@@ -2428,3 +2428,80 @@ selector. Hoisting only the forms the design listed: the rule over MIR is smalle
 and its condition, one command under the fork, is what makes it exact. Recording
 the base selector of each narrowed fork in `Program`: it serves only the forks
 the compiler narrows.
+
+## D45. Selector range keys: one argument a key, no negative end, both rotation ends (2026-11-03)
+
+Context. The review of D44 found four older defects in how a selector's range
+keys and score tests reach vanilla, each read off the 26.3 jar and confirmed on
+the server (`tools/scenarios/ranges.txt`). `EntitySelectorOptions` refuses an
+option already set ("Option 'distance' isn't applicable here"), so
+`distance <= 5, distance >= 1` wrote a function that does not load, and so did a
+`scores = {...}` next to a score field's test, which wrote two `scores`.
+`distance` and `level` refuse a negative end ("Distance cannot be negative",
+"Level shouldn't be negative"), and `level < 0` wrote `level=..-1`. The rotation
+keys read their ends with `MinMaxBounds$FloatDegrees`, and
+`EntitySelectorParser.createRotationPredicate` takes an open low end as 0 and an
+open high end as 359, wraps both and the entity's angle into -180..180 with
+`Mth.wrapDegrees`, and reads a low end above the high end as the arc across
+±180: `x_rotation <= 0` wrote `x_rotation=..0`, which matched a pitch of 0 only,
+`x_rotation >= 0` (`0..359`, wrapped to `0..-1`) every pitch but those between -1
+and 0, and `-180 <= y_rotation <= 180` matched a
+yaw of -180 only. And `if hp > 2147483647` in a body wrote
+`matches 2147483648..`, which vanilla refuses ("Invalid integer").
+
+Decision.
+
+- Tests of one key intersect into one argument, as D44 made the tests of one
+  score field do: `distance` and `level` keep the greatest low end and the least
+  high end, and a `scores = {...}` written out joins the score fields' tests,
+  read as vanilla reads it (blanks and an optional comma between entries, the
+  last range of an objective written twice; an end beyond the 32 bits is written
+  as the 32-bit end). An intersection with no value is the error "this selector
+  matches no entity".
+- `distance` and `level` are never negative: a negative high end matches no
+  entity, and a negative low end is raised to 0. The key stays even when its
+  range becomes `0..`, since `distance` keeps the selector in the execution
+  dimension (`setWorldLimited`) and `level` keeps it to players
+  (`setIncludesEntities(false)`).
+- A rotation is an angle inside the key's extent: the pitch in -90..90, where
+  `Entity.setXRot` clamps it, and the yaw in -180..180, where the predicate wraps
+  it, 180 and -180 being one direction. Its ends are taken as vanilla reads them,
+  as `float`, and written as that `float`, so that `10.0000001 <= y_rotation <= 10`
+  is one direction (`y_rotation=10`) and vanilla compares the very ends the
+  compiler did. An end beyond the extent is an error. Both ends are written,
+  an open one as the end of the extent, so the ends vanilla puts in for an open
+  one never apply; a range over the whole extent leaves the key out, since
+  `y_rotation=-180..180` wraps to one direction. A range from a higher to a
+  lower end keeps D44's reading, the arc across 180, for both keys: the only way
+  one selector can test the yaw's arc across 180, or the pitch's two steep ends
+  (`45 <= x_rotation <= -45`). A second test of a rotation key is an error: an
+  arc and a second range can leave two arcs, which one vanilla range cannot
+  write.
+- In a body, a score test that no 32-bit score passes (`hp > 2147483647`,
+  `hp < -2147483648`) lowers as the constant false does, and its negation as the
+  constant true. In a selector and in a `when` guard the same test stays an
+  error: a selector or a guard that no entity passes is a mistake, while an
+  expression may be constant like any other.
+
+Consequences. `seam_mc::range::key_range` replaces `bound` and `between`;
+`seam_mc::selector::score_tests` reads a `scores` value for the lowering and for
+`narrow`. `Lowerer::selector` gathers each range key's tests and writes the key
+once, where its first test stood; the score tests still go last. Only the forms
+above change: no example's or probe program's output does. Probe
+`tools/programs/ranges.seam` with `tools/scenarios/ranges.txt`: on the vanilla
+server the old forms are refused, or match 1, 6 and 1 of six markers at known
+rotations; the compiled ones match 3, 4 and 6 as the source reads, the arcs
+across 180, the distance ranges and the joined `scores` included, and
+`level=0..10` loads. Syntax 8; internals 2. Left for later: a `for` loop whose
+constant bound is -2147483648 writes `matches ..-2147483649`, and a repeated
+point key (`x = 0, x = 5`) or `limit` is passed through, both refused by
+vanilla too.
+
+Alternatives. An error for a repeated range key: the score fields already
+intersect, and two tests mean both. Clamping a rotation end beyond the extent:
+`0 <= y_rotation <= 360` reads as the whole circle to one reader and, clamped, is
+half of it, so it is refused. A reversed rotation range as no value: the arcs
+across 180 could not be written, and "matches no entity" would be false of a
+range vanilla matches. Intersecting rotation ranges as arcs, or the pitch's
+plain ranges only: the result can be two arcs, and one test of each rotation
+key costs a user nothing.

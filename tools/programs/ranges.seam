@@ -1,0 +1,85 @@
+// Probe: selector ranges (D45). Rotation ranges with both ends written, the
+// whole yaw extent left out, the arcs across 180 of the yaw and the pitch;
+// `distance` and `level` with a negative low end raised to 0; two tests of one
+// key as one argument; a `scores` written out joined with a score field's
+// test, and one with blanks for commas and an end beyond 32 bits; score tests
+// beyond 32 bits in a body. Each function stores a count in `n`.
+// Scenario: tools/scenarios/ranges.txt.
+namespace rg
+
+score n: int
+score big: int
+
+entity Dir : minecraft:marker {
+}
+
+entity Spot : minecraft:marker {
+    score f: int
+    score g: int
+}
+
+fn pitch_up() {
+    n = count(@e[Dir, x_rotation <= 0])
+}
+
+fn pitch_down() {
+    n = count(@e[Dir, x_rotation >= 0])
+}
+
+fn yaw_all() {
+    n = count(@e[Dir, -180 <= y_rotation <= 180])
+}
+
+fn yaw_west() {
+    n = count(@e[Dir, y_rotation >= 90])
+}
+
+fn yaw_east() {
+    n = count(@e[Dir, y_rotation <= 0])
+}
+
+fn yaw_north() {
+    n = count(@e[Dir, 170 <= y_rotation <= -170])
+}
+
+fn pitch_band() {
+    n = count(@e[Dir, -50 <= x_rotation <= 40])
+}
+
+fn pitch_steep() {
+    n = count(@e[Dir, 45 <= x_rotation <= -45])
+}
+
+fn near() at {
+    n = count(@e[Spot, -1 <= distance <= 3])
+}
+
+fn ring() at {
+    n = count(@e[Spot, distance <= 5, distance >= 1])
+}
+
+fn here() at {
+    n = count(@e[Spot, distance >= -1])
+}
+
+fn levels() {
+    n = count(@a[level >= -5, level <= 10])
+}
+
+fn joined() {
+    n = count(@e[Spot, scores = {f=1..}, g >= 2])
+}
+
+fn joined_blank() {
+    n = count(@e[Spot, scores = { f=1.. g=..2147483648 }])
+}
+
+fn beyond() {
+    n = 0
+    if big > 2147483647 {
+        n += 1
+    }
+    if !(big < -2147483647 - 1) {
+        n += 10
+    }
+}
