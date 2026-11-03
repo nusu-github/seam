@@ -2334,12 +2334,39 @@ fn a_debug_build_rechecks_the_bound_a_narrowed_fork_relies_on() {
 
 #[test]
 fn a_range_with_no_value_is_an_error() {
-    let body = format!("{GRUNT}fn f() {{ for g in @e[Grunt, 5 < hp < 6] {{ kill @s }} }}\n");
-    assert!(
-        lowering_errors(&body)
-            .iter()
-            .any(|m| m.contains("this selector matches no entity")),
-        "{:?}",
-        lowering_errors(&body)
+    for range in ["5 < hp < 6", "0.6 <= distance <= 0.5", "2 <= level <= 1"] {
+        let body = format!("{GRUNT}fn f() at {{ for g in @e[Grunt, {range}] {{ kill @s }} }}\n");
+        assert!(
+            lowering_errors(&body)
+                .iter()
+                .any(|m| m.contains("this selector matches no entity")),
+            "{range}: {:?}",
+            lowering_errors(&body)
+        );
+    }
+    let body = format!("{GRUNT}fn f() {{ for g in @e[Grunt, 1 <= hp <= 1] {{ kill @s }} }}\n");
+    insta::assert_snapshot!(function(&body, "f").join("\n"), @"execute as @e[type=husk,tag=t.Grunt,scores={hp=1}] run kill @s");
+}
+
+#[test]
+fn a_recheck_comes_before_the_arguments_a_clause_could_overwrite() {
+    let body = format!(
+        "{GRUNT}fn lim(k: int) -> int {{ return k * 2 }}\nfn f() assume count(@e[Grunt]) <= lim(4) {{ for g in @e[Grunt] {{ lim(5) }} }}\n"
+    );
+    let lowered = debug(&body, "f");
+    let tail: Vec<&str> = lowered
+        .iter()
+        .rev()
+        .take(2)
+        .rev()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(
+        tail,
+        [
+            "scoreboard players set #lim.k t.seam 5",
+            "execute as @e[type=husk,tag=t.Grunt] run function t:lim"
+        ],
+        "{lowered:?}"
     );
 }

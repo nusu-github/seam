@@ -1359,8 +1359,9 @@ impl Lowerer<'_> {
     /// inlined. With `clear_continue`, the body starts by clearing the
     /// continue flag, after the hoisting, so that each iteration starts afresh.
     /// With `recheck`, a debug build checks the function's `assume` clauses
-    /// on the fork's selector right before it, as the tests of a body of one
-    /// command left it: the cost check bounds that selector.
+    /// on the fork's selector, as the tests of a body of one command left it
+    /// (the cost check bounds that selector), ahead of the hoisted arguments,
+    /// which a call in a clause could overwrite.
     #[allow(clippy::too_many_arguments)]
     fn fork(
         &mut self,
@@ -1372,11 +1373,10 @@ impl Lowerer<'_> {
         clear_continue: bool,
         recheck: bool,
     ) -> Lowered<()> {
+        let mut arguments = Vec::new();
         if self.only_sets_arguments(&commands) {
             let call = commands.split_off(commands.len() - 1);
-            for command in std::mem::replace(&mut commands, call) {
-                fx.emit(command);
-            }
+            arguments = std::mem::replace(&mut commands, call);
         }
         if clear_continue {
             commands.insert(0, set(&fx.continued_flag(), 0));
@@ -1391,6 +1391,9 @@ impl Lowerer<'_> {
         {
             let selector = selector.clone();
             self.fork_assume_checks(fx, &selector)?;
+        }
+        for command in arguments {
+            fx.emit(command);
         }
         let row = Row {
             this: This::Entity(class),

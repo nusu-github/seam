@@ -79,6 +79,22 @@ impl Lowerer<'_> {
                 } => {
                     let lo = self.selector_bound(low)?;
                     let hi = self.selector_bound(high)?;
+                    // Vanilla refuses to read a range whose low end is above
+                    // its high end, and the function would not load.
+                    let end = |bound: Bound, strict: bool, step: f64| match bound {
+                        Bound::Int(value) if strict => f64::from(value) + step,
+                        Bound::Int(value) => f64::from(value),
+                        Bound::Float(value) => value,
+                    };
+                    if end(lo, *low_op == BinaryOp::Lt, 1.0)
+                        > end(hi, *high_op == BinaryOp::Lt, -1.0)
+                    {
+                        return Err(self.error(
+                            key.span,
+                            "this selector matches no entity",
+                            "no value lies in this range",
+                        ));
+                    }
                     let range = seam_mc::range::between(
                         lo,
                         *low_op == BinaryOp::Lt,
@@ -134,7 +150,7 @@ impl Lowerer<'_> {
                     self.error(
                         span,
                         "this selector matches no entity",
-                        "two tests of one score leave no value",
+                        "its score tests leave no value",
                     )
                 })?,
                 None => format!("scores={{{}}}", scores.join(",")),

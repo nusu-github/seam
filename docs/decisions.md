@@ -2402,7 +2402,8 @@ Decision.
   `HashMap`, so `scores={hp=5..,hp=..10}` tested only `..10`: tests of one field
   now intersect, which hoisting needs and which fixes selectors written with two
   comparisons. Tests that leave no value are an error, `5 < hp < 6` among them,
-  which used to write `hp=6..5`, a range vanilla refuses to read.
+  which used to write `hp=6..5`, a range vanilla refuses to read; so is a range
+  of another key with no value in it (`0.6 <= distance <= 0.5`).
 - `FnDecl`'s `Debug` prints `guard` only when there is one, so the build id of
   every existing program is unchanged.
 
