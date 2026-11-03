@@ -560,7 +560,9 @@ Every computation-side variable or field declares where it lives:
     keep the value in a `score` or `tag` field or to test items with `execute
     if items`. Reached only from an `every` of `20t` or more, which runs at
     most once a second, it is a warning instead.
-  - **Another entity's NBT and an `nbt` field in per-tick code are warnings.**
+  - **Another entity's NBT and an `nbt` field in per-tick code are warnings**,
+    and so are they where an `every` of `20t` or more reaches them, with the
+    note ``this runs periodically: `every 1s` → ...``.
     An entity that may be a player (`@e` with no `type`, the root `Entity`
     class, the executor after `execute on`) gets the warning, with a note that
     a player would cost more. A name bound by `for p in @e[type = player]` is
@@ -1380,4 +1382,5 @@ A top-level `every <time> { ... }` block runs periodically with context row
   server tick (spec 3.10). The `cost` of a block is one firing, `1 + body`.
 - **Per-tick NBT:** A block of a period under `20t` is per-tick code for the
   price tags of NBT ([3.4](#_3-4-values-and-locations)); one of `20t` or more
-  turns the error on a player's NBT into a warning.
+  turns the error on a player's NBT into a warning and keeps the other
+  warnings, marked "periodically".
