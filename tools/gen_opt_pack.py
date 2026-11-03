@@ -4,7 +4,8 @@ tick time are compared in tools/scenarios/facts-opt-*.txt.
     python tools/gen_opt_pack.py
 
 Every variant is a function `opt:v/<name>`. `opt:m/<name>` measures its chain
-cost (run it under `max_command_sequence_length 1000`: cost = 998 - #c), and
+cost (run it under `max_command_sequence_length 1000`: cost = 997 - #c, as
+the entry call and the calls of `v/<name>` and `count1000` count 1 each), and
 `opt:r/<name>` repeats it for the timing runs (`#mode` selects one in `opt:tick`).
 """
 import json, pathlib, shutil
