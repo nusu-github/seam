@@ -262,6 +262,7 @@ fn spelling(token: &Token) -> &'static str {
         Token::Positioned => "positioned",
         Token::Summon => "summon",
         Token::Anchored => "anchored",
+        Token::When => "when",
         Token::Requires => "requires",
         Token::Ensures => "ensures",
         Token::Invariant => "invariant",
@@ -826,6 +827,16 @@ impl<'a> Parser<'a> {
                         "clause",
                     ));
                 }
+                Some(Token::When) => {
+                    let span = self.span();
+                    self.diagnostics.push((
+                        span.start,
+                        Diagnostic::error("a handler has no `when` guard")
+                            .with_label(span, "guard")
+                            .with_help("test the condition with an `if` in the handler's body"),
+                    ));
+                    return Err(Failed);
+                }
                 _ => break,
             }
         }
@@ -919,6 +930,7 @@ impl<'a> Parser<'a> {
             Some(
                 Token::LBrace
                     | Token::At
+                    | Token::When
                     | Token::Cost
                     | Token::Requires
                     | Token::Ensures
@@ -1189,6 +1201,11 @@ impl<'a> Parser<'a> {
         } else {
             None
         };
+        let guard = if self.eat(&Token::When).is_some() {
+            Some(self.expr()?)
+        } else {
+            None
+        };
         let mut row = RowSyntax::default();
         if self.eat(&Token::As).is_some() {
             row.this = Some(self.expect_ident("a class name after `as`")?);
@@ -1236,6 +1253,7 @@ impl<'a> Parser<'a> {
             is_async,
             params,
             ret,
+            guard,
             row,
             requires,
             ensures,
@@ -2906,6 +2924,42 @@ mod tests {
             free.row.dim.as_ref().map(|d| d.path.as_str()),
             Some("the_end")
         );
+        assert!(method.guard.is_none());
+    }
+
+    #[test]
+    fn a_guard_comes_between_the_return_type_and_the_row() {
+        let module = parse_text(
+            "namespace t\nentity Grunt : minecraft:zombie {\n  score hp\n  tag stunned\n  fn attack() -> int when hp > 0 && !stunned at this cost <= 12 { return 1 }\n}\n",
+        )
+        .unwrap_or_else(|d| panic!("{d:?}"));
+        let Item::Entity(entity) = &module.items[0] else {
+            panic!()
+        };
+        let method = &entity.methods[0];
+        assert!(matches!(
+            &method.guard,
+            Some(Expr::Binary {
+                op: BinaryOp::And,
+                ..
+            })
+        ));
+        assert_eq!(method.row.at, Some(AtSyntax::This));
+        assert_eq!(method.cost.map(|(n, _)| n), Some(12));
+        // A function without a guard prints as it did before guards
+        // existed, since the build id hashes this text.
+        let plain = parse_text("namespace t\nfn f() { }\n").unwrap_or_else(|d| panic!("{d:?}"));
+        assert!(!format!("{:?}", plain.items[0]).contains("guard"));
+        assert!(format!("{method:?}").contains("guard: Some("));
+    }
+
+    #[test]
+    fn a_handler_has_no_guard() {
+        let error = parse_text(
+            "namespace t\nentity Grunt : minecraft:zombie {\n  score hp\n  on change hp when hp > 0 { }\n}\n",
+        )
+        .expect_err("a guard on a handler");
+        assert!(format!("{error:?}").contains("a handler has no `when` guard"));
     }
 
     #[test]

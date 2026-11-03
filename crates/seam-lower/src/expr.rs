@@ -1273,6 +1273,14 @@ impl Lowerer<'_> {
             // The coroutine's body starts with the row every resume has (#80).
             command.modifiers.push(Modifier::At("@s".to_owned()));
         }
+        // A call whose result is used leaves the guard to the callee, whose
+        // `return 0` gives the result a failed guard yields; a test here
+        // would leave the target stale.
+        if store.is_none()
+            && let Some(tests) = self.checked.guard(reference)
+        {
+            command.modifiers.extend(guard::guard_conds(tests));
+        }
         if let Some(target) = store
             && result.is_none()
         {

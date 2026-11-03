@@ -117,6 +117,8 @@ pub enum Token {
     Anchored,
 
     // Contracts
+    #[token("when")]
+    When,
     #[token("requires")]
     Requires,
     #[token("ensures")]
@@ -399,12 +401,14 @@ mod tests {
     #[test]
     fn keywords_do_not_swallow_identifiers() {
         assert_eq!(
-            tokens("at atlas this_one costly"),
+            tokens("at atlas this_one costly when whenever"),
             vec![
                 Token::At,
                 ident("atlas"),
                 ident("this_one"),
-                ident("costly")
+                ident("costly"),
+                Token::When,
+                ident("whenever")
             ]
         );
     }

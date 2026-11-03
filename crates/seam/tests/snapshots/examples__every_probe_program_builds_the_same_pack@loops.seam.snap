@@ -19,7 +19,7 @@ scoreboard players set @s hp 3
 
 ==> data/probe/function/adopt.mcfunction <==
 # probe:adopt  {}
-execute as @e[type=minecraft:zombie] if entity @s[type=zombie] unless entity @s[tag=probe.Grunt] run function probe:adopt.0
+execute as @e[type=minecraft:zombie,tag=!probe.Grunt] if entity @s[type=zombie] run function probe:adopt.0
 
 ==> data/probe/function/grunt/attach.mcfunction <==
 # probe:grunt/attach  { this: Grunt }
@@ -175,7 +175,7 @@ scoreboard players set @s hp 3
 
 ==> data/probe/function/adopt.mcfunction <==
 # probe:adopt  {}
-execute as @e[type=minecraft:zombie] if entity @s[type=zombie] unless entity @s[tag=probe.Grunt] run function probe:adopt.0
+execute as @e[type=minecraft:zombie,tag=!probe.Grunt] if entity @s[type=zombie] run function probe:adopt.0
 
 ==> data/probe/function/grunt/attach.mcfunction <==
 # probe:grunt/attach  { this: Grunt }

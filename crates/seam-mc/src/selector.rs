@@ -147,6 +147,184 @@ pub fn selectors_in(text: &str) -> Vec<&str> {
     out
 }
 
+/// One entry of a selector's `scores={...}`: `objective=low..high`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScoreTest {
+    pub objective: String,
+    pub low: Option<i64>,
+    pub high: Option<i64>,
+}
+
+/// A selector taken apart: its variable, its arguments other than
+/// `scores`, and its score tests.
+struct Parts<'a> {
+    variable: &'a str,
+    args: Vec<&'a str>,
+    scores: Vec<ScoreTest>,
+}
+
+/// `None` for text that is not a selector, or holds a `scores` this does
+/// not read (two of them, or a range that is not an int range).
+fn parts(selector: &str) -> Option<Parts<'_>> {
+    if !selector.starts_with('@') {
+        return None;
+    }
+    let (variable, inside) = match selector.find('[') {
+        Some(open) => (&selector[..open], selector[open + 1..].strip_suffix(']')?),
+        None => (selector, ""),
+    };
+    let mut args = Vec::new();
+    let mut scores = None;
+    for arg in split_top_level(inside) {
+        let arg = arg.trim();
+        if arg.is_empty() {
+            continue;
+        }
+        match arg.split_once('=') {
+            Some((key, value)) if key.trim() == "scores" => {
+                if scores.is_some() {
+                    return None;
+                }
+                let value = value.trim().strip_prefix('{')?.strip_suffix('}')?;
+                let mut tests = Vec::new();
+                for entry in split_top_level(value) {
+                    let entry = entry.trim();
+                    if entry.is_empty() {
+                        continue;
+                    }
+                    let (objective, range) = entry.split_once('=')?;
+                    let (low, high) = crate::range::parse_int_range(range.trim())?;
+                    tests.push(ScoreTest {
+                        objective: objective.trim().to_owned(),
+                        low,
+                        high,
+                    });
+                }
+                scores = Some(tests);
+            }
+            _ => args.push(arg),
+        }
+    }
+    Some(Parts {
+        variable,
+        args,
+        scores: scores.unwrap_or_default(),
+    })
+}
+
+/// Intersect `test` into `tests`; false when no score passes both.
+fn intersect(tests: &mut Vec<ScoreTest>, test: &ScoreTest) -> bool {
+    let Some(known) = tests.iter_mut().find(|t| t.objective == test.objective) else {
+        tests.push(test.clone());
+        return true;
+    };
+    known.low = known.low.max(test.low);
+    known.high = match (known.high, test.high) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    };
+    !matches!((known.low, known.high), (Some(low), Some(high)) if low > high)
+}
+
+/// `scores={...}` of `tests`, each objective once: vanilla keeps only the
+/// last test of an objective written twice. `None` when two tests of one
+/// objective leave no score.
+pub fn scores_arg(tests: &[ScoreTest]) -> Option<String> {
+    let mut merged = Vec::new();
+    for test in tests {
+        if !intersect(&mut merged, test) {
+            return None;
+        }
+    }
+    let entries: Vec<String> = merged
+        .iter()
+        .map(|t| format!("{}={}", t.objective, crate::range::int_range(t.low, t.high)))
+        .collect();
+    Some(format!("scores={{{}}}", entries.join(",")))
+}
+
+/// `selector` narrowed by more tests of the entity: each score test
+/// intersects the selector's test of the same objective, each tag is
+/// added. `None` when the narrowed selector would not pick exactly the
+/// entities of `selector` that pass the tests: a variable other than `@e`
+/// and `@a`, a `limit` or `sort` (which pick among the matches), tests that
+/// no score passes, or a `scores` this does not read.
+pub fn narrow(selector: &str, scores: &[ScoreTest], tags: &[String]) -> Option<String> {
+    let mut parts = parts(selector)?;
+    if !matches!(parts.variable, "@e" | "@a") {
+        return None;
+    }
+    let picks = |arg: &&str| {
+        arg.split_once('=')
+            .is_some_and(|(key, _)| matches!(key.trim(), "limit" | "sort"))
+    };
+    if parts.args.iter().any(picks) {
+        return None;
+    }
+    for test in scores {
+        if !intersect(&mut parts.scores, test) {
+            return None;
+        }
+    }
+    let mut args: Vec<String> = parts.args.iter().map(|arg| (*arg).to_owned()).collect();
+    for tag in tags {
+        let arg = format!("tag={tag}");
+        if !args.contains(&arg) {
+            args.push(arg);
+        }
+    }
+    if !parts.scores.is_empty() {
+        args.push(scores_arg(&parts.scores)?);
+    }
+    Some(format!("{}[{}]", parts.variable, args.join(",")))
+}
+
+/// Whether `narrow` picks a subset of what `base` picks, because it is
+/// `base` with more tests of the entity: every argument of `base`, more
+/// `tag` arguments, and score tests that lie inside `base`'s. Then a bound
+/// on the number of `base`'s entities bounds `narrow`'s (`|q[c]| <= |q|`).
+///
+/// ```
+/// use seam_mc::selector::narrows;
+/// assert!(narrows("@e[type=zombie,tag=t.G,tag=!s,scores={hp=1..}]", "@e[type=zombie,tag=t.G]"));
+/// assert!(narrows("@e[tag=t.G,scores={hp=1..5}]", "@e[tag=t.G,scores={hp=..10}]"));
+/// assert!(!narrows("@e[tag=t.G,scores={hp=1..}]", "@e[tag=t.G,scores={hp=..10}]"));
+/// assert!(!narrows("@e[tag=t.G,distance=..4]", "@e[tag=t.G]"));
+/// assert!(!narrows("@e[tag=t.G]", "@e[tag=t.G,distance=..4]"));
+/// assert!(!narrows("@a[tag=t.G]", "@e[tag=t.G]"));
+/// ```
+pub fn narrows(narrow: &str, base: &str) -> bool {
+    if narrow == base {
+        return true;
+    }
+    let (Some(narrow), Some(base)) = (parts(narrow), parts(base)) else {
+        return false;
+    };
+    if narrow.variable != base.variable || !base.args.iter().all(|arg| narrow.args.contains(arg)) {
+        return false;
+    }
+    let extra_is_tag = |arg: &&str| {
+        base.args.contains(arg)
+            || arg
+                .split_once('=')
+                .is_some_and(|(key, _)| key.trim() == "tag")
+    };
+    if !narrow.args.iter().all(extra_is_tag) {
+        return false;
+    }
+    base.scores.iter().all(|wide| {
+        narrow.scores.iter().any(|test| {
+            test.objective == wide.objective
+                && wide
+                    .low
+                    .is_none_or(|low| test.low.is_some_and(|l| l >= low))
+                && wide
+                    .high
+                    .is_none_or(|high| test.high.is_some_and(|h| h <= high))
+        })
+    })
+}
+
 /// The comma-separated arguments of a selector, commas inside `{}` and
 /// `[]` and quotes not counted.
 fn split_top_level(text: &str) -> Vec<&str> {
@@ -198,5 +376,59 @@ mod tests {
         assert!(!at_most_one("@a[limit=2]"));
         assert!(at_most_one("Steve"));
         assert!(at_most_one("#t0"));
+    }
+
+    fn test(objective: &str, low: Option<i64>, high: Option<i64>) -> ScoreTest {
+        ScoreTest {
+            objective: objective.to_owned(),
+            low,
+            high,
+        }
+    }
+
+    #[test]
+    fn a_narrowed_selector_intersects_its_scores_and_adds_tags() {
+        let hp = [test("hp", Some(1), None)];
+        assert_eq!(
+            narrow("@e[type=zombie,tag=t.G]", &hp, &["!stunned".to_owned()]).as_deref(),
+            Some("@e[type=zombie,tag=t.G,tag=!stunned,scores={hp=1..}]")
+        );
+        assert_eq!(
+            narrow("@e[tag=t.G,scores={hp=..100,mp=3}]", &hp, &[]).as_deref(),
+            Some("@e[tag=t.G,scores={hp=1..100,mp=3}]")
+        );
+        assert_eq!(
+            narrow("@a", &hp, &[]).as_deref(),
+            Some("@a[scores={hp=1..}]")
+        );
+        assert_eq!(
+            narrow("@e[tag=t.G]", &[], &["t.G".to_owned()]).as_deref(),
+            Some("@e[tag=t.G]")
+        );
+        // Picking among the matches, or a selector of one, is not narrowing.
+        assert_eq!(narrow("@e[tag=t.G,limit=3,sort=nearest]", &hp, &[]), None);
+        assert_eq!(narrow("@p", &hp, &[]), None);
+        assert_eq!(narrow("@e[scores={hp=..0}]", &hp, &[]), None);
+        assert!(narrows(
+            "@e[tag=t.G,scores={hp=1..100,mp=3}]",
+            "@e[tag=t.G,scores={hp=..100}]"
+        ));
+    }
+
+    #[test]
+    fn an_objective_is_written_once() {
+        assert_eq!(
+            scores_arg(&[
+                test("hp", Some(5), None),
+                test("mp", None, Some(2)),
+                test("hp", None, Some(9))
+            ])
+            .as_deref(),
+            Some("scores={hp=5..9,mp=..2}")
+        );
+        assert_eq!(
+            scores_arg(&[test("hp", Some(6), None), test("hp", None, Some(2))]),
+            None
+        );
     }
 }

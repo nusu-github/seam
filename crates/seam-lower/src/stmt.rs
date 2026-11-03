@@ -1380,6 +1380,10 @@ impl Lowerer<'_> {
         if clear_continue {
             commands.insert(0, set(&fx.continued_flag(), 0));
         }
+        let modifiers = match commands.as_mut_slice() {
+            [command] => guard::narrow_fork(modifiers, command),
+            _ => modifiers,
+        };
         let row = Row {
             this: This::Entity(class),
             at: if at { At::This } else { At::Some },

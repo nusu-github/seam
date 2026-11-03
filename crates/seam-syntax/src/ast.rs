@@ -1,5 +1,7 @@
 //! Abstract syntax of the surface syntax (`docs/syntax.md`).
 
+use std::fmt;
+
 use seam_base::source::Span;
 use seam_base::types::Location;
 
@@ -158,13 +160,15 @@ pub struct FieldDecl {
     pub span: Span,
 }
 
-/// `[async] fn hit(dmg: int) -> int at this requires ... ensures ... assume ... cost <= 40 { ... }`
-#[derive(Clone, Debug, PartialEq)]
+/// `[async] fn hit(dmg: int) -> int when hp > 0 at this requires ... ensures ... assume ... cost <= 40 { ... }`
+#[derive(Clone, PartialEq)]
 pub struct FnDecl {
     pub name: Ident,
     pub is_async: bool,
     pub params: Vec<Param>,
     pub ret: Option<TypeExpr>,
+    /// `when expr`: the body runs only when it holds (spec 3.5).
+    pub guard: Option<Expr>,
     pub row: RowSyntax,
     pub requires: Vec<Expr>,
     pub ensures: Vec<Expr>,
@@ -173,6 +177,29 @@ pub struct FnDecl {
     pub cost: Option<(i64, Span)>,
     pub body: Block,
     pub span: Span,
+}
+
+/// Written by hand so that a function without `when` prints as it did
+/// before guards existed: the build id hashes this text (D44).
+impl fmt::Debug for FnDecl {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut out = f.debug_struct("FnDecl");
+        out.field("name", &self.name)
+            .field("is_async", &self.is_async)
+            .field("params", &self.params)
+            .field("ret", &self.ret);
+        if self.guard.is_some() {
+            out.field("guard", &self.guard);
+        }
+        out.field("row", &self.row)
+            .field("requires", &self.requires)
+            .field("ensures", &self.ensures)
+            .field("assumes", &self.assumes)
+            .field("cost", &self.cost)
+            .field("body", &self.body)
+            .field("span", &self.span)
+            .finish()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

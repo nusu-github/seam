@@ -4,9 +4,9 @@ expression: tick_of(path)
 input_file: tools/programs/changes.seam
 ---
 per tick
-  on change                  18 + 4*|@e[type=player,tag=ch.Hero,scores={coins=-2147483648..}]| + 6*|@e[type=player,tag=ch.Hero,scores={lives=-2147483648..}]| + 6*|@e[type=zombie,tag=ch.Grunt,scores={clamped=-2147483648..}]| + 17*|@e[type=zombie,tag=ch.Grunt,scores={hp=-2147483648..}]| + 6*|@e[type=zombie,tag=ch.Grunt,scores={pass_on=-2147483648..}]| + |@e[type=zombie,tag=ch.Grunt,scores={pass_on=-2147483648..}]|*|@e[type=zombie,tag=ch.Grunt]| + 4*|@e[type=zombie,tag=ch.Grunt,scores={phase=-2147483648..}]|
+  on change                  18 + 4*|@e[type=player,tag=ch.Hero,scores={coins=-2147483648..}]| + 6*|@e[type=player,tag=ch.Hero,scores={lives=-2147483648..}]| + 6*|@e[type=zombie,tag=ch.Grunt,scores={clamped=-2147483648..}]| + 17*|@e[type=zombie,tag=ch.Grunt,scores={hp=-2147483648..}]| + 5*|@e[type=zombie,tag=ch.Grunt,scores={pass_on=-2147483648..}]| + |@e[type=zombie,tag=ch.Grunt,scores={pass_on=-2147483648..}]|*|@e[type=zombie,tag=ch.Grunt,scores={pass_on=0}]| + 4*|@e[type=zombie,tag=ch.Grunt,scores={phase=-2147483648..}]|
   tick                       3 + |@e[type=zombie,tag=ch.Grunt,limit=10]|
-  total                      21 + 4*|@e[type=player,tag=ch.Hero,scores={coins=-2147483648..}]| + 6*|@e[type=player,tag=ch.Hero,scores={lives=-2147483648..}]| + |@e[type=zombie,tag=ch.Grunt,limit=10]| + 6*|@e[type=zombie,tag=ch.Grunt,scores={clamped=-2147483648..}]| + 17*|@e[type=zombie,tag=ch.Grunt,scores={hp=-2147483648..}]| + 6*|@e[type=zombie,tag=ch.Grunt,scores={pass_on=-2147483648..}]| + |@e[type=zombie,tag=ch.Grunt,scores={pass_on=-2147483648..}]|*|@e[type=zombie,tag=ch.Grunt]| + 4*|@e[type=zombie,tag=ch.Grunt,scores={phase=-2147483648..}]|
+  total                      21 + 4*|@e[type=player,tag=ch.Hero,scores={coins=-2147483648..}]| + 6*|@e[type=player,tag=ch.Hero,scores={lives=-2147483648..}]| + |@e[type=zombie,tag=ch.Grunt,limit=10]| + 6*|@e[type=zombie,tag=ch.Grunt,scores={clamped=-2147483648..}]| + 17*|@e[type=zombie,tag=ch.Grunt,scores={hp=-2147483648..}]| + 5*|@e[type=zombie,tag=ch.Grunt,scores={pass_on=-2147483648..}]| + |@e[type=zombie,tag=ch.Grunt,scores={pass_on=-2147483648..}]|*|@e[type=zombie,tag=ch.Grunt,scores={pass_on=0}]| + 4*|@e[type=zombie,tag=ch.Grunt,scores={phase=-2147483648..}]|
   scans per tick             5 + |@e[type=zombie,tag=ch.Grunt,scores={pass_on=-2147483648..}]|
   chain limit                65536 (the default)
 per event
@@ -14,7 +14,7 @@ per event
   on change hp (Grunt)       3
   on change phase (Grunt)    4
   on change clamped (Grunt)  6
-  on change pass_on (Grunt)  6 + |@e[type=zombie,tag=ch.Grunt]|
+  on change pass_on (Grunt)  5 + |@e[type=zombie,tag=ch.Grunt,scores={pass_on=0}]|
   on change hp (Elite)       2
   on change coins (Hero)     4
   on change lives (Hero)     6

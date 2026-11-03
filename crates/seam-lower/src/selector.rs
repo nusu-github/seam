@@ -2,6 +2,7 @@
 
 use super::*;
 use seam_mc::Bound;
+use seam_mc::selector::ScoreTest;
 use seam_syntax::ast::{BinaryOp, SelValue, SelectorArg};
 
 impl Lowerer<'_> {
@@ -114,9 +115,32 @@ impl Lowerer<'_> {
             }
         }
         if !scores.is_empty() {
-            parts.push(format!("scores={{{}}}", scores.join(",")));
+            let tests: Option<Vec<ScoreTest>> = scores
+                .iter()
+                .map(|entry| {
+                    let (objective, range) = entry.split_once('=')?;
+                    let (low, high) = seam_mc::range::parse_int_range(range)?;
+                    Some(ScoreTest {
+                        objective: objective.to_owned(),
+                        low,
+                        high,
+                    })
+                })
+                .collect();
+            // Each objective once: vanilla keeps only the last test of an
+            // objective written twice.
+            let arg = match tests {
+                Some(tests) => seam_mc::selector::scores_arg(&tests).ok_or_else(|| {
+                    self.error(
+                        span,
+                        "this selector matches no entity",
+                        "two tests of one score leave no value",
+                    )
+                })?,
+                None => format!("scores={{{}}}", scores.join(",")),
+            };
+            parts.push(arg);
         }
-        let _ = span;
         Ok(if parts.is_empty() {
             format!("@{var}")
         } else {

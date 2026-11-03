@@ -7,6 +7,7 @@
 //! and the type of every expression, for the lowering that follows.
 
 mod expr;
+mod guard;
 mod stmt;
 mod symbols;
 
@@ -21,6 +22,7 @@ use seam_base::source::Span;
 use seam_base::types::{Location, Ty};
 use seam_syntax::ast::*;
 
+pub use guard::GuardTest;
 pub use symbols::{BUILTIN_FUNCTIONS, RELATIONS};
 pub use symbols::{
     ClassInfo, EVENTS, EventTakes, FieldInfo, FnInfo, FnRef, HandlerMeta, HandlerTarget, Symbols,
@@ -142,6 +144,8 @@ pub struct Checked {
     /// Every splice that stands in a text component argument of a vanilla
     /// command, by the span of its expression (#16).
     pub text_splices: HashMap<Span, TextForm>,
+    /// The tests of every `when` guard, by function (spec 3.5).
+    pub guards: HashMap<FnRef, Vec<GuardTest>>,
     pub warnings: Vec<Diagnostic>,
 }
 
@@ -170,6 +174,11 @@ impl Checked {
             Some(CallTarget::Builtin(name)) => Some(name),
             _ => None,
         }
+    }
+
+    /// The tests of the `when` guard of `reference`, if it has one.
+    pub fn guard(&self, reference: FnRef) -> Option<&[GuardTest]> {
+        self.guards.get(&reference).map(Vec::as_slice)
     }
 
     /// The declared function called at `span`, if the call is one.
@@ -202,6 +211,7 @@ pub fn check(module: &Module) -> Result<Checked, Vec<Diagnostic>> {
         calls: HashMap::new(),
         consts: HashMap::new(),
         text_splices: HashMap::new(),
+        guards: HashMap::new(),
         errors,
         warnings: Vec::new(),
         await_edges: Vec::new(),
@@ -216,6 +226,7 @@ pub fn check(module: &Module) -> Result<Checked, Vec<Diagnostic>> {
             calls: checker.calls,
             consts: checker.consts,
             text_splices: checker.text_splices,
+            guards: checker.guards,
             warnings: checker.warnings,
         })
     } else {
@@ -233,6 +244,7 @@ struct Checker {
     calls: HashMap<Span, CallTarget>,
     consts: HashMap<Span, Const>,
     text_splices: HashMap<Span, TextForm>,
+    guards: HashMap<FnRef, Vec<GuardTest>>,
     errors: Vec<Diagnostic>,
     warnings: Vec<Diagnostic>,
     /// Every `await f()`: the caller, the callee and the call's span, for
@@ -705,6 +717,9 @@ impl Checker {
             );
         }
         let row = info.row.clone();
+        if let Some(guard) = &decl.guard {
+            self.guard(&mut cx, &row, decl, reference, guard);
+        }
         cx.clause = Clause::Requires;
         for condition in &decl.requires {
             self.expect_type(&mut cx, &row, condition, &Ty::Bool, "`requires`");

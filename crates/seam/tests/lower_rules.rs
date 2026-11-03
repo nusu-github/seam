@@ -924,7 +924,7 @@ fn continue_and_break_leave_the_body_function() {
 fn attach_adds_the_class_to_an_existing_entity() {
     let program = "entity Adventurer : Player {\n  score mana: int = 100\n}\nfn f() { for p in @a { attach Adventurer { mana = 5 } } }\nfn g() { for p in @a { attach Adventurer\n detach Adventurer } }\n";
     // The guarded call is one command, so the fork inlines it.
-    insta::assert_snapshot!(function(program, "f").join("\n"), @"execute as @a if entity @s[type=player] unless entity @s[tag=t.Adventurer] run function t:f.0");
+    insta::assert_snapshot!(function(program, "f").join("\n"), @"execute as @a[tag=!t.Adventurer] if entity @s[type=player] run function t:f.0");
     insta::assert_snapshot!(function(program, "f.0").join("\n"), @"
     function t:adventurer/attach
     scoreboard players set @s mana 5
@@ -2211,4 +2211,95 @@ fn pack_of(body: &str) -> seam::emit::Datapack {
     let program = lower(&module, &checked, Profile::Release)
         .unwrap_or_else(|d| panic!("{}", diag::render(&file, &d)));
     emit(&program)
+}
+
+const GRUNT: &str = "entity Grunt : minecraft:husk {\n  score hp: int = 20\n  score phase: int\n  tag stunned\n  fn attack() when hp > 0 && !stunned { say hit }\n  fn rage() -> int when hp <= 5 { return 7 }\n  fn hurt(n: int) when phase == 2 { hp -= n }\n}\n";
+
+#[test]
+fn a_guarded_function_returns_0_first_and_its_callers_test_the_guard() {
+    // The callee's first line, for callers outside the program; several
+    // tests share one `@s[...]`.
+    insta::assert_snapshot!(function(GRUNT, "grunt/attack").join("\n"), @r"
+    execute unless entity @s[tag=!stunned,scores={hp=1..}] run return 0
+    say hit
+    ");
+    insta::assert_snapshot!(function(GRUNT, "grunt/rage").join("\n"), @r"
+    execute unless score @s hp matches ..5 run return 0
+    return 7
+    ");
+    // A call whose result goes unused tests the guard first.
+    let body = format!("{GRUNT}fn f() as Grunt {{ attack() }}\n");
+    insta::assert_snapshot!(function(&body, "f").join("\n"), @"execute if score @s hp matches 1.. unless entity @s[tag=stunned] run function t:grunt/attack");
+    // A call used as a value leaves it to the callee's `return 0`.
+    let body = format!("{GRUNT}fn f() -> int as Grunt {{ return rage() + 1 }}\n");
+    insta::assert_snapshot!(function(&body, "f").join("\n"), @r"
+    execute store result score #f.$t0 t.seam run function t:grunt/rage
+    scoreboard players add #f.$t0 t.seam 1
+    return run scoreboard players get #f.$t0 t.seam
+    ");
+}
+
+#[test]
+fn a_fork_moves_the_tests_of_its_one_command_into_its_selector() {
+    // A call with constant arguments: the guard joins the selector.
+    let body = format!(
+        "{GRUNT}fn f() {{ for g in @e[Grunt] {{ g.attack() }}\n for g in @e[Grunt, hp <= 10] at g {{ g.hurt(3) }} }}\n"
+    );
+    insta::assert_snapshot!(function(&body, "f").join("\n"), @r"
+    execute as @e[type=husk,tag=t.Grunt,tag=!stunned,scores={hp=1..}] run function t:grunt/attack
+    scoreboard players set #grunt.hurt.n t.seam 3
+    execute as @e[type=husk,tag=t.Grunt,scores={hp=..10,phase=2}] at @s run function t:grunt/hurt
+    ");
+    // An argument read per entity keeps the body, and the guard, inside.
+    let body = format!("{GRUNT}fn f() {{ for g in @e[Grunt] {{ g.hurt(g.hp) }} }}\n");
+    insta::assert_snapshot!(function(&body, "f.0").join("\n"), @r"
+    scoreboard players operation #grunt.hurt.n t.seam = @s hp
+    execute if score @s phase matches 2 run function t:grunt/hurt
+    ");
+    // An `if`: the side of an `&&` a selector can write moves, the rest
+    // stays; so does a test that intersects the selector's own.
+    let body = format!(
+        "{GRUNT}fn f() {{ for g in @e[Grunt, hp <= 10] {{ if g.hp > 2 && g.hp % 2 == 0 && !g.stunned {{ kill @s }} }} }}\n"
+    );
+    insta::assert_snapshot!(function(&body, "f").join("\n"), @r#"execute as @e[type=husk,tag=t.Grunt,tag=!stunned,scores={hp=3..10}] if predicate {type:"minecraft:int_value_check",value:{type:"minecraft:floor_mod",left:{type:"minecraft:score",target:"this",score:"hp"},right:2},test:0} run kill @s"#);
+    // A selector that picks among its matches keeps its tests outside.
+    let body = format!(
+        "{GRUNT}fn f() at {{ for g in @e[Grunt, limit = 2, sort = nearest] {{ g.attack() }} }}\n"
+    );
+    insta::assert_snapshot!(function(&body, "f").join("\n"), @"execute as @e[type=husk,tag=t.Grunt,limit=2,sort=nearest] if score @s hp matches 1.. unless entity @s[tag=stunned] run function t:grunt/attack");
+}
+
+#[test]
+fn a_narrowed_fork_keeps_the_bound_of_its_query() {
+    let bounded = format!(
+        "{GRUNT}fn f() assume count(@e[Grunt]) <= 8 cost <= 50 {{ for g in @e[Grunt] {{ g.attack() }} }}\n"
+    );
+    assert_eq!(lowering_errors(&bounded), Vec::<String>::new());
+    insta::assert_snapshot!(cost_of(&bounded, "f"), @"2 + 3*|@e[type=husk,tag=t.Grunt,tag=!stunned,scores={hp=1..}]|");
+    // So does a narrower query written out.
+    let written = format!(
+        "{GRUNT}fn f() assume count(@e[Grunt]) <= 8 cost <= 50 {{ for g in @e[Grunt, stunned, hp > 3] {{ kill @s }} }}\n"
+    );
+    assert_eq!(lowering_errors(&written), Vec::<String>::new());
+    // Two tests of one score are one entry: vanilla keeps the last.
+    let body = format!("{GRUNT}fn f() {{ for g in @e[Grunt, hp >= 5, hp <= 10] {{ kill @s }} }}\n");
+    insta::assert_snapshot!(function(&body, "f").join("\n"), @"execute as @e[type=husk,tag=t.Grunt,scores={hp=5..10}] run kill @s");
+    let empty = format!("{GRUNT}fn f() {{ for g in @e[Grunt, hp > 5, hp < 3] {{ kill @s }} }}\n");
+    assert!(
+        lowering_errors(&empty)
+            .iter()
+            .any(|m| m.contains("this selector matches no entity")),
+        "{:?}",
+        lowering_errors(&empty)
+    );
+}
+
+#[test]
+fn the_guard_comes_before_the_entry_checks() {
+    let body = "entity Imp : minecraft:husk {\n  score hp: int\n  fn f(n: int) when hp > 0 requires n > 0 { hp -= n }\n}\n";
+    let lowered = debug(body, "imp/f");
+    assert_eq!(
+        lowered[0], "execute unless score @s hp matches 1.. run return 0",
+        "{lowered:?}"
+    );
 }

@@ -1261,3 +1261,118 @@ on Player.kill of Boss at this { k = k + 1; particle minecraft:flame ~ ~1 ~ 0 0 
     // executor's position is callable, and `~` needs no block.
     accepts("on Player.kill of Boss { particle minecraft:flame ~ ~1 ~ 0 0 0 0 1 }\n");
 }
+
+const GRUNT: &str = "namespace t\nconst LIMIT = 50\nscore limit: int\nenum Phase { One, Two }\nentity Grunt : minecraft:zombie {\n  score hp: int = 20\n  score other: int\n  score angry: bool\n  score phase: Phase\n  tag stunned\n  nbt mana: float\n";
+
+/// The guard tests the checker records for the one `when` function of
+/// `members` (inside `Grunt`) and `items` (after it).
+fn guard_of(members: &str, items: &str) -> Result<Vec<seam_check::GuardTest>, Vec<String>> {
+    let source = format!("{GRUNT}{members}}}\n{items}");
+    let file = SourceFile::new("t.seam", source);
+    let module = parse(&file).unwrap_or_else(|d| panic!("parse: {}", diag::render(&file, &d)));
+    match check(&module) {
+        Ok(checked) => {
+            let mut guards: Vec<_> = checked.guards.values().cloned().collect();
+            assert_eq!(guards.len(), 1, "one guarded function");
+            Ok(guards.remove(0))
+        }
+        Err(diagnostics) => Err(diagnostics.into_iter().map(|d| d.message).collect()),
+    }
+}
+
+fn score(field: &str, low: Option<i32>, high: Option<i32>) -> seam_check::GuardTest {
+    seam_check::GuardTest::Score {
+        field: field.to_owned(),
+        low,
+        high,
+    }
+}
+
+fn tag(field: &str, set: bool) -> seam_check::GuardTest {
+    seam_check::GuardTest::Tag {
+        field: field.to_owned(),
+        set,
+    }
+}
+
+#[test]
+fn a_guard_becomes_selector_tests() {
+    let guard = |members: &str| guard_of(members, "").unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(
+        guard("  fn attack() when hp > 0 && !stunned at this { }\n"),
+        vec![score("hp", Some(1), None), tag("stunned", false)]
+    );
+    // Tests of one field intersect, a constant may stand on the left, and
+    // `this.` is optional.
+    assert_eq!(
+        guard(
+            "  fn f() -> int when this.hp <= 100 && 5 <= hp && hp < LIMIT && stunned { return 1 }\n"
+        ),
+        vec![score("hp", Some(5), Some(49)), tag("stunned", true)]
+    );
+    assert_eq!(
+        guard("  fn f() -> bool when angry && phase == Phase.Two { return true }\n"),
+        vec![
+            score("angry", Some(1), Some(1)),
+            score("phase", Some(1), Some(1))
+        ]
+    );
+    assert_eq!(
+        guard("  fn f() when angry == false { }\n"),
+        vec![score("angry", Some(0), Some(0))]
+    );
+    assert_eq!(
+        guard_of("", "fn f() when hp == 3 as Grunt { }\n").unwrap_or_else(|e| panic!("{e:?}")),
+        vec![score("hp", Some(3), Some(3))]
+    );
+}
+
+#[test]
+fn a_guard_is_what_a_selector_can_test() {
+    let rejects = |members: &str, items: &str, expected: &str| {
+        let messages = guard_of(members, items).expect_err("an error");
+        assert!(
+            messages.iter().any(|m| m.contains(expected)),
+            "expected a message containing {expected:?}, got {messages:?}"
+        );
+    };
+    rejects(
+        "  async fn f() when hp > 0 { await 1t }\n",
+        "",
+        "an `async fn` cannot have a `when` guard",
+    );
+    rejects(
+        "",
+        "fn f() when hp > 0 { }\n",
+        "has no `this` for its `when` guard",
+    );
+    rejects(
+        "  fn f() -> float when hp > 0 { return 1.0 }\n",
+        "",
+        "not `float`",
+    );
+    rejects(
+        "  fn f() when hp > 0 || stunned { }\n",
+        "",
+        "`||` is not available",
+    );
+    rejects("  fn f() when hp != 0 { }\n", "", "`!=` is not available");
+    rejects("  fn f() when !(hp > 0) { }\n", "", "negates a `tag` field");
+    rejects("  fn f() when !angry { }\n", "", "negates a `tag` field");
+    rejects(
+        "  fn f() when mana > 0.5 { }\n",
+        "",
+        "`mana` is an `nbt` field",
+    );
+    rejects("  fn f() when hp > other { }\n", "", "with a constant");
+    rejects(
+        "  fn f() when hp > limit { }\n",
+        "",
+        "known only at run time",
+    );
+    rejects("  fn f(hp: int) when hp > 0 { }\n", "", "with a constant");
+    rejects("  fn f() when hp > 5 && hp < 3 { }\n", "", "never holds");
+    rejects("  fn f() when stunned && !stunned { }\n", "", "never holds");
+    rejects("  fn f() when hp > 0 && alive { }\n", "", "`alive`");
+    rejects("  fn f() when hp { }\n", "", "`when` needs `bool`");
+}
