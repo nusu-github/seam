@@ -2569,3 +2569,94 @@ warnings channel, lowers each program twice in the tests, and has no node for
 store ... entity` to keep `10_boids` quiet: the store serializes the bird three
 times a tick, which is what the warning is for. One warning per site: `05_wisp`
 would print five for one field.
+
+## D48. `const for`, `const if`, and constants folded as the game computes them (2026-11-03)
+
+Context. [#18](https://github.com/nusu-github/seam/issues/18). Authors keep
+Bolt or Sandstone for compile-time generation: a ring of particles, a table of
+angles, a block repeated with other constants. `const` folded only `int`
+arithmetic, names and the negation of a literal; a `float` constant built from
+`sin` or `2.0 * PI` had no value, and nothing unrolled. The design took the
+issue's proposal and assumed the providers use `Math.sin`, within an ulp of
+`f32::sin`. Read off the 26.3 jar
+(`net.minecraft.world.level.storage.loot.providers.number.floats`), they do
+not: `Sine` and `Cosine` call `Mth.sin` and `Mth.cos`, which index a table of
+65536 `(float) Math.sin(i / 10430.378...)` by `(long)(x * 10430.378...) &
+65535` (plus 16384 for the cosine), within 1e-4 of the sine. `Round` is
+`Math.round(float)`, half up and saturating; `Ceiling` goes through
+`Mth.ceil(float)`, an `int`; `Modulus` is `frem`, truncating, and NaN for a
+zero divisor; `Power` is `Math.pow` on doubles, NaN for `0^0`; `Sum` starts
+from `0.0f`; `Minimum` and `Maximum` are `Math.min` and `Math.max`.
+
+Decision.
+
+- New statements `Stmt::ConstFor` and `Stmt::ConstIf`, each with a span.
+  `const` before `if` applies to the whole `else if` chain. A derived `Debug`
+  prints only the variant used, so the build id of every existing program is
+  unchanged.
+- The checker reads a `const for` body once, `i` a `const int` whose value is
+  not known; the lowering unrolls it, each copy inline in a scope where `i` is
+  the copy's constant. The checker's span-keyed tables then hold only what is
+  the same in every copy, and a diagnostic in the body is reported once. An
+  error that depends on `i` is found while lowering a copy: the unrolling stops
+  there, and the error gets the note `in the copy where i = k`. Each copy's
+  vanilla lines are read against the command tree again, since the checker read
+  them with a number standing for each per-copy splice, by shape only.
+- At most 4096 copies: per loop in the checker when its bounds fold there, the
+  product of a nest in the lowering. `await` is an error in a `const for` and in
+  a `const if` in this version; so are `break` and `continue` whose innermost
+  loop is a `const for`. `return` is allowed.
+- `const if`: when the condition folds in the checker, only the kept branch is
+  checked and lowered, and `Checked.const_branches` records it; when it reads a
+  `const for` variable, both branches are checked and each copy lowers its own.
+- One evaluator, `seam_check::eval`, folds every constant position: global and
+  local `const` initializers, `const for` bounds, `const if` conditions,
+  constant splices, selector arguments and field defaults. The lowering calls
+  it again inside a copy, with the copy's constants. `int` is 32-bit with floor
+  `/` and `%`; `float` is `f32` at every step; each built-in follows its
+  provider as read above, the table included. An overflow, a division by zero,
+  a result that is not finite or an `int(f)` outside `int` is an error. The
+  checker's general folding (`fold`) is unchanged, so an expression outside a
+  constant position folds as before: `int(2.5 * 2.0)` in `overflow.seam` still
+  runs.
+- Global constants are typed and folded after every item is collected,
+  repeatedly until none is left that reads an unfinished one; what is left
+  reads itself and is an error. They read each other in any order and across
+  files, as spec 3.4 says.
+- A folded `float` splice prints the shortest digits of its `f32` with Rust's
+  `Display`, never an exponent, which Brigadier's number reader refuses:
+  `cos(π / 2) * 3` is a coordinate only as `0.00000000000000036739406`.
+  `data modify ... set value` keeps the old printer.
+
+Consequences. `seam-check`'s `eval.rs` (`eval`, `EvalError`, `game_sin`,
+`game_cos`, `game_round`, `int_op`), `Checker::const_eval`, the fixpoint
+`global_consts` in `symbols.rs`, `MAX_COPIES`; `seam-lower`'s `fold_in`,
+`const_here`, `const_for` and `recheck_copy`, with `FnLower.unrolling` and
+`copies`; `seam_mc::snbt::float32`. Every statement walker visits the new
+variants (`names_after_await`, `returns`, `StorageWalk`, `callees_in_stmt`,
+`returns_inside_blocks`, `opaque_in_block`, `block_may_write`). The checker's
+old `fold` now computes `int` `/` and `%` through `int_op`: before, `7 % -2`
+folded to `1` instead of `-1`, and `-2147483648 / -1` overflowed in the
+compiler. No example's or probe program's output changes. Probe
+`tools/programs/consts.seam` with `tools/scenarios/consts.txt`: on the vanilla
+server the folded `sin`, `cos`, `sqrt` and `pow` at 16 points of a turn, and
+`sin` and `cos` at 16 points off the table's grid, equal what the providers
+compute at run time after scaling by 10⁶ and truncating to a score (with
+`f32::sin`, computed off line, the off-grid points would differ by up to 81); `round` gives -2, 3
+and 1 for -2.5, 2.5 and 0.5 both ways; `-7.5 % 2.0` is -1.5 both ways; a
+selector's `x` per copy finds four markers; the ring's function loads. Spec 3.4;
+syntax 5, 6, 6.1, 7, 10; internals 1. Left for later: `await` in a `const for`
+(each copy would split the coroutine), and `const fn`.
+
+Alternatives. Unrolling in the parser or the checker: every copy would be
+checked, each diagnostic reported N times, and one copy's folded value would
+overwrite another's in the span-keyed tables. A flag on `If` and `ForRange`:
+it would change every build id, unless `Debug` were written by hand. Folding
+`sin` and `cos` with `f32::sin` as the design planned: within an ulp of the
+sine, but up to 1e-4 from what the game computes for the same expression at
+run time, so a folded constant compared with a run-time result would differ.
+Folding through `eval` in every expression rather than in constant positions:
+`overflow.seam`'s run-time `int()` test would become a constant, and the run
+time would no longer be tested. Numbers in the checker's placeholders for
+per-copy splices read in full: a bound of the argument (a duration of at least
+1) may hold for every copy but not for the number put there.

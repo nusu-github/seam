@@ -27,9 +27,22 @@ The compiler is structured as a five-stage pipeline across the Cargo workspace:
    locations, multiplicities, contracts, `when` guards, vanilla command
    arguments (against the embedded 26.3 command tree in `seam-mc`), per-tick NBT
    restrictions, and coroutine liveness rules. The checker outputs resolved
-   symbol tables, expression types, call targets, and folded constant values so
-   that lowering performs no second name or type resolution pass.
-3. **Lower (`seam-lower` → `seam-mir`):** Unrolls `const for` and `const if`,
+   symbol tables, expression types, call targets, folded constant values and
+   the branch of every `const if` whose condition folds, so that lowering
+   performs no second name or type resolution pass. Global `const` items are
+   typed and folded after every declaration is collected, in whatever order
+   they read each other. Constant positions (`const` initializers, `const for`
+   bounds, `const if` conditions, constant splices, selector arguments, field
+   defaults) are folded by `seam_check::eval`, which follows the 26.3 number
+   providers ([spec 3.4](spec.md#_3-4-values-and-locations)). The body of a
+   `const for` is checked once, its variable a constant whose value is not
+   known.
+3. **Lower (`seam-lower` → `seam-mir`):** Unrolls `const for`: each copy of the
+   body is lowered inline in a scope where the variable is that copy's
+   constant, and the expressions the checker could not fold because they read
+   it are evaluated again per copy by the same `eval`; each copy's vanilla
+   lines are read against the command tree once their splices are filled.
+   Keeps one branch of each `const if` (the checker's, or per copy). It
    hoists fork guards into selectors, and translates the checked module into the
    MIR command graph, whose nodes are commands carrying a structured `execute`
    modifier prefix and whose edges represent sequencing and calls. Function
