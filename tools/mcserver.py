@@ -18,10 +18,16 @@
         packs; a pack directory must be named seam-*), start the server, send the scenario's commands one by one,
         record every console line, stop the server, and write
         <base>.md (commands with their output and PASS/FAIL marks) and
-        <base>.log (the whole console). <base> defaults to
+        <base>.log (the whole console). While the server runs, its JVM's
+        process id is in <server-dir>/mcserver.pid. <base> defaults to
         <server-dir>/reports/<scenario name without .txt>, inside the
         ignored server directory. --fresh-world deletes world/ first, for
         scenarios about a player's first join or a world's first load.
+
+    mcserver.py kill <server-dir>
+        Kill the JVM that `run` started for this server directory and
+        left behind (the driver was killed or timed out), by the process
+        id in <server-dir>/mcserver.pid, and no other Java process.
 
 Scenario lines: a command; `# text` (kept as a heading); `!wait <seconds>`;
 `!expect <text>` (passes when the previous command's output contains it);
@@ -46,6 +52,8 @@ PORT = 25599
 # `run` installs only packs whose directory has this prefix, and removes
 # every such pack of an earlier run first.
 PACK_PREFIX = "seam-"
+# The process id of the server JVM while `run` drives it.
+PID_FILE = "mcserver.pid"
 PLAYERS = 2
 
 # The second test server (Fabric + Carpet): fake players for the facts about
@@ -248,6 +256,8 @@ class Server:
             errors="replace",
             bufsize=1,
         )
+        self.pid_file = server / PID_FILE
+        self.pid_file.write_text(f"{self.proc.pid}\n", encoding="utf-8", newline="\n")
         self.lines: queue.Queue[str | None] = queue.Queue()
         self.log: list[str] = []
         threading.Thread(target=self._pump, daemon=True).start()
@@ -298,7 +308,51 @@ class Server:
             self.proc.wait(timeout=120)
         except (OSError, ValueError, subprocess.TimeoutExpired):
             self.proc.kill()
+            self.proc.wait()
+        self.pid_file.unlink(missing_ok=True)
         self.drain(settle=0.5, limit=5)
+
+
+def recorded_jvm(server: pathlib.Path) -> int | None:
+    """The pid in <server>/mcserver.pid when that process is a live Java
+    process; a pid file of a process that is gone is removed."""
+    pid_file = server / PID_FILE
+    try:
+        pid = int(pid_file.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return None
+    if os.name == "nt":
+        out = subprocess.run(
+            ["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
+            capture_output=True,
+            text=True,
+        ).stdout
+        alive = out.lower().startswith('"java')
+    else:
+        out = subprocess.run(
+            ["ps", "-p", str(pid), "-o", "comm="], capture_output=True, text=True
+        ).stdout
+        alive = "java" in out
+    if not alive:
+        pid_file.unlink(missing_ok=True)
+        return None
+    return pid
+
+
+def kill(server: pathlib.Path) -> int:
+    pid = recorded_jvm(server)
+    if pid is None:
+        print(f"no server JVM recorded in {server / PID_FILE} is running")
+        return 0
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], check=True)
+    else:
+        import signal
+
+        os.kill(pid, signal.SIGKILL)
+    (server / PID_FILE).unlink(missing_ok=True)
+    print(f"killed the server JVM {pid} of {server}")
+    return 0
 
 
 def server_port(server: pathlib.Path) -> int:
@@ -326,6 +380,14 @@ def run(
     report: pathlib.Path,
     fresh_world: bool = False,
 ) -> int:
+    pid = recorded_jvm(server)
+    if pid is not None:
+        print(
+            f"the server JVM {pid} of an earlier run is still alive; stop it with"
+            f" `python tools/mcserver.py kill {server}`",
+            file=sys.stderr,
+        )
+        return 1
     if fresh_world and (server / "world").exists():
         shutil.rmtree(server / "world")
     datapacks = server / "world" / "datapacks"
@@ -431,6 +493,8 @@ def main(argv: list[str]) -> int:
     if len(argv) >= 3 and argv[1] == "setup-carpet":
         setup_carpet(pathlib.Path(argv[2]))
         return 0
+    if len(argv) >= 3 and argv[1] == "kill":
+        return kill(pathlib.Path(argv[2]))
     if len(argv) >= 4 and argv[1] == "run":
         server = pathlib.Path(argv[2])
         scenario = pathlib.Path(argv[3])
