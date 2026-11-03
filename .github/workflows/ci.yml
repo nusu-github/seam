@@ -24,11 +24,15 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Test
         run: cargo test --workspace
+      # A program in its own directory is entered at `<dir>/main.seam`; its
+      # other files are modules it imports, not programs of their own.
       - name: Build the examples
         run: |
-          for f in examples/*.seam tools/programs/*.seam; do
+          shopt -s nullglob
+          for f in examples/*.seam examples/*/main.seam tools/programs/*.seam tools/programs/*/main.seam; do
             cargo run -q -p seam-cli -- check "$f"
           done
+          cargo run -q -p seam-cli -- build tools/programs/multi/main.seam -o target/seam-multi
       # The editor grammar names the same commands as the embedded tree (#49).
       - name: Grammar in step with the command tree
         run: python3 tools/gamedata.py grammar --check
