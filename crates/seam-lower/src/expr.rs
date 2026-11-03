@@ -792,13 +792,23 @@ impl Lowerer<'_> {
         span: Span,
     ) -> Lowered<()> {
         let (text, after) = self.splice(fx, command, span)?;
-        if !success && text.split_whitespace().any(|word| word == "function") {
-            fx.emit(set(target, 0));
+        // A function that does not `return` leaves the store untouched, so
+        // its result is zeroed first; in a register of this function, as for
+        // an `extern fn` call, so that the function reads a field or a
+        // global as it was before the assignment (spec 3.11).
+        let calls = !success && text.split_whitespace().any(|word| word == "function");
+        let register = if calls && !self.own_register(fx, target) {
+            fx.temp()
+        } else {
+            target.clone()
+        };
+        if calls {
+            fx.emit(set(&register, 0));
         }
         let modifier = if success {
-            Modifier::store_success(target)
+            Modifier::store_success(&register)
         } else {
-            Modifier::store_result(target)
+            Modifier::store_result(&register)
         };
         let line = self.vanilla_line(text);
         // A chain is wrapped, not extended: the `store` goes before the
@@ -809,6 +819,9 @@ impl Lowerer<'_> {
             Command::new(Body::Execute(Box::new(line)))
         };
         fx.emit(line.with(modifier));
+        if register != *target {
+            fx.emit(operation(target, "=", &register));
+        }
         for command in after {
             fx.emit(command);
         }

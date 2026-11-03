@@ -31,8 +31,9 @@ summon minecraft:marker ~ ~ ~ {Tags:["bsx.cbpos"]}
 
 ==> data/bsx/function/probe/cast.mcfunction <==
 # bsx:probe/cast  { this: Probe, at: this }
-scoreboard players set #hit bsx.seam 0
-execute store result score #hit bsx.seam run function #bs.raycast:run {with:{max_distance:10}}
+scoreboard players set #probe.cast.$t0 bsx.seam 0
+execute store result score #probe.cast.$t0 bsx.seam run function #bs.raycast:run {with:{max_distance:10}}
+scoreboard players operation #hit bsx.seam = #probe.cast.$t0 bsx.seam
 execute store result score #target_y bsx.seam run scoreboard players get $raycast.targeted_block.y bs.lambda
 execute store result score #entry_distance bsx.seam run scoreboard players get $raycast.entry_distance bs.lambda
 
@@ -111,8 +112,9 @@ summon minecraft:marker ~ ~ ~ {Tags:["bsx.cbpos"]}
 ==> data/bsx/function/probe/cast.mcfunction <==
 # bsx:probe/cast  { this: Probe, at: this }
 execute unless score @s id_check = @s id_check run return run function bsx:_dbg/probe.unset
-scoreboard players set #hit bsx.seam 0
-execute store result score #hit bsx.seam run function #bs.raycast:run {with:{max_distance:10}}
+scoreboard players set #probe.cast.$t0 bsx.seam 0
+execute store result score #probe.cast.$t0 bsx.seam run function #bs.raycast:run {with:{max_distance:10}}
+scoreboard players operation #hit bsx.seam = #probe.cast.$t0 bsx.seam
 execute store result score #target_y bsx.seam run scoreboard players get $raycast.targeted_block.y bs.lambda
 execute store result score #entry_distance bsx.seam run scoreboard players get $raycast.entry_distance bs.lambda
 

@@ -2751,3 +2751,33 @@ fn a_guard_and_a_change_handler_use_the_bound_objective() {
     execute if score @s mob_hp < #$old.mob_hp t.seam run say hurt
     ");
 }
+
+#[test]
+fn a_call_is_lowered_once_and_reads_its_destination_before_the_assignment() {
+    // An `int` into an `nbt` place runs the call once; a call of a
+    // function of this program may read a global as the extern may, so the
+    // global is written after it; `result of function` zeroes a register.
+    let header = "score g: int\nscore acc: int in \"$acc xl.io\"\nnbt store_n: int = 0\nextern fn xl:inc() -> int cost <= 2\nfn h() -> int { return 4 }\nfn h2() -> int { return xl:inc() }\n";
+    insta::assert_snapshot!(
+        function(
+            &format!("{header}fn f() {{\n store_n = xl:inc()\n g = h() - g\n acc = 1 + h2()\n acc = result of function xl:inc\n}}\n"),
+            "f"
+        )
+        .join("\n"),
+        @"
+    scoreboard players set #f.$t0 t.seam 0
+    execute store result score #f.$t0 t.seam run function xl:inc
+    execute store result storage t:seam g.store_n int 1 run scoreboard players get #f.$t0 t.seam
+    execute store result score #f.$t1 t.seam run function t:h
+    scoreboard players operation #f.$t1 t.seam -= #g t.seam
+    scoreboard players operation #g t.seam = #f.$t1 t.seam
+    scoreboard players set #f.$t2 t.seam 1
+    execute store result score #f.$t3 t.seam run function t:h2
+    scoreboard players operation #f.$t2 t.seam += #f.$t3 t.seam
+    scoreboard players operation $acc xl.io = #f.$t2 t.seam
+    scoreboard players set #f.$t4 t.seam 0
+    execute store result score #f.$t4 t.seam run function xl:inc
+    scoreboard players operation $acc xl.io = #f.$t4 t.seam
+    "
+    );
+}
