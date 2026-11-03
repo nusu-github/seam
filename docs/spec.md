@@ -397,7 +397,9 @@ Every computation-side variable or field declares where it lives:
     reach without waiting, since the lowering leaves the chain only where a
     wait runs (3.8). A statement ends it when no path through it reaches the
     next statement without a wait: an `await` of a time or a condition, a
-    `return`, an `if` or `match` each of whose branches waits or returns, a
+    `return`, an `if` with an `else` or a `match` with a `_` arm each of whose
+    branches waits or returns (a `match` without `_` may be given a value no
+    arm takes), a
     `for` over constant bounds that runs at least once or a `while true`
     without `break` whose body always waits, and an `await f()` of a
     coroutine that waits on every path (its `return` continues the caller in
@@ -420,8 +422,12 @@ Every computation-side variable or field declares where it lives:
     stands inside its `nbt=` value, and a constant spliced into a selector is
     read as written. The selectors of a message (`say @a[nbt=...]`, at every
     `@`) and of a text component argument (`{"selector": "@a[nbt=...]"}`) are
-    read too; NBT data that merely holds a component (a storage value, an
-    entity's `CustomName`) is not resolved there and is not read. Whose NBT it
+    read too, and so are those of NBT loaded into a block or an entity (a
+    sign's `messages`, a text display's `text`, which the game resolves when
+    it loads them); NBT kept in storage or passed to a macro function is not
+    resolved and is not read. Any selector component in loaded NBT is read,
+    including one under a key the game does not resolve, such as an entity's
+    `CustomName`. Whose NBT it
     is comes from the selector (`@a`, `@p`,
     `@r` or `type=player` are players; another `type` or class is not), from
     the executor's class for `@s`, and from the `execute as` selector that

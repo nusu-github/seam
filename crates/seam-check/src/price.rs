@@ -598,6 +598,10 @@ impl Checker {
             | Stmt::Positioned(_, body)
             | Stmt::In(_, body)
             | Stmt::Anchored(_, body) => self.block_reach(body, owner, path),
+            // An `attach` body runs only on an entity not yet attached.
+            Stmt::Attach {
+                body: Some(body), ..
+            } => self.block_reach(body, owner, path).either(Reach::THROUGH),
             _ => Reach::THROUGH,
         }
     }
@@ -611,12 +615,16 @@ impl Checker {
         if let Some(crate::CallTarget::Fn(reference)) = self.calls.get(span) {
             return Some(*reference);
         }
-        let Expr::Name(name) = &**callee else {
-            return None;
-        };
-        owner
-            .and_then(|class| self.symbols.method(class, &name.name))
-            .or_else(|| self.symbols.free_fn_named(&name.name).map(FnRef::Free))
+        match &**callee {
+            Expr::Name(name) => owner
+                .and_then(|class| self.symbols.method(class, &name.name))
+                .or_else(|| self.symbols.free_fn_named(&name.name).map(FnRef::Free)),
+            // `await this.v()`: a coroutine of the same owner.
+            Expr::Field { base, name } if matches!(&**base, Expr::This(_)) => {
+                owner.and_then(|class| self.symbols.method(class, &name.name))
+            }
+            _ => None,
+        }
     }
 }
 
@@ -636,6 +644,12 @@ fn contains_break(block: &Block) -> bool {
         | Stmt::Positioned(_, body)
         | Stmt::In(_, body)
         | Stmt::Anchored(_, body) => contains_break(body),
+        Stmt::Attach {
+            body: Some(body), ..
+        }
+        | Stmt::Summon {
+            body: Some(body), ..
+        } => contains_break(body),
         _ => false,
     })
 }

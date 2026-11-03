@@ -1677,7 +1677,7 @@ fn only_text_components_and_messages_have_selectors_to_read() {
     // NBT data that holds a component is not one the game resolves.
     for body in [
         "tick { data modify storage t:s msg set value {\"selector\":\"@a[nbt={OnGround:1b}]\"} }\n",
-        "tick { summon minecraft:armor_stand 0 64 0 {CustomName:{\"selector\":\"@a[nbt={OnGround:1b}]\"}} }\n",
+        "tick { function t:f {name:\"@a[nbt={OnGround:1b}]\"} }\nfn f() { }\n",
     ] {
         assert_eq!(diagnosed(body), "", "{body}");
     }
@@ -1687,4 +1687,43 @@ fn only_text_components_and_messages_have_selectors_to_read() {
         output.starts_with("error: a player's NBT is serialized every tick here"),
         "{output}"
     );
+}
+
+#[test]
+fn nbt_loaded_into_a_block_or_an_entity_resolves_its_components() {
+    let error = "error: a player's NBT is serialized every tick here";
+    for body in [
+        "tick { summon minecraft:text_display 0 64 0 {text:{\"selector\":\"@a[nbt={OnGround:1b}]\"}} }\n",
+        "tick { data merge block 0 64 0 {front_text:{messages:[{\"selector\":\"@a[nbt={OnGround:1b}]\"},\"\",\"\",\"\"]}} }\n",
+        "tick { say @a[name=\"a]b\",nbt={OnGround:1b}] }\n",
+    ] {
+        let output = diagnosed(body);
+        assert!(output.starts_with(error), "{body}\n{output}");
+    }
+}
+
+#[test]
+fn awaits_of_this_and_exits_from_attach_and_summon_are_followed() {
+    let start = "\ntick { for h in @a[Hero] { start h.g() } }\n";
+    // `await this.v()` of a coroutine declared later waits.
+    let body = format!(
+        "entity Hero : Player {{\n async fn g() {{ await w()\n data get entity @s SelectedItem }}\n async fn w() {{ await this.v() }}\n async fn v() {{ await 5t }} }}{start}"
+    );
+    assert_eq!(diagnosed(&body), "", "{body}");
+    // A `return` in an `attach` body of an awaited coroutine, and a `break`
+    // in a `summon` body, reach the read in the starting chain.
+    for body in [
+        format!(
+            "entity Elite : Player {{ score lvl: int }}\nentity Hero : Player {{\n async fn w() {{ attach Elite {{ return }}\n await 5t }}\n async fn g() {{ await w()\n data get entity @s SelectedItem }} }}{start}"
+        ),
+        format!(
+            "entity Hero : Player {{ score c: int\n async fn g() {{ while true {{ at this {{ summon Boss {{ break }} }} }}\n data get entity @s SelectedItem\n await 5t }} }}{start}"
+        ),
+    ] {
+        assert!(
+            diagnosed(&body).starts_with("error: a player's NBT is serialized every tick here"),
+            "{body}\n{}",
+            diagnosed(&body)
+        );
+    }
 }

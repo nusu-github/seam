@@ -2535,7 +2535,9 @@ Decision.
   leaves the chain only where a wait runs. The checker reads each statement
   for whether some path reaches the next one without a wait and whether some
   path returns without one; a `return` in an awaited coroutine continues the
-  caller, a `for` over constant bounds runs at least once, and a callee the
+  caller, a `for` whose constant bounds give at least one iteration and
+  whose body waits on every path ends it, a `match` needs a `_` arm to, and
+  a callee the
   walk has not reached yet is found by its name. `every`
   of `20t` or more is a root
   of its own, which runs at most once a second.

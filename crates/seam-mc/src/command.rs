@@ -534,7 +534,7 @@ impl Scan<'_> {
                     (sub.keyword(), sub.second()),
                     ("if" | "unless", Some("data")) | ("store", _)
                 );
-                self.nbt_args(sub.parts, &executor, reads_entity);
+                self.nbt_args(sub.parts, &executor, reads_entity, false);
                 match sub.keyword() {
                     "as" => {
                         if let Some(arg) = sub.args().next() {
@@ -560,16 +560,22 @@ impl Scan<'_> {
         }
         // `data ... entity <target>`, and `function <id> with entity
         // <target>`, whose macro arguments are the entity's NBT.
-        let reads_entity = matches!(
-            parts.first().and_then(Part::literal),
-            Some("data" | "function")
-        );
-        self.nbt_args(parts, &executor, reads_entity);
+        let first = parts.first().and_then(Part::literal);
+        let reads_entity = matches!(first, Some("data" | "function"));
+        // NBT the game loads into a block or an entity resolves the
+        // components it holds (a sign's `messages`, a text display's
+        // `text`); NBT kept in storage or passed to a macro does not.
+        let loads = match first {
+            Some("function") => false,
+            Some("data") => parts.get(2).and_then(Part::literal) != Some("storage"),
+            _ => true,
+        };
+        self.nbt_args(parts, &executor, reads_entity, loads);
     }
 
     /// The accesses among some parts: each selector with `nbt=`, and, when
     /// `reads_entity`, the entity argument after an `entity` literal.
-    fn nbt_args(&mut self, parts: &[Part], executor: &NbtTarget, reads_entity: bool) {
+    fn nbt_args(&mut self, parts: &[Part], executor: &NbtTarget, reads_entity: bool, loads: bool) {
         let mut after_entity = false;
         for part in parts {
             let Some(arg) = part.arg() else {
@@ -594,8 +600,12 @@ impl Scan<'_> {
                     })
                     .map(|piece| (piece.as_ptr() as usize - text.as_ptr() as usize, piece))
                     .collect(),
-                // A text component: not NBT data that only holds one.
                 "minecraft:component" => visible(text, true),
+                "minecraft:nbt_compound_tag" | "minecraft:nbt_tag" | "minecraft:block_state"
+                    if loads =>
+                {
+                    visible(text, true)
+                }
                 _ => Vec::new(),
             };
             for (offset, piece) in pieces {

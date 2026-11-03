@@ -128,6 +128,7 @@ pub fn scans_world(selector: &str) -> bool {
 /// assert!(!seam_mc::selector::scans_world("@e[name=\\'x\\',limit=1]"));
 /// assert!(!seam_mc::selector::scans_world("@e[name=\\\"Bo'b\\\",limit=1]"));
 /// assert!(!seam_mc::selector::scans_world("@e[name=\\\"a\\\\\\\"b\\\",limit=1]"));
+/// assert!(has_nbt("@a[name=\\\"a\\\\\\\\\\\",nbt={OnGround:1b}]"));
 /// assert!(!has_nbt("@a"));
 /// ```
 pub fn has_nbt(selector: &str) -> bool {
@@ -199,10 +200,16 @@ pub fn selectors_in(text: &str) -> Vec<&str> {
             index += 2;
             if bytes.get(index) == Some(&b'[') {
                 let mut depth = 0;
+                // A bracket inside a quoted option value is text.
+                let mut quote: Option<u8> = None;
                 while index < bytes.len() {
-                    match bytes[index] {
-                        b'[' | b'{' => depth += 1,
-                        b']' | b'}' => depth -= 1,
+                    match (bytes[index], quote) {
+                        (b'\\', Some(_)) => index += 1,
+                        (q @ (b'"' | b'\''), Some(open)) if q == open => quote = None,
+                        (_, Some(_)) => {}
+                        (q @ (b'"' | b'\''), None) => quote = Some(q),
+                        (b'[' | b'{', None) => depth += 1,
+                        (b']' | b'}', None) => depth -= 1,
                         _ => {}
                     }
                     index += 1;
@@ -465,13 +472,16 @@ fn split_top_level(text: &str) -> Vec<&str> {
                 let after = bytes.get(i + run).copied();
                 match quote {
                     Some((_, false)) => i += 1,
-                    Some((q, true)) if run == 1 && after == Some(q) => {
+                    // Decoded one level, `run` backslashes and a quote are
+                    // `run / 2` backslashes and the quote, which delimits
+                    // the selector's string when they are even in number.
+                    Some((q, true)) if run % 4 == 1 && after == Some(q) => {
                         quote = None;
-                        i += 1;
+                        i += run;
                     }
-                    None if run == 1 && matches!(after, Some(b'"' | b'\'')) => {
+                    None if run % 4 == 1 && matches!(after, Some(b'"' | b'\'')) => {
                         quote = after.map(|q| (q, true));
-                        i += 1;
+                        i += run;
                     }
                     // Skip the run, and the character an odd run escapes.
                     _ => i += run - 1 + run % 2,
