@@ -2256,3 +2256,45 @@ the value before the scan, to keep a copy line: one more objective and one more
 command per instance per tick for what settling first gets free. An `nbt` field: it
 has no shadow score, and a per-tick read of its storage is what the price tags warn
 about (#96).
+
+## D42. `every <time> { }`: a periodic entry point over `schedule` (2026-11-03)
+
+Context. [#92](https://github.com/nusu-github/seam/issues/92). A watch that does not
+need every tick is the usual case in a distributed world, and a `schedule` costs
+little: 100 self-rescheduling functions took 0.03 ms per tick (measured 2026-11-02),
+a counter in the tick function 0.05 ms.
+
+Decision.
+
+- `every <time> { }` is a top-level entry with `tick`'s row and `tick`'s limits.
+  Each block is `<ns>:every/<k>`, in file order, and several of one period stay
+  separate functions. `every` is a word, not a keyword, as `on` is, so a name
+  `every` still parses; the entry is the word followed by a time.
+- The function's first line is `schedule function <ns>:every/<k> <time> replace`,
+  so that a body cut short by the chain limit does not stop the period, and the
+  rest is the body. `cost` prints one firing, `1 + body`.
+- `load` has `schedule function <ns>:every/<k> <1 + k mod period>t replace`, with `k`
+  counted among the blocks of that period, before the user's `load` blocks, which
+  may return early or run out of chain. The phases spread blocks of one period over
+  its ticks; coprime periods still coincide, which is arithmetic. `replace` keeps a
+  `/reload` from doubling them.
+- **Every `load` restarts the period, and this is documented, not hidden.** A block
+  fires within its phase of each `/reload` and server start, with no player online
+  at a start; a period longer than the time between restarts never completes. To
+  hold a period across them, the compiler would stamp the game time on every firing
+  (3 commands) for a check in `load`, a price every block pays for what a few need;
+  a marker without the stamp would leave a block stopped for good once its pack is
+  disabled across its due tick. The admission test asks for what an expert writes,
+  which is this; a body that needs the long period keeps it with `time query`.
+- No `schedule clear` for a block that was removed, against the design:
+  `FunctionCallback` looks the function up and does nothing if it is gone, so the
+  pending entry fires once to no effect and does not come back. The storage entry
+  for the old count that the design proposed would be a cost for nothing.
+
+Consequences. `Item::Every`, `Lowerer::every_functions`;
+`tools/programs/every.seam` with `tools/scenarios/every.txt`; spec 3.12; syntax 1.
+Output of every existing program is unchanged.
+
+Alternatives. A counter in the tick function: pays every tick and shows in the
+tick's chain. `every 1s as Grunt`: decided against on 2026-11-02, a `for` in the
+body says the same and shows its scan.

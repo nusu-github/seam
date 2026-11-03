@@ -1,0 +1,47 @@
+# `every` (#92) on the vanilla server: exact periods with the tick frozen and stepped, the phases of three blocks of one period, no doubling after `/reload`, a body cut short by the chain limit that keeps its period, a coroutine started from a block.
+# Server: vanilla (`setup`). Pack: `cargo run -p seam-cli -- build tools/programs/every.seam -o target/seam-every`, then `--pack target/seam-every`; run with `--fresh-world`.
+!wait 2
+tick freeze
+!wait 1
+scoreboard players reset * ev2.seam
+# Forty ticks: `every 5t` fires eight times, `every 1s` twice
+tick step 40
+!wait 3
+scoreboard players get #a ev2.seam
+!expect has 8
+scoreboard players get #b ev2.seam
+!expect has 8
+scoreboard players get #c ev2.seam
+!expect has 8
+scoreboard players get #seconds ev2.seam
+!expect has 2
+# The phases: the three blocks of `every 5t` never fire on one tick
+scoreboard players reset * ev2.seam
+scoreboard players set #most ev2.seam 0
+tick step 40
+!wait 3
+scoreboard players get #most ev2.seam
+!expect has 1
+# `/reload` does not double a block
+reload
+!wait 2
+scoreboard players reset * ev2.seam
+tick step 40
+!wait 3
+scoreboard players get #a ev2.seam
+!expect has 8
+scoreboard players get #seconds ev2.seam
+!expect has 2
+# A coroutine started from a block ran
+scoreboard players get #sleepers ev2.seam
+!expect has 4
+# A chain limit cuts the long body short, and the period goes on
+gamerule max_command_sequence_length 20
+scoreboard players reset * ev2.seam
+tick step 30
+!wait 3
+gamerule max_command_sequence_length 65536
+scoreboard players get #long_runs ev2.seam
+!expect has 10
+scoreboard players get #long_end ev2.seam
+tick unfreeze

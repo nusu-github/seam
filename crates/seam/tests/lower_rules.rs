@@ -2047,6 +2047,47 @@ fn a_new_instance_starts_up_to_date_and_an_attached_one_keeps_a_pending_change()
     assert!(!lines.iter().any(|l| l.contains("prev")), "{lines:?}");
 }
 
+#[test]
+fn every_reschedules_itself_first_and_load_starts_each_at_its_phase() {
+    // #92, D42.
+    let body = "score n: int\nload { n = 1 }\nevery 1s { n = 2 }\nevery 5t { n = 3 }\nevery 5t { n = 4 }\nevery 1t { n = 5 }\n";
+    assert_eq!(
+        function(body, "every/0"),
+        [
+            "schedule function t:every/0 20t replace",
+            "scoreboard players set #n t.seam 2",
+        ]
+    );
+    assert_eq!(
+        function(body, "every/2")[0],
+        "schedule function t:every/2 5t replace"
+    );
+    let load = function(body, "load");
+    let starts: Vec<&String> = load.iter().filter(|l| l.starts_with("schedule")).collect();
+    // The phase counts among the blocks of one period.
+    assert_eq!(
+        starts,
+        [
+            "schedule function t:every/0 1t replace",
+            "schedule function t:every/1 1t replace",
+            "schedule function t:every/2 2t replace",
+            "schedule function t:every/3 1t replace",
+        ]
+    );
+    // Before the user's `load`, which may return early or run out of chain.
+    let user = load
+        .iter()
+        .position(|l| l == "scoreboard players set #n t.seam 1")
+        .expect("the user's load");
+    let last = load
+        .iter()
+        .rposition(|l| l.starts_with("schedule"))
+        .unwrap();
+    assert!(last < user, "{load:?}");
+    // One command, the reschedule, and the body.
+    assert_eq!(cost_of(body, "every/0"), "3");
+}
+
 fn pack_of(body: &str) -> seam::emit::Datapack {
     let source = format!("{HEADER}{body}");
     let file = SourceFile::new("t.seam", source);

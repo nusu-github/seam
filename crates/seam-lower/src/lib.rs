@@ -1006,6 +1006,7 @@ impl<'a> Lowerer<'a> {
         }
         first.extend(self.change_scan());
         tick_commands.splice(0..0, first);
+        let everies = self.every_functions();
         let mut fx = FnLower::new("load", None, &self.objective, &self.storage);
         for block in &load_blocks {
             let _ = self.block(&mut fx, block);
@@ -1029,6 +1030,8 @@ impl<'a> Lowerer<'a> {
             )));
         }
         load_commands.extend(self.epoch_commands());
+        // Before the user's `load`, which may return early or run out of chain.
+        load_commands.extend(everies);
         // A recursion cut short by the chain limit never reaches the pops
         // after its calls, so its frames stay on the stack with a stale
         // result (3.5); `load` clears them (#46).

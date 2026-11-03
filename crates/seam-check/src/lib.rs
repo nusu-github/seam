@@ -535,6 +535,16 @@ impl Checker {
                 Item::Const(_) | Item::Enum(_) => {}
                 Item::Tick(block) => self.entry("tick", block),
                 Item::Load(block) => self.entry("load", block),
+                Item::Every(ticks, span, block) => {
+                    if *ticks == 0 || *ticks > i32::MAX as u64 {
+                        self.error_at(
+                            *span,
+                            "the period of `every` is at least `1t` and fits a `schedule` time",
+                            "period",
+                        );
+                    }
+                    self.entry("every", block);
+                }
                 // Resolved by the loader before checking (spec 3.10).
                 Item::Import(_) => {}
                 // A handler is checked as the function the symbol table made
