@@ -58,15 +58,21 @@ impl Lowerer<'_> {
             's' => fx.this.unwrap_or(symbols.entity()),
             _ => symbols.entity(),
         });
+        // A tag field's tag, its `in "..."` name when it has one (D47); a
+        // name no field declares is another pack's tag, as written.
+        let tag = |ident: &Ident| match symbols.field(field_class, &ident.name) {
+            Some(field) if field.kind == FieldKind::Tag => field.physical.clone(),
+            _ => ident.name.clone(),
+        };
         for arg in args {
             match arg {
                 SelectorArg::Name(ident) => {
                     if symbols.class_named(&ident.name).is_some() {
                         continue;
                     }
-                    out.parts.push(format!("tag={}", ident.name));
+                    out.parts.push(format!("tag={}", tag(ident)));
                 }
-                SelectorArg::Not(ident) => out.parts.push(format!("tag=!{}", ident.name)),
+                SelectorArg::Not(ident) => out.parts.push(format!("tag=!{}", tag(ident))),
                 SelectorArg::Compare { key, value, .. }
                     if seam_mc::selector::POINT_KEYS.contains(&key.name.as_str()) =>
                 {
@@ -215,10 +221,10 @@ impl Lowerer<'_> {
         high: Option<f64>,
         out: &mut Args,
     ) -> Lowered<()> {
-        if self.checked.symbols.field(class, &key.name).is_some() {
+        if let Some(field) = self.checked.symbols.field(class, &key.name) {
             // Int ends, one past the 32 bits at most.
             out.scores.push(ScoreTest {
-                objective: key.name.clone(),
+                objective: field.physical.clone(),
                 low: low.map(|value| value as i64),
                 high: high.map(|value| value as i64),
             });

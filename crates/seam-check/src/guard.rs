@@ -7,7 +7,9 @@ use seam_base::diag::Diagnostic;
 use seam_base::types::Ty;
 use seam_syntax::ast::*;
 
-/// One test of a `when` guard, in the form a selector writes it.
+/// One test of a `when` guard, in the form a selector writes it. `field`
+/// is the field's objective or tag, its `in "..."` name when it has one
+/// (D47).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum GuardTest {
     /// `scores={field=low..high}`, either end open. A score that was never
@@ -154,7 +156,7 @@ impl Checker {
                         return false;
                     }
                 };
-                let (field, kind) = field;
+                let (field, kind, physical) = field;
                 if kind != FieldKind::Score {
                     return self.not_a_score(&field, kind, *span);
                 }
@@ -188,7 +190,7 @@ impl Checker {
                     }
                     (low, high) => {
                         out.push(GuardTest::Score {
-                            field,
+                            field: physical,
                             low: low.map(Result::unwrap),
                             high: high.map(Result::unwrap),
                         });
@@ -201,8 +203,11 @@ impl Checker {
                 expr: inner,
                 span,
             } => match self.guard_field(cx, class, inner) {
-                Some((field, FieldKind::Tag)) => {
-                    out.push(GuardTest::Tag { field, set: false });
+                Some((_, FieldKind::Tag, physical)) => {
+                    out.push(GuardTest::Tag {
+                        field: physical,
+                        set: false,
+                    });
                     true
                 }
                 _ => {
@@ -216,20 +221,23 @@ impl Checker {
                 }
             },
             _ => match self.guard_field(cx, class, expr) {
-                Some((field, FieldKind::Tag)) => {
-                    out.push(GuardTest::Tag { field, set: true });
+                Some((_, FieldKind::Tag, physical)) => {
+                    out.push(GuardTest::Tag {
+                        field: physical,
+                        set: true,
+                    });
                     true
                 }
                 // A `bool` score: the type check let only a `bool` through.
-                Some((field, FieldKind::Score)) => {
+                Some((_, FieldKind::Score, physical)) => {
                     out.push(GuardTest::Score {
-                        field,
+                        field: physical,
                         low: Some(1),
                         high: Some(1),
                     });
                     true
                 }
-                Some((field, kind)) => self.not_a_score(&field, kind, expr.span()),
+                Some((field, kind, _)) => self.not_a_score(&field, kind, expr.span()),
                 None => {
                     self.error(
                         Diagnostic::error("a `when` guard tests `this`'s `score` and `tag` fields")
@@ -250,14 +258,14 @@ impl Checker {
         cx: &FnCtx,
         class: seam_base::ctx::ClassId,
         expr: &Expr,
-    ) -> Option<(String, FieldKind)> {
+    ) -> Option<(String, FieldKind, String)> {
         let name = match expr {
             Expr::Name(name) if cx.lookup(&name.name).is_none() => name,
             Expr::Field { base, name } if matches!(**base, Expr::This(_)) => name,
             _ => return None,
         };
         let field = self.symbols.field(class, &name.name)?;
-        Some((field.name.clone(), field.kind))
+        Some((field.name.clone(), field.kind, field.physical.clone()))
     }
 
     fn not_a_score(&mut self, field: &str, kind: FieldKind, span: seam_base::source::Span) -> bool {

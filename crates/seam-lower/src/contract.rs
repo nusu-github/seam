@@ -51,8 +51,9 @@ impl<'a> Lowerer<'a> {
             || !self.score_fields_of(info).is_empty()
     }
 
-    /// The score fields of a method's class and its ancestors, base first.
-    fn score_fields_of(&self, info: &FnInfo) -> Vec<(ClassId, String)> {
+    /// The score fields of a method's class and its ancestors, base first,
+    /// each with its objective (D47).
+    fn score_fields_of(&self, info: &FnInfo) -> Vec<(String, String)> {
         let Some(class) = info.class else {
             return Vec::new();
         };
@@ -62,7 +63,7 @@ impl<'a> Lowerer<'a> {
         for c in chain.iter().rev() {
             for field in &symbols.class(*c).fields {
                 if field.kind == FieldKind::Score {
-                    out.push((*c, field.name.clone()));
+                    out.push((field.name.clone(), field.physical.clone()));
                 }
             }
         }
@@ -70,15 +71,15 @@ impl<'a> Lowerer<'a> {
     }
 
     /// The score fields of enum type of the class chain, base class first,
-    /// with their enum.
-    fn enum_fields_of(&self, class: ClassId) -> Vec<(String, EnumId)> {
+    /// with their objective and their enum.
+    fn enum_fields_of(&self, class: ClassId) -> Vec<(String, String, EnumId)> {
         let symbols = &self.checked.symbols;
         let chain = symbols.classes.ancestors(class);
         let mut out = Vec::new();
         for c in chain.iter().rev() {
             for field in &symbols.class(*c).fields {
                 if let (FieldKind::Score, Ty::Enum(id)) = (field.kind, &field.ty) {
-                    out.push((field.name.clone(), *id));
+                    out.push((field.name.clone(), field.physical.clone(), *id));
                 }
             }
         }
@@ -373,8 +374,8 @@ impl<'a> Lowerer<'a> {
         }
         let class = info.class.expect("a method");
         let report = self.unset_report(class, &fields)?;
-        for (_, field) in &fields {
-            let score = Score::new("@s", field.clone());
+        for (_, objective) in &fields {
+            let score = Score::new("@s", objective.clone());
             let command = Command::new(Body::ReturnRun(Box::new(Command::new(Body::Call(report)))))
                 .with(Modifier::Unless(set_cond(&score)));
             fx.emit(command);
@@ -392,9 +393,9 @@ impl<'a> Lowerer<'a> {
             return Ok(());
         }
         let report = self.enum_report(class, &fields)?;
-        for (field, id) in &fields {
+        for (_, objective, id) in &fields {
             let (low, high) = self.checked.symbols.enum_info(*id).hull();
-            let score = Score::new("@s", field.clone());
+            let score = Score::new("@s", objective.clone());
             let range = if low == high {
                 low.to_string()
             } else {
@@ -408,7 +409,11 @@ impl<'a> Lowerer<'a> {
     }
 
     /// `_dbg/<class>.enum`, shared by the methods of the class.
-    fn enum_report(&mut self, class: ClassId, fields: &[(String, EnumId)]) -> Lowered<FnId> {
+    fn enum_report(
+        &mut self,
+        class: ClassId,
+        fields: &[(String, String, EnumId)],
+    ) -> Lowered<FnId> {
         if let Some(id) = self.enum_reports.get(&class) {
             return Ok(*id);
         }
@@ -425,11 +430,11 @@ impl<'a> Lowerer<'a> {
             json!({"text": "[seam] ", "color": "red"}),
             json!({"text": format!("{name}: an enum field holds a value outside its variants")}),
         ];
-        for (index, (field, enum_id)) in fields.iter().enumerate() {
+        for (index, (field, objective, enum_id)) in fields.iter().enumerate() {
             let separator = if index == 0 { ": " } else { ", " };
             let enum_name = self.checked.symbols.enum_info(*enum_id).name.clone();
             parts.push(json!({"text": format!("{separator}{field}: {enum_name} = ")}));
-            parts.push(json!({"score": {"name": "@s", "objective": field}}));
+            parts.push(json!({"score": {"name": "@s", "objective": objective}}));
         }
         let commands = vec![
             Command::raw(format!("tellraw @a {}", serde_json::Value::Array(parts))),
@@ -454,7 +459,10 @@ impl<'a> Lowerer<'a> {
                 continue;
             };
             if field.kind == FieldKind::Score {
-                guards.push(Modifier::If(set_cond(&Score::new("@s", name))));
+                guards.push(Modifier::If(set_cond(&Score::new(
+                    "@s",
+                    field.physical.clone(),
+                ))));
             }
         }
         guards
@@ -477,7 +485,7 @@ impl<'a> Lowerer<'a> {
     }
 
     /// `_dbg/<class>.unset`, shared by the methods of the class.
-    fn unset_report(&mut self, class: ClassId, fields: &[(ClassId, String)]) -> Lowered<FnId> {
+    fn unset_report(&mut self, class: ClassId, fields: &[(String, String)]) -> Lowered<FnId> {
         if let Some(id) = self.unset_reports.get(&class) {
             return Ok(*id);
         }
@@ -494,10 +502,10 @@ impl<'a> Lowerer<'a> {
             json!({"text": "[seam] ", "color": "red"}),
             json!({"text": format!("{name}: a score field of this entity is unset; `summon {name}` sets them")}),
         ];
-        for (index, (_, field)) in fields.iter().enumerate() {
+        for (index, (field, objective)) in fields.iter().enumerate() {
             let separator = if index == 0 { ": " } else { ", " };
             parts.push(json!({"text": format!("{separator}{field} = ")}));
-            parts.push(json!({"score": {"name": "@s", "objective": field}}));
+            parts.push(json!({"score": {"name": "@s", "objective": objective}}));
         }
         let commands = vec![
             Command::raw(format!("tellraw @a {}", serde_json::Value::Array(parts))),
@@ -812,6 +820,7 @@ fn render(expr: &Expr, min: u8) -> String {
         }
         Expr::Old(inner, _) => format!("old({})", render(inner, 0)),
         Expr::Dyn(inner, _) => format!("dyn {}", render(inner, 6)),
+        Expr::Extern { tag, id, .. } => format!("{}{id}", if *tag { "#" } else { "" }),
         Expr::CommandResult {
             success, command, ..
         } => format!(
@@ -893,7 +902,8 @@ fn collect_values<'e>(expr: &'e Expr, out: &mut Vec<&'e Expr>) {
         | Expr::Bool(..)
         | Expr::Str(..)
         | Expr::This(_)
-        | Expr::Selector { .. } => {}
+        | Expr::Selector { .. }
+        | Expr::Extern { .. } => {}
     }
 }
 

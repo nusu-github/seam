@@ -91,7 +91,7 @@ impl Lowerer<'_> {
             out.push(Command::raw(format!(
                 "scoreboard players set @s {objective} 0"
             )));
-        } else if let HandlerTarget::Change { field } = &meta.target {
+        } else if let Some(field) = self.watched_objective(meta) {
             // Alone on the field and its class, the handler is what the scan
             // calls; otherwise a function has done this for all of them.
             let symbols = &self.checked.symbols;
@@ -99,13 +99,13 @@ impl Lowerer<'_> {
                 .handler_meta
                 .iter()
                 .filter(|other| {
-                    matches!(&other.target, HandlerTarget::Change { field: f } if f == field)
+                    self.watched_objective(other).as_ref() == Some(&field)
                         && (symbols.classes.is_subclass(other.class, meta.class)
                             || symbols.classes.is_subclass(meta.class, other.class))
                 })
                 .count();
             if readers == 1 {
-                out.extend(self.settle_shadow(field));
+                out.extend(self.settle_shadow(&field));
             }
         } else if let Some(objective) = self.counted_objective(meta)
             && self.counted_directly(&objective)
@@ -341,27 +341,28 @@ impl Lowerer<'_> {
     /// to its own instance or another, is a change on the next tick, and a
     /// handler that kills a player or is cut short does not fire again. The
     /// selector leaves out an unset field: the copy would create it as 0.
+    /// The scan, the shadow and the old value are the objective's, which is
+    /// the field's name unless `in "..."` binds another (D47).
     pub(super) fn change_scan(&mut self) -> Vec<Command> {
         let symbols = self.checked.symbols.clone();
-        let mut fields: Vec<&str> = Vec::new();
+        let mut fields: Vec<String> = Vec::new();
         for meta in &symbols.handler_meta {
-            if let HandlerTarget::Change { field } = &meta.target
-                && !fields.contains(&field.as_str())
+            if let Some(objective) = self.watched_objective(meta)
+                && !fields.contains(&objective)
             {
-                fields.push(field);
+                fields.push(objective);
             }
         }
         let mut lines = Vec::new();
-        for field in fields {
+        for field in &fields {
+            let field = field.as_str();
             let shadow = self.scoped(&format!("prev.{field}"));
             self.objectives.insert(shadow.clone());
             let watchers: Vec<(usize, ClassId)> = symbols
                 .handler_meta
                 .iter()
                 .enumerate()
-                .filter(|(_, meta)| {
-                    matches!(&meta.target, HandlerTarget::Change { field: f } if f == field)
-                })
+                .filter(|(_, meta)| self.watched_objective(meta).as_deref() == Some(field))
                 .map(|(index, meta)| (index, meta.class))
                 .collect();
             // A class with a watched ancestor is scanned with the ancestor.
@@ -398,10 +399,20 @@ impl Lowerer<'_> {
                         at: At::This,
                         dim: In::Any,
                     };
+                    // Named by the root's field, whose name is a resource
+                    // path where the objective may not be.
+                    let name = readers
+                        .iter()
+                        .find(|(_, class)| *class == root)
+                        .and_then(|(index, _)| match &symbols.handler_meta[*index].target {
+                            HandlerTarget::Change { field } => Some(field.as_str()),
+                            _ => None,
+                        })
+                        .unwrap_or(field);
                     let path = format!(
                         "_ev/change_{}_{}",
                         symbols.classes.name(root).to_lowercase(),
-                        field.to_lowercase()
+                        name.to_lowercase()
                     );
                     let id = self.add_function(path, row);
                     self.set_commands(id, commands);
@@ -422,8 +433,22 @@ impl Lowerer<'_> {
         lines
     }
 
+    /// The objective an `on change` handler watches: its field's, the
+    /// `in "..."` name when it has one (D47). `None` for another handler.
+    fn watched_objective(&self, meta: &HandlerMeta) -> Option<String> {
+        let HandlerTarget::Change { field } = &meta.target else {
+            return None;
+        };
+        Some(
+            self.checked
+                .symbols
+                .field(meta.class, field)
+                .map_or_else(|| field.clone(), |info| info.physical.clone()),
+        )
+    }
+
     /// `old(<field>)`: the register the shadow's value goes into when an
-    /// instance fires.
+    /// instance fires, by the field's objective.
     fn old_register(&self, field: &str) -> Score {
         self.register(format!("#$old.{field}"))
     }
@@ -444,10 +469,8 @@ impl Lowerer<'_> {
 
     /// The register an `on change` handler's `old(<field>)` reads.
     pub(super) fn watched_old(&self, index: usize) -> Option<Score> {
-        match &self.checked.symbols.handler_meta[index].target {
-            HandlerTarget::Change { field } => Some(self.old_register(field)),
-            _ => None,
-        }
+        let objective = self.watched_objective(&self.checked.symbols.handler_meta[index])?;
+        Some(self.old_register(&objective))
     }
 
     /// The lines that bring a new instance's shadows up to date, after
@@ -456,13 +479,13 @@ impl Lowerer<'_> {
     /// then still holds a change to report.
     pub(super) fn shadow_copies(&self, class: ClassId, only_unset: bool) -> Vec<Command> {
         let symbols = &self.checked.symbols;
-        let mut fields: Vec<&str> = Vec::new();
+        let mut fields: Vec<String> = Vec::new();
         for meta in &symbols.handler_meta {
-            if let HandlerTarget::Change { field } = &meta.target
-                && symbols.classes.is_subclass(class, meta.class)
-                && !fields.contains(&field.as_str())
+            if symbols.classes.is_subclass(class, meta.class)
+                && let Some(objective) = self.watched_objective(meta)
+                && !fields.contains(&objective)
             {
-                fields.push(field);
+                fields.push(objective);
             }
         }
         fields

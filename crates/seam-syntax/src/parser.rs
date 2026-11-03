@@ -246,6 +246,7 @@ fn spelling(token: &Token) -> &'static str {
         Token::Hash => "#",
         Token::Entity => "entity",
         Token::Fn => "fn",
+        Token::Extern => "extern",
         Token::Async => "async",
         Token::Tick => "tick",
         Token::Load => "load",
@@ -1008,6 +1009,7 @@ impl<'a> Parser<'a> {
             Some(Token::Hash) => Err(self.hash_comment()),
             Some(Token::Entity) => self.entity_decl().map(Item::Entity),
             Some(Token::Fn | Token::Async) => self.fn_decl().map(Item::Fn),
+            Some(Token::Extern) => self.extern_decl().map(Item::Extern),
             Some(Token::Score) => self.global(Location::Score).map(Item::Global),
             Some(Token::Nbt) => self.global(Location::Nbt).map(Item::Global),
             Some(Token::Const) => self.const_decl().map(Item::Const),
@@ -1036,7 +1038,7 @@ impl<'a> Parser<'a> {
                     _ => None,
                 };
                 let failed = self.error_here(
-                    "an item: `entity`, `fn`, `score`, `nbt`, `const`, `enum`, `tick` or `load`",
+                    "an item: `entity`, `fn`, `extern fn`, `score`, `nbt`, `const`, `enum`, `tick` or `load`",
                 );
                 if let Some(help) = help
                     && let Some((_, diagnostic)) = self.diagnostics.last_mut()
@@ -1110,6 +1112,7 @@ impl<'a> Parser<'a> {
                 } else {
                     None
                 };
+                let binding = self.binding("the objective the field lives in")?;
                 let default = self.field_default()?;
                 let span = start.merge(self.prev_span());
                 self.end_statement()?;
@@ -1117,6 +1120,7 @@ impl<'a> Parser<'a> {
                     kind: FieldKind::Score,
                     name,
                     ty,
+                    binding,
                     default,
                     span,
                 });
@@ -1124,12 +1128,14 @@ impl<'a> Parser<'a> {
             Some(Token::Tag) => {
                 self.pos += 1;
                 let name = self.expect_ident("the tag name")?;
+                let binding = self.binding("the entity tag the field lives in")?;
                 let span = start.merge(self.prev_span());
                 self.end_statement()?;
                 fields.push(FieldDecl {
                     kind: FieldKind::Tag,
                     name,
                     ty: None,
+                    binding,
                     default: None,
                     span,
                 });
@@ -1139,6 +1145,9 @@ impl<'a> Parser<'a> {
                 let name = self.expect_ident("the field name")?;
                 self.expect(&Token::Colon, "`:` and the field's type")?;
                 let ty = Some(self.type_expr()?);
+                if self.at(&Token::In) {
+                    return Err(self.binding_on_nbt());
+                }
                 let default = self.field_default()?;
                 let span = start.merge(self.prev_span());
                 self.end_statement()?;
@@ -1146,6 +1155,7 @@ impl<'a> Parser<'a> {
                     kind: FieldKind::Nbt,
                     name,
                     ty,
+                    binding: None,
                     default,
                     span,
                 });
@@ -1177,6 +1187,36 @@ impl<'a> Parser<'a> {
         Ok(Some(self.expr()?))
     }
 
+    /// `in "boss_hp"` after a `score` or `tag` field's name and type, or a
+    /// `score` global's: the physical name, checked by the checker (D47).
+    fn binding(&mut self, expected: &str) -> Parsed<Option<(String, Span)>> {
+        if self.eat(&Token::In).is_none() {
+            return Ok(None);
+        }
+        match self.peek() {
+            Some(Token::Str(name)) => {
+                let name = name.clone();
+                let span = self.span();
+                self.pos += 1;
+                Ok(Some((name, span)))
+            }
+            _ => Err(self.error_here(&format!("{expected}, in quotes"))),
+        }
+    }
+
+    /// `in "..."` after an `nbt` field or global: storage has no name of
+    /// its own to bind (D47).
+    fn binding_on_nbt(&mut self) -> Failed {
+        let span = self.span();
+        self.diagnostics.push((
+            span.start,
+            Diagnostic::error("an `nbt` field or global has no physical name to bind")
+                .with_label(span, "`in` here")
+                .with_help("`in \"...\"` binds the objective of a `score` or the tag of a `tag`"),
+        ));
+        Failed
+    }
+
     fn fn_decl(&mut self) -> Parsed<FnDecl> {
         let start = self.span();
         let is_async = self.eat(&Token::Async).is_some();
@@ -1206,20 +1246,7 @@ impl<'a> Parser<'a> {
         } else {
             None
         };
-        let mut row = RowSyntax::default();
-        if self.eat(&Token::As).is_some() {
-            row.this = Some(self.expect_ident("a class name after `as`")?);
-        }
-        if self.eat(&Token::At).is_some() {
-            row.at = Some(if self.eat(&Token::This).is_some() {
-                AtSyntax::This
-            } else {
-                AtSyntax::Some
-            });
-        }
-        if self.eat(&Token::In).is_some() {
-            row.dim = Some(self.resource("a dimension")?);
-        }
+        let row = self.row()?;
         let mut requires = Vec::new();
         let mut ensures = Vec::new();
         let mut assumes = Vec::new();
@@ -1264,6 +1291,174 @@ impl<'a> Parser<'a> {
         })
     }
 
+    /// `[as Class] [at [this]] [in <dimension>]`, the row of a signature.
+    fn row(&mut self) -> Parsed<RowSyntax> {
+        let mut row = RowSyntax::default();
+        if self.eat(&Token::As).is_some() {
+            row.this = Some(self.expect_ident("a class name after `as`")?);
+        }
+        if self.eat(&Token::At).is_some() {
+            row.at = Some(if self.eat(&Token::This).is_some() {
+                AtSyntax::This
+            } else {
+                AtSyntax::Some
+            });
+        }
+        if self.eat(&Token::In).is_some() {
+            row.dim = Some(self.resource("a dimension")?);
+        }
+        Ok(row)
+    }
+
+    /// `extern fn [#]ns:path() [-> int] [row] [cost <= N]` (spec 3.11,
+    /// D47): a declaration only, so a body or another clause is an error.
+    fn extern_decl(&mut self) -> Parsed<ExternDecl> {
+        let start = self.expect(&Token::Extern, "`extern`")?;
+        self.expect(&Token::Fn, "`fn` after `extern`")?;
+        let tag = self.at(&Token::Hash) && self.adjacent(self.pos + 1);
+        if tag {
+            self.pos += 1;
+        }
+        let (id, id_span) = self.extern_id()?;
+        self.expect(&Token::LParen, "`(`")?;
+        if !self.at(&Token::RParen) {
+            let span = self.span();
+            self.diagnostics.push((
+                span.start,
+                Diagnostic::error("an `extern fn` takes no parameters")
+                    .with_label(span, "parameter")
+                    .with_note("a function of another pack reads no Seam parameter registers")
+                    .with_help(
+                        "pass values through globals bound with `in \"<holder> <objective>\"`",
+                    ),
+            ));
+            return Err(Failed);
+        }
+        self.pos += 1;
+        let ret = if self.eat(&Token::Arrow).is_some() {
+            Some(self.type_expr()?)
+        } else {
+            None
+        };
+        let row = self.row()?;
+        let mut cost = None;
+        if self.eat(&Token::Cost).is_some() {
+            self.expect(&Token::Le, "`<=` after `cost`")?;
+            cost = Some(self.expect_int("the command budget")?);
+        }
+        if let Some(
+            Token::LBrace
+            | Token::When
+            | Token::Requires
+            | Token::Ensures
+            | Token::Assume
+            | Token::Cost,
+        ) = self.peek()
+            && !self.starts_line(self.pos)
+        {
+            let span = self.span();
+            self.diagnostics.push((
+                span.start,
+                Diagnostic::error(
+                    "an `extern fn` has no body and takes only its row and `cost <= N`",
+                )
+                .with_label(span, "not part of a declaration")
+                .with_note("the function is defined by the other pack"),
+            ));
+            return Err(Failed);
+        }
+        let span = start.merge(self.prev_span());
+        self.end_statement()?;
+        Ok(ExternDecl {
+            tag,
+            id,
+            id_span,
+            ret,
+            row,
+            cost,
+            span,
+        })
+    }
+
+    /// The id of an `extern fn` or of a call to one: the adjacent run of
+    /// tokens up to `(`, read from the source text, since its parts may be
+    /// keywords (`ns:load`) or punctuation (`bs.math`, `my-pack`). The
+    /// `#` of a tag is already consumed.
+    fn extern_id(&mut self) -> Parsed<(String, Span)> {
+        let Some(end) = self.extern_run(self.pos) else {
+            return Err(self.error_here("a function of another pack, as in `ns:path` or `#ns:tag`"));
+        };
+        let span = self.span().merge(self.tokens[end - 1].1);
+        self.pos = end;
+        let text = &self.text[span.start as usize - self.base..span.end as usize - self.base];
+        if !text.contains(':') || !seam_mc::parse::resource_syntax(text) {
+            return Err(self.error(
+                span,
+                format!("`{text}` is not a function id: `namespace:path` in lower case"),
+                "here",
+            ));
+        }
+        Ok((text.to_owned(), span))
+    }
+
+    /// The end (exclusive) of the run of adjacent id tokens that starts at
+    /// `start`, or `None` when it is empty. Only tokens whose text a
+    /// resource location can hold join the run.
+    fn extern_run(&self, start: usize) -> Option<usize> {
+        let mut index = start;
+        while let Some((token, span)) = self.tokens.get(index) {
+            if index > start && !self.adjacent(index) {
+                break;
+            }
+            if matches!(token, Token::LParen) {
+                break;
+            }
+            let text = &self.text[span.start as usize - self.base..span.end as usize - self.base];
+            let id_like = !text.is_empty()
+                && text.bytes().all(|b| {
+                    b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-' | b'/' | b':')
+                });
+            if !id_like {
+                break;
+            }
+            index += 1;
+        }
+        (index > start).then_some(index)
+    }
+
+    /// Whether a call of an `extern fn` starts here: `ns:path(` or
+    /// `#ns:path(`, the id written without spaces and holding a `:`.
+    fn starts_extern_call(&self) -> bool {
+        let mut start = self.pos;
+        if self.at(&Token::Hash) {
+            if !self.adjacent(start + 1) {
+                return false;
+            }
+            start += 1;
+        }
+        let Some(end) = self.extern_run(start) else {
+            return false;
+        };
+        let has_colon = self.tokens[start..end]
+            .iter()
+            .any(|(token, _)| matches!(token, Token::Colon));
+        has_colon
+            && matches!(self.tokens.get(end), Some((Token::LParen, _)))
+            && !self.starts_line(end)
+    }
+
+    /// `#ns:path` or `ns:path` before `(`, as the callee of a call.
+    fn extern_callee(&mut self) -> Parsed<Expr> {
+        let start = self.span();
+        let tag = self.eat(&Token::Hash).is_some();
+        let (id, id_span) = self.extern_id()?;
+        Ok(Expr::Extern {
+            tag,
+            id,
+            span: start.merge(id_span),
+        })
+    }
+
     fn global(&mut self, location: Location) -> Parsed<GlobalDecl> {
         let start = self.span();
         self.pos += 1;
@@ -1272,6 +1467,11 @@ impl<'a> Parser<'a> {
             Some(self.type_expr()?)
         } else {
             None
+        };
+        let binding = match location {
+            Location::Score => self.binding("the holder and objective the global lives in")?,
+            Location::Nbt if self.at(&Token::In) => return Err(self.binding_on_nbt()),
+            _ => None,
         };
         let init = if self.eat(&Token::Assign).is_some() {
             Some(self.rhs()?)
@@ -1284,6 +1484,7 @@ impl<'a> Parser<'a> {
             location,
             name,
             ty,
+            binding,
             init,
             span,
         })
@@ -1427,6 +1628,11 @@ impl<'a> Parser<'a> {
         let Some(token) = self.peek().cloned() else {
             return Err(self.error_here("a statement"));
         };
+        // `ns:path()`, `#bs.math:sin()`: a call of an `extern fn`, whose
+        // first word may be a command's name or a keyword (D47).
+        if self.starts_extern_call() {
+            return self.expression_statement();
+        }
         match token {
             Token::Score => self.local(Location::Score),
             Token::Nbt => self.local(Location::Nbt),
@@ -2211,6 +2417,9 @@ impl<'a> Parser<'a> {
         let Some(token) = self.peek().cloned() else {
             return Err(self.error_here("an expression"));
         };
+        if self.starts_extern_call() {
+            return self.extern_callee();
+        }
         match token {
             Token::Int(value) => {
                 self.pos += 1;
@@ -3002,6 +3211,138 @@ mod tests {
             &function.body.stmts[1],
             Stmt::Anchored(Anchor::Eyes, _)
         ));
+    }
+
+    #[test]
+    fn extern_items_take_a_tag_a_row_a_return_and_a_cost() {
+        let module = parse_text(
+            "namespace t\nextern fn #bs.math:sin() cost <= 18\nextern fn old_pack:boss/death_effects() as Boss at this cost <= 12\nextern fn other:compute() -> int\nextern fn my-pack:load() at in minecraft:the_nether\n",
+        )
+        .unwrap_or_else(|d| panic!("{d:?}"));
+        let decls: Vec<&ExternDecl> = module
+            .items
+            .iter()
+            .map(|item| match item {
+                Item::Extern(decl) => decl,
+                other => panic!("expected an extern, got {other:?}"),
+            })
+            .collect();
+        assert!(decls[0].tag);
+        assert_eq!(decls[0].id, "bs.math:sin");
+        assert_eq!(decls[0].target(), "#bs.math:sin");
+        assert_eq!(decls[0].cost.map(|(n, _)| n), Some(18));
+        assert!(!decls[1].tag);
+        assert_eq!(decls[1].id, "old_pack:boss/death_effects");
+        assert_eq!(
+            decls[1].row.this.as_ref().map(|i| i.name.as_str()),
+            Some("Boss")
+        );
+        assert_eq!(decls[1].row.at, Some(AtSyntax::This));
+        assert!(matches!(decls[2].ret, Some(TypeExpr::Named(ref t)) if t.name == "int"));
+        assert!(decls[2].cost.is_none());
+        // A keyword inside the path, a hyphen in the namespace.
+        assert_eq!(decls[3].id, "my-pack:load");
+        assert_eq!(decls[3].row.at, Some(AtSyntax::Some));
+        assert!(decls[3].row.dim.is_some());
+
+        let error = |text: &str| -> String {
+            let errors = parse_text(&format!("namespace t\n{text}\n")).expect_err(text);
+            errors
+                .into_iter()
+                .map(|d| d.message)
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        assert!(error("extern fn ns:x() { }").contains("has no body"));
+        assert!(error("extern fn ns:x() requires 1 > 0").contains("has no body"));
+        assert!(error("extern fn ns:x() cost <= 3 cost <= 4").contains("has no body"));
+        assert!(error("extern fn ns:x(n: int)").contains("takes no parameters"));
+        assert!(error("extern fn x()").contains("not a function id"));
+        assert!(error("extern fn Ns:x()").contains("not a function id"));
+    }
+
+    #[test]
+    fn a_resource_call_is_a_statement_not_a_command() {
+        let stmts = body(
+            "#bs.math:sin()\nns:x()\nbs.raycast:run()\nx = ns:f()\nscore r = other:compute() + 1\nfunction ns:x\ntag:load()",
+        );
+        let callee = |stmt: &Stmt| -> (bool, String) {
+            let expr = match stmt {
+                Stmt::Expr(expr) => expr,
+                Stmt::Assign { value, .. } => value,
+                Stmt::Local { init, .. } => match init {
+                    Expr::Binary { lhs, .. } => lhs,
+                    other => other,
+                },
+                other => panic!("expected a call, got {other:?}"),
+            };
+            match expr {
+                Expr::Call { callee, args, .. } if args.is_empty() => match &**callee {
+                    Expr::Extern { tag, id, .. } => (*tag, id.clone()),
+                    other => panic!("expected an extern callee, got {other:?}"),
+                },
+                other => panic!("expected a call, got {other:?}"),
+            }
+        };
+        assert_eq!(callee(&stmts[0]), (true, "bs.math:sin".to_owned()));
+        assert_eq!(callee(&stmts[1]), (false, "ns:x".to_owned()));
+        assert_eq!(callee(&stmts[2]), (false, "bs.raycast:run".to_owned()));
+        assert_eq!(callee(&stmts[3]), (false, "ns:f".to_owned()));
+        assert_eq!(callee(&stmts[4]), (false, "other:compute".to_owned()));
+        assert_eq!(command(&stmts[5]), "function ns:x");
+        assert_eq!(callee(&stmts[6]), (false, "tag:load".to_owned()));
+        // A comment pasted from an mcfunction still gets its help.
+        let source = "namespace t\nfn f() {\n# bs.math:sin()\n}\n";
+        let errors = parse_text(source).expect_err("a `#` comment");
+        assert!(errors[0].help.as_deref().unwrap_or("").contains("`//`"));
+    }
+
+    #[test]
+    fn fields_and_globals_bind_a_physical_name() {
+        let source = "namespace t\nscore sin_x: int in \"$sin.x bs.in\" = 0\nscore g in \"bs.out\"\nentity Boss : minecraft:zombie {\n  score hp: int in \"boss_hp\" = 500\n  tag enraged in \"boss.enraged\"\n  score plain\n}\n";
+        let module = parse_text(source).unwrap_or_else(|d| panic!("{d:?}"));
+        let Item::Global(sin_x) = &module.items[0] else {
+            panic!()
+        };
+        assert_eq!(
+            sin_x.binding.as_ref().map(|(n, _)| n.as_str()),
+            Some("$sin.x bs.in")
+        );
+        assert!(sin_x.init.is_some());
+        let Item::Global(g) = &module.items[1] else {
+            panic!()
+        };
+        assert_eq!(g.binding.as_ref().map(|(n, _)| n.as_str()), Some("bs.out"));
+        let Item::Entity(entity) = &module.items[2] else {
+            panic!()
+        };
+        assert_eq!(
+            entity.fields[0].binding.as_ref().map(|(n, _)| n.as_str()),
+            Some("boss_hp")
+        );
+        assert!(matches!(&entity.fields[0].default, Some(Expr::Int(500, _))));
+        assert_eq!(
+            entity.fields[1].binding.as_ref().map(|(n, _)| n.as_str()),
+            Some("boss.enraged")
+        );
+        // An unbound field or global prints as it did before bindings
+        // existed, since the build id hashes this text.
+        assert!(!format!("{:?}", entity.fields[2]).contains("binding"));
+        assert!(format!("{:?}", entity.fields[0]).contains("binding: Some("));
+        let plain =
+            parse_text("namespace t\nscore k: int = 0\n").unwrap_or_else(|d| panic!("{d:?}"));
+        assert!(!format!("{:?}", plain.items[0]).contains("binding"));
+
+        for text in ["entity B { nbt d: int in \"x\" }", "nbt d: int in \"x\""] {
+            let errors = parse_text(&format!("namespace t\n{text}\n")).expect_err(text);
+            assert!(
+                errors[0].message.contains("no physical name"),
+                "{text}: {errors:?}"
+            );
+        }
+        let errors = parse_text("namespace t\nentity B { score hp in boss_hp }\n")
+            .expect_err("an unquoted name");
+        assert!(errors[0].message.contains("in quotes"));
     }
 
     #[test]

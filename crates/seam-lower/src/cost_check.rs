@@ -51,20 +51,29 @@ impl Lowerer<'_> {
             }
         };
         if cost.unknown > 0 {
-            let (what, where_) = match self.opaque_command(reference) {
-                Some((what, where_)) => (what, Some(where_)),
-                None => ("has a cost the compiler does not see".to_owned(), None),
+            let diagnostic = match self.opaque_command(reference) {
+                Some(Opaque::Extern { id, call, declared }) => Diagnostic::error(format!(
+                    "the cost of `{name}` is unknown: `{id}` is declared without `cost <= N`"
+                ))
+                .with_label(span, "this budget cannot be checked")
+                .with_label(call, format!("calls `{id}`"))
+                .with_label(declared, "declared here by `extern fn`")
+                .with_help(format!(
+                    "add `cost <= N` to `extern fn {id}()`, the bound its author asserts"
+                )),
+                Some(Opaque::Command(what, where_)) => Diagnostic::error(format!(
+                    "the cost of `{name}` is unknown: a vanilla command {what}"
+                ))
+                .with_label(span, "this budget cannot be checked")
+                .with_label(where_, "this command")
+                .with_help(OPAQUE_HELP),
+                None => Diagnostic::error(format!(
+                    "the cost of `{name}` is unknown: a vanilla command has a cost the compiler does not see"
+                ))
+                .with_label(span, "this budget cannot be checked")
+                .with_help(OPAQUE_HELP),
             };
-            let mut diagnostic = Diagnostic::error(format!(
-                "the cost of `{name}` is unknown: a vanilla command {what}"
-            ))
-            .with_label(span, "this budget cannot be checked");
-            if let Some(where_) = where_ {
-                diagnostic = diagnostic.with_label(where_, "this command");
-            }
-            self.errors.push(diagnostic.with_help(
-                "a function of another pack has no cost the compiler can count: keep the `cost` clause on functions that do not reach it",
-            ));
+            self.errors.push(diagnostic);
             return;
         }
         let bounds = self.assumed_bounds(decl, &name, this);
@@ -115,7 +124,7 @@ impl Lowerer<'_> {
     /// a checked line that calls a `function` of another pack (the one
     /// thing the lowering keeps opaque, 3.11), or an unchecked line that
     /// calls or forks. The cost itself decides; this names the line.
-    fn opaque_command(&self, reference: FnRef) -> Option<(String, Span)> {
+    fn opaque_command(&self, reference: FnRef) -> Option<Opaque> {
         self.call_graph
             .reachable(reference)
             .into_iter()
@@ -124,32 +133,51 @@ impl Lowerer<'_> {
 
     /// The first command of a block, or of a block inside it, whose cost
     /// is unknown, with what makes it so.
-    fn opaque_in_block(&self, stmts: &[Stmt]) -> Option<(String, Span)> {
+    fn opaque_in_block(&self, stmts: &[Stmt]) -> Option<Opaque> {
         for stmt in stmts {
             let found = match stmt {
-                Stmt::Command(command, span) => {
-                    self.foreign_call(&command.text).map(|what| (what, *span))
-                }
+                Stmt::Command(command, span) => self
+                    .foreign_call(&command.text)
+                    .map(|what| Opaque::Command(what, *span)),
                 Stmt::Unchecked(lines, span) => lines
                     .iter()
                     .find_map(|line| opaque_text(line))
-                    .map(|what| (what, *span)),
+                    .map(|what| Opaque::Command(what, *span)),
+                Stmt::Expr(expr) | Stmt::Local { init: expr, .. } => self.opaque_extern(expr),
+                Stmt::Assign { place, value, .. } => self
+                    .opaque_extern(place)
+                    .or_else(|| self.opaque_extern(value)),
+                Stmt::Return(Some(expr), _) => self.opaque_extern(expr),
                 Stmt::If {
-                    then, otherwise, ..
-                }
-                | Stmt::IfLet {
+                    cond,
+                    then,
+                    otherwise,
+                } => self
+                    .opaque_extern(cond)
+                    .or_else(|| self.opaque_in_block(&then.stmts))
+                    .or_else(|| {
+                        otherwise
+                            .as_ref()
+                            .and_then(|block| self.opaque_in_block(&block.stmts))
+                    }),
+                Stmt::IfLet {
                     then, otherwise, ..
                 } => self.opaque_in_block(&then.stmts).or_else(|| {
                     otherwise
                         .as_ref()
                         .and_then(|block| self.opaque_in_block(&block.stmts))
                 }),
-                Stmt::Match { arms, .. } => arms
-                    .iter()
-                    .find_map(|arm| self.opaque_in_block(&arm.body.stmts)),
+                Stmt::Match {
+                    scrutinee, arms, ..
+                } => self.opaque_extern(scrutinee).or_else(|| {
+                    arms.iter()
+                        .find_map(|arm| self.opaque_in_block(&arm.body.stmts))
+                }),
+                Stmt::While { cond, body } => self
+                    .opaque_extern(cond)
+                    .or_else(|| self.opaque_in_block(&body.stmts)),
                 Stmt::ForQuery { body, .. }
                 | Stmt::ForRange { body, .. }
-                | Stmt::While { body, .. }
                 | Stmt::AtThis(body)
                 | Stmt::Positioned(_, body)
                 | Stmt::In(_, body)
@@ -164,6 +192,37 @@ impl Lowerer<'_> {
             }
         }
         None
+    }
+
+    /// The first call in an expression of an `extern fn` declared without
+    /// `cost <= N`.
+    fn opaque_extern(&self, expr: &Expr) -> Option<Opaque> {
+        match expr {
+            Expr::Call { callee, args, span } => {
+                if let Some(info) = self.checked.extern_at(*span)
+                    && info.cost.is_none()
+                {
+                    return Some(Opaque::Extern {
+                        id: info.id.clone(),
+                        call: *span,
+                        declared: info.span,
+                    });
+                }
+                self.opaque_extern(callee)
+                    .or_else(|| args.iter().find_map(|arg| self.opaque_extern(arg)))
+            }
+            Expr::Field { base, .. } => self.opaque_extern(base),
+            Expr::Index { base, index, .. } => self
+                .opaque_extern(base)
+                .or_else(|| self.opaque_extern(index)),
+            Expr::Unary { expr, .. } | Expr::Old(expr, _) | Expr::Dyn(expr, _) => {
+                self.opaque_extern(expr)
+            }
+            Expr::Binary { lhs, rhs, .. } => {
+                self.opaque_extern(lhs).or_else(|| self.opaque_extern(rhs))
+            }
+            _ => None,
+        }
     }
 
     /// Whether a checked line calls a `function` of another pack: a
@@ -233,6 +292,20 @@ impl Lowerer<'_> {
         };
         bounds.insert(selector, u64::try_from(bound.max(0)).unwrap_or(0));
     }
+}
+
+const OPAQUE_HELP: &str = "a function of another pack has no cost the compiler can count: declare it with `extern fn ... cost <= N`, or keep the `cost` clause on functions that do not reach it";
+
+/// What makes a function's cost unknown, for the error of its budget.
+enum Opaque {
+    /// A vanilla or unchecked line, with what it does.
+    Command(String, Span),
+    /// A call of an `extern fn` declared without a bound.
+    Extern {
+        id: String,
+        call: Span,
+        declared: Span,
+    },
 }
 
 /// What makes an unchecked line's cost unknown.

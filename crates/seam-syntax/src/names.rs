@@ -220,6 +220,11 @@ pub fn idents_in_expr(expr: &Expr, out: &mut Vec<Ident>) {
                 idents_in_expr(&splice.expr, out);
             }
         }
-        Expr::Int(..) | Expr::Float(..) | Expr::Bool(..) | Expr::Str(..) | Expr::This(_) => {}
+        Expr::Int(..)
+        | Expr::Float(..)
+        | Expr::Bool(..)
+        | Expr::Str(..)
+        | Expr::This(_)
+        | Expr::Extern { .. } => {}
     }
 }

@@ -26,8 +26,8 @@ use seam_syntax::ast::*;
 pub use guard::GuardTest;
 pub use symbols::{BUILTIN_FUNCTIONS, RELATIONS};
 pub use symbols::{
-    ClassInfo, EVENTS, EventTakes, FieldInfo, FnInfo, FnRef, HandlerMeta, HandlerTarget, Symbols,
-    VarInfo,
+    ClassInfo, EVENTS, EventTakes, ExternInfo, FieldInfo, FnInfo, FnRef, HandlerMeta,
+    HandlerTarget, Symbols, VarInfo,
 };
 
 /// What a call expression resolved to. The lowering reads it instead of
@@ -39,6 +39,8 @@ pub enum CallTarget {
     Builtin(&'static str),
     /// A declared function or method.
     Fn(FnRef),
+    /// An `extern fn`, by its index in `Symbols::externs` (D47).
+    Extern(usize),
 }
 
 /// Where a `${...}` splice of a vanilla command stands inside a text
@@ -189,22 +191,32 @@ impl Checked {
             _ => None,
         }
     }
+
+    /// The `extern fn` called at `span`, if the call is one of those.
+    pub fn extern_at(&self, span: Span) -> Option<&ExternInfo> {
+        match self.call_target(span) {
+            Some(CallTarget::Extern(index)) => self.symbols.externs.get(index),
+            _ => None,
+        }
+    }
 }
 
 /// Check a parsed module. Every error is reported; the result is returned
 /// only when there was none.
 pub fn check(module: &Module) -> Result<Checked, Vec<Diagnostic>> {
-    let (symbols, mut errors) = symbols::collect(module);
+    let mut missing = None;
     let namespace = match &module.namespace {
         Some(namespace) => namespace.name.clone(),
         None => {
-            errors.push(
+            missing = Some(
                 Diagnostic::error("the program declares no `namespace`")
                     .with_note("the root file starts with `namespace <name>`; only a file read through `import` may leave it out (spec 3.10)"),
             );
             String::new()
         }
     };
+    let (symbols, mut errors) = symbols::collect(module, &namespace);
+    errors.extend(missing);
     let mut checker = Checker {
         symbols,
         namespace,
@@ -592,7 +604,7 @@ impl Checker {
                     }
                 }
                 Item::Global(decl) => self.global(decl),
-                Item::Const(_) | Item::Enum(_) => {}
+                Item::Const(_) | Item::Enum(_) | Item::Extern(_) => {}
                 Item::Tick(block) => self.entry("tick", Unit::Tick, block),
                 Item::Load(block) => self.entry("load", Unit::Other, block),
                 Item::Every(ticks, span, block) => {

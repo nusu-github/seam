@@ -2561,3 +2561,119 @@ fn a_score_test_beyond_32_bits_is_constant() {
     execute unless score #f.$t1 t.seam matches 1 run say always
     ");
 }
+
+#[test]
+fn an_extern_call_runs_the_other_packs_function() {
+    let externs = "extern fn ns:other() at this cost <= 12\nextern fn #bs.math:sin() cost <= 18\nextern fn other:compute() -> int\n";
+    insta::assert_snapshot!(
+        function(
+            &format!("{externs}fn f() as Boss at this {{\n#bs.math:sin()\nns:other()\nscore r = other:compute()\nr += other:compute() * 2\n}}\n"),
+            "f"
+        )
+        .join("\n"),
+        @"
+    function #bs.math:sin
+    function ns:other
+    scoreboard players set #f.r t.seam 0
+    execute store result score #f.r t.seam run function other:compute
+    scoreboard players set #f.$t0 t.seam 0
+    execute store result score #f.$t0 t.seam run function other:compute
+    scoreboard players operation #f.$t0 t.seam *= #$c2 t.seam
+    scoreboard players operation #f.r t.seam += #f.$t0 t.seam
+    "
+    );
+}
+
+#[test]
+fn a_declared_extern_cost_counts_its_bound() {
+    // Issue #35: one plus the declared bound, marked.
+    let externs = "extern fn ns:other() at this cost <= 12\nextern fn ns:free()\n";
+    assert_eq!(
+        cost_of(
+            &format!("{externs}fn f() as Boss at this cost <= 20 {{ ns:other() }}\n"),
+            "f"
+        ),
+        "14 (declared: ns:other)"
+    );
+    assert_eq!(
+        cost_of(&format!("{externs}fn g() {{ ns:free() }}\n"), "g"),
+        "2 + ?"
+    );
+    assert!(
+        lowering_errors(&format!(
+            "{externs}fn f() as Boss at this cost <= 20 {{ ns:other() }}\n"
+        ))
+        .is_empty()
+    );
+    assert_eq!(
+        lowering_errors(&format!(
+            "{externs}fn f() as Boss at this cost <= 13 {{ ns:other() }}\n"
+        )),
+        ["`f` costs up to 14 commands per chain, more than its budget of 13"]
+    );
+    // Without a bound the budget names the call.
+    assert_eq!(
+        lowering_errors(&format!(
+            "{externs}fn g() cost <= 50 {{ score x = 1\n if x > 0 {{ ns:free() }} }}\n"
+        )),
+        ["the cost of `g` is unknown: `ns:free` is declared without `cost <= N`"]
+    );
+}
+
+#[test]
+fn bound_fields_and_globals_use_their_physical_names() {
+    let header = "score sin_x: int in \"$sin.x bs.in\"\nscore sin: int in \"bs.out\"\nentity Mob : minecraft:husk {\n  score hp: int in \"mob_hp\" = 500\n  tag angry in \"mob.angry\"\n  fn hurt() {\n    hp -= 5\n    hp = 10 - hp\n    angry = hp < 50\n    tellraw @a [\"HP: ${hp}\"]\n  }\n}\n";
+    insta::assert_snapshot!(function(header, "mob/hurt").join("\n"), @r#"
+    scoreboard players remove @s mob_hp 5
+    execute store result score @s mob_hp run compute default integer {type:"minecraft:sub",left:10,right:{type:"minecraft:score",target:"this",score:"mob_hp"}}
+    execute store success score #mob.hurt.$t0 t.seam if score @s mob_hp matches ..49
+    execute if score #mob.hurt.$t0 t.seam matches 1 run tag @s add mob.angry
+    execute if score #mob.hurt.$t0 t.seam matches 0 run tag @s remove mob.angry
+    tellraw @a [["HP: ",{"score":{"name":"@s","objective":"mob_hp"}}]]
+    "#);
+    insta::assert_snapshot!(
+        function(
+            &format!("{header}fn f() {{\n sin_x = 90000\n score r = sin + 1\n for m in @e[Mob, hp < 5, angry] {{ m.hurt() }}\n for m in @e[Mob, !angry] {{ m.hp += 1 }}\n}}\n"),
+            "f"
+        )
+        .join("\n"),
+        @r##"
+    scoreboard players set $sin.x bs.in 90000
+    execute store result score #f.r t.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#sin"},score:"bs.out"},1]}
+    execute as @e[type=husk,tag=t.Mob,tag=mob.angry,scores={mob_hp=..4}] run function t:mob/hurt
+    execute as @e[type=husk,tag=t.Mob,tag=!mob.angry] run scoreboard players add @s mob_hp 1
+    "##
+    );
+    insta::assert_snapshot!(function(header, "mob/new").join("\n"), @"
+    tag @s add t.Mob
+    scoreboard players set @s mob_hp 500
+    ");
+    insta::assert_snapshot!(without_build(function(header, "load")).join("\n"), @"
+    scoreboard objectives add bs.in dummy
+    scoreboard objectives add bs.out dummy
+    scoreboard objectives add hp dummy
+    scoreboard objectives add mob_hp dummy
+    scoreboard objectives add t.co.boss.phase2.pc dummy
+    scoreboard objectives add t.co.boss.phase2.wake dummy
+    scoreboard objectives add t.seam dummy
+    execute unless score $sin.x bs.in = $sin.x bs.in run scoreboard players set $sin.x bs.in 0
+    execute unless score #sin bs.out = #sin bs.out run scoreboard players set #sin bs.out 0
+    ");
+}
+
+#[test]
+fn a_guard_and_a_change_handler_use_the_bound_objective() {
+    let header = "entity Mob : minecraft:husk {\n  score hp: int in \"mob_hp\" = 500\n  tag angry in \"mob.angry\"\n  fn hurt() when hp > 0 && !angry { hp -= 1 }\n  on change hp { if hp < old(hp) { say hurt } }\n}\nfn f() { for m in @e[Mob] { m.hurt() } }\n";
+    insta::assert_snapshot!(function(header, "mob/hurt").join("\n"), @"
+    execute unless entity @s[tag=!mob.angry,scores={mob_hp=1..}] run return 0
+    scoreboard players remove @s mob_hp 1
+    ");
+    insta::assert_snapshot!(function(header, "f").join("\n"), @"execute as @e[type=husk,tag=t.Mob,tag=!mob.angry,scores={mob_hp=1..}] run function t:mob/hurt");
+    insta::assert_snapshot!(function(header, "tick").join("\n"), @"execute as @e[type=husk,tag=t.Mob,scores={mob_hp=-2147483648..}] unless score @s mob_hp = @s t.prev.mob_hp at @s run function t:mob/change_hp_0");
+    let handler = function(header, "mob/change_hp_0");
+    insta::assert_snapshot!(handler.join("\n"), @"
+    scoreboard players operation #$old.mob_hp t.seam = @s t.prev.mob_hp
+    scoreboard players operation @s t.prev.mob_hp = @s mob_hp
+    execute if score @s mob_hp < #$old.mob_hp t.seam run say hurt
+    ");
+}
