@@ -459,3 +459,10 @@ Build the multi-file pack by passing the root file to `seam build`:
 ```sh
 seam build main.seam -o <world>/datapacks/arena
 ```
+
+Every file may have its own `load` and `tick` blocks, and all of them run.
+Their relative order follows the imports and changes when the imports do, so
+do not rely on it: when `main.seam`'s `load` needs the zone's globals set, it
+calls a function of the library (`init_zone()`) rather than counting on
+`lib/zone.seam`'s `load` running first
+([Language Specification](spec.md#_3-10-entry-points-and-pack-boundaries)).

@@ -940,8 +940,13 @@ the error names the call and asks for `cost <= N` on the declaration.
 - **Entry points and tick execution order.**
   Multiple files may declare `load { ... }`, `tick { ... }`, `every <time> { ... }`,
   and `on` handlers; `load` and `tick` blocks are concatenated in depth-first
-  import order (imported files before the importing file). Within a single server
-  tick, generated code executes in the following order:
+  import order (imported files before the importing file). That order follows
+  the import graph and changes when an `import` line moves or a file gains an
+  import, so a program should not depend on it: a block that needs another
+  file's state initialized calls that file's initializer (one `load` calls
+  `init_zone()` declared in the library) instead of relying on the library's
+  `load` running first. Within a single server tick, generated code executes
+  in the following order:
 
   | Order | Entry / Phase | Invoked by |
   |---|---|---|
