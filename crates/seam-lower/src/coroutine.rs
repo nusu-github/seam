@@ -78,15 +78,31 @@ impl Lowerer<'_> {
         // whose state lives in registers, with a running flag (3.8).
         let tag = owner.map(|_| self.scoped(&format!("co.{prefix}")));
         let running = fx.register(format!("#{prefix}.$running"));
-        let finish = match &tag {
-            Some(tag) => Command::raw(format!("tag @s remove {tag}")),
-            None => set(&running, 0),
+        // `poll every` (D49): an instance counts in `$active` while it runs,
+        // and its end counts it out.
+        let poll = match (decl.poll, owner, fx.reference) {
+            (Some((period, _)), Some(_), Some(reference)) => self
+                .coroutine_end(reference)
+                .map(|end| (period, end, self.poll_scores(&prefix))),
+            _ => None,
+        };
+        let finish = match (&tag, &poll) {
+            (Some(_), Some((_, end, _))) => Command::new(Body::Call(*end)),
+            (Some(tag), None) => Command::raw(format!("tag @s remove {tag}")),
+            (None, _) => set(&running, 0),
         };
         let cancel_all = match &tag {
             Some(tag) => Command::raw(format!("tag @e[tag={tag}] remove {tag}")),
             None => set(&running, 0),
         };
         self.coroutine_resets.push(cancel_all);
+        if let Some((_, _, (active, current, _))) = &poll {
+            // A new generation: the instances of the program before, the
+            // ones `cancel_all` misses (unloaded, offline) included, are no
+            // longer counted, and a start counts again (D49).
+            self.coroutine_resets.push(set(active, 0));
+            self.coroutine_resets.push(add(current, 1));
+        }
         if !decl.body.awaits() {
             // No await: an ordinary function, with its entry checks when debugging.
             if self.profile == Profile::Debug {
@@ -130,6 +146,14 @@ impl Lowerer<'_> {
         };
         let base = fx.path.clone();
         let wake_id = self.add_function(format!("{base}.wake"), Row::EMPTY);
+        if let Some((period, _, (active, _, _))) = &poll {
+            self.polls.push(periodic::Poll {
+                base: base.clone(),
+                period: *period,
+                active: active.clone(),
+                wake: wake_id,
+            });
+        }
         let poll_id = self.add_function(format!("{base}.poll"), Row::EMPTY);
         let resume_id = self.add_function(format!("{base}.resume"), resumed_row.clone());
         for id in [wake_id, poll_id] {
@@ -181,6 +205,19 @@ impl Lowerer<'_> {
             fx.entity_names = entity_names;
             if self.profile == Profile::Debug {
                 self.entry_checks(fx, decl, info)?;
+            }
+            if let Some((_, _, (active, current, counted))) = &poll {
+                // Counted once per generation: a restart of a running
+                // instance is not a second one, a restart of an instance
+                // from before a rebuild is.
+                fx.emit(add(active, 1).with(Modifier::Unless(Cond::ScoreCmp {
+                    holder: counted.holder.clone(),
+                    objective: counted.objective.clone(),
+                    op: seam_mir::mir::CmpOp::Eq,
+                    other_holder: current.holder.clone(),
+                    other_objective: current.objective.clone(),
+                })));
+                fx.emit(operation(counted, "=", current));
             }
             fx.emit(Command::raw(format!("tag @s add {tag}")));
         } else {

@@ -229,6 +229,7 @@ pub fn check(module: &Module) -> Result<Checked, Vec<Diagnostic>> {
     };
     checker.collect_coroutines(module);
     checker.module(module);
+    checker.awaited_polls();
     checker.async_cycles();
     checker.per_tick_nbt();
     let mut errors = checker.errors;
@@ -629,6 +630,7 @@ impl Checker {
     }
 
     fn module(&mut self, module: &Module) {
+        let mut sweeps = 0;
         for (index, item) in module.items.iter().enumerate() {
             match item {
                 Item::Entity(decl) => self.entity(decl),
@@ -651,6 +653,7 @@ impl Checker {
                     }
                     self.entry("every", Unit::Every(*ticks), block);
                 }
+                Item::Sweep(decl) => self.sweep(decl, &mut sweeps),
                 // Resolved by the loader before checking (spec 3.10).
                 Item::Import(_) => {}
                 // A handler is checked as the function the symbol table made
@@ -667,6 +670,39 @@ impl Checker {
                     }
                 }
             }
+        }
+    }
+
+    /// `sweep every <time> [grace <time>]` (spec 3.3, D49): once per
+    /// program, each time a `schedule` time.
+    fn sweep(&mut self, decl: &SweepDecl, seen: &mut usize) {
+        const MAX_GRACE: u64 = i32::MAX as u64 - 1;
+        *seen += 1;
+        if *seen > 1 {
+            self.error_at(
+                decl.span,
+                "a program has at most one `sweep every`",
+                "a second sweep",
+            );
+        }
+        let (period, span) = decl.period;
+        if period == 0 || period > i32::MAX as u64 {
+            self.error_at(
+                span,
+                "the period of `sweep every` is at least `1t` and fits a `schedule` time",
+                "period",
+            );
+        }
+        // The game time wraps at 2147483647, so a stamp is at most
+        // 2147483646 ticks old (D49).
+        if let Some((grace, span)) = decl.grace
+            && (grace == 0 || grace > MAX_GRACE)
+        {
+            self.error_at(
+                span,
+                "the grace of `sweep every` is `1t` to `2147483646t`",
+                "grace",
+            );
         }
     }
 
@@ -854,6 +890,29 @@ impl Checker {
 }
 
 impl Checker {
+    /// `await f()` inlines `f` into the caller's instance (3.8), so the
+    /// `poll every` of `f` does not apply to it; the caller's does (D49).
+    /// One warning per `await` of a `poll every` coroutine from a
+    /// coroutine without it.
+    fn awaited_polls(&mut self) {
+        let edges = self.await_edges.clone();
+        for (from, to, span) in edges {
+            let callee = self.symbols.function(to);
+            let caller = self.symbols.function(from);
+            if callee.poll.is_some() && caller.poll.is_none() {
+                let (callee, caller) = (callee.name.clone(), caller.name.clone());
+                self.warn(
+                    Diagnostic::warning(format!(
+                        "`{callee}` declares `poll every`, but `await {callee}()` runs it inside `{caller}`, which does not"
+                    ))
+                    .with_label(span, "inlined here")
+                    .with_note("an awaited coroutine is part of its caller's instance; only a started one has its own poll")
+                    .with_help(format!("declare `poll every` on `{caller}` too")),
+                );
+            }
+        }
+    }
+
     /// Async recursion (3.8): an awaited coroutine is inlined into its
     /// caller, so a chain of `await f()` that comes back to its start
     /// would inline a function into itself. Reported once per function,

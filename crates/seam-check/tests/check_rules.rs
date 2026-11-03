@@ -1126,6 +1126,31 @@ fn nbt_locals_and_storage_parameters_cannot_cross_an_await() {
 }
 
 #[test]
+fn an_awaited_poll_every_coroutine_is_a_warning() {
+    // D49: `await f()` inlines `f` into the caller's instance, which its
+    // `poll every` does not reach.
+    let warnings = |body: &str| -> Vec<String> {
+        let file = SourceFile::new("t.seam", format!("{BOSS}{body}"));
+        let module = parse(&file).unwrap_or_else(|d| panic!("{}", diag::render(&file, &d)));
+        let checked = check(&module).unwrap_or_else(|d| panic!("{}", diag::render(&file, &d)));
+        checked.warnings.into_iter().map(|d| d.message).collect()
+    };
+    assert_eq!(
+        warnings(
+            "entity G : minecraft:zombie {\n async fn w() { await w2() }\n async fn w2() poll every 5s { await 10t }\n}\n"
+        ),
+        ["`w2` declares `poll every`, but `await w2()` runs it inside `w`, which does not"]
+    );
+    // A caller with its own poll covers the inlined waits.
+    assert!(
+        warnings(
+            "entity G : minecraft:zombie {\n async fn w() poll every 5s { await w2() }\n async fn w2() poll every 5s { await 10t }\n}\n"
+        )
+        .is_empty()
+    );
+}
+
+#[test]
 fn handlers_belong_to_player_classes_and_take_the_right_filter() {
     // Events (D39): the game pushes a player's actions; a mob has none.
     accepts(
@@ -1198,6 +1223,58 @@ on Player.kill of Boss at this { k = k + 1; particle minecraft:flame ~ ~1 ~ 0 0 
     rejects("every 1s { await 1t }\n", "await");
     rejects("every 1s { b() }\nfn b() at { }\n", "requires");
     rejects("every 1s { tp @s ~ ~ ~ }\n", "");
+    // `sweep every` (#22, D49): once, with `schedule` times.
+    accepts("sweep every 1d\n");
+    accepts("sweep every 10s grace 3d\n");
+    rejects(
+        "sweep every 1d\nsweep every 2d\n",
+        "a program has at most one `sweep every`",
+    );
+    rejects(
+        "sweep every 0t\n",
+        "the period of `sweep every` is at least `1t`",
+    );
+    rejects(
+        "sweep every 1s grace 0t\n",
+        "the grace of `sweep every` is `1t` to `2147483646t`",
+    );
+    // A stamp is at most 2147483646 ticks old: the game time wraps.
+    accepts("sweep every 1s grace 2147483646t\n");
+    rejects(
+        "sweep every 1s grace 2147483647t\n",
+        "the grace of `sweep every` is `1t` to `2147483646t`",
+    );
+    // `poll every` (#56, D49): an entity coroutine that awaits.
+    accepts(
+        "entity G : minecraft:zombie { async fn w() at this poll every 5s { await 1t } }\nasync fn f() as Boss poll every 20t { await until hp < 10 }\n",
+    );
+    rejects(
+        "entity G : minecraft:zombie { fn w() poll every 5s { } }\n",
+        "only a coroutine can declare `poll every`",
+    );
+    rejects(
+        "async fn g() poll every 5s { await 1t }\n",
+        "only an entity coroutine can declare `poll every`",
+    );
+    rejects(
+        "entity G : minecraft:zombie { async fn w() poll every 5s { } }\n",
+        "a coroutine that never awaits has nothing to poll",
+    );
+    rejects(
+        "entity G : minecraft:zombie { async fn w() poll every 0t { await 1t } }\n",
+        "the period of `poll every` is at least `1t`",
+    );
+    // Among the clauses, in any order, once.
+    accepts(
+        "entity G : minecraft:zombie { async fn w() at this cost <= 50 poll every 5s requires true { await 1t } }\n",
+    );
+    assert!(
+        parse(&SourceFile::new(
+            "t.seam",
+            format!("{BOSS}entity G : minecraft:zombie {{ async fn w() poll every 5s poll every 1s {{ await 1t }} }}\n")
+        ))
+        .is_err()
+    );
     // `on change` (#91).
     accepts(
         "entity G : minecraft:zombie { score hp: int\n fn r() { }\n on change hp at this cost <= 9 { if hp < old(hp) { r() } }\n on change hp { score d = old(this.hp) }\n}\nentity E : G { on change hp { } }\n",

@@ -283,22 +283,67 @@ Relations correspond to Minecraft's `execute on` relations:
   exists).
   - **Eager drop on `kill`:** When the program kills the current executor with a
     whole-statement `kill`, `kill @s`, `kill ${this}`, or `kill ${b}` (where `b`
-    is the executor) and the class has `nbt` fields and is not a player class,
+    is the executor) and the class has `nbt` fields and is not a player class
+    (one whose vanilla type, own or inherited, is `minecraft:player`),
     the compiler drops the entity's `<ns>:seam/e/<id>` storage record before
     executing `kill`. A `kill` under an `execute` prefix, a filtered
     `kill @s[...]`, or a bulk `kill @e[Boss]` does not drop records; write
     `for b in @e[Boss] { kill @s }` to drop each record. A player's record is
-    never dropped.
-  - **Periodic record sweep (`sweep every`):** For non-player classes with `nbt`
-    fields whose instances may die from environmental damage or despawn outside
-    a tracked `kill`, a program may declare a top-level `sweep every <time> [grace <time>]`
-    directive (default grace period is `3 × <time>`). Every `<time>`, the
-    compiler's `_rt/sweep` task inspects a batch of up to 32 allocated record
-    IDs (`@e[scores={<ns>.id=n},limit=1]`) and removes the `<ns>:seam/e/<id>`
-    storage record of any entity that has been absent for at least the grace
-    period. When a program declares a non-player class with `nbt` fields and no
-    `sweep every`, `seam build` emits a note reminding that records of entities
-    dying outside `kill` remain in storage.
+    never dropped. With `sweep every`, the drop removes every `nbt` field the
+    sweep knows (an entity attached to a second class keeps that class's
+    fields in the same record), its index mark and the id's entry in the
+    sweep's index.
+  - **Periodic record sweep (`sweep every <time> [grace <time>]`):** Without it,
+    nothing deletes the record of a non-player entity that dies outside a
+    program `kill` (killed by a player or a vanilla `kill @e[...]`, by another
+    pack, or despawned), and `seam build` prints one note naming the classes
+    with `nbt` fields whose instances cannot be players. A program declares at
+    most one; the period is `1t` to `2147483647t`, the grace `1t` to
+    `2147483646t`. With it:
+    - A write to the record of a class whose instance cannot be a player (its
+      vanilla type, own or inherited, is known and is not `minecraft:player`)
+      indexes the record: the record's key `$ix` says its id is in the index
+      `<ns>:seam ids` (entries `{id: n}`), and when it is missing the write
+      appends the id and sets it, in one command per statement that writes the
+      record. The constructor, `attach` and every method or binding that writes
+      a field index this way, so a record written again after the sweep
+      deleted it, or started by a method that gave the entity its id, is in the
+      index again. A player's record is never indexed, nor that of a class
+      under `Player`, of the type `minecraft:player`, or with no vanilla type
+      (`Entity`). Records last written by a build without `sweep every` are
+      not in the index until their next write; a build that drops
+      `sweep every` leaves the index unused. Ids are never reused.
+    - Every `<time>`, `_rt/sweep` looks up the next 32 ids of the index by their
+      `<ns>.id` score. A found entity clears the id's stamp. A missing one is
+      stamped with the game time if it has no stamp, and once the stamp is `grace`
+      ticks old, the record (with `$ix`) and the entry are deleted. A visited
+      entry moves to the back of the index through `<ns>:seam $sweep`; a run cut
+      short by the chain limit between the moves leaves it there, and the next
+      run puts it back unless its id is in the index, so no entry is lost or
+      doubled. A cut inside a drop, after `$ix` is removed and before the
+      entry is, can let a write append a second entry for the id; both stay
+      until the entity is missing for the grace, each costing a lookup per
+      visit.
+    - **Capacity:** a run visits at most 32 ids, so each id is visited once
+      every ⌈n/32⌉ periods for `n` indexed ids, and at most 32 records are
+      deleted per period. Mobs that die outside `kill` faster than that grow the
+      index. A shorter period raises the capacity.
+    - **Cost:** the lookup has `limit=1`, which stops at the first match; a
+      missing id has no match, so each miss walks every loaded entity (a full
+      scan with `scores=`, about 240 µs at 5,305 loaded entities). A run with 32
+      missing ids pays 32 scans in one tick. `seam cost --tick` counts the
+      32 lookups of a run as world scans.
+    - **Grace (default three periods, at most `2147483646t`):** `time query gametime`
+      is the game time modulo 2147483647, so a stamp is at most 2147483646
+      ticks old; a stamp from before the wrap is aged across it. A mob whose chunk stays unloaded
+      longer than the grace is indistinguishable from a dead one. Its record
+      is deleted, and when the chunk loads again its `nbt` fields are missing
+      from storage, with no default written back: the entity keeps its id
+      and tags but has lost its state. The grace is a lower bound: an entity is
+      seen again only when a run visits its id while it is loaded. With
+      `sweep every 1d` the default grace is three in-game days, one hour of
+      server time. Choose a grace longer than any chunk that holds such mobs
+      stays unloaded, for example `sweep every 10s grace 7d`.
 
 ### 3.4 Values and locations
 
@@ -709,11 +754,44 @@ unknown external call (`+ ?`), or a total exceeding `N`, is a compile error.
     silently. (A player's scores and tags survive death, so a player coroutine
     continues across respawn.)
   - If an entity's chunk is unloaded (or a player logs out) when its scheduled
-    wake tick arrives, it is skipped by the selector scan. Declaring
-    `poll every <time>` on an entity coroutine (`async fn patrol() at this poll every 5s`)
-    keeps rescheduling its `.wake` dispatcher every `<time>` whenever at least
-    one instance of the coroutine is active (`#<fn>.$active >= 1`), ensuring
-    unloaded entities resume within `<time>` after their chunk reloads.
+    wake tick arrives, it is skipped by the selector scan, and it resumes, late,
+    at the next wake or poll of the same coroutine, which another instance or a
+    `start` causes, and never if none comes.
+  - **`poll every <time>`** on an entity coroutine (`async fn patrol() at this poll every 5s`;
+    it may stand anywhere among the clauses after the row)
+    adds a periodic function `<fn>.every`, started from `load` like an `every`
+    block, that calls the wake dispatcher every `<time>` while
+    `#<fn>.$active >= 1`. An instance whose wake passed while it was unloaded
+    then resumes within `<time>` of being loaded again; one waiting on
+    `await until` likewise. The pending wakes of the other instances are not
+    touched: `schedule ... replace` on `.wake` would drop every time pending
+    for the function, not one. `poll every` is an error on a function that is
+    not `async`, on a global coroutine (it runs without an entity, so it never
+    misses a wake), and on a coroutine that never awaits. It applies to the
+    instances `start` makes: `await f()` inlines `f` into the caller's
+    instance, which only the caller's own `poll every` polls, and an `await`
+    of a `poll every` coroutine from one without it is a warning.
+  - **`#<fn>.$active`** counts the running instances, by generation: a program
+    change (below) starts a new generation with the count at 0, and an
+    instance is counted in the generation its `start` ran in. `start` adds one
+    unless the entity already runs the coroutine in this generation, so a
+    restart is not counted twice, and the restart of an instance from before
+    the change, which the change could not cancel because the entity was
+    unloaded or offline, is counted. The end of an instance counted in this
+    generation removes one: completion, `return`, `cancel`, and a program
+    `kill` (as in the record drop of [3.3](#_3-3-entities-classes-and-multiplicity))
+    of an entity that may run it, that is whose class has the owner's vanilla
+    type or none (an entity of another class attached to the owner's is
+    counted out). An instance whose owner may be a player (a class under
+    `Player`, of the type `minecraft:player`, or `Entity`) is never ended by a
+    `kill`: a player's scores and tags survive death. The count can only be
+    too high, which is accepted: an owner that dies outside a program `kill`
+    (a player's attack, a vanilla `kill @e[...]`, another pack, a despawn), a
+    `kill` of an instance whose owner may be a player, a `detach` while it
+    runs, and a player who never returns keep it above 0. That costs one wake
+    call, `#$now` and a scan of the class, per period. Counting again with
+    `@e` would miss exactly the unloaded instances `poll every` is for, and a
+    count too low would stop the poll.
   - On `/reload`, `load` compares a hash of the compiled program against the
     stored build ID; if the program changed, all running coroutine instances of
     the old build are cancelled so stale program counters cannot jump into a
@@ -779,12 +857,15 @@ the error names the call and asks for `cost <= N` on the declaration.
   - **`per tick`:** sums the symbolic chain costs of all entry points that run on
     a tick schedule: the criteria/trigger scanner `_ev/scan`, the `on change` lines,
     user `tick` blocks, every coroutine `.wake` and `.poll` as if due on this tick,
-    and `every <time>` blocks, amortized as `(1 + body) / period`. It reports
+    and the periodic entries (`every <time>` blocks, `_rt/sweep`, the `.every` of a
+    `poll every` coroutine), amortized as `(1 + body) / period`. It reports
     `scans per tick`: the selector evaluations that walk every loaded entity (`@e`
     and `@n`, except with `type=player`, which walks the player list, `limit=1` on
     `@e` in no `sort` order, a bound `distance`, or a box). A scan is not a chain cost, and it costs
     about 0.03 µs per loaded entity. With `assume` clauses, a row substitutes their
-    largest bound for each selector they name. A row that recurses is `unbounded`,
+    largest bound for each selector they name. The 32 lookups of a `_rt/sweep` run
+    are counted as scans, since a missing id is one ([3.3](#_3-3-entities-classes-and-multiplicity)).
+    A row that recurses is `unbounded`,
     and the totals then say `+ unbounded`: what they print is a lower bound.
   - **`per event`:** lists the chain of one occurrence of each handler. An action
     handler is paid only there; a scanned handler's or `on change` handler's cost
@@ -836,7 +917,7 @@ the error names the call and asks for `cost <= N` on the declaration.
   | 2 | Criteria and trigger scan (`<ns>:_ev/scan`: `leave`, `join`, `death`, `stat`, `trigger`) | Start of `<ns>:tick` |
   | 3 | Field change scans (`on change <field>`) | `<ns>:tick`, immediately after `_ev/scan` |
   | 4 | User `tick { ... }` blocks | Remainder of `<ns>:tick` |
-  | 5 | Scheduled tasks (`every <time>`, coroutine `.wake` / `.poll`, `_rt/sweep`) | Server `/schedule` queue, after `#minecraft:tick` completes |
+  | 5 | Scheduled tasks (`every <time>`, coroutine `.wake` / `.poll` / `.every`, `_rt/sweep`) | Server `/schedule` queue, after `#minecraft:tick` completes |
 
   Because `_ev/scan` and `on change` run at the start of `<ns>:tick` before user
   `tick` blocks, a score modified inside a user `tick` block triggers its
@@ -876,7 +957,7 @@ the error names the call and asks for `cost <= N` on the declaration.
     `in "<obj>"` → `#<name>` in `<obj>`.
   - Event handlers (`<ns>:on/<event>_<n>`, `<ns>:on/trigger_<name>`), periodic functions
     (`<ns>:every/<n>`), and all other compiler-generated functions (`.body`,
-    `.k<n>`, `.m<n>`, `.arm<n>`, `_ev/`, `_rt/`, `_dbg/`), objectives
+    `.k<n>`, `.m<n>`, `.arm<n>`, `.every`, `.end`, `_ev/`, `_rt/`, `_dbg/`), objectives
     (`<ns>.seam`, `<ns>.id`, `<ns>.co.*`, `<ns>.ev.*`, `<ns>.t.*`,
     `<ns>.prev.<objective>`, the shadow of a watched field's objective), and
     `$`-prefixed score holders in `<ns>.seam` belong to the compiler and
@@ -1236,6 +1317,11 @@ A top-level `every <time> { ... }` block runs periodically with context row
   blocks, which may return early. Blocks of coprime periods (`5t` and `7t`) still
   coincide once per product of the periods. A block removed from the program needs
   nothing: its pending `schedule` finds no function and does nothing.
+- **Other periodic entries:** `_rt/sweep` of `sweep every` ([3.3](#_3-3-entities-classes-and-multiplicity))
+  and the `<fn>.every` of a `poll every` coroutine ([3.8](#_3-8-multi-tick-control-flow-flat-async))
+  are lowered the same way, reschedule first and staggered start. They are numbered
+  after the blocks, the sweep first and then the coroutines in source order, so
+  declaring one moves no block's phase.
 - **Every `load` restarts the period:** `replace` keeps a `/reload` from doubling a
   block, and also drops what remained of its period. So a block fires within its
   phase of every `/reload` and server start, the latter with no player online, and a

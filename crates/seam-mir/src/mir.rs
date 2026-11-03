@@ -25,8 +25,14 @@ pub struct Program {
     /// Other files of the pack the compiler owns, by path below the pack
     /// root: the advancements of event handlers (`data/<ns>/advancement/on/`).
     pub resources: BTreeMap<String, String>,
-    /// The `every` functions and their periods in ticks, for `seam cost --tick`.
+    /// The periodic entries (`every/<k>`, `_rt/sweep`, the `.every` of a
+    /// `poll every` coroutine) and their periods in ticks, for `seam cost
+    /// --tick`.
     pub periodic: Vec<(FnId, u64)>,
+    /// The classes with `nbt` fields whose records only a program `kill`
+    /// deletes, because the program has no `sweep every`: `seam build`
+    /// notes them (D49).
+    pub unswept: Vec<String>,
     /// Every event handler and how it reads in the source.
     pub events: Vec<(FnId, String)>,
     /// How many commands at the start of `<ns>:tick` the compiler wrote: the
@@ -48,6 +54,7 @@ impl Program {
             load: Vec::new(),
             resources: BTreeMap::new(),
             periodic: Vec::new(),
+            unswept: Vec::new(),
             events: Vec::new(),
             tick_generated: 0,
             assumes: BTreeMap::new(),

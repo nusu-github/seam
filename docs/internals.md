@@ -258,6 +258,7 @@ user-declared names:
 | Primary objective | `<ns>.seam` | Globals, parameters, locals, temporaries, constants, and control flags |
 | Entity ID objective | `<ns>.id` | Per-entity unique integer ID (allocated from `#$id` in `<ns>.seam`) |
 | Coroutine objectives | `<ns>.co.<fn>.pc`, `.wake`, `.<local>` | Per-entity coroutine program counter, wake timestamp, and persistent locals |
+| Poll generation objective | `<ns>.co.<fn>-gen` | Per entity, the generation (`#<fn>.$gen`) in which its instance of a `poll every` coroutine was counted; the `-` is in no identifier, so no local's objective `<ns>.co.<fn>.<name>` can be it |
 | Event objectives | `<ns>.ev.death`, `.leave`, `.epoch`, `.<criterion with : as + and / as ->` | Scoreboard criteria and world-epoch tracking for player event handlers |
 | Trigger objectives | `<ns>.t.<name>` | `trigger` objectives for `on trigger <name>` handlers |
 | Shadow objectives | `<ns>.prev.<objective>` | Previous-tick score snapshots for `on change <field>` handlers, by the field's objective (its name, or its `in "..."` name) |
@@ -266,7 +267,7 @@ user-declared names:
 | Coroutine tags | `<ns>.co.<fn>` | Marks entities currently running coroutine `<fn>` |
 | Capture target tags | `<ns>.sel<n>` | Temporary tag used for one command when splicing a captured entity `${me}` |
 | Field tags | `<field>` (or `<tag>` from `in "<tag>"`) | User `tag` fields on entity classes |
-| Value storage | `<ns>:seam` | Globals at `g.<name>`, locals/params at `f.<fn>.<name>`, float temps at `f.<fn>.$f<n>`, return values at `f.<fn>.$ret`, `old()` snapshots at `f.<fn>.$old.<name>`, allocated record IDs at `ids`, periodic count at `$every`, build hash at `$build` |
+| Value storage | `<ns>:seam` | Globals at `g.<name>`, locals/params at `f.<fn>.<name>`, float temps at `f.<fn>.$f<n>`, return values at `f.<fn>.$ret`, `old()` snapshots at `f.<fn>.$old.<name>`, record ids indexed for `sweep every` at `ids` (entries `{id: n}`, with a game-time stamp `miss` while the entity is missing), the entry `_rt/sweep` is moving at `$sweep`, build hash at `$build` |
 | Macro arg storage | `<ns>:seam/args` | Per-macro argument compound at `<fn>.m<n>` |
 | Recursion stack | `<ns>:seam/stack` | List `frames` (`frames[-1]` is the top frame) |
 | Entity records | `<ns>:seam/e/<id>` | Per-entity NBT storage record, one storage ID per entity ID |
@@ -276,6 +277,9 @@ segment (which cannot appear in a Seam identifier):
 
 - `#$now` — current game time read by coroutine wake/poll dispatchers and
   `_rt/sweep`.
+- `#$sweep.n`, `#$sweep.here`, `#$sweep.age` — the ids left in a `_rt/sweep`
+  run, whether the current id's entity was found, and the age of its stamp
+  (negated).
 - `#$epoch` — monotonic world-load epoch incremented in `load` when `@a` is
   empty, used to detect `join`/`leave` across server stops and singleplayer
   world restarts.
@@ -294,22 +298,26 @@ segment (which cannot appear in a Seam identifier):
 - `#<fn>.$ok` — success flag for watched arithmetic in debug builds.
 - `#<fn>.$old.<name>` — entry snapshot for `old(expr)` in `ensures`.
 - `#<fn>.$cap<n>` — captured entity's `<ns>.id` value.
-- `#<fn>.$active` — active instance counter for entity coroutines declaring
-  `poll every <time>`.
+- `#<fn>.$active`, `#<fn>.$gen` — counted instances and generation of an
+  entity coroutine declaring `poll every <time>`.
 - `#<fn>.$pc`, `#<fn>.$wake`, `#<fn>.$running`, `#<fn>.$bound.<name>` — state
   registers for global coroutines (`this: none`).
 
 `<ns>:load` sets `gamerule max_command_sequence_length <N>` (when built with
-`--chain-limit <N>`), creates all objectives (including those bound with
+`--chain-limit <N>`, as a function of its own first in `#minecraft:load`),
+creates all objectives (including those bound with
 `in "..."`, as `dummy`; a pack that created one first keeps it with its
 criterion, and its own `add` fails when the Seam pack loads first, leaving
 the objective `dummy`), initializes `#$c<val>` constants,
 advances `#$epoch` (`scoreboard players add #$epoch <ns>.seam 0` followed by
 `execute unless entity @a run scoreboard players add #$epoch <ns>.seam 1`),
-clears `<ns>:seam/stack frames` if the program has recursive cycles, initializes
-globals, runs `<ns>:_rt/rebuild` when `<ns>:seam $build` changes, runs user
-`load` blocks, and schedules any `every <time>` and `sweep every` periodic
-entry points with staggered phases (`1 + (k mod period)` ticks).
+schedules the periodic entries with staggered phases (`1 + (k mod period)`
+ticks, `k` counting the `every` blocks of the period first, then `_rt/sweep`,
+then the `.every` of each `poll every` coroutine in source order),
+clears `<ns>:seam/stack frames` if the program has recursive cycles, runs
+`<ns>:_rt/rebuild` when `<ns>:seam $build` changes, initializes globals, and
+runs user `load` blocks. The periodic entries come before the user's `load`,
+which may return early or run out of chain.
 
 ### 3.2 Entities, constructors, captures and records
 
@@ -326,8 +334,13 @@ entry points with staggered phases (`1 + (k mod period)` ticks).
     `<ns>:boss/new` adds `<ns>.Boss` and all ancestor class tags, sets every
     `score` field to its default, and—if the class has `nbt` fields—calls `<ns>:_rt/id` and
     `<ns>:boss/new.m0` to write initial `nbt` field values into
-    `<ns>:seam/e/$(id0)` and append `{id: n}` to `<ns>:seam ids` (when
-    `sweep every` is active).
+    `<ns>:seam/e/$(id0)`. With `sweep every`, on a class whose instance cannot
+    be a player, every macro that writes a record (`new.m0`, `attach.m0`, and
+    the macro of any statement that assigns an `nbt` field) starts with
+    `$execute unless data storage <ns>:seam/e/$(k) $ix store success storage <ns>:seam/e/$(k) $ix byte 1 run data modify storage <ns>:seam ids append value {id:$(k)}`,
+    before any write, so that a chain cut after a write leaves no record
+    outside the index: the record's `$ix` says its id is in the index, and the
+    sweep and the drop remove it with the fields, then the entry.
   - `attach Boss { ... }` lowers to
     `execute if entity @s[type=zombie] unless entity @s[tag=<ns>.Boss] run ...`,
     calling `<ns>:boss/attach`, which adds the class tags, initializes only
@@ -344,14 +357,27 @@ entry points with staggered phases (`1 + (k mod period)` ticks).
     copies the ID into `<ns>:seam/args <class>/drop.m0.id0` and invokes
     `<ns>:<class>/drop.m0`, which executes
     `$data remove storage <ns>:seam/e/$(id0) <field>` for every `nbt` field in
-    the class hierarchy.
+    the class hierarchy. With `sweep every`, it removes every `nbt` field of
+    every class whose instance cannot be a player, `$ix`, and the index entry
+    (`$data remove storage <ns>:seam ids[{id:$(id0)}]`).
   - When `sweep every <period> [grace <grace>]` is declared, `<ns>:_rt/sweep`
-    rotates up to `K = 32` entries from `<ns>:seam ids` per period. For each
-    entry `{id: n}`, it tests `execute unless entity @e[scores={<ns>.id=n},limit=1]`
-    via a macro: if the entity is present, any `miss` timestamp is cleared; if
-    absent, `miss` is set to `#$now` on first miss, and once `#$now - miss >= grace`,
-    all declared `nbt` fields in `<ns>:seam/e/$(id)` are removed and the entry
-    is dropped from `ids`.
+    reschedules itself, puts a leftover `$sweep` back through the macro
+    `_rt/sweep.heal` (`$execute unless data storage <ns>:seam ids[{id:$(id)}] run ... append from storage <ns>:seam $sweep`,
+    then removes `$sweep`), reads `#$now` and the length of `ids` into
+    `#$sweep.n`, and calls `_rt/sweep.one` 32 times (unrolled, so the cost of a
+    run is a constant), each guarded by `#$sweep.n matches 1..`. A call takes
+    the first entry: the macro `_rt/sweep.test` stores into `#$sweep.here`
+    whether `@e[scores={<ns>.id=$(id)},limit=1]` finds it. Found, the entry
+    loses its `miss` stamp; missing (`_rt/sweep.miss`), it gets `miss = #$now`
+    if it has none; `#$sweep.age = miss - #$now`, less 2147483647 when positive
+    (a stamp from before the game time wrapped), and when it is `..-grace`,
+    the macro `_rt/sweep.drop` removes every `nbt` field of every class whose
+    instance cannot be a player, and `$ix`, from `<ns>:seam/e/$(id)`, and the
+    entry. An entry that stays moves to the back of `ids` in four commands,
+    `$sweep` set from `ids[0]`, `ids[0]` removed, `$sweep` appended, `$sweep`
+    removed, so the next run takes the next 32; a cut at any point between
+    them leaves the entry in `ids`, in `$sweep`, or both, and the heal at the
+    start of the next run keeps one.
 - **Captures:**
   When `let me = this` is used inside an inner entity binding:
   1. Before entering the fork, the outer executor is assigned an ID if needed
@@ -581,9 +607,23 @@ An `async fn` compiles to a game-time-driven state machine:
   For `await until <cond>`, it sets `wake` to `gametime + 1` and schedules
   `<fn>.poll` with `1t replace` (so a single poll per tick serves all polling
   instances). Both `.wake` and `.poll` read `time query gametime` into `#$now`
-  and resume every active instance whose `wake <= #$now`. When `poll every <period>`
-  is declared on the coroutine, `<fn>.wake` ends with
-  `execute if score #<fn>.$active <ns>.seam matches 1.. run schedule function <ns>:<fn>.wake <period> replace`.
+  and resume every active instance whose `wake <= #$now`.
+- **`poll every <period>`:** The start adds one to `#<fn>.$active` unless
+  `@s <ns>.co.<fn>-gen` equals `#<fn>.$gen`, then copies the generation into it.
+  The end of the instance becomes `function <fn>.end`, which removes one when
+  the two are equal, resets `@s <ns>.co.<fn>-gen` and removes the tag. `cancel`
+  calls `<fn>.end`; a whole-statement `kill` of the executor calls it for
+  every `poll every` coroutine whose owner cannot be a player and whose
+  vanilla type is the executor class's, or the executor class has none.
+  `_rt/rebuild` sets the count to 0 and adds one to `#<fn>.$gen` (the first
+  load of a build runs it, so the generation is set before any start). The
+  periodic entry `<fn>.every` is
+  `schedule function <ns>:<fn>.every <period> replace` followed by
+  `execute if score #<fn>.$active <ns>.seam matches 1.. run function <ns>:<fn>.wake`.
+  `.wake` is never rescheduled with `replace`: the game keys a pending
+  `schedule` by function and tick, and `replace` drops every tick pending for
+  the function, which would delay the other instances' wakes
+  (`tools/scenarios/sweep.txt`).
 - **Continuations:** An `await` inside `if`, `while`, or integer `for` cuts the
   enclosing block: statements following the `await` become a continuation
   function `<fn>.k<n>` that chains into the enclosing block's continuation up

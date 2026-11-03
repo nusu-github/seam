@@ -2832,3 +2832,203 @@ Folding through `eval` in every expression rather than in constant positions:
 time would no longer be tested. Numbers in the checker's placeholders for
 per-copy splices read in full: a bound of the argument (a duration of at least
 1) may hold for every copy but not for the number put there.
+
+## D49. `sweep every` for records, `poll every` for coroutines, one periodic lowering (2026-11-03)
+
+Context. [#22](https://github.com/nusu-github/seam/issues/22) and
+[#56](https://github.com/nusu-github/seam/issues/56). D30 drops a record when the
+program kills its entity; a mob killed by a player, by a vanilla `kill @e[...]`,
+by another pack or by a despawn leaves `<ns>:seam/e/<id>` in storage for good.
+Storage ids cannot be listed by a command, and an unloaded mob is invisible to
+`@e` but alive, so a sweep needs its own index and a grace before it deletes. A
+coroutine instance whose entity is unloaded when its wake comes is skipped and
+resumes only at a later wake or poll of the same coroutine (#56, reproduced on
+26.3). The design of 2026-11-02 (sections 6.2 and 12) put both on the periodic
+entry of `every` (D42). Reading the code and the 26.3 server changed it in five
+places:
+
+- The design re-armed `.wake` with `schedule ... replace`. `replace` drops every
+  tick pending for the function, not one (`tools/scenarios/sweep.txt`: two
+  `append`s at 10t and 20t run twice; the same two and a `replace` at 30t run
+  once), so the re-arm would delay the exact wakes of the other instances by up
+  to a period.
+- A lookup with `limit=1` stops at the first match (measured), but a missing id
+  has no match: each miss is a full scan, about 240 µs at 5,305 loaded entities
+  with `scores=`. The design called the lookup independent of the entity count.
+- A run of K ids reclaims at most K records a period, which the design did not
+  say.
+- The design decremented the count in `<class>/drop`, which exists only for a
+  non-player class with `nbt` fields; most coroutine owners have none.
+- `every` had been written for itself (`every_functions`), not on the shared
+  periodic entry of design 6.2.
+
+Decision.
+
+- **One periodic lowering.** `seam-lower`'s `periodic.rs` makes a function that
+  reschedules itself first and then runs its body, records it in
+  `Program::periodic`, and gives `load` its start at `1 + (k mod period)` ticks.
+  `every` blocks are numbered first, then the sweep, then the `poll every`
+  coroutines in source order, so no existing phase moves.
+- **`sweep every <time> [grace <time>]`** is an item, at most one a program,
+  its period `1t` to `2147483647t`, its grace `1t` to `2147483646t`, three
+  periods by default and capped there: `time query gametime` is the game time
+  modulo 2147483647 (`TimeCommand.wrapTime`), so a stamp is at most 2147483646
+  ticks old, and an age taken across the wrap is corrected by 2147483647.
+- **A player's record is never indexed.** "Can be a player" is read off the
+  vanilla type, own or inherited: `minecraft:player` (a class under `Player`,
+  or `entity X : minecraft:player`), or none (`Entity`), which any entity can
+  be. The sweep, `swept_fields`, the build note and the `kill` rule of
+  `poll every` use this one test.
+- **The index is kept by the record.** With a sweep, every macro that writes
+  the record of a class whose instance cannot be a player, `new.m0`,
+  `attach.m0` and the macro of any statement that assigns an `nbt` field,
+  starts with `execute unless data storage <record> $ix store success storage
+  <record> $ix byte 1 run data modify storage <ns>:seam ids append value
+  {id:<id>}`: one command per writing statement, a lookup of one key in the
+  record. The sweep and the drop remove `$ix` with the fields, so a record
+  written again after the sweep deleted it (its entity came back from a long
+  unload), or first written by a method that gave the entity its id (a build
+  before had no `nbt` fields), is indexed again. A tag on the entity, the
+  first form, could not do that: the sweep cannot reach an unloaded entity's
+  tags. A read indexes nothing; a capture's id without a record is not
+  indexed. Ids are never reused.
+- `_rt/sweep` reads `#$now` and the length of `ids`, then calls `_rt/sweep.one`
+  32 times, unrolled so that a run has a constant cost. Each call takes the
+  first entry: the macro `_rt/sweep.test` stores whether
+  `@e[scores={<ns>.id=$(id)},limit=1]` finds it (`execute store success ... if
+  entity`, a `#$` holder in a macro line, which loads and runs on 26.3). Found,
+  the entry loses its stamp `miss`. Missing, it gets `miss = #$now` if it has
+  none, and once `now - miss >= grace` the macro `_rt/sweep.drop` removes every
+  `nbt` field of every class whose instance cannot be a player, and `$ix`,
+  from the record and the entry. An entry that stays moves to the back. K is
+  fixed at 32.
+- The move is four commands through `<ns>:seam $sweep`: set from `ids[0]`,
+  remove `ids[0]`, append `$sweep`, remove `$sweep`. The chain limit may cut a
+  run anywhere (`seam build --chain-limit` below a run's cost is allowed, and
+  `cost --tick` amortizes the run); `_rt/sweep` starts by putting a leftover
+  `$sweep` back unless its id is already in `ids` (`_rt/sweep.heal`), so a cut
+  of the move loses no entry and doubles none. A two-command move doubled the
+  entry at every cut between its commands, every period. A drop (`_rt/sweep.drop`,
+  `<class>/drop.m0`) removes the fields, then `$ix`, then the entry: a cut
+  before `$ix` leaves both for the next visit, and a cut between the last two
+  leaves an entry without `$ix`, so a write before the next visit appends a
+  second entry for the id. The two stay until the entity is missing for the
+  grace, each a lookup per visit; nothing is deleted that should stay, and
+  nothing is left that the sweep does not reach. The other order would leave
+  `$ix` without an entry, a record the sweep never reaches.
+- Every macro that writes a record has the index line first, `new.m0` and
+  `attach.m0` included, so that a cut after a write leaves no record outside
+  the index.
+- With a sweep, `<class>/drop` removes every `nbt` field the sweep knows, not
+  only the class's own, `$ix` and the id's entry
+  (`data remove storage <ns>:seam ids[{id:$(id0)}]`). An entity attached to a
+  second class keeps that class's fields in the same record; once the entry is
+  gone, nothing else would delete them.
+- Without a sweep, `seam build` prints one line, ``note: Grunt, Mage have nbt
+  fields and no `sweep every`; records of mobs that die outside `kill` stay in
+  storage``, from `Program::unswept`. It is not a checker warning: `check` and
+  `cost` do not print it, and a program whose mobs die only through its own
+  `kill` needs no sweep.
+- `seam cost --tick` counts the 32 lookups of a `_rt/sweep` run as world scans
+  and says so in the row's note, since `scans_world` passes over `limit=1`.
+- **`poll every <time>`** stands among the clauses of an entity `async fn`
+  that awaits, in any order, once. It is an error on a synchronous function, on
+  a global coroutine (it runs without an entity and never misses a wake), on a
+  coroutine without `await`, and with a period outside `1t` to `2147483647t`.
+  `await f()` inlines `f` into the caller's instance, so `f`'s poll does not
+  apply there: an `await` of a `poll every` coroutine from one without it is a
+  warning. `FnDecl`'s `Debug` prints `poll` only when there is one, so the
+  build id of every existing program is unchanged.
+- `#<fn>.$active` counts the running instances by generation. `_rt/rebuild`
+  sets it to 0 and adds one to `#<fn>.$gen`; the per-entity score
+  `<ns>.co.<fn>-gen` holds the generation the instance was counted in. A
+  local's objective is `<ns>.co.<fn>.<name>` for some coroutine, and the `-`,
+  allowed in an objective name (`[0-9A-Za-z_.+-]`,
+  `StringReader.isAllowedInUnquotedString`; `ObjectiveArgument` sets no
+  length), is in no identifier or path, so no local can share it. The first
+  name, `<ns>.co.<fn>`, was the objective of a free coroutine's local: `fn
+  boss(watch: int) as Boss` keeps `watch` in `<ns>.co.boss.watch`, the
+  generation of `Boss.watch`. The start adds one
+  unless that score equals `#<fn>.$gen`, then copies the generation: a restart
+  of a running instance is not a second one, and the restart of an instance
+  that a rebuild could not cancel (an offline player, a mob in an unloaded
+  chunk, which keep their tag) is counted. The first form tested the tag, and
+  such a restart left the count at 0 while the instance ran, which stopped the
+  poll. The end of an instance is `<fn>.end`, which removes one if the scores
+  are equal, resets the entity's score and removes the tag: completion,
+  `return`, `cancel`, and a whole-statement `kill` of the executor call it, so
+  an instance is counted out once, and an old instance that ends is not.
+- A `kill` calls the `.end` of every `poll every` coroutine whose owner cannot
+  be a player and whose vanilla type is the executor class's, or the executor
+  class has none: an entity of that type may carry the owner's class by
+  `attach`, and `.end` tests the instance itself. An owner that can be a player
+  (under `Player`, of the type `minecraft:player`, or `Entity`) is never ended
+  by a `kill`: a player's scores and tags survive death. The first form ended a
+  player's instance from a `kill` in an `Entity` row (a fork over `@e`, a
+  function `as Entity`).
+- The periodic `<fn>.every` calls `<fn>.wake` while `$active >= 1`. `.wake`
+  resumes only the instances whose wake has passed, so calling it early resumes
+  nobody, and `.wake` keeps its `append` schedules. The poll also reaches an
+  instance waiting on `await until` whose `.poll` chain broke while unloaded.
+- Drift goes one way and is accepted. An owner that dies outside a program
+  `kill`, a `kill` of an instance whose owner can be a player, a `detach` while
+  running and a player who never returns keep `$active` above 0, which costs
+  one `.wake` (a game-time read and a scan of the class) per period. Counting
+  again with `@e[tag=...]` is the failure of #56 itself: it misses the unloaded
+  instances. A count too low would stop the poll; with the generation it cannot
+  happen.
+
+Consequences. `seam_syntax::ast::{Item::Sweep, SweepDecl}` and `FnDecl::poll`;
+`seam_check::FnInfo::poll`; `seam-lower`'s `periodic.rs` (`periodic`,
+`periodic_entries`, `sweep_function`, `may_be_player`, `sweep_index`,
+`swept_fields`, `poll_scores`, `coroutine_end`, `kill_ends`, `unswept`), which replaces `events.rs`'s
+`every_functions`; `seam_mir::Program::unswept` and `seam_mir::tick::SWEEP_BATCH`.
+No example's or probe program's output changes; the new probe is
+`tools/programs/sweep.seam` with `tools/scenarios/sweep.txt`. On the vanilla
+26.3 server (58 of 58 expectations): a record outlived a vanilla `kill` for the
+grace (`sweep every 5t grace 40t`) and was gone, with its entry, 90 ticks after;
+a mob in a chunk unloaded with `forceload remove` was stamped and kept its
+record, and the stamp went the first run after the chunk loaded again;
+unloaded past the grace, it lost its record and entry, and a method's write
+after its return indexed the record again; an attach to an indexed mob added
+no entry, and a program `kill` left `{}` and no entry; a `poll every 20t`
+coroutine whose `await 50t` passed while unloaded resumed within a period of
+the reload, and a plain one with `await 40t` on the same entity did not; two
+instances started together resumed 30 and 50 ticks after their start;
+`$active` followed start, restart, completion, `cancel` and `kill`. With a
+client (`tools/mcclient.py`): a player's instance kept its tag and count
+through a `kill` in a function `as Entity` and resumed after the respawn; after
+a rebuild (forced by changing the stored `$build` and `reload`), the player,
+offline during it, came back with the old tag, the restart counted, and a wake
+missed while offline was caught by the poll. With the tick frozen, a chunk
+unloads only while ticks are stepped, and `tick step N` takes N ticks of real
+time; the scenario steps to unload and waits for each step. Spec 3.3, 3.8,
+3.9, 3.10, 3.12; syntax 2, 4, 9, 11; internals 3.1, 3.2, 3.7. Left for later:
+the stale program counter of an unloaded instance after a rebuild (its tag
+survives `cancel_all`, and a later wake of another instance resumes it at the
+old `pc`); and K or the scan cost under many missing ids measured on a large
+world. `<class>/drop` now tests the vanilla type, as the sweep does: a class
+of the type `minecraft:player` not under `Player` no longer drops a player's
+record at a program `kill` (D30); no example's or probe program's output
+changes with it.
+
+Alternatives. Re-arming `.wake` with `replace`, as designed: shown above to
+drop the other instances' wakes. A conditional re-arm of `<fn>.every` from
+`start`: it needs restart logic and gains nothing over an always-running
+function whose idle cost is one command a period. Recounting `$active` from
+the loaded instances: misses the unloaded ones. A configurable K, or a loop
+until `ids` is done: the first is a knob without a measurement behind it, the
+second makes the run's cost depend on the index. A default grace fixed in
+time (`3d`) or a required `grace`: the author chose three periods and the
+documentation of the risk. Indexing in `_rt/id`: it would index ids of
+captures without records, and an entity whose record the sweep deleted keeps
+its id. A lookup of `ids[{id: n}]` before each write: a scan of the whole
+index per write. A tombstone entry kept after a grace drop: a dead entity's
+tombstone would stay for good. Leaving the id in `ids` at a program `kill`: the
+entry would cost a full scan at every visit until the grace runs out. Calling
+the `.end` of an owner that can be a player behind `unless entity
+@s[type=player]`: it would count out the non-player instances of an
+`Entity`-owned coroutine, at the price of a test in every such `kill`, for an
+overcount the drift rule already accepts. Warning at `seam build --chain-limit` below
+the sweep's cost instead of a safe move: the limit is the author's, and a cut
+elsewhere in a run is harmless.

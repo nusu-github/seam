@@ -22,6 +22,7 @@ mod events;
 mod expr;
 mod guard;
 mod nbt;
+mod periodic;
 mod provider;
 mod recursion;
 mod selector;
@@ -499,6 +500,13 @@ struct Lowerer<'a> {
     /// One command per coroutine that cancels every instance of it, for
     /// `_rt/rebuild` when the program changed (3.8).
     coroutine_resets: Vec<Command>,
+    /// `sweep every`: its period and grace in ticks (spec 3.3, D49).
+    sweep: Option<(u64, u64)>,
+    /// The `poll every` coroutines lowered so far, for their `.every`
+    /// functions (spec 3.8, D49).
+    polls: Vec<periodic::Poll>,
+    /// `<fn>.end` of each `poll every` coroutine, once something needs it.
+    coroutine_ends: HashMap<FnRef, FnId>,
     /// Per function of a debug build, the `assume count(<query>) <= k`
     /// clauses to recheck where the query forks: the rendered selector, the
     /// clause's index among the function's `assume`s, and its report.
@@ -525,6 +533,18 @@ impl<'a> Lowerer<'a> {
         let storage = format!("{namespace}:seam");
         let mut objectives = BTreeSet::new();
         objectives.insert(objective.clone());
+        // The grace defaults to three periods, within the age a stamp can
+        // have, 2147483646 ticks: the game time wraps at 2147483647.
+        let sweep = module.items.iter().find_map(|item| match item {
+            Item::Sweep(decl) => {
+                let period = decl.period.0;
+                let grace = decl
+                    .grace
+                    .map_or(period.saturating_mul(3), |(grace, _)| grace);
+                Some((period, grace.min(i32::MAX as u64 - 1)))
+            }
+            _ => None,
+        });
         Self {
             module,
             checked,
@@ -548,6 +568,9 @@ impl<'a> Lowerer<'a> {
             cycles: HashMap::new(),
             runtime_id: None,
             coroutine_resets: Vec::new(),
+            sweep,
+            polls: Vec::new(),
+            coroutine_ends: HashMap::new(),
             assume_checks: HashMap::new(),
             errors: Vec::new(),
             fold_errors: std::cell::RefCell::new(Vec::new()),
@@ -990,7 +1013,11 @@ impl<'a> Lowerer<'a> {
                     };
                     let macro_id = self.add_function(path, row);
                     let record = format!("{}:seam/e/$(id0)", self.program.namespace);
-                    let lines: Vec<Command> = nbt_defaults
+                    // The index first: a chain cut after a default must not
+                    // leave a record outside the index (D49).
+                    let mut lines: Vec<Command> =
+                        self.sweep_index(Some(class), &record).into_iter().collect();
+                    lines.extend(nbt_defaults
                         .iter()
                         .map(|(name, text)| {
                             let mut line = if attach_only_if_unset {
@@ -1005,7 +1032,7 @@ impl<'a> Lowerer<'a> {
                             line.macro_line = true;
                             line
                         })
-                        .collect();
+                        );
                     self.set_commands(macro_id, lines);
                     target.push(Command::raw(format!(
                         "execute store result storage {} {prefix}.id0 int 1 run scoreboard players get {}",
@@ -1057,7 +1084,8 @@ impl<'a> Lowerer<'a> {
         first.extend(self.change_scan());
         self.program.tick_generated = first.len();
         tick_commands.splice(0..0, first);
-        let everies = self.every_functions();
+        let everies = self.periodic_entries();
+        self.program.unswept = self.unswept();
         let mut fx = FnLower::new("load", None, &self.objective, &self.storage);
         for block in &load_blocks {
             let _ = self.block(&mut fx, block);
@@ -1621,16 +1649,17 @@ impl<'a> Lowerer<'a> {
     /// `<class>/drop`: removes the executor's record, one `data remove` per
     /// `nbt` field of the class and its ancestors, through the macro
     /// `<class>/drop.m0` that names the record by the executor's id; an
-    /// entity without an id has no record and skips the macro. `None` for
-    /// a class without `nbt` fields, and for a player's, whose record
-    /// outlives a death (design 3.4, D30). Created the first time a `kill`
-    /// of the executor needs it.
+    /// entity without an id has no record and skips the macro. With `sweep
+    /// every`, every field the sweep knows and the id's index entry too
+    /// (D49). `None` for a class without `nbt` fields, and for a player's,
+    /// whose record outlives a death (design 3.4, D30). Created the first
+    /// time a `kill` of the executor needs it.
     fn drop_function(&mut self, class: ClassId) -> Option<FnId> {
-        let symbols = &self.checked.symbols;
-        if symbols.classes.is_subclass(class, symbols.player()) {
+        if self.is_player(class) {
             return None;
         }
-        let fields: Vec<String> = symbols
+        let symbols = &self.checked.symbols;
+        let mut fields: Vec<String> = symbols
             .classes
             .ancestors(class)
             .iter()
@@ -1647,6 +1676,17 @@ impl<'a> Lowerer<'a> {
         if fields.is_empty() {
             return None;
         }
+        if self.sweep.is_some() {
+            // The whole record: the drop also takes the id out of the
+            // sweep's index, after which nothing would delete the fields
+            // of another class the entity was attached to (D49).
+            for field in self.swept_fields() {
+                if !fields.contains(&field) {
+                    fields.push(field);
+                }
+            }
+            fields.push(periodic::INDEXED.to_owned());
+        }
         if let Some(id) = self.drops.get(&class) {
             return Some(*id);
         }
@@ -1661,7 +1701,7 @@ impl<'a> Lowerer<'a> {
         let prefix = format!("{class_path}.drop.m0");
         let macro_id = self.add_function(format!("{class_path}/drop.m0"), row.clone());
         let record = format!("{}:seam/e/$(id0)", self.program.namespace);
-        let lines: Vec<Command> = fields
+        let mut lines: Vec<Command> = fields
             .iter()
             .map(|name| {
                 let mut line = Command::raw(format!("data remove storage {record} {name}"));
@@ -1669,6 +1709,16 @@ impl<'a> Lowerer<'a> {
                 line
             })
             .collect();
+        if self.sweep.is_some() {
+            // Out of the sweep's index too, or the id would cost a missed
+            // lookup every visit until the grace runs out (D49).
+            let mut line = Command::raw(format!(
+                "data remove storage {} ids[{{id:$(id0)}}]",
+                self.storage
+            ));
+            line.macro_line = true;
+            lines.push(line);
+        }
         self.set_commands(macro_id, lines);
         let id = self.add_function(format!("{class_path}/drop"), row);
         let commands = vec![

@@ -71,14 +71,14 @@ import "lib/zone"       // lib/zone.seam (inherits namespace `arena`)
 |---|---|---|
 | **Import** | `import "<path>"` | Includes another `.seam` file relative to the current file (`.seam` extension optional). Placed at the top of the file after `namespace`. |
 | **Entity class** | `entity Name [: Parent] { ... }` | Declares an entity class with fields, invariants, `on change` handlers, and methods ([Section 3](#_3-entities)). |
-| **Function** | `[async] fn name(...) [-> type] [when expr] [row] [poll every <time>] { ... }` | Declares a free function or coroutine ([Section 4](#_4-functions)). |
+| **Function** | `[async] fn name(...) [-> type] [when expr] [row] [clauses, poll every <time>] { ... }` | Declares a free function or coroutine ([Section 4](#_4-functions)). |
 | **External function** | `extern fn [#]ns:path() [-> int] [row] [cost <= N]` | Declares a function or `#function_tag` of another data pack, with the row and the cost its author asserts ([Section 4](#_4-functions), [spec 3.11](spec.md#_3-11-vanilla-commands-in-source)). |
 | **Global variable** | `score x: int [in "..."] = 0`<br>`nbt s: string = "hi"` | Declares a pack-wide scoreboard or storage variable ([Section 5](#_5-globals-and-constants)). |
 | **Constant** | `const NAME [: type] = expr` | Declares a compile-time constant ([Section 5](#_5-globals-and-constants)). |
 | **Enumeration** | `enum Name { Variant1, Variant2 = 5 }` | Declares an integer-backed enumeration ([Section 5](#_5-globals-and-constants)). |
 | **Entry point** | `tick { ... }`<br>`load { ... }`<br>`every <time> { ... }` | Runs every tick (`#minecraft:tick`), on pack load (`#minecraft:load`), or every `<time>` via `/schedule` ([spec 3.10](spec.md#_3-10-entry-points-and-pack-boundaries)). |
 | **Event handler** | `on Player.<event> [filter] [at this] [cost <= N] { ... }`<br>`on trigger <name>[(v: int)] [at this] [cost <= N] { ... }` | Runs when a player action, scoreboard criterion, or `/trigger` fires ([Section 9](#_9-events-and-periodic-tasks)). |
-| **Record sweep** | `sweep every <time> [grace <time>]` | Opt-in periodic garbage collection of `<ns>:seam/e/<id>` NBT records for non-player entities that died outside `kill` ([spec 3.3](spec.md#_3-3-entities-classes-and-multiplicity)). |
+| **Record sweep** | `sweep every <time> [grace <time>]` | At most one per program. Deletes the `<ns>:seam/e/<id>` records of non-player entities missing for the grace (default three periods), 32 ids a run ([spec 3.3](spec.md#_3-3-entities-classes-and-multiplicity), [Section 9](#_9-events-and-periodic-tasks)). |
 
 ---
 
@@ -153,7 +153,7 @@ extern fn other:compute() -> int
 ### Signature syntax
 
 ```ebnf
-[ async ] fn name ( [ param, ... ] ) [ -> type ] [ when expr ] [ row ] [ poll every TIME ] { clause } block
+[ async ] fn name ( [ param, ... ] ) [ -> type ] [ when expr ] [ row ] { clause | poll every TIME } block
 extern fn FUNCTION_ID ( ) [ -> "int" ] [ row ] [ "cost" "<=" INT ]
 ```
 
@@ -166,8 +166,8 @@ extern fn FUNCTION_ID ( ) [ -> "int" ] [ row ] [ "cost" "<=" INT ]
    - `in <dimension>` — Required dimension (e.g. `in minecraft:the_nether`; not allowed on `async fn`).
    - Omitting the row requires no context (`{ this: none, at: none, in: any }`). `tick`, `load`, and `every` cannot declare a row.
 5. **External functions (`extern fn`):** No parameters, no body, and no clause besides the row and `cost <= N`. The id is in another namespace than the program's; `#` names a function tag. The return type is `int` or nothing. Calls are written `ns:path()` or `#ns:path()`, checked against the declared row, and never `async` ([spec 3.11](spec.md#_3-11-vanilla-commands-in-source)).
-6. **Unloaded coroutine polling (`poll every <time>`):** Optional on entity `async fn` declarations ([spec 3.8](spec.md#_3-8-multi-tick-control-flow-flat-async)). Keeps rescheduling `.wake` every `<time>` while active instances exist so coroutines whose wake tick passed while unloaded resume after reloading.
-7. **Contract & cost clauses ([spec 3.7](spec.md#_3-7-contracts)):** Follow the row in any order:
+6. **Unloaded coroutine polling (`poll every <time>`):** Optional on an entity `async fn` that awaits ([spec 3.8](spec.md#_3-8-multi-tick-control-flow-flat-async)), once, anywhere among the clauses of item 6; an error on a synchronous function and on a global coroutine, and a warning where a coroutine without it awaits one with it (the awaited body is inlined into the caller's instance). A periodic function `<fn>.every` calls the wake dispatcher every `<time>` while `#<fn>.$active` (the running instances) is above 0, so an instance whose wake passed while it was unloaded resumes within `<time>` of being loaded again. `.wake` itself keeps its `append` schedule.
+7. **Contract & cost clauses ([spec 3.7](spec.md#_3-7-contracts)):** Follow the row in any order, `poll every` among them:
 
 | Clause | Allowed on | Meaning |
 |---|---|---|
@@ -264,7 +264,7 @@ command tree:
 - **Per-tick NBT diagnostics:**
   In per-tick code (`tick`, `every` with a period under `20t`, `on change` and `on Player.stat` handlers, action handlers on triggers tested every tick such as `minecraft:using_item`, `await until` conditions, the first segment of a coroutine a `start` there runs, and every function they call), a player's entity NBT (`@a[nbt={...}]`, `data get entity @s` as a `Player`, `execute as @a if data entity @s ...`, `execute store ... entity` on a player) is a compile error, and an entity `nbt` field or another entity's NBT is a warning. Code reached only from an `every` of `20t` or more gets a warning for a player too. Each diagnostic names the chain of calls from the per-tick entry ([spec 3.4](spec.md#_3-4-values-and-locations)).
 - **Automatic record cleanup on `kill`:**
-  A whole-statement `kill`, `kill @s`, `kill ${this}`, or `kill ${b}` (where `b` is the executor) on a non-player class with `nbt` fields automatically drops the entity's `<ns>:seam/e/<id>` storage record before running `kill`.
+  A whole-statement `kill`, `kill @s`, `kill ${this}`, or `kill ${b}` (where `b` is the executor) on a class with `nbt` fields whose vanilla type is not `minecraft:player` automatically drops the entity's `<ns>:seam/e/<id>` storage record before running `kill`.
 
 #### Command splices (`${expr}` and `dyn ${expr}`)
 
@@ -467,7 +467,9 @@ declared entity class:
 
 All `on` handlers execute with context row `{ this: <Class>, at: this, in: any }`
 ([spec 3.12](spec.md#_3-12-events)). `every <time>` executes with
-`{ this: none, at: none, in: any }`.
+`{ this: none, at: none, in: any }`. `every` blocks, the record sweep and
+`poll every` share one lowering: a function that reschedules itself first,
+started from `load` at its phase among the entries of its period.
 
 | Form | Placement | Lowering & Cost category |
 |---|---|---|
@@ -477,6 +479,8 @@ All `on` handlers execute with context row `{ this: <Class>, at: this, in: any }
 | `on trigger <name>[(v: int)] { ... }` | Top-level | `trigger` objective `<ns>.t.<name>` scanned and re-enabled over `@a` in `<ns>:_ev/scan` (`per tick`); one handler per name; `0` is the value at rest and fires nothing. |
 | `on change <field> { ... }` | Inside `entity <Class>` | Compares `score` field `<field>` against shadow `<ns>.prev.<obj>` (`<obj>` is the field's objective: its name, or its `in "..."` name) in `<ns>:tick`; provides `old(<field>)` (`per tick`). |
 | `every <time> { ... }` | Top-level | Self-rescheduling `/schedule` function `<ns>:every/<n>` with staggered start phase in `load` (`per tick`: `(1 + body) / period`). |
+| `sweep every <time> [grace <time>]` | Top-level, once | Self-rescheduling `<ns>:_rt/sweep`, started after the `every` blocks: looks up 32 indexed record ids a run, each a world scan when missing (`per tick`: `(1 + body) / period`, 32 scans a run). |
+| `async fn f() [row] poll every <time> { ... }` | On an entity coroutine | Self-rescheduling `<fn>.every`, started after the sweep: calls `<fn>.wake` while `#<fn>.$active >= 1` (`per tick`: `(1 + body) / period`). |
 
 ---
 
@@ -526,8 +530,8 @@ field       = "score" ident [ ":" ( "int" | "bool" | ident ) ] [ "in" STRING ] [
 change_hdl  = "on" "change" ident [ "at" "this" ] [ "cost" "<=" INT ] block ;
 
 function    = [ "async" ] "fn" ident "(" [ param { "," param } ] ")"
-              [ "->" type ] [ "when" expr ] [ row ] [ "poll" "every" TIME ]
-              { clause } block ;
+              [ "->" type ] [ "when" expr ] [ row ]
+              { clause | "poll" "every" TIME } block ;
 extern_fn   = "extern" "fn" FUNCTION_ID "(" ")"
               [ "->" "int" ] [ row ] [ "cost" "<=" INT ] NL ;
 param       = ident ":" type ;

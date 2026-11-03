@@ -1,0 +1,235 @@
+# `sweep every` (#22) and `poll every` (#56), D49, on the vanilla server: the vanilla `schedule ... replace` fact, a record deleted after the grace and not before, an unloaded mob's record kept and its stamp cleared on reload, a program `kill` and an attach against the index, a record written again after the sweep deleted it indexed again, a `poll every` coroutine resumed after its wake passed while unloaded, two instances on their own wake ticks, `$active` counted down by completion, `cancel` and `kill`; with a real client, a player's instance kept across a `kill` through an `Entity` row, and a restart after a rebuild counted while the player's old tag survived offline.
+# Server: vanilla (`setup`). Pack: `cargo run -p seam-cli -- build tools/programs/sweep.seam -o target/seam-sweep`, then `--pack target/seam-sweep`; run with `--fresh-world`.
+forceload add -32 -32 32 32
+forceload add 200 200
+!wait 3
+gamerule spawn_mobs false
+tick freeze
+!wait 1
+datapack list
+!expect seam-sweep
+# Vanilla: `schedule ... append` keeps one pending time per tick of a function
+scoreboard players set #marks sw.seam 0
+schedule function sw:mark 10t append
+schedule function sw:mark 20t append
+tick step 30
+!wait 3
+scoreboard players get #marks sw.seam
+!expect has 2
+# Vanilla: `schedule ... replace` drops every pending time of the function, not one, so `poll every` never re-arms `.wake` with it
+scoreboard players set #marks sw.seam 0
+schedule function sw:mark 10t append
+schedule function sw:mark 20t append
+schedule function sw:mark 30t replace
+tick step 40
+!wait 4
+scoreboard players get #marks sw.seam
+!expect has 1
+# Sweep: a mage killed by a vanilla `kill` (no drop) keeps its record within the grace (40t), with a stamp
+function sw:spawn_mage
+scoreboard players get @e[type=husk,tag=sw.Mage,limit=1] sw.id
+!expect has 1
+execute if data storage sw:seam ids[{id:1}]
+!expect Test passed
+data get storage sw:seam/e/1 $ix
+!expect 1b
+tick step 10
+!wait 2
+execute if data storage sw:seam ids[{id:1}].miss
+!expect Test failed
+kill @e[type=husk,tag=sw.Mage]
+tick step 30
+!wait 3
+data get storage sw:seam/e/1 title
+!expect apprentice
+execute if data storage sw:seam ids[{id:1}].miss
+!expect Test passed
+# ... and loses it after the grace, with its index entry
+tick step 60
+!wait 5
+data get storage sw:seam/e/1
+!expect {}
+execute if data storage sw:seam ids[{id:1}]
+!expect Test failed
+# Sweep: an unloaded mage keeps its record within the grace; seen again, its stamp goes
+execute positioned 200 -60 200 run function sw:spawn_mage
+scoreboard players get @e[type=husk,tag=sw.Mage,limit=1] sw.id
+!expect has 2
+tick step 10
+!wait 2
+forceload remove 200 200
+!wait 1
+tick step 30
+!wait 3
+execute if entity @e[type=husk,tag=sw.Mage]
+!expect Test failed
+execute if data storage sw:seam ids[{id:2}].miss
+!expect Test passed
+forceload add 200 200
+!wait 5
+execute if entity @e[type=husk,tag=sw.Mage]
+!expect Test passed
+tick step 10
+!wait 2
+execute if data storage sw:seam ids[{id:2}].miss
+!expect Test failed
+data get storage sw:seam/e/2 title
+!expect apprentice
+# Sweep: unloaded longer than the grace, the mage loses its record and its entry; a write after its return indexes the record again
+forceload remove 200 200
+!wait 1
+tick step 60
+!wait 5
+execute if entity @e[type=husk,tag=sw.Mage]
+!expect Test failed
+execute if data storage sw:seam ids[{id:2}]
+!expect Test failed
+data get storage sw:seam/e/2
+!expect {}
+forceload add 200 200
+!wait 5
+execute as @e[type=husk,tag=sw.Mage,scores={sw.id=2}] run function sw:mage/rename
+execute if data storage sw:seam ids[{id:2}]
+!expect Test passed
+data get storage sw:seam/e/2 title
+!expect renamed
+# Sweep: an attach to an indexed mage adds no second entry; a program `kill` drops the whole record and the entry
+function sw:spawn_mage
+execute as @e[type=husk,tag=sw.Mage,scores={sw.id=3}] run function sw:befriend
+data get storage sw:seam/e/3 bond
+!expect 7
+execute store result score #len sw.seam run data get storage sw:seam ids
+scoreboard players get #len sw.seam
+!expect has 2
+execute as @e[type=husk,tag=sw.Mage,scores={sw.id=3}] run function sw:mage/die
+data get storage sw:seam/e/3
+!expect {}
+execute if data storage sw:seam ids[{id:3}]
+!expect Test failed
+execute if data storage sw:seam ids[{id:2}]
+!expect Test passed
+# `poll every`: a boss whose `await 50t` passes while its chunk is unloaded resumes within a period (20t) of being loaded again; the same kind of wait (`await 40t`) without `poll every` does not (#56). With the tick frozen, a chunk unloads only while ticks are stepped
+execute positioned 200 -60 204 run function sw:spawn_boss
+execute as @e[type=husk,tag=sw.Boss] run function sw:boss/begin_far
+scoreboard players get #boss.watch.$active sw.seam
+!expect has 1
+forceload remove 200 200
+!wait 1
+tick step 20
+!wait 3
+execute if entity @e[type=husk,tag=sw.Boss]
+!expect Test failed
+tick step 40
+!wait 4
+scoreboard players get #watched sw.seam
+!expect has 0
+forceload add 200 200
+!wait 5
+execute if entity @e[type=husk,tag=sw.Boss]
+!expect Test passed
+tick step 20
+!wait 3
+scoreboard players get #watched sw.seam
+!expect has 1
+scoreboard players get #naps sw.seam
+!expect has 0
+scoreboard players get #boss.watch.$active sw.seam
+!expect has 0
+# `poll every`: two instances started together keep their own wake ticks, 30 and 50 after the start
+execute positioned 0 -60 4 run function sw:spawn_boss
+execute positioned 0 -60 8 run function sw:spawn_boss
+execute as @e[type=husk,tag=sw.Boss,x=0,y=-60,z=4,distance=..1] run function sw:boss/begin_fast
+execute as @e[type=husk,tag=sw.Boss,x=0,y=-60,z=8,distance=..1] run function sw:boss/begin_slow
+scoreboard players get #boss.watch.$active sw.seam
+!expect has 2
+tick step 60
+!wait 5
+scoreboard players get @e[type=husk,tag=sw.Boss,x=0,y=-60,z=4,distance=..1,limit=1] took
+!expect has 30
+scoreboard players get @e[type=husk,tag=sw.Boss,x=0,y=-60,z=8,distance=..1,limit=1] took
+!expect has 50
+scoreboard players get #watched sw.seam
+!expect has 3
+scoreboard players get #boss.watch.$active sw.seam
+!expect has 0
+# `poll every`: `cancel` and a program `kill` count an instance out; a restart of a running instance counts once
+execute as @e[type=husk,tag=sw.Boss,x=0,y=-60,z=4,distance=..1] run function sw:boss/begin_slow
+execute as @e[type=husk,tag=sw.Boss,x=0,y=-60,z=4,distance=..1] run function sw:boss/begin_slow
+scoreboard players get #boss.watch.$active sw.seam
+!expect has 1
+execute as @e[type=husk,tag=sw.Boss,x=0,y=-60,z=4,distance=..1] run function sw:boss/stop
+scoreboard players get #boss.watch.$active sw.seam
+!expect has 0
+execute as @e[type=husk,tag=sw.Boss,x=0,y=-60,z=8,distance=..1] run function sw:boss/begin_slow
+scoreboard players get #boss.watch.$active sw.seam
+!expect has 1
+execute as @e[type=husk,tag=sw.Boss,x=0,y=-60,z=8,distance=..1] run function sw:boss/slay
+scoreboard players get #boss.watch.$active sw.seam
+!expect has 0
+tick step 60
+!wait 5
+scoreboard players get #watched sw.seam
+!expect has 3
+scoreboard players get #boss.watch.$active sw.seam
+!expect has 0
+# `poll every` on a player (a real client): a `kill` through an `Entity` row leaves the instance and its count, and it resumes after the respawn
+!client Ann join
+!wait 2
+execute as Ann run function sw:hire
+scoreboard players set #regens sw.seam 0
+execute as Ann run function sw:hero/begin
+scoreboard players get #hero.regen.$active sw.seam
+!expect has 1
+execute as Ann run function sw:smite
+!wait 1
+!client Ann respawn
+!wait 1
+!client Ann state
+!expect alive
+execute if entity @a[tag=sw.co.hero.regen]
+!expect Test passed
+scoreboard players get #hero.regen.$active sw.seam
+!expect has 1
+tick step 100
+!wait 7
+scoreboard players get #regens sw.seam
+!expect has 1
+scoreboard players get #hero.regen.$active sw.seam
+!expect has 0
+# `poll every` after a rebuild: the offline player keeps the old tag and is no longer counted; the restart counts, and a wake missed while offline is caught by the poll
+execute as Ann run function sw:hero/begin
+scoreboard players get #hero.regen.$active sw.seam
+!expect has 1
+!client Ann quit
+!wait 1
+data modify storage sw:seam $build set value "old"
+reload
+!wait 3
+tick step 1
+!wait 2
+scoreboard players get #hero.regen.$active sw.seam
+!expect has 0
+!client Ann join
+!wait 2
+execute if entity @a[tag=sw.co.hero.regen]
+!expect Test passed
+execute as Ann run function sw:hero/begin
+scoreboard players get #hero.regen.$active sw.seam
+!expect has 1
+scoreboard players set #regens sw.seam 0
+!client Ann quit
+!wait 1
+tick step 120
+!wait 8
+scoreboard players get #regens sw.seam
+!expect has 0
+!client Ann join
+!wait 2
+tick step 20
+!wait 3
+scoreboard players get #regens sw.seam
+!expect has 1
+scoreboard players get #hero.regen.$active sw.seam
+!expect has 0
+!client Ann quit
+tick unfreeze

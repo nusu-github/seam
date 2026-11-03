@@ -896,6 +896,40 @@ impl<'a> Parser<'a> {
         Ok(Item::Every(ticks, span, self.block()?))
     }
 
+    /// `sweep every <time> [grace <time>]`, the record sweep (spec 3.3).
+    fn sweep(&mut self) -> Parsed<Item> {
+        let start = self.span();
+        self.pos += 2; // `sweep every`
+        let period = self.expect_time("the period of the sweep, as `20t`, `5s` or `1d`")?;
+        let grace = match self.peek() {
+            Some(Token::Ident(word)) if word == "grace" => {
+                self.pos += 1;
+                Some(self.expect_time("the grace, as `20t`, `5s` or `1d`")?)
+            }
+            _ => None,
+        };
+        let span = start.merge(self.prev_span());
+        self.end_statement()?;
+        Ok(Item::Sweep(SweepDecl {
+            period,
+            grace,
+            span,
+        }))
+    }
+
+    /// A time literal and its span.
+    fn expect_time(&mut self, expected: &str) -> Parsed<(u64, Span)> {
+        match self.peek() {
+            Some(Token::Time(ticks)) => {
+                let ticks = *ticks;
+                let span = self.span();
+                self.pos += 1;
+                Ok((ticks, span))
+            }
+            _ => Err(self.error_here(expected)),
+        }
+    }
+
     /// `on change <field>`, not a class named `change`.
     fn starts_change(&self) -> bool {
         matches!(self.peek_at(1), Some(Token::Ident(word)) if word == "change")
@@ -1023,6 +1057,13 @@ impl<'a> Parser<'a> {
                 if word == "every" && matches!(self.peek_at(1), Some(Token::Time(_))) =>
             {
                 self.every()
+            }
+            // And `sweep`: `sweep every` at the start of an item.
+            Some(Token::Ident(word))
+                if word == "sweep"
+                    && matches!(self.peek_at(1), Some(Token::Ident(next)) if next == "every") =>
+            {
+                self.sweep()
             }
             Some(Token::Ident(word)) if word == "on" && self.starts_handler() => {
                 self.handler_decl().map(Item::Handler)
@@ -1268,6 +1309,7 @@ impl<'a> Parser<'a> {
             None
         };
         let row = self.row()?;
+        let mut poll = None;
         let mut requires = Vec::new();
         let mut ensures = Vec::new();
         let mut assumes = Vec::new();
@@ -1291,6 +1333,24 @@ impl<'a> Parser<'a> {
                     self.expect(&Token::Le, "`<=` after `cost`")?;
                     cost = Some(self.expect_int("the command budget")?);
                 }
+                // `poll every <time>`: words, not keywords, among the clauses.
+                Some(Token::Ident(first))
+                    if first == "poll"
+                        && matches!(self.peek_at(1), Some(Token::Ident(second)) if second == "every") =>
+                {
+                    let span = self.span();
+                    self.pos += 2;
+                    let time =
+                        self.expect_time("the period of the poll, as `20t`, `5s` or `1d`")?;
+                    if poll.is_some() {
+                        return Err(self.error(
+                            span,
+                            "`poll every` is written once",
+                            "a second one",
+                        ));
+                    }
+                    poll = Some(time);
+                }
                 _ => break,
             }
         }
@@ -1303,6 +1363,7 @@ impl<'a> Parser<'a> {
             ret,
             guard,
             row,
+            poll,
             requires,
             ensures,
             assumes,
@@ -3657,6 +3718,54 @@ mod tests {
         assert!(matches!(&module.items[0], Item::Every(20, ..)));
         assert!(matches!(&module.items[1], Item::Every(7, ..)));
         assert!(matches!(&module.items[2], Item::Fn(_)));
+    }
+
+    #[test]
+    fn sweep_is_an_item_with_a_period_and_a_grace_and_a_word_otherwise() {
+        let module = parse_text(
+            "namespace t\nsweep every 1d\nsweep every 20t grace 1d\nfn f(sweep: int) { score n = sweep }\n",
+        )
+        .unwrap_or_else(|d| panic!("{d:?}"));
+        assert!(matches!(
+            &module.items[0],
+            Item::Sweep(SweepDecl {
+                period: (24_000, _),
+                grace: None,
+                ..
+            })
+        ));
+        assert!(matches!(
+            &module.items[1],
+            Item::Sweep(SweepDecl {
+                period: (20, _),
+                grace: Some((24_000, _)),
+                ..
+            })
+        ));
+        assert!(matches!(&module.items[2], Item::Fn(_)));
+        let failed = parse_text("namespace t\nsweep every 1d grace\n").unwrap_err();
+        assert!(failed[0].message.contains("the grace"), "{failed:?}");
+    }
+
+    #[test]
+    fn poll_every_follows_the_row_of_a_function() {
+        let module = parse_text(
+            "namespace t\nasync fn f() as Entity at this poll every 5s cost <= 9 { await 1t }\nfn poll(every: int) { }\nasync fn g() { }\n",
+        )
+        .unwrap_or_else(|d| panic!("{d:?}"));
+        let Item::Fn(f) = &module.items[0] else {
+            panic!("{:?}", module.items[0]);
+        };
+        assert!(matches!(f.poll, Some((100, _))));
+        assert!(f.cost.is_some());
+        let Item::Fn(g) = &module.items[2] else {
+            panic!("{:?}", module.items[2]);
+        };
+        assert!(g.poll.is_none());
+        // Only a function with `poll every` prints the field: the build id
+        // of every other program stays (D49).
+        assert!(format!("{f:?}").contains("poll: Some"));
+        assert!(!format!("{g:?}").contains("poll"));
     }
 
     #[test]

@@ -98,7 +98,7 @@ fn every_example_reports_its_tick() {
 fn every_event_probe_reports_its_tick() {
     insta::glob!(
         "../../../tools/programs",
-        "{events,events2,changes,every}.seam",
+        "{events,events2,changes,every,sweep}.seam",
         |path| {
             insta::assert_snapshot!(tick_of(path));
         }

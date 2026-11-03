@@ -2144,6 +2144,256 @@ fn the_tick_report_adds_up_the_entry_points_and_counts_the_scans() {
 }
 
 #[test]
+fn a_sweep_indexes_records_and_drops_them_after_grace() {
+    // #22, D49: a write to the record of a class whose instance cannot be a
+    // player indexes it, once, through the record's key `$ix`; `_rt/sweep`
+    // looks up 32 ids a run, stamps a missing one and deletes its record
+    // once the stamp is the grace old.
+    let body = "sweep every 10s grace 1d\nentity Mage : minecraft:husk {\n nbt mana: int = 3\n fn die() { kill @s }\n fn rename() { mana = 4 }\n}\nentity Pet : minecraft:husk { nbt bond: int }\nentity Hero : Player { nbt gold: int }\nentity Mark : minecraft:player { nbt level: int }\nfn adopt() as Mage { attach Pet }\nfn hire() as Player { attach Hero }\nfn mark() as Player { attach Mark }\nfn spread() as Mage { let me = this\n for p in @e[Pet] { p.bond = 1 } }\n";
+    insta::assert_snapshot!(function(body, "mage/new.m0").join("\n"), @"
+    $execute unless data storage t:seam/e/$(id0) $ix store success storage t:seam/e/$(id0) $ix byte 1 run data modify storage t:seam ids append value {id:$(id0)}
+    $data modify storage t:seam/e/$(id0) mana set value 3
+    ");
+    insta::assert_snapshot!(function(body, "pet/attach.m0").join("\n"), @"
+    $execute unless data storage t:seam/e/$(id0) $ix store success storage t:seam/e/$(id0) $ix byte 1 run data modify storage t:seam ids append value {id:$(id0)}
+    $execute unless data storage t:seam/e/$(id0) bond run data modify storage t:seam/e/$(id0) bond set value 0
+    ");
+    // A method's write: the record may have been dropped by the sweep, or
+    // started by this method, which gave the entity its id.
+    insta::assert_snapshot!(function(body, "mage/rename.m0").join("\n"), @"
+    $execute unless data storage t:seam/e/$(id0) $ix store success storage t:seam/e/$(id0) $ix byte 1 run data modify storage t:seam ids append value {id:$(id0)}
+    $data modify storage t:seam/e/$(id0) mana set value 4
+    ");
+    // Through a binding, the binding's record.
+    insta::assert_snapshot!(function(body, "spread.m0").join("\n"), @"
+    $execute unless data storage t:seam/e/$(id0) $ix store success storage t:seam/e/$(id0) $ix byte 1 run data modify storage t:seam ids append value {id:$(id0)}
+    $data modify storage t:seam/e/$(id0) bond set value 1
+    ");
+    // A player's record outlives a logout (D30): never indexed, whether the
+    // class is under `Player` or has the type `minecraft:player`.
+    // Nor dropped at a `kill` (D30): every instance of `Mark` is a player.
+    let marked = "entity Mark : minecraft:player {\n nbt level: int\n fn die() { kill @s }\n}\n";
+    assert_eq!(function(marked, "mark/die"), ["kill @s"]);
+    for path in ["hero/attach.m0", "mark/attach.m0"] {
+        assert!(
+            function(body, path)
+                .iter()
+                .all(|line| !line.contains("ids")),
+            "{path}"
+        );
+    }
+    // A program `kill` drops the whole record, `$ix` and the entry.
+    insta::assert_snapshot!(function(body, "mage/drop.m0").join("\n"), @"
+    $data remove storage t:seam/e/$(id0) mana
+    $data remove storage t:seam/e/$(id0) bond
+    $data remove storage t:seam/e/$(id0) $ix
+    $data remove storage t:seam ids[{id:$(id0)}]
+    ");
+    let sweep = function(body, "_rt/sweep");
+    insta::assert_snapshot!(sweep[..5].join("\n"), @"
+    schedule function t:_rt/sweep 200t replace
+    execute if data storage t:seam $sweep run function t:_rt/sweep.heal with storage t:seam $sweep
+    execute store result score #$now t.seam run time query gametime
+    execute store result score #$sweep.n t.seam run data get storage t:seam ids
+    execute if score #$sweep.n t.seam matches 1.. run function t:_rt/sweep.one
+    ");
+    assert_eq!(sweep.len(), 4 + 32, "{sweep:?}");
+    assert!(sweep[4..].iter().all(|line| *line == sweep[4]), "{sweep:?}");
+    // A run cut short between the moves leaves `$sweep`, put back once.
+    insta::assert_snapshot!(function(body, "_rt/sweep.heal").join("\n"), @"
+    $execute unless data storage t:seam ids[{id:$(id)}] run data modify storage t:seam ids append from storage t:seam $sweep
+    data remove storage t:seam $sweep
+    ");
+    insta::assert_snapshot!(function(body, "_rt/sweep.one").join("\n"), @"
+    scoreboard players remove #$sweep.n t.seam 1
+    function t:_rt/sweep.test with storage t:seam ids[0]
+    execute if score #$sweep.here t.seam matches 0 run return run function t:_rt/sweep.miss
+    data remove storage t:seam ids[0].miss
+    data modify storage t:seam $sweep set from storage t:seam ids[0]
+    data remove storage t:seam ids[0]
+    data modify storage t:seam ids append from storage t:seam $sweep
+    data remove storage t:seam $sweep
+    ");
+    insta::assert_snapshot!(function(body, "_rt/sweep.test").join("\n"), @"$execute store success score #$sweep.here t.seam if entity @e[scores={t.id=$(id)},limit=1]");
+    insta::assert_snapshot!(function(body, "_rt/sweep.miss").join("\n"), @"
+    execute unless data storage t:seam ids[0].miss store result storage t:seam ids[0].miss int 1 run scoreboard players get #$now t.seam
+    execute store result score #$sweep.age t.seam run data get storage t:seam ids[0].miss
+    scoreboard players operation #$sweep.age t.seam -= #$now t.seam
+    execute if score #$sweep.age t.seam matches 1.. run scoreboard players remove #$sweep.age t.seam 2147483647
+    execute if score #$sweep.age t.seam matches ..-24000 run return run function t:_rt/sweep.drop with storage t:seam ids[0]
+    data modify storage t:seam $sweep set from storage t:seam ids[0]
+    data remove storage t:seam ids[0]
+    data modify storage t:seam ids append from storage t:seam $sweep
+    data remove storage t:seam $sweep
+    ");
+    // Every field of a class whose instance cannot be a player, once.
+    insta::assert_snapshot!(function(body, "_rt/sweep.drop").join("\n"), @"
+    $data remove storage t:seam/e/$(id) mana
+    $data remove storage t:seam/e/$(id) bond
+    $data remove storage t:seam/e/$(id) $ix
+    data remove storage t:seam ids[0]
+    ");
+    // Started from `load` like `every`, after the `every` blocks.
+    let starts = |body: &str| -> Vec<String> {
+        function(body, "load")
+            .into_iter()
+            .filter(|line| line.starts_with("schedule"))
+            .collect()
+    };
+    assert_eq!(
+        starts(&format!("every 10s {{ }}\n{body}")),
+        [
+            "schedule function t:every/0 1t replace",
+            "schedule function t:_rt/sweep 2t replace",
+        ]
+    );
+    // The grace defaults to three periods, at most 2147483646 ticks.
+    let miss = |body: &str| function(body, "_rt/sweep.miss").join("\n");
+    assert!(
+        miss("sweep every 7t\nentity M : minecraft:husk { nbt n: int }\n")
+            .contains("matches ..-21 run")
+    );
+    assert!(
+        miss("sweep every 1000000000t\nentity M : minecraft:husk { nbt n: int }\n")
+            .contains("matches ..-2147483646 run")
+    );
+    // Without `sweep every`, nothing is indexed.
+    let unswept = "entity Mage : minecraft:husk {\n nbt mana: int = 3\n fn die() { kill @s }\n fn rename() { mana = 4 }\n}\n";
+    assert!(
+        ["mage/new.m0", "mage/drop.m0", "mage/rename.m0"]
+            .iter()
+            .flat_map(|path| function(unswept, path))
+            .all(|line| !line.contains("ids") && !line.contains("$ix")),
+    );
+}
+
+#[test]
+fn build_notes_only_the_classes_that_cannot_be_players() {
+    // D49: a class with the type `minecraft:player` is a player's class for
+    // the note as for the sweep.
+    let source = format!(
+        "{HEADER}entity Mage : minecraft:husk {{ nbt mana: int }}\nentity Mark : minecraft:player {{ nbt level: int }}\nentity Hero : Player {{ nbt gold: int }}\n"
+    );
+    let file = SourceFile::new("t.seam", source);
+    let module = parse(&file).unwrap_or_else(|d| panic!("{}", diag::render(&file, &d)));
+    let checked = check(&module).unwrap_or_else(|d| panic!("{}", diag::render(&file, &d)));
+    let program = lower(&module, &checked, Profile::Release)
+        .unwrap_or_else(|d| panic!("{}", diag::render(&file, &d)));
+    assert_eq!(program.unswept, ["Mage"]);
+}
+
+#[test]
+fn poll_every_counts_instances_and_wakes_from_its_own_function() {
+    // #56, D49: `$active` counts the running instances, once a generation;
+    // `<fn>.every` calls the wake while it is above 0, and never re-arms the
+    // wake itself, whose pending times belong to other instances.
+    let body = "every 5s { }\nentity G : minecraft:husk {\n async fn w() poll every 5s {\n  await 10t\n  if hp_low() { return }\n  await 10t\n }\n fn hp_low() -> bool { return true }\n fn stop() { cancel w() }\n fn die() { kill @s }\n}\nentity E : G { }\nentity Pal : minecraft:husk { fn die() { kill @s } }\nentity Hero : Player {\n async fn r() poll every 1s { await 10t }\n fn die() { kill @s }\n}\nfn x() as E { kill @s }\nfn y() as Boss { kill @s }\nfn smite() as Entity { kill @s }\n";
+    insta::assert_snapshot!(function(body, "g/w").join("\n"), @"
+    execute unless score @s t.co.g.w-gen = #g.w.$gen t.seam run scoreboard players add #g.w.$active t.seam 1
+    scoreboard players operation @s t.co.g.w-gen = #g.w.$gen t.seam
+    tag @s add t.co.g.w
+    scoreboard players set @s t.co.g.w.pc 1
+    execute store result score @s t.co.g.w.wake run time query gametime
+    scoreboard players add @s t.co.g.w.wake 10
+    schedule function t:g/w.wake 10t append
+    ");
+    insta::assert_snapshot!(function(body, "g/w.end").join("\n"), @"
+    execute if score @s t.co.g.w-gen = #g.w.$gen t.seam run scoreboard players remove #g.w.$active t.seam 1
+    scoreboard players reset @s t.co.g.w-gen
+    tag @s remove t.co.g.w
+    ");
+    insta::assert_snapshot!(function(body, "g/w.every").join("\n"), @"
+    schedule function t:g/w.every 100t replace
+    execute if score #g.w.$active t.seam matches 1.. run function t:g/w.wake
+    ");
+    // `return`, `cancel`, a `kill` of the owner, of a subclass, or of an
+    // entity of the owner's type (a class attached to it) end it.
+    assert_eq!(function(body, "g/w.s1.0")[0], "function t:g/w.end");
+    insta::assert_snapshot!(function(body, "g/stop").join("\n"), @"function t:g/w.end");
+    for path in ["g/die", "x", "pal/die"] {
+        assert_eq!(
+            function(body, path),
+            ["function t:g/w.end", "kill @s"],
+            "{path}"
+        );
+    }
+    // Another type's `kill` does not; a player's instance survives its
+    // death, so a `kill` that may be of a player ends only the others.
+    assert_eq!(function(body, "y"), ["kill @s"]);
+    assert_eq!(function(body, "hero/die"), ["kill @s"]);
+    assert_eq!(function(body, "smite"), ["function t:g/w.end", "kill @s"]);
+    // The wake is scheduled `append`, as without `poll every`.
+    assert!(
+        function(body, "g/w")
+            .iter()
+            .chain(&function(body, "g/w.wake"))
+            .all(|line| !line.contains("wake") || !line.contains("replace")),
+    );
+    // The generation's objective is no local's: a free coroutine `watcher`
+    // keeps its parameter `watch` in `t.co.watcher.watch`.
+    let shared = "entity Watcher : minecraft:husk {\n async fn watch() poll every 20t { await 10t }\n}\nasync fn watcher(watch: int) as Watcher {\n await 5t\n score n = watch\n}\n";
+    let start = function(shared, "watcher/watch");
+    assert!(
+        start[1].starts_with("scoreboard players operation @s t.co.watcher.watch-gen = "),
+        "{start:?}"
+    );
+    assert!(
+        function(shared, "watcher")
+            .iter()
+            .any(|line| line.contains("@s t.co.watcher.watch = ")),
+    );
+    // A rebuild starts a new generation: an instance it cannot reach is no
+    // longer counted, and its restart counts.
+    insta::assert_snapshot!(function(body, "_rt/rebuild").join("\n"), @"
+    tag @e[tag=t.co.boss.phase2] remove t.co.boss.phase2
+    tag @e[tag=t.co.g.w] remove t.co.g.w
+    scoreboard players set #g.w.$active t.seam 0
+    scoreboard players add #g.w.$gen t.seam 1
+    tag @e[tag=t.co.hero.r] remove t.co.hero.r
+    scoreboard players set #hero.r.$active t.seam 0
+    scoreboard players add #hero.r.$gen t.seam 1
+    ");
+    // The `every` block keeps its phase; the polls are the next entries of
+    // their periods.
+    let starts: Vec<String> = function(body, "load")
+        .into_iter()
+        .filter(|line| line.starts_with("schedule"))
+        .collect();
+    assert_eq!(
+        starts,
+        [
+            "schedule function t:every/0 1t replace",
+            "schedule function t:g/w.every 2t replace",
+            "schedule function t:hero/r.every 1t replace",
+        ]
+    );
+    // Without `poll every`, nothing counts.
+    assert!(
+        function("", "boss/phase2")
+            .iter()
+            .all(|line| !line.contains("$active")),
+    );
+}
+
+#[test]
+fn the_tick_report_shows_the_sweep_and_the_poll() {
+    // D49: the sweep's lookups have `limit=1`, which the scan count passes
+    // over, but a missing id has no match to stop at.
+    let body = "sweep every 5t\nentity M : minecraft:husk { nbt n: int\n async fn w() poll every 1s { await 30t } }\n";
+    let report = tick_report_of(body);
+    let row = |label: &str| {
+        report
+            .lines()
+            .find(|line| line.trim_start().starts_with(label))
+            .map(|line| line.trim_start()[label.len()..].trim().to_owned())
+            .unwrap_or_else(|| panic!("no {label} in {report}"))
+    };
+    insta::assert_snapshot!(row("_rt/sweep (5t)"), @"840 / 5   (a world scan per missing id, 32 at most)");
+    insta::assert_snapshot!(row("m/w.every (20t)"), @"(8 + 8*|@e[type=husk,tag=t.M,tag=t.co.m.w]|) / 20   (`poll every`; the wake while an instance runs)");
+    insta::assert_snapshot!(row("scans per tick"), @"4 + 32 / 5 + 1 / 20");
+}
+
+#[test]
 fn the_chain_limit_is_a_function_first_in_the_load_tag() {
     // A chain reads the limit when it starts, so the rule set inside `load`
     // would not reach `load` itself.
