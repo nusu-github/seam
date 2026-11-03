@@ -296,6 +296,16 @@ fn summon_calls_the_constructor_then_the_body() {
 }
 
 #[test]
+fn cancel_by_name_lowers_as_cancel_of_a_call() {
+    // #138: the arguments of a call were never used.
+    let elite = "entity Elite : Boss {\n  async fn rage(n: int) { await 20t }\n}\n";
+    let lowered = |cancel: &str| function(&format!("{elite}fn f() as Elite {{ {cancel} }}\n"), "f");
+    assert_eq!(lowered("cancel rage"), lowered("cancel rage(1)"));
+    insta::assert_snapshot!(lowered("cancel rage").join("\n"), @"tag @s remove t.co.elite.rage");
+    insta::assert_snapshot!(function(&format!("{elite}fn f() {{ for b in @e[Elite] {{ cancel b.rage }} }}\n"), "f").join("\n"), @"execute as @e[type=zombie,tag=t.Elite] run tag @s remove t.co.elite.rage");
+}
+
+#[test]
 fn coroutines_become_state_machines() {
     let body = "entity Elite : Boss {\n  async fn rage() {\n    hp = 1\n    await 20t\n    hp = 2\n    await until hp == 0\n    kill @s\n  }\n}\nfn f() as Elite { start rage(); cancel rage() }\n";
     insta::assert_snapshot!(function(body, "f").join("\n"), @"

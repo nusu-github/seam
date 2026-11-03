@@ -750,7 +750,9 @@ unknown external call (`+ ?`), or a total exceeding `N`, is a compile error.
 - **Starting, awaiting, and cancelling.**
   - `start f(args)` or `start b.f(args)` launches an async function as a
     background coroutine and returns immediately.
-  - `cancel f()` or `cancel b.f()` stops a running instance immediately.
+  - `cancel f` or `cancel b.f` stops a running instance immediately. An owner
+    has at most one instance of a coroutine, so its name is enough; `cancel f()`
+    is accepted, and arguments in it are not used, which is a warning.
   - `await f(args)` or `await this.f(args)` (inside an `async fn`) runs another
     async function owned by the same entity (or global) and resumes the caller
     when it finishes. The callee is inlined into the caller's state machine;

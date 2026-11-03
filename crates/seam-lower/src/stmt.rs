@@ -1010,10 +1010,16 @@ impl Lowerer<'_> {
                 } else {
                     CallMode::Cancel
                 };
-                let Expr::Call { callee, args, span } = call else {
-                    return Err(Failed);
-                };
-                self.call(fx, callee, args, *span, mode, None).map(|_| ())
+                match call {
+                    Expr::Call { callee, args, span } => {
+                        self.call(fx, callee, args, *span, mode, None).map(|_| ())
+                    }
+                    // `cancel f`, `cancel b.f` (#138).
+                    Expr::Name(_) | Expr::Field { .. } if mode == CallMode::Cancel => self
+                        .call(fx, call, &[], call.span(), mode, None)
+                        .map(|_| ()),
+                    _ => Err(Failed),
+                }
             }
             Stmt::Command(command, span) => {
                 let (text, after) = self.splice(fx, command, *span)?;

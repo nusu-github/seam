@@ -225,7 +225,7 @@ enum Phase {
 | **Return** | `return`<br>`return expr`<br>`return result of <command>`<br>`return success of <command>` | Exits the enclosing function or handler. Allowed inside `if`, `if let`, `match`, `while`, range `for`, `const for`, `const if`, and context blocks; forbidden inside `for b in q` forks and `summon` blocks. |
 | **Loop control** | `break`<br>`continue` | `break` exits a range `for` or `while` loop (forbidden in `for b in q` entity forks). `continue` skips the rest of the current iteration in any loop or fork. Neither is allowed inside a loop that `await`s, nor where the innermost loop is a `const for`, which is no loop at run time. |
 | **Coroutine suspension** | `await 40t`<br>`await until expr`<br>`await callee(args)` | Suspends an `async fn` for a duration, until a condition holds (polled each tick), or until a same-owner async `callee` finishes. |
-| **Coroutine control** | `start b.phase2()`<br>`cancel b.phase2()` | Starts or cancels an `async fn` coroutine on an entity (or globally) and returns immediately. |
+| **Coroutine control** | `start b.phase2()`<br>`cancel b.phase2` | Starts or cancels an `async fn` coroutine on an entity (or globally) and returns immediately. |
 | **Vanilla command** | `particle minecraft:flame ~ ~1 ~ 1 1 1 0 50` | Validated 26.3 command statement ([Section 6.1](#_6-1-vanilla-commands)). |
 | **Unchecked command** | `` `kill @s` `` or ` ``` ... ``` ` | Inline assembly emitted verbatim ([Section 6.2](#_6-2-unchecked-commands)). |
 

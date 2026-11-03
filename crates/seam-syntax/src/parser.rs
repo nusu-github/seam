@@ -1807,11 +1807,23 @@ impl<'a> Parser<'a> {
                 self.end_statement()?;
                 Ok(Stmt::Start(call))
             }
+            // `cancel f` and `cancel b.f`: an owner has at most one
+            // instance of a coroutine, so its name is enough (#138).
             Token::Cancel => {
                 self.pos += 1;
-                let call = self.call_expr("`cancel`")?;
+                let target = self.expr()?;
+                if !matches!(
+                    target,
+                    Expr::Call { .. } | Expr::Name(_) | Expr::Field { .. }
+                ) {
+                    return Err(self.error(
+                        target.span(),
+                        "`cancel` needs a coroutine such as `phase2` or `b.phase2`",
+                        "not a coroutine",
+                    ));
+                }
                 self.end_statement()?;
-                Ok(Stmt::Cancel(call))
+                Ok(Stmt::Cancel(target))
             }
             Token::Break => {
                 let span = self.span();
@@ -3251,6 +3263,21 @@ mod tests {
         assert!(matches!(&stmts[10], Stmt::Return(None, _)));
         assert!(matches!(&stmts[11], Stmt::Return(Some(_), _)));
         assert!(matches!(&stmts[12], Stmt::AwaitCall(Expr::Call { .. })));
+    }
+
+    #[test]
+    fn cancel_takes_a_coroutine_name() {
+        // #138: `cancel f` and `cancel b.f`, no argument list.
+        let stmts = body("cancel f\ncancel b.f");
+        assert!(matches!(&stmts[0], Stmt::Cancel(Expr::Name(_))));
+        assert!(matches!(&stmts[1], Stmt::Cancel(Expr::Field { .. })));
+        let errors = errors("cancel 1");
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.contains("`cancel` needs a coroutine")),
+            "{errors:?}"
+        );
     }
 
     #[test]

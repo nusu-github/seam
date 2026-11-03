@@ -344,6 +344,26 @@ fn declarations_are_checked_once() {
 }
 
 #[test]
+fn cancel_names_the_coroutine_and_needs_no_arguments() {
+    // #138: an owner has at most one instance, so the name is enough.
+    let program = "entity Elite : Boss {\n  async fn rage(n: int) { await 1t }\n}\n";
+    accepts(&format!("{program}fn f() as Elite {{ cancel rage }}\n"));
+    accepts(&format!(
+        "{program}fn f() {{ for b in @e[Elite] {{ cancel b.rage }} }}\n"
+    ));
+    rejects(
+        &format!("{program}fn f() as Elite {{ cancel hit }}\n"),
+        "`cancel` needs an async function, but `hit` is not async",
+    );
+    rejects("fn f() { cancel nothing }\n", "unknown function `nothing`");
+    let source = format!("{BOSS}{program}fn f() as Elite {{ cancel rage(5) }}\n");
+    let file = SourceFile::new("t.seam", source);
+    let checked = check(&parse(&file).unwrap()).unwrap();
+    let warnings: Vec<String> = checked.warnings.into_iter().map(|d| d.message).collect();
+    assert_eq!(warnings, ["`cancel` does not use the arguments of `rage`"]);
+}
+
+#[test]
 fn a_bare_at_on_a_method_is_a_warning() {
     let source = format!("{BOSS}entity Elite : Boss {{ fn aura() at {{ }} }}\n");
     let file = SourceFile::new("t.seam", source);

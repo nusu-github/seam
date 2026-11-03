@@ -329,8 +329,8 @@ scoreboard objectives add took dummy
 schedule function sw:_rt/sweep 1t replace
 schedule function sw:boss/watch.every 1t replace
 schedule function sw:hero/regen.every 2t replace
-execute unless data storage sw:seam {"$build":"83838c11c2123940"} run function sw:_rt/rebuild
-data modify storage sw:seam $build set value "83838c11c2123940"
+execute unless data storage sw:seam {"$build":"3060e8d4aa0caef1"} run function sw:_rt/rebuild
+data modify storage sw:seam $build set value "3060e8d4aa0caef1"
 execute unless score #marks sw.seam = #marks sw.seam run scoreboard players set #marks sw.seam 0
 execute unless score #watched sw.seam = #watched sw.seam run scoreboard players set #watched sw.seam 0
 execute unless score #naps sw.seam = #naps sw.seam run scoreboard players set #naps sw.seam 0
@@ -811,8 +811,8 @@ scoreboard objectives add took dummy
 schedule function sw:_rt/sweep 1t replace
 schedule function sw:boss/watch.every 1t replace
 schedule function sw:hero/regen.every 2t replace
-execute unless data storage sw:seam {"$build":"83838c11c2123940"} run function sw:_rt/rebuild
-data modify storage sw:seam $build set value "83838c11c2123940"
+execute unless data storage sw:seam {"$build":"3060e8d4aa0caef1"} run function sw:_rt/rebuild
+data modify storage sw:seam $build set value "3060e8d4aa0caef1"
 execute unless score #marks sw.seam = #marks sw.seam run scoreboard players set #marks sw.seam 0
 execute unless score #watched sw.seam = #watched sw.seam run scoreboard players set #watched sw.seam 0
 execute unless score #naps sw.seam = #naps sw.seam run scoreboard players set #naps sw.seam 0

@@ -257,8 +257,12 @@ impl Checker {
                 self.call_stmt(cx, &row, call, CallMode::Start);
                 row
             }
-            Stmt::Cancel(call) => {
+            Stmt::Cancel(call @ Expr::Call { .. }) => {
                 self.call_stmt(cx, &row, call, CallMode::Cancel);
+                row
+            }
+            Stmt::Cancel(coroutine) => {
+                self.call(cx, &row, coroutine, &[], coroutine.span(), CallMode::Cancel);
                 row
             }
             Stmt::Command(command, span) => {

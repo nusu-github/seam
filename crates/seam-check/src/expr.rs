@@ -707,7 +707,17 @@ impl Checker {
             }
             _ => {}
         }
-        if args.len() != info.params.len() {
+        if mode == CallMode::Cancel && !args.is_empty() {
+            // The instance is the owner's one; nothing runs to take them.
+            self.warn(
+                Diagnostic::warning(format!(
+                    "`cancel` does not use the arguments of `{}`",
+                    info.name
+                ))
+                .with_label(span, "arguments not used")
+                .with_help(format!("write `cancel {}`", info.name)),
+            );
+        } else if mode != CallMode::Cancel && args.len() != info.params.len() {
             self.error_at(
                 span,
                 format!(

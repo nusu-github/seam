@@ -73,7 +73,7 @@ entity Boss : minecraft:husk {
     }
 
     fn stop() {
-        cancel watch(false)
+        cancel watch
     }
 
     fn slay() {
