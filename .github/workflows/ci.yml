@@ -37,6 +37,24 @@ jobs:
       - name: Grammar in step with the command tree
         run: python3 tools/gamedata.py grammar --check
 
+  # The docs workflow builds and deploys only after a merge; this job
+  # builds the site on every pull request (VitePress fails on a dead link)
+  # and deploys nothing.
+  docs:
+    name: Documentation site
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install
+        working-directory: docs
+        run: npm install
+      - name: Build
+        working-directory: docs
+        run: npm run build
+
   msrv:
     name: Minimum supported Rust version
     runs-on: ubuntu-latest
