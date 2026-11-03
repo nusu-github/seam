@@ -407,9 +407,10 @@ impl Lowerer<'_> {
         Err(self.unsupported(ident.span, "this name"))
     }
 
-    /// Whether an expression reads the place `score`, conservatively by
-    /// name; a field or a global bound with `in "..."` by its objective
-    /// (D47).
+    /// Whether an expression reads the place `score`, conservatively: a
+    /// name by its place (a field or a global by its objective and holder,
+    /// D47), and a call of a declared function or an `extern fn` as reading
+    /// every score but the registers of this function.
     fn reads(&self, fx: &FnLower, expr: &Expr, score: &Score) -> bool {
         match expr {
             Expr::Name(ident) => {
@@ -418,14 +419,8 @@ impl Lowerer<'_> {
                     || self
                         .this_field(fx, &ident.name)
                         .is_some_and(|field| field.physical == score.objective)
-                    || self
-                        .checked
-                        .symbols
-                        .global_named(&ident.name)
-                        .and_then(|global| global.physical.as_ref())
-                        .is_some_and(|(holder, objective)| {
-                            *holder == score.holder && *objective == score.objective
-                        })
+                    || (self.checked.symbols.global_named(&ident.name).is_some()
+                        && self.global_score(fx, &ident.name) == *score)
             }
             Expr::Field { base, name } => {
                 score.objective == name.name
@@ -443,10 +438,11 @@ impl Lowerer<'_> {
             Expr::Binary { lhs, rhs, .. } => {
                 self.reads(fx, lhs, score) || self.reads(fx, rhs, score)
             }
-            // Another pack's function may read any score but the
-            // registers of this function (D47).
+            // A function of this program or of another pack may read any
+            // score but the registers of this function (D47).
             Expr::Call { args, span, .. } => {
-                (self.checked.extern_at(*span).is_some() && !self.own_register(fx, score))
+                ((self.checked.extern_at(*span).is_some() || self.checked.fn_at(*span).is_some())
+                    && !self.own_register(fx, score))
                     || args.iter().any(|arg| self.reads(fx, arg, score))
             }
             Expr::Index { base, index, .. } => {
