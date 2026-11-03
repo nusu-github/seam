@@ -5,6 +5,10 @@ input_file: tools/programs/extern.seam
 ---
 ######## release
 
+==> data/ex/function/_rt/rebuild.mcfunction <==
+# ex:_rt/rebuild  {}
+tag @e[tag=ex.co.probe.co_run] remove ex.co.probe.co_run
+
 ==> data/ex/function/bare.mcfunction <==
 # ex:bare  {}
 function xl:double
@@ -30,18 +34,24 @@ return run scoreboard players get #inc_of_lib.$t0 ex.seam
 
 ==> data/ex/function/load.mcfunction <==
 # ex:load  {}
+scoreboard objectives add ex.co.probe.co_run.k dummy
+scoreboard objectives add ex.co.probe.co_run.pc dummy
+scoreboard objectives add ex.co.probe.co_run.wake dummy
 scoreboard objectives add ex.prev.xl.hp dummy
 scoreboard objectives add ex.seam dummy
 scoreboard objectives add xl.calls dummy
 scoreboard objectives add xl.hp dummy
 scoreboard objectives add xl.io dummy
 scoreboard objectives add xl.trig dummy
+execute unless data storage ex:seam {"$build":"5802beb2cc296eeb"} run function ex:_rt/rebuild
+data modify storage ex:seam $build set value "5802beb2cc296eeb"
 execute unless score $in xl.io = $in xl.io run scoreboard players set $in xl.io 0
 execute unless score $out xl.io = $out xl.io run scoreboard players set $out xl.io 0
 execute unless score #calls xl.calls = #calls xl.calls run scoreboard players set #calls xl.calls 0
 execute unless score $acc xl.io = $acc xl.io run scoreboard players set $acc xl.io 0
 execute unless score #trig xl.trig = #trig xl.trig run scoreboard players set #trig xl.trig 0
 execute unless score #left ex.seam = #left ex.seam run scoreboard players set #left ex.seam 0
+execute unless score #co_out ex.seam = #co_out ex.seam run scoreboard players set #co_out ex.seam 0
 execute unless score #doubled ex.seam = #doubled ex.seam run scoreboard players set #doubled ex.seam 0
 execute unless score #answer ex.seam = #answer ex.seam run scoreboard players set #answer ex.seam 0
 execute unless score #silent ex.seam = #silent ex.seam run scoreboard players set #silent ex.seam 0
@@ -71,6 +81,46 @@ scoreboard players operation #$old.xl.hp ex.seam = @s ex.prev.xl.hp
 scoreboard players operation @s ex.prev.xl.hp = @s xl.hp
 scoreboard players add #changes ex.seam 1
 
+==> data/ex/function/probe/co_run.mcfunction <==
+# ex:probe/co_run  { this: Probe }
+tag @s add ex.co.probe.co_run
+scoreboard players set @s ex.co.probe.co_run.k 2
+scoreboard players set @s ex.co.probe.co_run.pc 1
+execute store result score @s ex.co.probe.co_run.wake run time query gametime
+scoreboard players add @s ex.co.probe.co_run.wake 1
+schedule function ex:probe/co_run.wake 1t append
+
+==> data/ex/function/probe/co_run.poll.mcfunction <==
+# ex:probe/co_run.poll  {}
+execute store result score #$now ex.seam run time query gametime
+execute as @e[type=marker,tag=ex.Probe,tag=ex.co.probe.co_run] at @s if score @s ex.co.probe.co_run.wake <= #$now ex.seam run function ex:probe/co_run.resume
+
+==> data/ex/function/probe/co_run.resume.mcfunction <==
+# ex:probe/co_run.resume  { this: Probe, at: this }
+execute if score @s ex.co.probe.co_run.pc matches 1 run return run function ex:probe/co_run.s1
+execute if score @s ex.co.probe.co_run.pc matches 2 run return run function ex:probe/co_run.s2
+
+==> data/ex/function/probe/co_run.s1.mcfunction <==
+# ex:probe/co_run.s1  { this: Probe, at: this }
+scoreboard players set #probe.co_run.$t0 ex.seam 0
+execute store result score #probe.co_run.$t0 ex.seam run function xl:inc
+scoreboard players operation #probe.co_run.$t0 ex.seam -= @s ex.co.probe.co_run.k
+scoreboard players operation @s ex.co.probe.co_run.k = #probe.co_run.$t0 ex.seam
+scoreboard players set @s ex.co.probe.co_run.pc 2
+execute store result score @s ex.co.probe.co_run.wake run time query gametime
+scoreboard players add @s ex.co.probe.co_run.wake 1
+schedule function ex:probe/co_run.wake 1t append
+
+==> data/ex/function/probe/co_run.s2.mcfunction <==
+# ex:probe/co_run.s2  { this: Probe, at: this }
+scoreboard players operation #co_out ex.seam = @s ex.co.probe.co_run.k
+tag @s remove ex.co.probe.co_run
+
+==> data/ex/function/probe/co_run.wake.mcfunction <==
+# ex:probe/co_run.wake  {}
+execute store result score #$now ex.seam run time query gametime
+execute as @e[type=marker,tag=ex.Probe,tag=ex.co.probe.co_run] at @s if score @s ex.co.probe.co_run.wake <= #$now ex.seam run function ex:probe/co_run.resume
+
 ==> data/ex/function/probe/mark.mcfunction <==
 # ex:probe/mark  { this: Probe, at: this }
 function xl:mark
@@ -85,6 +135,10 @@ scoreboard players set @s xl.hp 7
 scoreboard players set #run_answer.$t0 ex.seam 0
 execute store result score #run_answer.$t0 ex.seam run function xl:answer
 scoreboard players operation #answer ex.seam = #run_answer.$t0 ex.seam
+
+==> data/ex/function/run_co.mcfunction <==
+# ex:run_co  {}
+execute as @e[type=marker,tag=ex.Probe,tag=xl.marked] run function ex:probe/co_run
 
 ==> data/ex/function/run_double.mcfunction <==
 # ex:run_double  {}
@@ -203,6 +257,10 @@ tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"probe/bump: hp + 1 over
 # ex:_dbg/probe.change_hp_0.arith  { this: Probe }
 tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"probe/change_hp_0: changes + 1 overflowed or divided by zero; the result is 0"}]
 
+==> data/ex/function/_dbg/probe.co_run.arith.mcfunction <==
+# ex:_dbg/probe.co_run.arith  { this: Probe }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"probe/co_run.s1: xl:inc() - k overflowed or divided by zero; the result is 0"}]
+
 ==> data/ex/function/_dbg/probe.unset.mcfunction <==
 # ex:_dbg/probe.unset  { this: Probe }
 tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"Probe: a score field of this entity is unset; `summon Probe` sets them"},{"text":": hp = "},{"score":{"name":"@s","objective":"xl.hp"}}]
@@ -219,6 +277,10 @@ tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"run_sub: four() - left 
 ==> data/ex/function/_dbg/run_wrapped.arith.mcfunction <==
 # ex:_dbg/run_wrapped.arith  {}
 tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"run_wrapped: 1 + inc_of_lib() overflowed or divided by zero; the result is 0"}]
+
+==> data/ex/function/_rt/rebuild.mcfunction <==
+# ex:_rt/rebuild  {}
+tag @e[tag=ex.co.probe.co_run] remove ex.co.probe.co_run
 
 ==> data/ex/function/bare.mcfunction <==
 # ex:bare  {}
@@ -250,18 +312,24 @@ return run scoreboard players get #inc_of_lib.$t0 ex.seam
 
 ==> data/ex/function/load.mcfunction <==
 # ex:load  {}
+scoreboard objectives add ex.co.probe.co_run.k dummy
+scoreboard objectives add ex.co.probe.co_run.pc dummy
+scoreboard objectives add ex.co.probe.co_run.wake dummy
 scoreboard objectives add ex.prev.xl.hp dummy
 scoreboard objectives add ex.seam dummy
 scoreboard objectives add xl.calls dummy
 scoreboard objectives add xl.hp dummy
 scoreboard objectives add xl.io dummy
 scoreboard objectives add xl.trig dummy
+execute unless data storage ex:seam {"$build":"5802beb2cc296eeb"} run function ex:_rt/rebuild
+data modify storage ex:seam $build set value "5802beb2cc296eeb"
 execute unless score $in xl.io = $in xl.io run scoreboard players set $in xl.io 0
 execute unless score $out xl.io = $out xl.io run scoreboard players set $out xl.io 0
 execute unless score #calls xl.calls = #calls xl.calls run scoreboard players set #calls xl.calls 0
 execute unless score $acc xl.io = $acc xl.io run scoreboard players set $acc xl.io 0
 execute unless score #trig xl.trig = #trig xl.trig run scoreboard players set #trig xl.trig 0
 execute unless score #left ex.seam = #left ex.seam run scoreboard players set #left ex.seam 0
+execute unless score #co_out ex.seam = #co_out ex.seam run scoreboard players set #co_out ex.seam 0
 execute unless score #doubled ex.seam = #doubled ex.seam run scoreboard players set #doubled ex.seam 0
 execute unless score #answer ex.seam = #answer ex.seam run scoreboard players set #answer ex.seam 0
 execute unless score #silent ex.seam = #silent ex.seam run scoreboard players set #silent ex.seam 0
@@ -295,6 +363,47 @@ scoreboard players operation @s ex.prev.xl.hp = @s xl.hp
 execute store success score #probe.change_hp_0.$ok ex.seam store result score #changes ex.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#changes"},score:"ex.seam"},1]}
 execute if score #probe.change_hp_0.$ok ex.seam matches 0 run function ex:_dbg/probe.change_hp_0.arith
 
+==> data/ex/function/probe/co_run.mcfunction <==
+# ex:probe/co_run  { this: Probe }
+execute unless score @s xl.hp = @s xl.hp run return run function ex:_dbg/probe.unset
+tag @s add ex.co.probe.co_run
+scoreboard players set @s ex.co.probe.co_run.k 2
+scoreboard players set @s ex.co.probe.co_run.pc 1
+execute store result score @s ex.co.probe.co_run.wake run time query gametime
+scoreboard players add @s ex.co.probe.co_run.wake 1
+schedule function ex:probe/co_run.wake 1t append
+
+==> data/ex/function/probe/co_run.poll.mcfunction <==
+# ex:probe/co_run.poll  {}
+execute store result score #$now ex.seam run time query gametime
+execute as @e[type=marker,tag=ex.Probe,tag=ex.co.probe.co_run] at @s if score @s ex.co.probe.co_run.wake <= #$now ex.seam run function ex:probe/co_run.resume
+
+==> data/ex/function/probe/co_run.resume.mcfunction <==
+# ex:probe/co_run.resume  { this: Probe, at: this }
+execute if score @s ex.co.probe.co_run.pc matches 1 run return run function ex:probe/co_run.s1
+execute if score @s ex.co.probe.co_run.pc matches 2 run return run function ex:probe/co_run.s2
+
+==> data/ex/function/probe/co_run.s1.mcfunction <==
+# ex:probe/co_run.s1  { this: Probe, at: this }
+scoreboard players set #probe.co_run.$t0 ex.seam 0
+execute store result score #probe.co_run.$t0 ex.seam run function xl:inc
+execute store success score #probe.co_run.$ok ex.seam store result score @s ex.co.probe.co_run.k run compute default integer {type:"minecraft:sub",left:{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#probe.co_run.$t0"},score:"ex.seam"},right:{type:"minecraft:score",target:"this",score:"ex.co.probe.co_run.k"}}
+execute if score #probe.co_run.$ok ex.seam matches 0 run function ex:_dbg/probe.co_run.arith
+scoreboard players set @s ex.co.probe.co_run.pc 2
+execute store result score @s ex.co.probe.co_run.wake run time query gametime
+scoreboard players add @s ex.co.probe.co_run.wake 1
+schedule function ex:probe/co_run.wake 1t append
+
+==> data/ex/function/probe/co_run.s2.mcfunction <==
+# ex:probe/co_run.s2  { this: Probe, at: this }
+scoreboard players operation #co_out ex.seam = @s ex.co.probe.co_run.k
+tag @s remove ex.co.probe.co_run
+
+==> data/ex/function/probe/co_run.wake.mcfunction <==
+# ex:probe/co_run.wake  {}
+execute store result score #$now ex.seam run time query gametime
+execute as @e[type=marker,tag=ex.Probe,tag=ex.co.probe.co_run] at @s if score @s ex.co.probe.co_run.wake <= #$now ex.seam run function ex:probe/co_run.resume
+
 ==> data/ex/function/probe/mark.mcfunction <==
 # ex:probe/mark  { this: Probe, at: this }
 execute unless score @s xl.hp = @s xl.hp run return run function ex:_dbg/probe.unset
@@ -310,6 +419,10 @@ scoreboard players set @s xl.hp 7
 scoreboard players set #run_answer.$t0 ex.seam 0
 execute store result score #run_answer.$t0 ex.seam run function xl:answer
 scoreboard players operation #answer ex.seam = #run_answer.$t0 ex.seam
+
+==> data/ex/function/run_co.mcfunction <==
+# ex:run_co  {}
+execute as @e[type=marker,tag=ex.Probe,tag=xl.marked] run function ex:probe/co_run
 
 ==> data/ex/function/run_double.mcfunction <==
 # ex:run_double  {}

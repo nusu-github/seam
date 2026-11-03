@@ -109,6 +109,12 @@ scoreboard players set @e[type=marker,tag=ex.Probe,tag=xl.marked] xl.hp 20
 !wait 1
 scoreboard players get #changes ex.seam
 !expect has 7 [
+# A coroutine local kept on the instance across an `await`: `k = xl:inc() - k` gives 6 - 2 = 4
+scoreboard players set $acc xl.io 5
+function ex:run_co
+!wait 1
+scoreboard players get #co_out ex.seam
+!expect has 4 [
 # The Seam pack loaded first and created `xl.trig` as `dummy`, so the other pack's `trigger` objective is not one
 scoreboard players enable #t xl.trig
 !expect trigger-objectives

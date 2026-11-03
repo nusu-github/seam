@@ -23,6 +23,7 @@ score trig: int in "xl.trig"
 // What the scenario reads back.
 nbt stored: int = 0
 score left: int
+score co_out: int
 score doubled: int
 score answer: int
 score silent: int
@@ -49,6 +50,16 @@ entity Probe : minecraft:marker {
     fn bump() when hp < 10 && !marked {
         hp += 1
         bumped += 1
+    }
+
+    // `k` lives on the instance across the waits; `xl:inc` returns 6
+    // from 5, and `k` is 2 before the assignment.
+    async fn co_run() {
+        score k = 2
+        await 1t
+        k = xl:inc() - k
+        await 1t
+        co_out = k
     }
 
     on change hp {
@@ -116,6 +127,12 @@ fn four() -> int {
 
 fn run_sub() {
     left = four() - left
+}
+
+fn run_co() {
+    for p in @e[Probe, marked] {
+        start p.co_run()
+    }
 }
 
 fn mark_one() {
