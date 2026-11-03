@@ -1,4 +1,4 @@
-//! The complete example of `docs/syntax.md` passes the checker.
+//! The boss example (`examples/boss.seam`) passes the checker.
 
 use seam_base::diag;
 use seam_base::source::SourceFile;

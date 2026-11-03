@@ -1,4 +1,4 @@
-//! Golden test of the parser on the complete example of `docs/syntax.md`.
+//! Golden test of the parser on `examples/boss.seam`.
 
 use seam_base::diag;
 use seam_base::source::SourceFile;

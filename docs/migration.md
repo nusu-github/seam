@@ -292,7 +292,7 @@ async fn phase2() as Boss at this {
 Hand-written advancement reward functions (and their manual `advancement revoke`
 lines), `deathCount` / `/trigger` polling loops in `tick.mcfunction`, and
 self-rescheduling `/schedule` timers can be replaced with `on` and `every`
-declarations ([Syntax Reference 9](syntax.md#_9-events-and-periodic-tasks)):
+declarations ([Events and Periodic Entries](language/events.md)):
 
 ```seam
 on Player.kill of Boss at this {

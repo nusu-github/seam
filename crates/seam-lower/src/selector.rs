@@ -1,4 +1,4 @@
-//! Rendering selectors into vanilla syntax (`docs/syntax.md` section 8).
+//! Rendering selectors into vanilla syntax (`docs/language/selectors.md`).
 
 use super::*;
 use seam_mc::Bound;

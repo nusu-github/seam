@@ -6,8 +6,70 @@ Minecraft Java Edition 26.3 data pack: the five-stage compilation pipeline, the
 state-machine and contract transformations, and the benchmark weights used for
 lowering selection.
 
-- For language semantics, see [Language Specification](spec.md).
-- For surface syntax and built-ins, see [Syntax & Built-ins Reference](syntax.md); for the commands and flags, [Command-Line Reference](cli.md).
+- For the language itself, see the [Language](language/program.md) section;
+  for the commands and flags, [Command-Line Reference](cli.md).
+
+## Design principles
+
+Seam is a statically typed systems language for the Minecraft Java Edition
+command VM. Rather than hiding `mcfunction` behind a general-purpose runtime,
+it represents the execution model of data packs directly in its type system:
+
+- **Execution contexts:** the implicit `@s` executor (`this`), execution
+  position (`at`), and dimension (`in`) that `execute` establishes and that
+  functions depend on ([Functions and Context Rows](language/functions.md));
+- **Entity classes and selector multiplicity:** how many entities a selector or
+  relation yields (`T`, `T?`, or `Query<T>`) and which fields and methods belong
+  to each class ([Entities](language/entities.md));
+- **Value locations:** where each datum lives (`score`, `nbt`, `const`, or
+  entity `tag`), its physical scoreboard or tag name (`in "..."`), and what
+  each location costs ([Values and Locations](language/values.md));
+- **Multi-tick control flow:** how `async fn` coroutines suspend and resume
+  across ticks via `await` ([Coroutines](language/coroutines.md));
+- **Static command-chain budgets:** worst-case command counts per function
+  (`cost <= N`) and per tick (`seam cost --tick`) verified against
+  `max_command_sequence_length` ([Contracts and Cost](language/contracts.md));
+- **Typed entry points and events:** the paths by which the game invokes the
+  program (`tick`, `load`, `every`, coroutine wake-ups, and `on` event
+  handlers), each with a fixed context row and static cost accounting
+  ([Events and Periodic Entries](language/events.md)).
+
+The compiler generates only the executable resources that wire a program into
+the game's execution model: `.mcfunction` files under `data/<ns>/function/`,
+hidden advancements for player action handlers under
+`data/<ns>/advancement/on/`, the `tick` and `load` function tags, and
+`pack.mcmeta`. Static data-driven assets (loot tables, predicates, item
+modifiers, dialogs, enchantments, recipes, and structures) are authored as
+standard JSON files and combined into the output pack via `seam build --merge`.
+High-level game objects (items, dialogs, regions, NPCs, menus) are frameworks
+written as Seam modules plus merged JSON, never syntax.
+
+A construct enters the language when it passes three tests:
+
+1. **Thinness.** Its lowering is what an expert writes by hand; every emitted
+   command is attributable to a source construct and counted by `seam cost`.
+2. **Proof.** It rejects at compile time a bug that hand-written mcfunction
+   shows only at run time.
+3. **Foundation.** It lets a mechanism be written as a Seam module without a
+   compiler change.
+
+### mcfunction as an instruction set
+
+Seam targets Java Edition 26.3 (data pack format `121.0`), which provides
+arithmetic number providers (`context_int_provider`,
+`context_float_provider`), the `/compute` command, and `int_value_check` /
+`float_value_check` predicates; these define the compiler's arithmetic and
+comparison model.
+
+| mcfunction property | Consequence for Seam |
+|---|---|
+| Registers are unbounded (fake player × objective). There is no register allocation; the currency is command count and tick time. | The cost model counts commands (`chain`) and estimates execution time (`time`). Functions may declare static `cost <= N` budgets. |
+| There is no indirect addressing. Dynamic indices and function values exist only through macro functions (`$(x)`), which re-parse on a cache miss. | `dyn` marks every macro splice requested at a use site; a macro required by storage layout (an entity's `nbt` field) is opted into at its field declaration. |
+| The execution context (`@s`, position, rotation, dimension) is an implicit register set that `execute` modifies for a single command. A called function cannot change its caller's context. | Every named function declares an explicit context requirement row. |
+| Scoreboard arithmetic is 32-bit two's complement with floor division and wraps on overflow. Number providers evaluate `int` and `float` expression trees in one command and cancel on `int` overflow. | `int` is `i32` with floor division; overflow is a contract violation. `float` lives in NBT storage and is computed with float providers. |
+| Loops are recursive function calls bounded by the `max_command_sequence_length` game rule. `return` is early exit. `execute as` forks are bounded by `max_command_forks`. | `max_command_sequence_length` is the `chain` metric of the static cost model. |
+| Command failure does not stop a function. A failing command (unset score read, division by zero, empty selector) is skipped and execution continues. Success and result are observable via `execute store`. | Contracts and watched arithmetic turn silent failures into chat diagnostics in `--debug` builds. |
+| `schedule` runs a function on a future tick from the server command source with no entity context. | Multi-tick code (`async fn`) compiles to a state machine that re-establishes its own entity context on wake-up. |
 
 ## 1. Compilation pipeline
 
@@ -15,7 +77,7 @@ The compiler is structured as a five-stage pipeline across the Cargo workspace:
 
 1. **Load and parse (`seam::load`, `seam-syntax`):** Reads the root file and,
    through `import "<path>"`, the files it includes (each once, cycles allowed),
-   parsing each into an AST ([Syntax Reference](syntax.md)). All files share one
+   parsing each into an AST ([Grammar](language/grammar.md)). All files share one
    byte-offset address space in `SourceMap` (`base_{k+1} = base_k + len_k + 1`),
    so a `Span` remains a pair of `u32` offsets, side tables in the checker stay
    keyed by `Span`, and diagnostics render in the file containing each span.
@@ -34,7 +96,7 @@ The compiler is structured as a five-stage pipeline across the Cargo workspace:
    they read each other. Constant positions (`const` initializers, `const for`
    bounds, `const if` conditions, constant splices, selector arguments, field
    defaults) are folded by `seam_check::eval`, which follows the 26.3 number
-   providers ([spec 3.4](spec.md#_3-4-values-and-locations)). The body of a
+   providers ([Values and Locations](language/values.md#rules)). The body of a
    `const for` is checked once, its variable a constant whose value is not
    known.
 3. **Lower (`seam-lower` → `seam-mir`):** Unrolls `const for`: each copy of the
@@ -69,7 +131,7 @@ The compiler is structured as a five-stage pipeline across the Cargo workspace:
    to format `121.0`). When `--merge <pack-dir>` is passed to `seam build`, the
    CLI clears `<out>/data/<ns>/function/` and `<out>/data/<ns>/advancement/on/`,
    writes the compiled pack, and merges hand-written files and tag `values`
-   arrays ([spec 3.10](spec.md#_3-10-entry-points-and-pack-boundaries)).
+   arrays ([Programs and Files](language/program.md#rules)).
 
 ## 2. Java Edition 26.3 game model
 
@@ -159,6 +221,11 @@ Java Edition 26.3 server mechanics:
     `interacting_entity`), `storage`, `enchantment_level` (float only),
     `environment_attribute`, `conditional`, `number_dispatcher`,
     `weighted_list`.
+  - `sin` and `cos` read the game's table of 65536 sines of one turn
+    (`Mth.sin`), indexed by `x * 10430.378` truncated to a `long`: the
+    result is within `1e-4` of the sine while `|x|` is below about `8.8e14`
+    and unrelated to it beyond, where the index saturates. The compiler's
+    constant folding reads the same table.
   - Int `div`, `mod`, and `avg` round toward zero; `floor_div` and `floor_mod`
     round toward `−∞`. An integer result outside 32 bits or a division by
     zero cancels the calculation (`invalid value`), causing an enclosing
@@ -292,7 +359,9 @@ segment (which cannot appear in a Seam identifier):
 - `#$id` — monotonic counter for assigning `<ns>.id` to entities (`<ns>:_rt/id`).
 - `#<name>` — user `score` global (unless bound via `in "<holder> <obj>"`,
   which puts it in that holder and objective, or `in "<obj>"`, holder
-  `#<name>` in `<obj>`).
+  `#<name>` in `<obj>`). A bound holder may not contain `"` or `\`: the game
+  takes any holder without a space, but the compiler writes the holder
+  unescaped into the SNBT of a `compute` provider.
 - `#<fn>.<name>` — function parameter or `score` local variable.
 - `#<fn>.$t<n>` — integer/boolean temporary register.
 - `#<fn>.$f<n>` — (in storage `<ns>:seam`) float temporary.
@@ -442,7 +511,7 @@ which may return early or run out of chain.
     self-recursive call reading the caller's own parameters, all arguments are
     evaluated into caller temporaries first and then copied into the callee's
     parameter registers.
-- **`extern fn` calls (spec 3.11, D47):**
+- **`extern fn` calls ([Functions and Context Rows](language/functions.md#rules)):**
   - `ns:path()` and `#ns:path()` lower to `function <id>` (MIR
     `Body::Foreign { id, declared }`), with no parameter registers and no
     guard. A call used as a value is `scoreboard players set <r> 0` and
@@ -464,7 +533,7 @@ which may return early or run out of chain.
     holder, and every lowering site that writes one (`Lowerer::global_score`,
     the field arms of `value`, `place`, `provider`, the selector and guard
     tests, `new`/`attach`, the contract checks and `on change`) reads it there.
-- **`when` guards (spec 3.5):**
+- **`when` guards ([Functions and Context Rows](language/functions.md#rules)):**
   - The checker records a guard as selector tests of the executor
     (`seam_check::GuardTest`): `Score { field, low, high }` with the tests of
     one field intersected, and `Tag { field, set }`, where `field` is the
@@ -606,7 +675,14 @@ In debug builds (`seam build --debug`):
 
 ### 3.7 Coroutine state machines
 
-An `async fn` compiles to a game-time-driven state machine:
+An `async fn` compiles to a game-time-driven state machine. The model is that
+of Protothreads (Dunkels, Schmidt, Voigt and Ali, 2006): a stackless state
+machine whose program counter, wake time and live locals are scores of the
+owner (`<ns>.co.<fn>.pc`, `.wake`, `.<local>`), each resume dispatching on the
+program counter; `await f()` inlines the callee into the caller's automaton as
+`PT_SPAWN` runs a child protothread inside its parent. A stackful design with
+frames on an NBT stack was rejected: a frame outlives its entity as a record
+does, and every resume would search storage for the owner's frame.
 
 - **Clock and scheduling:** When an instance suspends at `await <delay>`, it
   records the current game time (`time query gametime`) plus `<delay>` into its
@@ -623,7 +699,21 @@ An `async fn` compiles to a game-time-driven state machine:
   every `poll every` coroutine whose owner cannot be a player and whose
   vanilla type is the executor class's, or the executor class has none.
   `_rt/rebuild` sets the count to 0 and adds one to `#<fn>.$gen` (the first
-  load of a build runs it, so the generation is set before any start). The
+  load of a build runs it, so the generation is set before any start). An
+  instance is counted in the generation its `start` ran in, so a restart is
+  not counted twice, and the restart of an instance from before a program
+  change, which the change could not cancel because the entity was unloaded
+  or offline, is counted again. An entity of another class attached to the
+  owner's class is counted out of a `kill`; an instance whose owner may be a
+  player (a class under `Player`, of the type `minecraft:player`, or
+  `Entity`) is never ended by a `kill`, since a player's scores and tags
+  survive death. The count can only be too high: an owner that dies outside
+  a program `kill`, a `kill` of an instance whose owner may be a player, a
+  `detach` while it runs, and a player who never returns leave it above 0,
+  at the price of one wake call, `#$now` and a scan of the class per period.
+  Counting the running instances with `@e` instead would miss exactly the
+  unloaded instances `poll every` exists for, and a count too low would stop
+  the poll. The
   periodic entry `<fn>.every` is
   `schedule function <ns>:<fn>.every <period> replace` followed by
   `execute if score #<fn>.$active <ns>.seam matches 1.. run function <ns>:<fn>.wake`.
@@ -681,6 +771,27 @@ execute store result score @s ns.co.boss.phase2.wake run time query gametime
 scoreboard players add @s ns.co.boss.phase2.wake 1
 schedule function ns:boss/phase2.poll 1t replace
 ```
+
+### 3.8 Emission order
+
+When a chain reaches `max_command_sequence_length`, the game stops it at once
+and keeps the writes made before the cut. To leave either no trace of a call
+or a call with its state settled, the compiler emits the checks it generates
+first and the commits it generates last, and never reorders the user's
+statements:
+
+- A function's `when` guard is its first line, and in a `--debug` build the
+  entry checks (unset fields, `requires`, entry `invariant`, `assume`) follow
+  it before any user statement ([3.4](#_3-4-calling-convention-when-guards-recursion-and-control-flow-flags),
+  [3.6](#_3-6-debug-builds-and-contract-wrappers)).
+- A coroutine writes its program counter and wake time at the end of each
+  segment ([3.7](#_3-7-coroutine-state-machines)); a `<class>/drop` stands
+  right before the `kill` it belongs to ([3.2](#_3-2-entities-constructors-captures-and-records)).
+- A scanned event settles its score before its handlers run (the reset of a
+  counted score, the generation and `leave` of `_ev/back`, the `on change`
+  shadow), so that a body that kills the player or is cut short does not run
+  again on the next tick; an action handler revokes its advancement first and
+  has no generated commit to move ([3.5](#_3-5-events-and-periodic-entry-points)).
 
 ## 4. Worked example
 
@@ -781,7 +892,7 @@ Measured on a 26.3 dedicated server using the `bench/` data pack
 | Macro call (cache miss, re-parse) | `17.9` | Expected cost at miss rate `p` is `6.2(1 − p) + 17.9p`; warn on per-tick entity `nbt` field access |
 | `execute as @e[...]` fork | `0.7` per matched entity + `0.1` per loaded world entity (unless chunk-filtered by `x,y,z,distance` or `limit=1`) | Hoist `when` and `if` guards into selectors and report `scans per tick` in `seam cost --tick` |
 
-The price tags of [spec 3.4](spec.md#_3-4-values-and-locations) quote times
+The price tags of [Values and Locations](language/values.md#rules) quote times
 measured on the Carpet server with `tools/scenarios/facts-opt-*.txt`
 (2026-11-02), not these weights. A macro function keeps up to 8
 instantiations (`MacroFunction.MAX_CACHE_ENTRIES`), keyed by the values of

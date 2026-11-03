@@ -61,6 +61,11 @@ accounting, multi-file programs, and typed bindings to other data packs.
 
 ### Changed
 
+- The documentation: the syntax reference and the specification are one
+  "Language" section of thirteen pages, each its forms and tables followed
+  by numbered rules; a getting-started page, a command-line reference, this
+  changelog and a contributing guide are new; the roadmap keeps the future
+  only.
 - Selector range keys: each of `distance`, `level`, `x_rotation`,
   `y_rotation` and a score is written once and intersected; a negative low
   end of `distance` or `level` reads as 0; both rotation ends are written and

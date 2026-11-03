@@ -1,4 +1,4 @@
-//! Recursive-descent parser for `docs/syntax.md`.
+//! Recursive-descent parser for `docs/language/`.
 //!
 //! Statements end at line breaks or at `;`. There are no newline tokens: at
 //! the points where the grammar allows a statement to end, the parser asks

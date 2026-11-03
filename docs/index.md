@@ -13,11 +13,11 @@ hero:
       text: 15-Minute Tutorial
       link: /tutorial
     - theme: alt
-      text: Syntax & Built-ins
-      link: /syntax
+      text: Language
+      link: /language/program
     - theme: alt
-      text: Language Specification
-      link: /spec
+      text: Cheatsheet
+      link: /language/cheatsheet
 
 features:
   - title: Checked Execution Contexts
@@ -115,8 +115,8 @@ execute on attacker at @s run particle minecraft:angry_villager ~ ~2 ~ 0 0 0 0 5
 - **[Getting Started](./install.md)** — Install the compiler and the VS Code extension, build a first pack, load it into a world.
 - **[15-Minute Tutorial](./tutorial.md)** — Build your first Seam programs step by step, from context errors to events, multi-tick coroutines, and debug contracts.
 - **[Migrating a Data Pack](./migration.md)** — Adopt Seam incrementally alongside an existing `.mcfunction` data pack using `--merge`, `extern fn`, and `in "..."` bindings.
-- **[Syntax & Built-ins Reference](./syntax.md)** — Quick-lookup tables for statements, operators, built-in functions, entity relations, selectors, events, and the EBNF grammar.
-- **[Language Specification](./spec.md)** — Complete semantics of execution context rows, value locations, multiplicity tiers, contracts, coroutines, events, and cost accounting.
+- **[Language](./language/program.md)** — Thirteen pages, each the forms and tables of one topic followed by its rules: programs and files, entities, values and locations, functions and context rows, statements, vanilla commands, selectors, coroutines, contracts and cost, events.
+- **[Cheatsheet](./language/cheatsheet.md)** and **[Grammar](./language/grammar.md)** — One screen of forms, and the EBNF.
 - **[Command-Line Reference](./cli.md)** — `seam check`, `seam build`, `seam cost`, their flags, the output directory, and how to read the cost tables.
 - **[Compiler Internals & Game Model](./internals.md)** — Five-stage compilation pipeline, the Java Edition 26.3 game model, runtime ABI, and benchmark cost weights.
 - **[Roadmap](./roadmap.md)** — Planned milestones toward `v1.0.0`; what each release contained is in the [changelog](https://github.com/nusu-github/seam/blob/main/CHANGELOG.md).

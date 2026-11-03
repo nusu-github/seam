@@ -29,7 +29,7 @@ Eight crates in dependency order:
 |---|---|---|
 | [`crates/seam-base`](crates/seam-base) | Source spans (`source`), diagnostics (`diag`), execution context rows (`ctx`), value locations and multiplicities (`types`) | `codespan-reporting` |
 | [`crates/seam-mc`](crates/seam-mc) | Java Edition 26.3 representations: SNBT literals, score/storage paths, inline number providers and predicates, selector keys, embedded Brigadier command tree and registries, command-line parser, and context scanner | `serde_json` |
-| [`crates/seam-syntax`](crates/seam-syntax) | Lexer, AST, and recursive-descent parser for [docs/syntax.md](docs/syntax.md) | `seam-base`, `seam-mc`, `logos` |
+| [`crates/seam-syntax`](crates/seam-syntax) | Lexer, AST, and recursive-descent parser for the [grammar](docs/language/grammar.md) | `seam-base`, `seam-mc`, `logos` |
 | [`crates/seam-check`](crates/seam-check) | Name resolution, context row checking, type/location/multiplicity checking, contract validation, and async rules | `seam-base`, `seam-mc`, `seam-syntax`, `petgraph` |
 | [`crates/seam-mir`](crates/seam-mir) | Mid-level command graph (`mir`), symbolic chain cost calculator (`cost`), data pack emitter (`emit`), and worked-example test oracle (`examples`) | `seam-base`, `seam-mc`, `serde_json` |
 | [`crates/seam-lower`](crates/seam-lower) | Lowering from checked AST to MIR: debug contract wrappers (`contract`), coroutine state machines (`coroutine`), and provider/predicate selection (`provider`) | all of the above |

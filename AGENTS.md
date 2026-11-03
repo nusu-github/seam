@@ -75,8 +75,9 @@ npm --prefix docs run build
   that proves unnecessary is closed with a reason.
 - Until v1.0.0 the repository is private and APIs, syntax, naming and the MSRV
   may break freely. Binaries, the site and packs may ship earlier.
-- `docs/spec.md` describes only what the current compiler accepts. A feature's
-  documentation lands in the same change as its implementation, never ahead.
+- The language pages describe only what the current compiler accepts. A
+  feature's documentation lands in the same change as its implementation,
+  never ahead.
 
 A new construct lands with all of: its section and its rules in the language
 description, a CLI entry if it has a flag, snapshot tests, a scenario if it
@@ -110,7 +111,7 @@ tells why and how.
 | `docs/install.md` (planned) | How-to | New user | Binary and Cargo install, VS Code extension, first build, `/reload` | Language content |
 | `docs/tutorial.md` | Tutorial | Data pack author new to Seam | Eight steps, each a complete file, its command, its printed output, what to look at in the world | Rules stated for their own sake, edge cases, citations, lowering detail beyond "open the emitted file and see" |
 | `docs/migration.md` | How-to | Author of an existing pack | Procedures: `--merge`, calling across the boundary, lifting a function, changing pack order | Rules that belong in the spec; it links to them |
-| `docs/language/*.md` (planned; replaces `syntax.md` and `spec.md`) | Reference, descriptive then normative | Author looking something up, or settling what a program means | The language description (section 6.7): one page per topic, each with forms, meanings and tables first and a numbered **Rules** block last; a cheatsheet page and the grammar page | Lowering, cost formulas, CLI, rationale, rejected alternatives, history, mechanism, measured times, test evidence |
+| `docs/language/*.md` | Reference, descriptive then normative | Author looking something up, or settling what a program means | The language description (section 6.7): one page per topic, each with forms, meanings and tables first and a numbered **Rules** block last; a cheatsheet page and the grammar page | Lowering, cost formulas, CLI, rationale, rejected alternatives, history, mechanism, measured times, test evidence |
 | `docs/cli.md` (planned) | Reference | User at a terminal | Commands, flags, exit codes, the output directory layout, how to read `seam cost` and `seam cost --tick` | Language rules |
 | `docs/security.md` (planned) | Explanation | Author shipping a pack | What the compiler guarantees and what it does not: unchecked commands, `/trigger` values as untrusted input, another pack overriding `--chain-limit`'s game rule, `--merge` collisions, `--debug` chat output in a shipped pack, compiler-owned names | Rules that belong in the language description; it links to them |
 | `docs/internals.md` | Explanation, plus the ABI reference | Contributor, or an author who reads the emitted pack | The design principles (the three admission tests), the pipeline, the game model with citations, runtime naming and layout, lowering shapes, the measured weight table with its date and setup | Test inventory, server setup, how to measure, Rust identifiers |
@@ -127,9 +128,7 @@ does not add a third copy.
 ### 6.2 What user-facing pages never contain
 
 User-facing pages are every page above except `internals.md`,
-`CONTRIBUTING.md` and `decisions.md`. Until the planned pages exist,
-`syntax.md` and `spec.md` are user-facing pages under the rules of the
-language description. They never contain:
+`CONTRIBUTING.md` and `decisions.md`. They never contain:
 
 - Paths under `tools/` (scenarios, probe programs, packs, generators), test
   names, or "measured with", "verified by".
@@ -161,7 +160,8 @@ compiler-owned names, helper functions and register choices are
 `internals.md`. A procedure (how to reorder packs, how to migrate) is
 `migration.md`; the rule it rests on is stated here and linked. A limitation
 is stated as a rule ("`sin` is unrelated to the sine beyond `|x| ≈ 8.8e14`"),
-not as a confession. Rules are cited as "Entities, rule 4".
+not as a confession. Inside a page a rule is cited by number; across pages by
+page and subject (section 6.7).
 
 **Tutorial.** Every step is a whole file the reader can copy, followed by the
 exact command and the exact output, then one paragraph on what happened. A
@@ -227,28 +227,31 @@ links its issues; it does not name flags, lowering, or helper functions.
 
 ### 6.7 The language description
 
-`syntax.md` and `spec.md` merge into one section of the site, "Language",
-on the Solidity model, so that a form and its rule are never written twice:
+The language is one section of the site, "Language", on the Solidity model,
+so that a form and its rule are never written twice:
 
-| Page | Covers (today's sections) |
+| Page | Covers |
 |---|---|
-| `lexical.md` | Encoding, comments, identifiers, literals, statement termination, keywords (syntax 1) |
-| `program.md` | Root file, `namespace`, `import`, top-level items, entry points, load and tick order, output directory and `--merge` (syntax 2, spec 3.10) |
-| `entities.md` | Classes, inheritance, fields and physical names, multiplicity, relations, captures, `summon`/`attach`/`detach`, records and `sweep every` (syntax 3, 7 relations, spec 3.3) |
-| `values.md` | Locations, `int`, `float`, `bool`, `string`, `enum`, constants, `const for`/`const if`, per-tick NBT price tags, types table (syntax 5, 10, spec 3.4) |
-| `functions.md` | Signatures, parameters and returns, context rows, `when` guards, forks, recursion, `extern fn` (syntax 4, spec 3.2, 3.5) |
-| `statements.md` | The statement table, `if`/`match`/loops/blocks, `return`/`break`/`continue`, expressions, operator precedence, built-ins (syntax 6, 7) |
-| `commands.md` | Vanilla commands as statements, validation, context inference, splices, text components, `dyn`, unchecked commands (syntax 6.1, 6.2, spec 3.6, 3.11) |
-| `selectors.md` | Selector arguments, range rules, multiplicity (syntax 8) |
-| `coroutines.md` | `async fn`, `await`, `start`/`cancel`, liveness, `poll every`, `/reload` (spec 3.8) |
-| `contracts.md` | `requires`, `ensures`, `invariant`, `assume`, `cost <= N`, debug builds, the chain cost model (spec 3.7, 3.9) |
-| `events.md` | `on` handlers of the three kinds, `every`, periodic entries (syntax 9, spec 3.12) |
-| `cheatsheet.md` | One-screen tables: statements, clauses, selector forms, built-ins |
-| `grammar.md` | The EBNF (syntax 11) |
+| `lexical.md` | Encoding, comments, identifiers, literals, statement termination, keywords |
+| `program.md` | Root file, `namespace`, `import`, top-level items, entities versus values, entry points, load and tick order, stable public names, the output directory |
+| `entities.md` | Classes, inheritance, fields and physical names, multiplicity, relations, captures, `summon`/`attach`/`detach`, records and `sweep every` |
+| `values.md` | Locations, `int`, `float`, `bool`, `string`, `enum`, globals and constants, `const for`/`const if`, per-tick NBT price tags, the types table |
+| `functions.md` | Signatures, parameters and returns, context rows, `when` guards, fork guards, recursion, `extern fn` |
+| `statements.md` | The statement table, `if`/`match`/loops/blocks, `return`/`break`/`continue`, operator precedence, built-ins |
+| `commands.md` | Vanilla commands as statements, validation, context inference, splices, text components, `dyn`, unchecked commands, the boundary of guarantees |
+| `selectors.md` | Selector arguments, range rules, spatial keys, multiplicity |
+| `coroutines.md` | `async fn`, `await`, `start`/`cancel`, liveness, `poll every`, `/reload` |
+| `contracts.md` | `requires`, `ensures`, `invariant`, `assume`, `cost <= N`, debug builds, the chain cost rules |
+| `events.md` | `on` handlers of the three kinds, `every`, periodic entries |
+| `cheatsheet.md` | One screen of forms, each linking its page |
+| `grammar.md` | The EBNF |
 
-Each page: description, then **Rules**. The overview of today's spec §1–2
-(what the type system captures, mcfunction as an instruction set) becomes the
-opening of `internals.md`; the three admission tests go with it.
+Each page: description, then **Rules**. Inside a page a rule is cited by
+number ("rule 4"); across pages by page and subject
+(`[Entities](entities.md#rules): captures`), never by number, so that
+renumbering one page breaks nothing. The design principles (what the type
+system captures, the admission tests, mcfunction as an instruction set) open
+`internals.md`.
 
 ## 7. Vocabulary
 

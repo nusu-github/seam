@@ -1,4 +1,4 @@
-//! Abstract syntax of the surface syntax (`docs/syntax.md`).
+//! Abstract syntax of the surface syntax (`docs/language/`).
 
 use std::fmt;
 

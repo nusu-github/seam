@@ -1,4 +1,4 @@
-//! Surface syntax, as decided in `docs/syntax.md`. Nothing outside this
+//! Surface syntax, as decided in `docs/language/`. Nothing outside this
 //! crate should depend on spelling.
 
 pub mod ast;

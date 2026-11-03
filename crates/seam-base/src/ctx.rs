@@ -1,4 +1,4 @@
-//! Context requirement rows (`docs/spec.md` section 3.2).
+//! Context requirement rows (`docs/language/functions.md`).
 //!
 //! A row has three slots: the executor (`this`), the position (`at`) and the
 //! dimension (`in`). Functions only *require* a row. The block constructs

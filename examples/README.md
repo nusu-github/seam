@@ -39,7 +39,7 @@ runtime contract and arithmetic checks.
 ### Warnings three examples print on purpose
 
 `seam build` and `seam check` put a price tag on NBT that per-tick code reads
-or writes ([spec 3.4](../docs/spec.md#_3-4-values-and-locations), D46): the game
+or writes ([Values and Locations](../docs/language/values.md#rules)): the game
 serializes the whole entity for each access, about 3 µs where a score is
 0.3 µs. Three examples keep such accesses, and their builds warn:
 

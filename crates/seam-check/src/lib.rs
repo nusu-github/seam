@@ -1,5 +1,5 @@
 //! The checker: name resolution, context rows, types and multiplicities
-//! (`docs/spec.md` 3.2 to 3.8).
+//! (`docs/language/`).
 //!
 //! The checker walks every function once, carrying the row that holds at
 //! each statement, and reports every violation it finds rather than

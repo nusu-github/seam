@@ -125,25 +125,101 @@ const DOC_PAGES = [
       'Planned milestones through v1.0.0, as themes with their issues.'
   },
   {
-    file: 'syntax.md',
-    title: 'Syntax & Built-ins Reference',
-    section: 'Language Reference',
+    file: 'language/lexical.md',
+    title: 'Lexical Structure',
+    section: 'Language',
     summary:
-      'Quick-lookup reference for lexical rules, declarations, statements, vanilla command splices, operator precedence, built-in functions, entity relations, selectors, events, types, and the EBNF grammar.'
+      'Encoding, comments, identifiers, literals, time literals, coordinates, statement termination, keywords and built-in names.'
+  },
+  {
+    file: 'language/program.md',
+    title: 'Programs and Files',
+    section: 'Language',
+    summary:
+      'Root file and namespace, import, top-level items, entities versus values, entry points and the order of a tick, load order, stable public names, the output directory.'
+  },
+  {
+    file: 'language/entities.md',
+    title: 'Entities',
+    section: 'Language',
+    summary:
+      'Entity classes, inheritance, score/tag/nbt fields and physical names, multiplicity tiers, relations, captures, summon, attach and detach, records, kill and sweep every.'
+  },
+  {
+    file: 'language/values.md',
+    title: 'Values and Locations',
+    section: 'Language',
+    summary:
+      'score, nbt and const locations; int, float, bool, string and enum; globals and constants; compile-time evaluation with const for and const if; entity nbt fields and the per-tick NBT price tags.'
+  },
+  {
+    file: 'language/functions.md',
+    title: 'Functions and Context Rows',
+    section: 'Language',
+    summary:
+      'Signatures, parameters and returns, context rows (this, at, in) and their checking, when guards, fork guards, recursion, extern fn.'
+  },
+  {
+    file: 'language/statements.md',
+    title: 'Statements and Expressions',
+    section: 'Language',
+    summary:
+      'The statement forms, if/match/loops/context blocks, return/break/continue, operator precedence, and the built-in functions.'
+  },
+  {
+    file: 'language/commands.md',
+    title: 'Vanilla Commands',
+    section: 'Language',
+    summary:
+      'Vanilla 26.3 commands as statements: command-tree validation, context inference, ${expr} and dyn splices, text component splices, unchecked commands, and the boundary of guarantees.'
+  },
+  {
+    file: 'language/selectors.md',
+    title: 'Selectors',
+    section: 'Language',
+    summary:
+      'Selector arguments in Seam, class names and fields, range keys and their rules, spatial keys, and the multiplicity of each selector form.'
+  },
+  {
+    file: 'language/coroutines.md',
+    title: 'Coroutines',
+    section: 'Language',
+    summary:
+      'async fn, await, start and cancel, what lives across an await, one instance per owner, death and unloading, poll every, and /reload.'
+  },
+  {
+    file: 'language/contracts.md',
+    title: 'Contracts and Cost',
+    section: 'Language',
+    summary:
+      'requires, ensures, invariant, assume and cost <= N; what --debug builds check; the chain cost rules, symbolic costs, declared bounds, and what a cut chain leaves behind.'
+  },
+  {
+    file: 'language/events.md',
+    title: 'Events and Periodic Entries',
+    section: 'Language',
+    summary:
+      'Action handlers over advancements, scanned handlers over criteria and /trigger, on change handlers, and every <time> blocks.'
+  },
+  {
+    file: 'language/cheatsheet.md',
+    title: 'Cheatsheet',
+    section: 'Language',
+    summary:
+      'One screen of forms: keywords, top-level items, statements, clauses, selector arguments, built-in names, time literals.'
+  },
+  {
+    file: 'language/grammar.md',
+    title: 'Grammar',
+    section: 'Language',
+    summary: 'The EBNF grammar of Seam.'
   },
   {
     file: 'cli.md',
     title: 'Command-Line Reference',
-    section: 'Language Reference',
+    section: 'Reference',
     summary:
       'seam check, seam build, seam cost and seam example, their flags, the output directory layout, and how to read the per-function and per-tick cost tables.'
-  },
-  {
-    file: 'spec.md',
-    title: 'Language Specification',
-    section: 'Language Reference',
-    summary:
-      'Normative semantics of Seam: context requirement rows, entity multiplicity tiers, value locations (score, nbt, const), functions, when guards, dyn macros, contracts, flat async coroutines, symbolic chain and tick cost rules, modules, external functions, and events.'
   },
   {
     file: 'internals.md',
@@ -154,13 +230,28 @@ const DOC_PAGES = [
   }
 ]
 
+const LANGUAGE_PAGES = [
+  'lexical',
+  'program',
+  'entities',
+  'values',
+  'functions',
+  'statements',
+  'commands',
+  'selectors',
+  'coroutines',
+  'contracts',
+  'events',
+  'cheatsheet',
+  'grammar'
+]
+
 const LLM_FULL_FILES = [
   'install.md',
   'tutorial.md',
   'migration.md',
   'roadmap.md',
-  'syntax.md',
-  'spec.md',
+  ...LANGUAGE_PAGES.map((p) => `language/${p}.md`),
   'cli.md',
   'internals.md'
 ]
@@ -171,11 +262,11 @@ function buildLlmsTxt(): string {
     '',
     '> Seam is a statically typed language that compiles to Minecraft Java Edition 26.3 data packs. It captures in its type system the execution context (`this`, `at`, `in`) that `execute` establishes, where each value lives (`score`, `nbt`, `const`), how many entities a selector yields (`T`, `T?`, `Query<T>`), worst-case per-function and per-tick command-chain costs (`cost <= N`, `seam cost --tick`), declarative event and periodic entry points (`on`, `every`), and multi-tick control flow (`async fn` / `await`).',
     '',
-    'For a single-file bundle containing the getting-started page, the tutorial, the migration guide, the roadmap, the syntax and built-ins reference, the language specification, the command-line reference, and the compiler internals, read [llms-full.txt](llms-full.txt).',
+    'For a single-file bundle containing the getting-started page, the tutorial, the migration guide, the roadmap, the thirteen pages of the language description, the command-line reference, and the compiler internals, read [llms-full.txt](llms-full.txt).',
     ''
   ]
 
-  const sections = ['Guide', 'Language Reference', 'Compiler & Internals']
+  const sections = ['Guide', 'Language', 'Reference', 'Compiler & Internals']
   for (const section of sections) {
     lines.push(`## ${section}`, '')
     for (const page of DOC_PAGES.filter((p) => p.section === section)) {
@@ -200,7 +291,7 @@ function buildLlmsFullTxt(): string {
     '',
     '> Target: Minecraft Java Edition 26.3 (data pack format 121.0).',
     '> Repository: https://github.com/nusu-github/seam',
-    '> This file concatenates docs/install.md, docs/tutorial.md, docs/migration.md, docs/roadmap.md, docs/syntax.md, docs/spec.md, docs/cli.md, and docs/internals.md.',
+    '> This file concatenates docs/install.md, docs/tutorial.md, docs/migration.md, docs/roadmap.md, docs/language/*.md, docs/cli.md, and docs/internals.md.',
     ''
   ]
 
@@ -270,10 +361,19 @@ export default defineConfig({
         ]
       },
       {
+        text: 'Language',
+        items: [
+          { text: 'Programs and Files', link: '/language/program' },
+          { text: 'Entities', link: '/language/entities' },
+          { text: 'Functions and Context Rows', link: '/language/functions' },
+          { text: 'Vanilla Commands', link: '/language/commands' },
+          { text: 'Cheatsheet', link: '/language/cheatsheet' },
+          { text: 'Grammar', link: '/language/grammar' }
+        ]
+      },
+      {
         text: 'Reference',
         items: [
-          { text: 'Syntax & Built-ins', link: '/syntax' },
-          { text: 'Language Specification', link: '/spec' },
           { text: 'Command-Line Reference', link: '/cli' },
           { text: 'Compiler Internals & Game Model', link: '/internals' }
         ]
@@ -303,12 +403,26 @@ export default defineConfig({
         ]
       },
       {
-        text: 'Language Reference',
+        text: 'Language',
         items: [
-          { text: 'Syntax & Built-ins', link: '/syntax' },
-          { text: 'Language Specification', link: '/spec' },
-          { text: 'Command-Line Reference', link: '/cli' }
+          { text: 'Lexical Structure', link: '/language/lexical' },
+          { text: 'Programs and Files', link: '/language/program' },
+          { text: 'Entities', link: '/language/entities' },
+          { text: 'Values and Locations', link: '/language/values' },
+          { text: 'Functions and Context Rows', link: '/language/functions' },
+          { text: 'Statements and Expressions', link: '/language/statements' },
+          { text: 'Vanilla Commands', link: '/language/commands' },
+          { text: 'Selectors', link: '/language/selectors' },
+          { text: 'Coroutines', link: '/language/coroutines' },
+          { text: 'Contracts and Cost', link: '/language/contracts' },
+          { text: 'Events and Periodic Entries', link: '/language/events' },
+          { text: 'Cheatsheet', link: '/language/cheatsheet' },
+          { text: 'Grammar', link: '/language/grammar' }
         ]
+      },
+      {
+        text: 'Reference',
+        items: [{ text: 'Command-Line Reference', link: '/cli' }]
       },
       {
         text: 'Compiler & Internals',
@@ -346,6 +460,7 @@ export default defineConfig({
     for (const page of DOC_PAGES) {
       const src = path.join(docsDir, page.file)
       const dest = path.join(outDir, page.file)
+      fs.mkdirSync(path.dirname(dest), { recursive: true })
       fs.copyFileSync(src, dest)
     }
     fs.writeFileSync(path.join(outDir, 'llms.txt'), buildLlmsTxt(), 'utf-8')

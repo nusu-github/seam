@@ -2,8 +2,8 @@
 
 **[Documentation](https://nusu-github.github.io/seam/)** ·
 **[15-Minute Tutorial](https://nusu-github.github.io/seam/tutorial.html)** ·
-**[Syntax & Built-ins](https://nusu-github.github.io/seam/syntax.html)** ·
-**[Language Specification](https://nusu-github.github.io/seam/spec.html)** ·
+**[Language](https://nusu-github.github.io/seam/language/program.html)** ·
+**[Cheatsheet](https://nusu-github.github.io/seam/language/cheatsheet.html)** ·
 **[Changelog](CHANGELOG.md)** ·
 **[Releases](https://github.com/nusu-github/seam/releases)**
 
@@ -172,12 +172,12 @@ The full documentation is published at **[https://nusu-github.github.io/seam/](h
 - **[Migrating a Data Pack](docs/migration.md):** Incremental adoption using
   `--merge`, `extern fn`, `in "..."` bindings, and lifting `.mcfunction` files
   into Seam one function at a time.
-- **[Syntax & Built-ins Reference](docs/syntax.md):** Quick-lookup tables
-  for statements, operators, built-in functions, entity relations, selectors,
-  events, and the EBNF grammar.
-- **[Language Specification](docs/spec.md):** Normative rules for context rows,
-  value locations, multiplicity tiers, contracts, coroutines, events, and cost
-  accounting.
+- **[Language](docs/language/program.md):** Thirteen pages, each the forms and
+  tables of one topic followed by its rules: programs and files, entities,
+  values and locations, functions and context rows, statements, vanilla
+  commands, selectors, coroutines, contracts and cost, events; plus a
+  [cheatsheet](docs/language/cheatsheet.md) and the
+  [grammar](docs/language/grammar.md).
 - **[Command-Line Reference](docs/cli.md):** `seam check`, `seam build`,
   `seam cost`, their flags, the output directory, and how to read the cost
   tables.

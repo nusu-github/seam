@@ -2,7 +2,7 @@
 //! the embedded command tree ([`crate::tree`]), and what a command line
 //! needs from its context (design 3.11), read from the line as parsed
 //! against the tree ([`crate::parse`]). A statement that starts with one
-//! of these names is a vanilla command (`docs/syntax.md` section 6.1).
+//! of these names is a vanilla command (`docs/language/commands.md`).
 //!
 //! The requirement comes from the arguments by their kind: a selector
 //! argument that names `@s` needs the executor; a relative or local

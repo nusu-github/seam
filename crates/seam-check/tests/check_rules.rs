@@ -1,4 +1,4 @@
-//! The rules of `docs/spec.md` 3.2 to 3.8, one scenario each: the checker
+//! The rules of `docs/language/`, one scenario each: the checker
 //! must reject the program with the expected message, or accept it.
 
 use seam_base::diag;

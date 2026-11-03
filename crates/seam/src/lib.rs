@@ -5,7 +5,7 @@
 //! it always has:
 //!
 //! 1. [`syntax`] (`seam-syntax`): tokens, the AST and the parser of
-//!    `docs/syntax.md`.
+//!    `docs/language/`.
 //! 2. [`check`] (`seam-check`): the checker, built on [`ctx`] (context
 //!    requirement rows) and [`types`] (value locations and
 //!    multiplicities) of `seam-base`.

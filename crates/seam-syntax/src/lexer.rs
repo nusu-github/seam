@@ -1,4 +1,4 @@
-//! Tokens of the surface syntax (`docs/syntax.md` section 1).
+//! Tokens of the surface syntax (`docs/language/lexical.md`).
 
 use logos::{Lexer, Logos};
 

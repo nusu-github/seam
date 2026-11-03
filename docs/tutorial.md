@@ -7,7 +7,7 @@ inspect the generated `.mcfunction` files or load them into a Java Edition 26.3
 world with `/reload`.
 
 > [!TIP]
-> **Looking for the reference?** See [Syntax & Built-ins Reference](syntax.md) for lookup tables of statements, selectors, events, and built-in functions, [Language Specification](spec.md) for the complete semantic rules, or [Command-Line Reference](cli.md) for the commands and flags.
+> **Looking for the reference?** The [Language](language/program.md) pages give the forms and the rules of each topic, the [Cheatsheet](language/cheatsheet.md) one screen of forms, and the [Command-Line Reference](cli.md) the commands and flags.
 
 ## 0. Install the CLI
 
@@ -306,7 +306,7 @@ Protothreads one): its program counter and the values that live across an
 `await` are scores of the entity. That is why only `score` values may be live
 across an `await`, why `await f()` inlines `f` into the caller and cannot
 recurse or wait on another entity's coroutine, and why each entity runs at most
-one instance of a coroutine ([Language Specification](spec.md#_3-8-multi-tick-control-flow-flat-async)).
+one instance of a coroutine ([Coroutines](language/coroutines.md)).
 
 ## 5. Contracts and `--debug` builds
 
@@ -505,4 +505,4 @@ Their relative order follows the imports and changes when the imports do, so
 do not rely on it: when `main.seam`'s `load` needs the zone's globals set, it
 calls a function of the library (`init_zone()`) rather than counting on
 `lib/zone.seam`'s `load` running first
-([Language Specification](spec.md#_3-10-entry-points-and-pack-boundaries)).
+([Programs and Files](language/program.md#rules)).

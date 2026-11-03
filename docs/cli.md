@@ -59,7 +59,7 @@ The compiler writes:
 | `data/minecraft/tags/function/tick.json`, `load.json` | The entries of `<ns>:tick` and `<ns>:load`, and of `<ns>:_rt/chain_limit` with `--chain-limit` |
 
 The public names of generated functions, objectives and tags are listed in
-[Language Specification 3.10](spec.md#_3-10-entry-points-and-pack-boundaries);
+[Programs and Files](language/program.md#rules);
 the compiler-owned ones in
 [Compiler Internals 3.1](internals.md#_3-1-naming-and-runtime-layout).
 
@@ -79,7 +79,7 @@ seam cost <file.seam> [--debug] [--tick] [--chain-limit <N>]
 
 Each line is the worst-case number of commands the game counts against
 `max_command_sequence_length` when the function runs
-([Language Specification 3.9](spec.md#_3-9-cost-model)):
+([Contracts and Cost](language/contracts.md#rules)):
 
 ```text
 cost bullets:bullet/step = 6
