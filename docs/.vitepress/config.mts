@@ -222,6 +222,13 @@ const DOC_PAGES = [
     summary: 'The EBNF grammar of Seam.'
   },
   {
+    file: 'glossary.md',
+    title: 'Glossary',
+    section: 'Language',
+    summary:
+      'One entry per term the documentation uses in a fixed sense (context row, executor, fork, chain, scan, segment, record, sweep, price tag, physical name, ...), each linking the page that holds its rules.'
+  },
+  {
     file: 'cli.md',
     title: 'Command-Line Reference',
     section: 'Reference',
@@ -260,6 +267,7 @@ const LLM_FULL_FILES = [
   'security.md',
   'roadmap.md',
   ...LANGUAGE_PAGES.map((p) => `language/${p}.md`),
+  'glossary.md',
   'cli.md',
   'internals.md'
 ]
@@ -299,7 +307,7 @@ function buildLlmsFullTxt(): string {
     '',
     '> Target: Minecraft Java Edition 26.3 (data pack format 121.0).',
     '> Repository: https://github.com/nusu-github/seam',
-    '> This file concatenates docs/install.md, docs/tutorial.md, docs/migration.md, docs/security.md, docs/roadmap.md, docs/language/*.md, docs/cli.md, and docs/internals.md.',
+    '> This file concatenates docs/install.md, docs/tutorial.md, docs/migration.md, docs/security.md, docs/roadmap.md, docs/language/*.md, docs/glossary.md, docs/cli.md, and docs/internals.md.',
     ''
   ]
 
@@ -377,7 +385,8 @@ export default defineConfig({
           { text: 'Functions and Context Rows', link: '/language/functions' },
           { text: 'Vanilla Commands', link: '/language/commands' },
           { text: 'Cheatsheet', link: '/language/cheatsheet' },
-          { text: 'Grammar', link: '/language/grammar' }
+          { text: 'Grammar', link: '/language/grammar' },
+          { text: 'Glossary', link: '/glossary' }
         ]
       },
       {
@@ -427,7 +436,8 @@ export default defineConfig({
           { text: 'Contracts and Cost', link: '/language/contracts' },
           { text: 'Events and Periodic Entries', link: '/language/events' },
           { text: 'Cheatsheet', link: '/language/cheatsheet' },
-          { text: 'Grammar', link: '/language/grammar' }
+          { text: 'Grammar', link: '/language/grammar' },
+          { text: 'Glossary', link: '/glossary' }
         ]
       },
       {

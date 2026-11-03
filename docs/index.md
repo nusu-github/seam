@@ -116,7 +116,7 @@ execute on attacker at @s run particle minecraft:angry_villager ~ ~2 ~ 0 0 0 0 5
 - **[15-Minute Tutorial](./tutorial.md)** — Build your first Seam programs step by step, from context errors to events, multi-tick coroutines, and debug contracts.
 - **[Migrating a Data Pack](./migration.md)** — Adopt Seam incrementally alongside an existing `.mcfunction` data pack using `--merge`, `extern fn`, and `in "..."` bindings.
 - **[Language](./language/program.md)** — Thirteen pages, each the forms and tables of one topic followed by its rules: programs and files, entities, values and locations, functions and context rows, statements, vanilla commands, selectors, coroutines, contracts and cost, events.
-- **[Cheatsheet](./language/cheatsheet.md)** and **[Grammar](./language/grammar.md)** — One screen of forms, and the EBNF.
+- **[Cheatsheet](./language/cheatsheet.md)**, **[Grammar](./language/grammar.md)** and **[Glossary](./glossary.md)** — One screen of forms, the EBNF, and the terms.
 - **[Command-Line Reference](./cli.md)** — `seam check`, `seam build`, `seam cost`, their flags, the output directory, and how to read the cost tables.
 - **[Security Considerations](./security.md)** — What the compiler checks and what it cannot: player input, other data packs, debug builds, cut chains, and what the world keeps.
 - **[Compiler Internals & Game Model](./internals.md)** — Five-stage compilation pipeline, the Java Edition 26.3 game model, runtime ABI, and benchmark cost weights.

@@ -108,22 +108,19 @@ tells why and how.
 |---|---|---|---|---|
 | `README.md` | Overview | Someone deciding whether to try Seam; shipped in the release archive | One-paragraph pitch, the feature list (the only copy), install in five lines, the three CLI commands in one line each, links to the site, "Skip Seam when", a link to CONTRIBUTING, license | Contributor workflow, test infrastructure, server setup, anything about `tools/` |
 | `docs/index.md` | Overview | Site visitor | One-line tagline, the features grid, the at-a-glance program with its emitted output, links | Install steps, CLI tables, the example table |
-| `docs/install.md` (planned) | How-to | New user | Binary and Cargo install, VS Code extension, first build, `/reload` | Language content |
+| `docs/install.md` | How-to | New user | Binary and Cargo install, VS Code extension, first build, `/reload` | Language content |
 | `docs/tutorial.md` | Tutorial | Data pack author new to Seam | Eight steps, each a complete file, its command, its printed output, what to look at in the world | Rules stated for their own sake, edge cases, citations, lowering detail beyond "open the emitted file and see" |
 | `docs/migration.md` | How-to | Author of an existing pack | Procedures: `--merge`, calling across the boundary, lifting a function, changing pack order | Rules that belong in the spec; it links to them |
 | `docs/language/*.md` | Reference, descriptive then normative | Author looking something up, or settling what a program means | The language description (section 6.7): one page per topic, each with forms, meanings and tables first and a numbered **Rules** block last; a cheatsheet page and the grammar page | Lowering, cost formulas, CLI, rationale, rejected alternatives, history, mechanism, measured times, test evidence |
-| `docs/cli.md` (planned) | Reference | User at a terminal | Commands, flags, exit codes, the output directory layout, how to read `seam cost` and `seam cost --tick` | Language rules |
-| `docs/security.md` (planned) | Explanation | Author shipping a pack | What the compiler guarantees and what it does not: unchecked commands, `/trigger` values as untrusted input, another pack overriding `--chain-limit`'s game rule, `--merge` collisions, `--debug` chat output in a shipped pack, compiler-owned names | Rules that belong in the language description; it links to them |
+| `docs/cli.md` | Reference | User at a terminal | Commands, flags, exit codes, the output directory layout, how to read `seam cost` and `seam cost --tick` | Language rules |
+| `docs/security.md` | Explanation | Author shipping a pack | What the compiler guarantees and what it does not: unchecked commands, `/trigger` values as untrusted input, another pack overriding `--chain-limit`'s game rule, `--merge` collisions, `--debug` chat output in a shipped pack, compiler-owned names | Rules that belong in the language description; it links to them |
 | `docs/internals.md` | Explanation, plus the ABI reference | Contributor, or an author who reads the emitted pack | The design principles (the three admission tests), the pipeline, the game model with citations, runtime naming and layout, lowering shapes, the measured weight table with its date and setup | Test inventory, server setup, how to measure, Rust identifiers |
-| `docs/glossary.md` (planned) | Reference | Everyone | One entry per term of section 7 | — |
+| `docs/glossary.md` | Reference | Everyone | One entry per term of section 7 | — |
 | `docs/roadmap.md` | Explanation | Anyone asking what is next | Future milestones as themes, with issue links | Released versions (CHANGELOG), lowering detail, flag names for releases more than one ahead |
-| `CHANGELOG.md` (planned) | Reference | Upgrading user | One section per version, Keep a Changelog headings | — |
-| `CONTRIBUTING.md` (planned) | How-to | Contributor | Build and check, snapshot review, the test servers, `mcclient.py`, the scenario inventory, measuring pitfalls | — |
+| `CHANGELOG.md` | Reference | Upgrading user | One section per version, Keep a Changelog headings | — |
+| `CONTRIBUTING.md` | How-to | Contributor | Build and check, snapshot review, the test servers, `mcclient.py`, the scenario inventory, measuring pitfalls | — |
 | `docs/decisions.md` | Explanation (ADR log) | Maintainer | One entry per decision; stays out of the site (`srcExclude`) and no user-facing page cites an entry | — |
 | `examples/README.md` | Reference | User browsing examples | The table of programs, how to build one, what each warning means | Decision numbers, measured times |
-
-Until the planned pages exist, their content lives where it is today; a change
-does not add a third copy.
 
 ### 6.2 What user-facing pages never contain
 
