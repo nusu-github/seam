@@ -15,7 +15,7 @@
 
     mcserver.py run <server-dir> <scenario.txt> [--pack <dir>]... [--report <base>] [--fresh-world]
         Install the packs into world/datapacks (replacing earlier seam-*
-        packs), start the server, send the scenario's commands one by one,
+        packs; a pack directory must be named seam-*), start the server, send the scenario's commands one by one,
         record every console line, stop the server, and write
         <base>.md (commands with their output and PASS/FAIL marks) and
         <base>.log (the whole console). <base> defaults to
@@ -43,6 +43,9 @@ import mcclient
 MANIFEST = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
 VERSION = "26.3"
 PORT = 25599
+# `run` installs only packs whose directory has this prefix, and removes
+# every such pack of an earlier run first.
+PACK_PREFIX = "seam-"
 PLAYERS = 2
 
 # The second test server (Fabric + Carpet): fake players for the facts about
@@ -328,8 +331,11 @@ def run(
     datapacks = server / "world" / "datapacks"
     datapacks.mkdir(parents=True, exist_ok=True)
     for old in datapacks.iterdir():
-        if old.name.startswith("seam-"):
-            shutil.rmtree(old)
+        if old.name.startswith(PACK_PREFIX):
+            if old.is_dir():
+                shutil.rmtree(old)
+            else:
+                old.unlink()
     for pack in packs:
         shutil.copytree(pack, datapacks / pack.name)
     started = time.time()
@@ -442,6 +448,15 @@ def main(argv: list[str]) -> int:
                 fresh_world = True
             else:
                 sys.exit(f"unknown flag {flag}")
+        for pack in packs:
+            if not pack.name.startswith(PACK_PREFIX):
+                sys.exit(
+                    f"--pack {pack}: the directory must be named {PACK_PREFIX}*, so that"
+                    f" the next run replaces it; copy or build it as"
+                    f" {pack.parent / (PACK_PREFIX + pack.name)}"
+                )
+            if not pack.is_dir():
+                sys.exit(f"--pack {pack}: not a directory")
         return run(server, scenario, packs, report, fresh_world)
     print(__doc__)
     return 2
