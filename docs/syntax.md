@@ -451,8 +451,8 @@ All `on` handlers execute with context row `{ this: <Class>, at: this, in: any }
 |---|---|---|
 | `on <PlayerClass>.kill of <Class> { ... }`<br>`on <PlayerClass>.killed by <Class> { ... }`<br>`on <PlayerClass>.hurt by <Class> { ... }`<br>`on <PlayerClass>.consume <item\|#tag> { ... }`<br>`on <PlayerClass>.place <block\|#tag> { ... }`<br>`on <PlayerClass>.use_on <block\|#tag> { ... }`<br>`on <PlayerClass>.inventory { ... }`<br>`on <PlayerClass>.dimension <dim> { ... }`<br>`on <PlayerClass>.sleep { ... }`<br>`on <PlayerClass>.tame { ... }`<br>`on <PlayerClass>.trade { ... }` | Top-level | Hidden advancement + reward function with `advancement revoke` (`per event`: `1 + body` per occurrence). |
 | ``on <PlayerClass>.advancement <trigger> [`<json>`] { ... }`` | Top-level | Hidden advancement for any 26.3 trigger with raw `conditions` JSON (`per event`). |
-| `on <PlayerClass>.death { ... }`<br>`on <PlayerClass>.join { ... }`<br>`on <PlayerClass>.leave { ... }`<br>`on <PlayerClass>.stat <criterion> { ... }` | Top-level | Scoreboard criteria & world-epoch scan over `@a` in `<ns>:_ev/scan` (`per tick`). |
-| `on trigger <name>[(v: int)] { ... }` | Top-level | `trigger` objective `<ns>.t.<name>` scanned and re-enabled over `@a` in `<ns>:_ev/scan` (`per tick`). |
+| `on <PlayerClass>.death { ... }`<br>`on <PlayerClass>.join { ... }`<br>`on <PlayerClass>.leave { ... }`<br>`on <PlayerClass>.stat <criterion> { ... }` | Top-level | Scoreboard criteria & world-epoch scan over `@a` in `<ns>:_ev/scan` (`per tick`). `<criterion>` is checked against the release, as in `minecraft.custom:minecraft.jump`. |
+| `on trigger <name>[(v: int)] { ... }` | Top-level | `trigger` objective `<ns>.t.<name>` scanned and re-enabled over `@a` in `<ns>:_ev/scan` (`per tick`); one handler per name; `0` is the value at rest and fires nothing. |
 | `on change <field> { ... }` | Inside `entity <Class>` | Compares `score` field `<field>` against shadow `<ns>.prev.<field>` in `<ns>:tick`; provides `old(<field>)` (`per tick`). |
 | `every <time> { ... }` | Top-level | Self-rescheduling `/schedule` function `<ns>:every/<n>` with staggered start phase in `load` (`per tick`: `(1 + body) / period`). |
 
@@ -485,7 +485,7 @@ program     = [ "namespace" ident NL ] { "import" STRING NL } { item } ;
 item        = entity | function | extern_fn | global | constant | enum
             | entry | handler | sweep ;
 
-handler     = "on" ident "." ident [ filter ] [ "at" "this" ] [ "cost" "<=" INT ] block
+handler     = "on" ident "." ident [ filter | CRITERION ] [ "at" "this" ] [ "cost" "<=" INT ] block
             | "on" "trigger" ident [ "(" ident ":" "int" ")" ] [ "at" "this" ]
               [ "cost" "<=" INT ] block ;
 filter      = ( "of" | "by" ) ident | resource | "#" resource
@@ -572,6 +572,7 @@ sel_arg     = ident
             | ident cmp_op add_expr
             | add_expr cmp_op ident cmp_op add_expr
             | sel_key "=" sel_value ;
+CRITERION   = (* one run of adjacent tokens, only after the event `stat`: `minecraft.custom:minecraft.jump`, `deathCount` *) ;
 sel_key     = ident | "tag" | "nbt" ;
 sel_value   = add_expr | resource | STRING | "!" sel_value | NBT ;
 

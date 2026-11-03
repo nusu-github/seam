@@ -235,7 +235,7 @@ user-declared names:
 | Primary objective | `<ns>.seam` | Globals, parameters, locals, temporaries, constants, and control flags |
 | Entity ID objective | `<ns>.id` | Per-entity unique integer ID (allocated from `#$id` in `<ns>.seam`) |
 | Coroutine objectives | `<ns>.co.<fn>.pc`, `.wake`, `.<local>` | Per-entity coroutine program counter, wake timestamp, and persistent locals |
-| Event objectives | `<ns>.ev.death`, `.leave`, `.epoch`, `.<stat>` | Scoreboard criteria and world-epoch tracking for player event handlers |
+| Event objectives | `<ns>.ev.death`, `.leave`, `.epoch`, `.<criterion with : as + and / as ->` | Scoreboard criteria and world-epoch tracking for player event handlers |
 | Trigger objectives | `<ns>.t.<name>` | `trigger` objectives for `on trigger <name>` handlers |
 | Shadow objectives | `<ns>.prev.<field>` | Previous-tick score snapshots for `on change <field>` handlers |
 | Field objectives | `<field>` (or `<obj>` from `in "<obj>"`) | User `score` fields on entity classes |
@@ -430,14 +430,22 @@ entry points with staggered phases (`1 + (k mod period)` ticks).
   `advancement revoke @s only <ns>:on/<event>_<n>` followed by the lowered
   handler body.
 - **Criteria and `/trigger` scanner (`<ns>:_ev/scan`):**
-  Invoked at the start of `<ns>:tick`. Emits one `execute as @a[...] at @s run function <ns>:on/...`
-  line per `death`, `stat`, or `trigger` handler (plus
-  `scoreboard players enable @a <ns>.t.<name>` for each `trigger`, and
-  `_ev/back` over `#$epoch` and `<ns>.ev.leave` for `join`/`leave`).
-  Parameterless triggers match `scores={<ns>.t.<name>=1..}` and reset to `0`;
-  parameterized triggers (`on trigger menu(choice: int)`) match
-  `scores={<ns>.t.menu=-2147483648..}`, copy the score into `choice`, and run
-  `scoreboard players reset @s <ns>.t.menu`.
+  Invoked at the start of `<ns>:tick`. Emits two lines over `#$epoch` and
+  `<ns>.ev.leave` for `join`/`leave`, which call `<ns>:_ev/back`, then one
+  `execute as @e[type=player,scores=...] at @s run function ...` line per counted
+  score (`death`, then each `stat` over its `<ns>.ev.<criterion>`), and for each
+  `trigger` its scan lines and `scoreboard players enable @a <ns>.t.<name>`.
+  `@e[type=player]` walks the player list as `@a` does
+  (`EntitySelectorOptions` clears `includesEntities`, `findEntities` then calls
+  `findPlayers`), and it skips a player on the death screen. A counted score's
+  single handler on `Player` is called directly and resets the score in its first
+  line; several handlers, or a class handler, go through `<ns>:_ev/death` or
+  `<ns>:_ev/stat_<n>`, which resets first and calls in declaration order with
+  `execute if entity @s[tag=<ns>.<Class>]`. Parameterless triggers match
+  `scores={<ns>.t.<name>=1..}`; parameterized triggers (`on trigger menu(choice: int)`)
+  add a line for `scores={<ns>.t.menu=..-1}` and copy the score into the
+  parameter's register. Both return the score to `0`, its value at rest: `enable`
+  makes an unset score `0`, so unset cannot mean "nothing happened".
 - **Field change scanners (`on change <field>`):**
   Invoked in `<ns>:tick` immediately after `_ev/scan`. For each watched `score`
   field, all handler dispatch lines

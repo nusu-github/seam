@@ -630,9 +630,11 @@ printed as `+ ?` (e.g. `6 + ?`). Declaring the target with `extern fn ... cost <
   state updates on a truncated chain, the compiler emits generated guard checks
   (`when` guards and `--debug` entry checks) at the start of a function before
   any user statements, and emits generated state commits (`<class>/drop`,
-  coroutine program-counter and wake updates, event epoch/leave resets, and
-  `on change` shadow copies) at the end of the function. User statement order is
-  never rearranged.
+  coroutine program-counter and wake updates) at the end of the function. A
+  scanned event settles its score before its handlers run instead (the reset, the
+  generation and `leave`, the `on change` shadow), so that a body that kills the
+  player or is cut short does not run again on the next tick. User statement order
+  is never rearranged.
 
 ### 3.10 Entry points and pack boundaries
 
@@ -683,7 +685,7 @@ printed as `+ ?` (e.g. `6 + ?`). Declaring the target with `extern fn ... cost <
     the explicit name given by `in "<name>"`, so vanilla commands and external
     packs share them directly.
   - Global `score` with `in "<holder> <obj>"` → `<holder>` in `<obj>`.
-  - Event handlers (`<ns>:on/<event>_<n>`), periodic functions
+  - Event handlers (`<ns>:on/<event>_<n>`, `<ns>:on/trigger_<name>`), periodic functions
     (`<ns>:every/<n>`), and all other compiler-generated functions (`.body`,
     `.k<n>`, `.m<n>`, `.arm<n>`, `_ev/`, `_rt/`, `_dbg/`), objectives
     (`<ns>.seam`, `<ns>.id`, `<ns>.co.*`, `<ns>.ev.*`, `<ns>.t.*`,
@@ -901,20 +903,48 @@ tick over `@a` in `<ns>:_ev/scan` at the start of `<ns>:tick`:
 
 | Handler | Underlying criterion | Behavior |
 |---|---|---|
-| `on <PlayerClass>.death { ... }` | `deathCount` | Runs on the tick after the player's `deathCount` increments (at respawn position) and resets the score to `0`. |
-| `on <PlayerClass>.join { ... }` | World epoch `#$epoch` + `minecraft.custom:minecraft.leave_game` | Runs on initial join, after reconnecting from a disconnect, and after reopening a singleplayer world or restarting the server. |
+| `on <PlayerClass>.death { ... }` | `deathCount` | Runs on the first tick after the player has respawned, at the respawn position, and resets the score to `0`. |
+| `on <PlayerClass>.join { ... }` | World epoch `#$epoch` + `minecraft.custom:minecraft.leave_game` | Runs on initial join, after reconnecting from a disconnect or a kick or a timeout, and after reopening a singleplayer world or restarting the server. |
 | `on <PlayerClass>.leave { ... }` | Same (deferred) | Runs on the tick the player returns, immediately before any `join` handlers for that player. Does not run on a player's first join. |
 | `on <PlayerClass>.stat <criterion> { ... }` | `<criterion>` (e.g. `minecraft.custom:minecraft.jump`) | Runs when `<criterion>` is `≥ 1` and resets the score to `0`. |
-| `on trigger <name>[(v: int)] { ... }` | `trigger` (`<ns>.t.<name>`) | Enables `<ns>.t.<name>` for `@a` each tick. When triggered via `/trigger <ns>.t.<name> [set\|add <v>]`, binds `v` (if declared), runs the body, and resets/re-enables the trigger. |
+| `on trigger <name>[(v: int)] { ... }` | `trigger` (`<ns>.t.<name>`) | Enables `<ns>.t.<name>` for `@a` each tick. Runs when a player's `/trigger <ns>.t.<name> [set\|add <v>]` leaves a positive value, or with `v` declared any value but `0`; binds `v`, and returns the score to `0`. |
 
+- **Handlers wait for the respawn:** The game writes `deathCount` when the player
+  dies, and `@a` keeps selecting a player on the death screen, where a `tp` or an
+  `effect` would be lost with the body. The scan selects `@e[type=player,...]`,
+  which skips a dead player and walks the player list as `@a` does, not the
+  world's entities. So every handler of this table runs for a live player: a
+  stat, a `/trigger` or a return that happened while dead stays in its score
+  until the respawn, and a player who never clicks Respawn runs none of them.
+- **`stat` criteria are checked:** A criterion the game does not know would make
+  the whole of `<ns>:load` fail to load, so it is an error: its shape, the stat
+  type, and the name against the registries of the release (another namespace's
+  stat passes). Criteria a command cannot reset (`health`, `food`, `air`, `armor`,
+  `xp`, `level`) and those nothing counts (`dummy`, `trigger`) are refused.
+- **Several handlers on one score:** `<ns>:_ev/scan` has one line per score. A
+  single handler on `Player` resets the score itself; any other shape goes
+  through `<ns>:_ev/death` or `<ns>:_ev/stat_<n>`, which resets the score for every player and calls
+  the handlers in declaration order, each behind its class tag, so a death before
+  a player became a `Hero` does not fire `on Hero.death`.
+- **A trigger's value:** `0` is the score at rest (`scoreboard players enable`
+  makes an unset score `0`), so `/trigger <ns>.t.<name> set 0` is indistinguishable
+  from nothing and runs no handler: count choices from `1`. Without a parameter a
+  negative value runs nothing and stays until the player sets a positive one, which
+  harms only that player's own button. A trigger has one handler; a second
+  `on trigger` of the same name is an error. Any player may type `/trigger`: treat
+  the value as input.
 - **`join` and deferred `leave` detection:** Because stopping a server or
   closing a singleplayer world while players are online does not increment
   `leave_game`, `<ns>:load` increments a world-load epoch `#$epoch` in
   `<ns>.seam` whenever `@a` is empty at load time. A player whose stored
   `<ns>.ev.epoch` differs from `#$epoch` or whose `leave_game` score is `≥ 1`
-  has re-entered the world; `_ev/back` runs any `leave` handlers (except on
-  first join when `<ns>.ev.epoch` was unset), then any `join` handlers, and
-  updates `<ns>.ev.epoch` and `<ns>.ev.leave`.
+  has re-entered the world; `_ev/back` updates `<ns>.ev.epoch` and `<ns>.ev.leave`,
+  then runs any `leave` handlers (except on first join when `<ns>.ev.epoch` was
+  unset), then any `join` handlers. A `leave` handler cannot run while
+  the player is gone: it runs at the return position, and the time of leaving is
+  unknown. In single player, closing and reopening the world runs `leave` then
+  `join` on the first tick. To act the moment someone leaves, count `@a` in an
+  `every 1s` block.
 
 #### 3. Field change handlers (`on change <field>`)
 

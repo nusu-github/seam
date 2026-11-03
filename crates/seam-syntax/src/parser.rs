@@ -683,6 +683,9 @@ impl<'a> Parser<'a> {
     fn handler_decl(&mut self) -> Parsed<HandlerDecl> {
         let start = self.span();
         self.pos += 1; // `on`
+        if self.starts_trigger() {
+            return self.trigger_handler(start);
+        }
         let class =
             self.expect_ident("the class of the handler, `Player` or a class derived from it")?;
         if !(self.at(&Token::Dot) && self.adjacent(self.pos)) {
@@ -725,6 +728,9 @@ impl<'a> Parser<'a> {
                 trigger,
                 conditions,
             })
+        } else if event.name == "stat" {
+            let (criterion, span) = self.criterion()?;
+            Some(HandlerFilter::Criterion(criterion, span))
         } else if filter.is_some() {
             filter
         } else {
@@ -747,6 +753,46 @@ impl<'a> Parser<'a> {
                 _ => None,
             }
         };
+        self.handler_rest(start, class, event, filter)
+    }
+
+    /// `on trigger <name>[(<param>: int)] ...`, after `on`: a handler of
+    /// `Player` whose event is the objective's `/trigger`.
+    fn trigger_handler(&mut self, start: Span) -> Parsed<HandlerDecl> {
+        let span = self.span();
+        self.pos += 1; // `trigger`
+        let class = Ident {
+            name: "Player".to_owned(),
+            span,
+        };
+        let event = Ident {
+            name: "trigger".to_owned(),
+            span,
+        };
+        let name = self.expect_ident("the name of the trigger")?;
+        let mut param = None;
+        if self.at(&Token::LParen) {
+            self.pos += 1;
+            self.depth += 1;
+            let name = self.expect_ident("the parameter that takes the trigger's value")?;
+            self.expect(&Token::Colon, "`:` and `int`")?;
+            let ty = self.type_expr()?;
+            self.depth -= 1;
+            self.expect(&Token::RParen, "`)`: a trigger has one value")?;
+            param = Some(Param { name, ty });
+        }
+        let filter = Some(HandlerFilter::Trigger { name, param });
+        self.handler_rest(start, class, event, filter)
+    }
+
+    /// `[at this] { clause } block`, the end of every handler.
+    fn handler_rest(
+        &mut self,
+        start: Span,
+        class: Ident,
+        event: Ident,
+        filter: Option<HandlerFilter>,
+    ) -> Parsed<HandlerDecl> {
         let mut at_this = false;
         if self.eat(&Token::At).is_some() {
             if self.eat(&Token::This).is_none() {
@@ -789,10 +835,38 @@ impl<'a> Parser<'a> {
         })
     }
 
-    /// `on <Class>.`: the word `on`, a name and an adjacent `.`.
+    /// `on <Class>.`: the word `on`, a name and an adjacent `.`; or
+    /// `on trigger <name>`.
     fn starts_handler(&self) -> bool {
         matches!(self.peek_at(1), Some(Token::Ident(_)))
-            && matches!(self.peek_at(2), Some(Token::Dot))
+            && (matches!(self.peek_at(2), Some(Token::Dot))
+                || (matches!(self.peek_at(1), Some(Token::Ident(word)) if word == "trigger")
+                    && matches!(self.peek_at(2), Some(Token::Ident(_)))))
+    }
+
+    /// After `on`: the word `trigger` and a name, not a class named `trigger`.
+    fn starts_trigger(&self) -> bool {
+        matches!(self.peek(), Some(Token::Ident(word)) if word == "trigger")
+            && matches!(self.peek_at(1), Some(Token::Ident(_)))
+    }
+
+    /// A scoreboard criterion, `minecraft.custom:minecraft.jump`: one word
+    /// of the source, whatever tokens it lexes to (its parts may be keywords).
+    fn criterion(&mut self) -> Parsed<(String, Span)> {
+        if self.at_block_or_clause() || self.at_end() {
+            return Err(self
+                .error_here("the criterion of the stat, as in `minecraft.custom:minecraft.jump`"));
+        }
+        let start = self.span();
+        let mut end = start;
+        self.pos += 1;
+        while self.adjacent(self.pos) && !self.at_block_or_clause() && !self.at_end() {
+            end = self.span();
+            self.pos += 1;
+        }
+        let span = start.merge(end);
+        let text = &self.text[span.start as usize - self.base..span.end as usize - self.base];
+        Ok((text.to_owned(), span))
     }
 
     /// Whether the next token opens the handler's body or its clauses, so
@@ -2933,6 +3007,50 @@ mod tests {
         );
         assert!(
             matches!(&args[4], SelectorArg::Vanilla { key, value: SelValue::Int(1) } if key.name == "limit")
+        );
+    }
+
+    #[test]
+    fn scanned_handlers_take_a_criterion_or_a_trigger() {
+        let module = parse_text(
+            "namespace t\non Player.stat minecraft.custom:minecraft.jump at this { }\non Player.stat deathCount cost <= 2 { }\non trigger ready { }\non trigger menu(choice: int) at this cost <= 4 { }\nfn on(trigger: int) { }\n",
+        )
+        .unwrap_or_else(|d| panic!("{d:?}"));
+        let handlers: Vec<&HandlerDecl> = module
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Handler(decl) => Some(decl),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(handlers.len(), 4);
+        assert!(
+            matches!(&handlers[0].filter, Some(HandlerFilter::Criterion(text, _)) if text == "minecraft.custom:minecraft.jump")
+        );
+        assert!(handlers[0].at_this);
+        assert!(
+            matches!(&handlers[1].filter, Some(HandlerFilter::Criterion(text, _)) if text == "deathCount")
+        );
+        assert_eq!(handlers[1].cost.map(|(n, _)| n), Some(2));
+        assert_eq!(handlers[2].class.name, "Player");
+        assert_eq!(handlers[2].event.name, "trigger");
+        assert!(
+            matches!(&handlers[2].filter, Some(HandlerFilter::Trigger { name, param: None }) if name.name == "ready")
+        );
+        assert!(
+            matches!(&handlers[3].filter, Some(HandlerFilter::Trigger { name, param: Some(p) }) if name.name == "menu" && p.name.name == "choice")
+        );
+        assert!(handlers[3].at_this && handlers[3].cost.is_some());
+        let messages: Vec<String> = match parse_text("namespace t\non Player.stat { }\n") {
+            Ok(_) => Vec::new(),
+            Err(d) => d.into_iter().map(|d| d.message).collect(),
+        };
+        assert!(
+            messages
+                .iter()
+                .any(|m| m.contains("the criterion of the stat")),
+            "{messages:?}"
         );
     }
 

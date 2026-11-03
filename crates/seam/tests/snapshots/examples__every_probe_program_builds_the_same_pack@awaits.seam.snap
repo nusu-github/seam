@@ -298,29 +298,65 @@ execute summon zombie run function aw:mage/new
 
 ######## debug
 
+==> data/aw/function/_dbg/beat.arith.1.mcfunction <==
+# aw:_dbg/beat.arith.1  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"beat.s1: steps + 1 overflowed or divided by zero; the result is 0"}]
+
 ==> data/aw/function/_dbg/beat.arith.mcfunction <==
 # aw:_dbg/beat.arith  {}
-tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"beat.s1: steps + 1 overflowed or divided by zero; the result is 0"}]
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"beat: steps + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/aw/function/_dbg/drum.arith.1.mcfunction <==
+# aw:_dbg/drum.arith.1  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"drum.s1: steps + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/aw/function/_dbg/drum.arith.2.mcfunction <==
+# aw:_dbg/drum.arith.2  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"drum: steps + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/aw/function/_dbg/drum.arith.3.mcfunction <==
+# aw:_dbg/drum.arith.3  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"drum.s2: steps + 1 overflowed or divided by zero; the result is 0"}]
 
 ==> data/aw/function/_dbg/drum.arith.mcfunction <==
 # aw:_dbg/drum.arith  {}
-tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"drum.s2: steps + 1 overflowed or divided by zero; the result is 0"}]
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"drum.k1: steps + 1 overflowed or divided by zero; the result is 0"}]
 
 ==> data/aw/function/_dbg/mage.cast.arith.1.mcfunction <==
 # aw:_dbg/mage.cast.arith.1  { this: Mage }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"mage/cast.s1.0.0: mana + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/aw/function/_dbg/mage.cast.arith.2.mcfunction <==
+# aw:_dbg/mage.cast.arith.2  { this: Mage }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"mage/cast.s1.0.0: k + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/aw/function/_dbg/mage.cast.arith.3.mcfunction <==
+# aw:_dbg/mage.cast.arith.3  { this: Mage }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"mage/cast.k4: mana + 10 overflowed or divided by zero; the result is 0"}]
+
+==> data/aw/function/_dbg/mage.cast.arith.4.mcfunction <==
+# aw:_dbg/mage.cast.arith.4  { this: Mage }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"mage/cast.0.0: mana + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/aw/function/_dbg/mage.cast.arith.5.mcfunction <==
+# aw:_dbg/mage.cast.arith.5  { this: Mage }
 tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"mage/cast.0.0: k + 1 overflowed or divided by zero; the result is 0"}]
 
 ==> data/aw/function/_dbg/mage.cast.arith.mcfunction <==
 # aw:_dbg/mage.cast.arith  { this: Mage }
-tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"mage/cast.0.0: mana + 1 overflowed or divided by zero; the result is 0"}]
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"mage/cast.k3: mana + 10 overflowed or divided by zero; the result is 0"}]
 
 ==> data/aw/function/_dbg/mage.charge.arith.1.mcfunction <==
 # aw:_dbg/mage.charge.arith.1  { this: Mage }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"mage/charge.0.0: mana + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/aw/function/_dbg/mage.charge.arith.2.mcfunction <==
+# aw:_dbg/mage.charge.arith.2  { this: Mage }
 tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"mage/charge.0.0: k + 1 overflowed or divided by zero; the result is 0"}]
 
 ==> data/aw/function/_dbg/mage.charge.arith.mcfunction <==
 # aw:_dbg/mage.charge.arith  { this: Mage }
-tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"mage/charge.0.0: mana + 1 overflowed or divided by zero; the result is 0"}]
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"mage/charge.k1: mana + 10 overflowed or divided by zero; the result is 0"}]
 
 ==> data/aw/function/_dbg/mage.unset.mcfunction <==
 # aw:_dbg/mage.unset  { this: Mage }
@@ -356,7 +392,7 @@ execute if score #beat.$pc aw.seam matches 1 run return run function aw:beat.s1
 ==> data/aw/function/beat.s1.mcfunction <==
 # aw:beat.s1  {}
 execute store success score #beat.$ok aw.seam store result score #steps aw.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#steps"},score:"aw.seam"},1]}
-execute if score #beat.$ok aw.seam matches 0 run function aw:_dbg/beat.arith
+execute if score #beat.$ok aw.seam matches 0 run function aw:_dbg/beat.arith.1
 scoreboard players set #beat.$running aw.seam 0
 
 ==> data/aw/function/beat.wake.mcfunction <==
@@ -383,7 +419,7 @@ scoreboard players set #drum.$running aw.seam 0
 scoreboard players set #drum.$running aw.seam 1
 scoreboard players set #steps aw.seam 0
 execute store success score #drum.$ok aw.seam store result score #steps aw.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#steps"},score:"aw.seam"},1]}
-execute if score #drum.$ok aw.seam matches 0 run function aw:_dbg/drum.arith
+execute if score #drum.$ok aw.seam matches 0 run function aw:_dbg/drum.arith.2
 scoreboard players set #drum.$pc aw.seam 2
 execute store result score #drum.$wake aw.seam run time query gametime
 scoreboard players add #drum.$wake aw.seam 10
@@ -402,13 +438,13 @@ execute if score #drum.$pc aw.seam matches 2 run return run function aw:drum.s2
 ==> data/aw/function/drum.s1.mcfunction <==
 # aw:drum.s1  {}
 execute store success score #drum.$ok aw.seam store result score #steps aw.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#steps"},score:"aw.seam"},1]}
-execute if score #drum.$ok aw.seam matches 0 run function aw:_dbg/drum.arith
+execute if score #drum.$ok aw.seam matches 0 run function aw:_dbg/drum.arith.1
 function aw:drum.k2
 
 ==> data/aw/function/drum.s2.mcfunction <==
 # aw:drum.s2  {}
 execute store success score #drum.$ok aw.seam store result score #steps aw.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#steps"},score:"aw.seam"},1]}
-execute if score #drum.$ok aw.seam matches 0 run function aw:_dbg/drum.arith
+execute if score #drum.$ok aw.seam matches 0 run function aw:_dbg/drum.arith.3
 function aw:drum.k1
 
 ==> data/aw/function/drum.wake.mcfunction <==
@@ -444,9 +480,9 @@ execute unless score @s mana = @s mana run scoreboard players set @s mana 0
 ==> data/aw/function/mage/cast.0.0.mcfunction <==
 # aw:mage/cast.0.0  { this: Mage }
 execute store success score #mage.cast.$ok aw.seam store result score @s mana run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:"this",score:"mana"},1]}
-execute if score #mage.cast.$ok aw.seam matches 0 run function aw:_dbg/mage.cast.arith
+execute if score #mage.cast.$ok aw.seam matches 0 run function aw:_dbg/mage.cast.arith.4
 execute store success score #mage.cast.$ok aw.seam store result score @s aw.co.mage.cast.charge.k run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:"this",score:"aw.co.mage.cast.charge.k"},1]}
-execute if score #mage.cast.$ok aw.seam matches 0 run function aw:_dbg/mage.cast.arith.1
+execute if score #mage.cast.$ok aw.seam matches 0 run function aw:_dbg/mage.cast.arith.5
 scoreboard players set @s aw.co.mage.cast.pc 3
 execute store result score @s aw.co.mage.cast.wake run time query gametime
 scoreboard players add @s aw.co.mage.cast.wake 1
@@ -498,7 +534,7 @@ scoreboard players set #mage.cast.$returned aw.seam 0
 execute if score @s hp matches ..4 run function aw:mage/cast.k4.0
 execute if score #mage.cast.$returned aw.seam matches 1 run return 1
 execute store success score #mage.cast.$ok aw.seam store result score @s mana run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:"this",score:"mana"},10]}
-execute if score #mage.cast.$ok aw.seam matches 0 run function aw:_dbg/mage.cast.arith
+execute if score #mage.cast.$ok aw.seam matches 0 run function aw:_dbg/mage.cast.arith.3
 function aw:mage/cast.k1
 
 ==> data/aw/function/mage/cast.mcfunction <==
@@ -527,9 +563,9 @@ execute if score @s aw.co.mage.cast.pc matches 3 run return run function aw:mage
 ==> data/aw/function/mage/cast.s1.0.0.mcfunction <==
 # aw:mage/cast.s1.0.0  { this: Mage }
 execute store success score #mage.cast.$ok aw.seam store result score @s mana run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:"this",score:"mana"},1]}
-execute if score #mage.cast.$ok aw.seam matches 0 run function aw:_dbg/mage.cast.arith
-execute store success score #mage.cast.$ok aw.seam store result score @s aw.co.mage.cast.charge.k run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:"this",score:"aw.co.mage.cast.charge.k"},1]}
 execute if score #mage.cast.$ok aw.seam matches 0 run function aw:_dbg/mage.cast.arith.1
+execute store success score #mage.cast.$ok aw.seam store result score @s aw.co.mage.cast.charge.k run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:"this",score:"aw.co.mage.cast.charge.k"},1]}
+execute if score #mage.cast.$ok aw.seam matches 0 run function aw:_dbg/mage.cast.arith.2
 scoreboard players set @s aw.co.mage.cast.pc 2
 execute store result score @s aw.co.mage.cast.wake run time query gametime
 scoreboard players add @s aw.co.mage.cast.wake 1
@@ -565,9 +601,9 @@ execute as @e[type=zombie,tag=aw.Mage,tag=aw.co.mage.cast] at @s if score @s aw.
 ==> data/aw/function/mage/charge.0.0.mcfunction <==
 # aw:mage/charge.0.0  { this: Mage }
 execute store success score #mage.charge.$ok aw.seam store result score @s mana run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:"this",score:"mana"},1]}
-execute if score #mage.charge.$ok aw.seam matches 0 run function aw:_dbg/mage.charge.arith
-execute store success score #mage.charge.$ok aw.seam store result score @s aw.co.mage.charge.k run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:"this",score:"aw.co.mage.charge.k"},1]}
 execute if score #mage.charge.$ok aw.seam matches 0 run function aw:_dbg/mage.charge.arith.1
+execute store success score #mage.charge.$ok aw.seam store result score @s aw.co.mage.charge.k run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:"this",score:"aw.co.mage.charge.k"},1]}
+execute if score #mage.charge.$ok aw.seam matches 0 run function aw:_dbg/mage.charge.arith.2
 scoreboard players set @s aw.co.mage.charge.pc 1
 execute store result score @s aw.co.mage.charge.wake run time query gametime
 scoreboard players add @s aw.co.mage.charge.wake 1

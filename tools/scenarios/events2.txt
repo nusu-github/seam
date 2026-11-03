@@ -1,0 +1,199 @@
+# Scanned events (#90) with a real client (tools/mcclient.py) on the vanilla server: `/trigger` through handlers, a death that fires only after the respawn, `join` and `leave` over each way of leaving and over a server stop, `stat` on a score that a command bumps.
+# Server: vanilla (`setup`). Pack: `cargo run -p seam-cli -- build tools/programs/events2.seam -o target/seam-events2`, then `--pack target/seam-events2`; run with `--fresh-world`. Part two is events2-restart.txt, on the same world.
+forceload add -32 -32 32 32
+!wait 2
+gamerule spawn_mobs false
+kill @e[type=!player]
+# Nobody here yet: the generation was advanced by the start
+scoreboard players get #$epoch eb.seam
+!expect has 1
+# A first join: `join` fires, `leave` does not. A player's generation is read off the score, a return's order off #order
+!client Ann join
+!wait 1
+gamemode survival Ann
+scoreboard players get #joins eb.seam
+!expect has 1
+scoreboard players get #leaves eb.seam
+!expect has 0
+scoreboard players get Ann eb.ev.epoch
+!expect has 1
+# Not every tick
+!wait 1
+scoreboard players get #joins eb.seam
+!expect has 1
+# A trigger at rest fires nothing: `enable` made the score 0
+scoreboard players get Ann eb.t.ready
+!expect has 0
+scoreboard players get #ready eb.seam
+!expect has 0
+scoreboard players get #choices eb.seam
+!expect has 0
+# `/trigger` without a value, from a non-op, twice
+!client Ann cmd trigger eb.t.ready
+!wait 1
+scoreboard players get #ready eb.seam
+!expect has 1
+!client Ann cmd trigger eb.t.ready
+!wait 1
+scoreboard players get #ready eb.seam
+!expect has 2
+scoreboard players get Ann eb.t.ready
+!expect has 0
+# With a value: a positive one, a negative one, and 0, which is the score at rest and fires nothing
+!client Ann cmd trigger eb.t.menu set 3
+!wait 1
+scoreboard players get #choice_seen eb.seam
+!expect has 3
+scoreboard players get #choices eb.seam
+!expect has 1
+!client Ann cmd trigger eb.t.menu set -7
+!wait 1
+scoreboard players get #choice_seen eb.seam
+!expect has -7
+scoreboard players get #choices eb.seam
+!expect has 2
+!client Ann cmd trigger eb.t.menu set 0
+!wait 1
+scoreboard players get #choices eb.seam
+!expect has 2
+# A stat: the handler fires when the score counts, once
+scoreboard players add Ann eb.ev.minecraft.custom+minecraft.jump 2
+!wait 1
+scoreboard players get #jumps eb.seam
+!expect has 1
+scoreboard players get Ann eb.ev.minecraft.custom+minecraft.jump
+!expect has 0
+# A death: nothing fires on the death screen
+damage Ann 100 minecraft:generic
+!wait 2
+!client Ann state
+!expect dead
+scoreboard players get #deaths eb.seam
+!expect has 0
+scoreboard players get Ann eb.ev.death
+!expect has 1
+# The respawn: the handler runs once, for the live player
+!client Ann respawn
+!wait 1
+!client Ann state
+!expect alive
+scoreboard players get #deaths eb.seam
+!expect has 1
+scoreboard players get Ann eb.ev.death
+!expect has 0
+execute if entity @a[name=Ann,tag=eb.respawned]
+!expect Count: 1
+# A Hero's death: both handlers, through `_ev/death`; a Hero's old death does not fire on becoming one
+!wait 4
+damage Ann 100 minecraft:generic
+!wait 1
+!client Ann respawn
+!wait 1
+scoreboard players get #deaths eb.seam
+!expect has 2
+scoreboard players get #hero_deaths eb.seam
+!expect has 0
+tag Ann add eb.Hero
+!wait 4
+scoreboard players get #hero_deaths eb.seam
+!expect has 0
+damage Ann 100 minecraft:generic
+!wait 1
+!client Ann respawn
+!wait 1
+scoreboard players get #deaths eb.seam
+!expect has 3
+scoreboard players get #hero_deaths eb.seam
+!expect has 1
+# A stat and a trigger wait for the respawn too
+!wait 4
+damage Ann 100 minecraft:generic
+!wait 1
+scoreboard players add Ann eb.ev.minecraft.custom+minecraft.jump 1
+!client Ann cmd trigger eb.t.ready
+!wait 1
+scoreboard players get #jumps eb.seam
+!expect has 1
+scoreboard players get #ready eb.seam
+!expect has 2
+!client Ann respawn
+!wait 1
+scoreboard players get #jumps eb.seam
+!expect has 2
+scoreboard players get #ready eb.seam
+!expect has 3
+# A closed connection: on the return, `leave` before `join`, each once
+scoreboard players set #order eb.seam 0
+scoreboard players get #joins eb.seam
+!expect has 1
+!client Ann quit
+!wait 1
+scoreboard players get #joins eb.seam
+!expect has 1
+scoreboard players get #leaves eb.seam
+!expect has 0
+!client Ann join
+!wait 1
+scoreboard players get #leaves eb.seam
+!expect has 1
+scoreboard players get #joins eb.seam
+!expect has 2
+scoreboard players get #hero_joins eb.seam
+!expect has 1
+scoreboard players get #order eb.seam
+!expect has 12
+scoreboard players get Ann eb.ev.leave
+!expect has 0
+# A `/reload` with the player here: the generation stays, nothing fires
+reload
+!wait 2
+scoreboard players get #$epoch eb.seam
+!expect has 1
+scoreboard players get #joins eb.seam
+!expect has 2
+# A kick
+kick Ann
+!wait 1
+!client Ann quit
+!client Ann join
+!wait 1
+scoreboard players get #leaves eb.seam
+!expect has 2
+scoreboard players get #joins eb.seam
+!expect has 3
+# A timeout: the client stops answering keep-alives
+!client Ann mute
+!wait 37
+!client Ann state
+!expect disconnected
+!client Ann quit
+!client Ann join
+!wait 1
+scoreboard players get #leaves eb.seam
+!expect has 3
+scoreboard players get #joins eb.seam
+!expect has 4
+# Quitting on the death screen: the return waits for the respawn, whose body keeps what `join` does. A joined player cannot be hurt for three seconds
+!wait 4
+damage Ann 100 minecraft:generic
+!wait 1
+!client Ann state
+!expect dead
+!client Ann quit
+!wait 1
+!client Ann join
+!wait 2
+!client Ann state
+!expect dead
+scoreboard players get #joins eb.seam
+!expect has 4
+scoreboard players get #leaves eb.seam
+!expect has 3
+!client Ann respawn
+!wait 1
+!client Ann state
+!expect alive
+scoreboard players get #leaves eb.seam
+!expect has 4
+scoreboard players get #joins eb.seam
+!expect has 5

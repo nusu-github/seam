@@ -303,9 +303,15 @@ impl<'a> Lowerer<'a> {
     /// `_dbg/<function>.arith[.<n>]` with the given text after the
     /// function's path.
     fn failed_compute_report(&mut self, fx: &mut FnLower, text: String) -> Lowered<FnId> {
-        let mut path = format!("_dbg/{}.arith", fx.prefix);
+        let base = format!("_dbg/{}.arith", fx.prefix);
+        let mut path = base.clone();
         if fx.ariths > 0 {
-            path.push_str(&format!(".{}", fx.ariths));
+            path = format!("{base}.{}", fx.ariths);
+        }
+        // The states of a coroutine share a prefix and count from 0 each.
+        while self.program.functions.iter().any(|f| f.path == path) {
+            fx.ariths += 1;
+            path = format!("{base}.{}", fx.ariths);
         }
         fx.ariths += 1;
         let row = Row {

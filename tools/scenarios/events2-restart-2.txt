@@ -1,0 +1,15 @@
+# Scanned events (#90), part two, after events2-restart.txt: the server stopped with Ann online, as a single-player world closes. The generation advanced, so Ann's return runs `leave` then `join`.
+# Server: vanilla (`setup`). Pack: as in events2.txt. Not with `--fresh-world`.
+scoreboard players get #$epoch eb.seam
+!expect has 3
+# The stop wrote no `leave_game`
+scoreboard players get Ann eb.ev.leave
+!expect has 0
+scoreboard players get #order eb.seam
+!expect has 0
+!client Ann join
+!wait 2
+scoreboard players get #order eb.seam
+!expect has 12
+scoreboard players get Ann eb.ev.epoch
+!expect has 3

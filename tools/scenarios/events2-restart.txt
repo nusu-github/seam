@@ -1,0 +1,13 @@
+# Scanned events (#90), part two: a server stop with the player online writes no `leave_game`, and the generation still shows the return. Part 1 of this file stops with a player online; run events2-restart-2.txt next on the same world, without `--fresh-world`.
+# Server: vanilla (`setup`). Pack: as in events2.txt. After events2.txt, not with `--fresh-world`.
+!client Ann join
+!wait 2
+list
+!expect Ann
+scoreboard players get Ann eb.ev.leave
+!expect has 0
+scoreboard players get #joins eb.seam
+scoreboard players get #leaves eb.seam
+scoreboard players get #$epoch eb.seam
+!expect has 2
+scoreboard players set #order eb.seam 0

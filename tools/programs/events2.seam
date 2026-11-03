@@ -1,0 +1,56 @@
+// Probe: the scanned events (#90, spec 3.12). `death` with one handler on
+// `Player` (the scan calls it directly) and with handlers on a class; `join`
+// and `leave`; `stat`; `on trigger` with and without a value.
+// Scenarios: tools/scenarios/events2.txt (a real client on the vanilla server).
+namespace eb
+
+entity Hero : Player {
+    score coins: int
+}
+
+score deaths: int
+score hero_deaths: int
+score joins: int
+score hero_joins: int
+score leaves: int
+score jumps: int
+score ready: int
+score choice_seen: int
+score choices: int
+score order: int
+
+on Player.death at this {
+    deaths = deaths + 1
+    tag @s add eb.respawned
+}
+
+on Hero.death {
+    hero_deaths = hero_deaths + 1
+}
+
+on Player.join {
+    joins = joins + 1
+    order = order * 10 + 2
+}
+
+on Hero.join {
+    hero_joins = hero_joins + 1
+}
+
+on Player.leave {
+    leaves = leaves + 1
+    order = order * 10 + 1
+}
+
+on Player.stat minecraft.custom:minecraft.jump {
+    jumps = jumps + 1
+}
+
+on trigger ready {
+    ready = ready + 1
+}
+
+on trigger menu(choice: int) cost <= 8 {
+    choice_seen = choice
+    choices = choices + 1
+}

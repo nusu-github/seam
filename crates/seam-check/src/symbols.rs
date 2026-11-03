@@ -84,6 +84,13 @@ pub enum HandlerTarget {
         trigger: String,
         conditions: Option<(String, Span)>,
     },
+    /// `stat <criterion>`: the scoreboard criterion, as written.
+    Criterion(String),
+    /// `on trigger <name>[(<param>: int)]`: the objective and the parameter.
+    Trigger {
+        name: String,
+        param: Option<String>,
+    },
 }
 
 /// A handler, besides its `FnInfo`: what it listens to.
@@ -94,10 +101,19 @@ pub struct HandlerMeta {
     pub class: ClassId,
     /// The event name as written (`kill`, `advancement`, ...).
     pub event: String,
-    /// The advancement trigger id.
+    /// The advancement trigger id; empty for an event the tick scans.
     pub trigger: String,
     pub target: HandlerTarget,
     pub span: Span,
+}
+
+impl HandlerMeta {
+    /// Whether the tick scans for this event (`death`, `join`, `leave`,
+    /// `stat`, `on trigger`; spec 3.12, D40) instead of the game pushing it
+    /// through an advancement.
+    pub fn scanned(&self) -> bool {
+        self.trigger.is_empty()
+    }
 }
 
 /// What a preset event's filter is.
@@ -113,12 +129,15 @@ pub enum EventTakes {
     Block,
     /// A dimension id.
     Dimension,
+    /// A scoreboard criterion.
+    Criterion,
     Nothing,
 }
 
 /// The preset events of `on Player.<event>` and their advancement
 /// triggers: the triggers that fire on an action, fire again after a
-/// `revoke`, and whose filter maps onto the trigger's conditions.
+/// `revoke`, and whose filter maps onto the trigger's conditions. The last
+/// four have no trigger: the tick scans them (spec 3.12).
 pub const EVENTS: &[(&str, &str, EventTakes)] = &[
     ("kill", "minecraft:player_killed_entity", EventTakes::Of),
     ("killed", "minecraft:entity_killed_player", EventTakes::By),
@@ -139,6 +158,16 @@ pub const EVENTS: &[(&str, &str, EventTakes)] = &[
     ("sleep", "minecraft:slept_in_bed", EventTakes::Nothing),
     ("tame", "minecraft:tame_animal", EventTakes::Nothing),
     ("trade", "minecraft:villager_trade", EventTakes::Nothing),
+    ("death", "", EventTakes::Nothing),
+    ("join", "", EventTakes::Nothing),
+    ("leave", "", EventTakes::Nothing),
+    ("stat", "", EventTakes::Criterion),
+];
+
+/// The criteria the game writes and a command cannot, so that `stat` could
+/// never reset them; and the two that nothing counts.
+const NOT_A_STAT: &[&str] = &[
+    "health", "food", "air", "armor", "xp", "level", "dummy", "trigger",
 ];
 
 /// A declared `enum`: its variants in declaration order with their values
@@ -484,6 +513,18 @@ fn fn_info(
     class: Option<ClassId>,
     errors: &mut Vec<Diagnostic>,
 ) -> FnInfo {
+    if decl.name.name.chars().any(char::is_uppercase) {
+        errors.push(
+            error(
+                decl.name.span,
+                format!("`{}` cannot name a function", decl.name.name),
+                "capitals",
+            )
+            .with_note(
+                "the name is the path of a function file, and the game's paths are lower case",
+            ),
+        );
+    }
     let mut params = Vec::new();
     for param in &decl.params {
         let ty = match resolve_type(symbols, &param.ty) {
@@ -1030,6 +1071,7 @@ pub fn collect(module: &Module) -> (Symbols, Vec<Diagnostic>) {
 /// `on/<event>_<n>` with row `{ this: Class, at: this }` and no parameters.
 fn handlers(module: &Module, symbols: &mut Symbols, errors: &mut Vec<Diagnostic>) {
     let mut counts: HashMap<String, usize> = HashMap::new();
+    let mut triggers: HashMap<String, Span> = HashMap::new();
     for (index, item) in module.items.iter().enumerate() {
         let Item::Handler(decl) = item else { continue };
         let Some(class) = symbols.class_named(&decl.class.name) else {
@@ -1056,7 +1098,9 @@ fn handlers(module: &Module, symbols: &mut Symbols, errors: &mut Vec<Diagnostic>
             continue;
         }
         let event = decl.event.name.as_str();
-        let (trigger, takes) = if event == "advancement" {
+        let (trigger, takes) = if event == "advancement"
+            || matches!(decl.filter, Some(HandlerFilter::Trigger { .. }))
+        {
             (String::new(), None)
         } else if let Some((_, trigger, takes)) = EVENTS.iter().find(|(name, ..)| *name == event) {
             ((*trigger).to_owned(), Some(*takes))
@@ -1072,7 +1116,11 @@ fn handlers(module: &Module, symbols: &mut Symbols, errors: &mut Vec<Diagnostic>
                     "unknown event",
                 )
                 .with_note(format!("the events are {}", names.join(", ")))
-                .with_help("any other advancement trigger is `on Player.advancement <trigger> `<conditions json>``"),
+                .with_help(if event == "trigger" {
+                    "a `/trigger` objective is `on trigger <name>`, on no class"
+                } else {
+                    "any other advancement trigger is `on Player.advancement <trigger> `<conditions json>``"
+                }),
             );
             continue;
         };
@@ -1087,7 +1135,41 @@ fn handlers(module: &Module, symbols: &mut Symbols, errors: &mut Vec<Diagnostic>
                 trigger: trigger.render(),
                 conditions: conditions.clone(),
             },
-            (None, _) => unreachable!("the parser gives `advancement` its filter"),
+            (None, Some(HandlerFilter::Trigger { name, param })) => {
+                if let Some(first) = triggers.insert(name.name.clone(), name.span) {
+                    errors.push(
+                        error(
+                            name.span,
+                            format!("`on trigger {}` is declared twice", name.name),
+                            "second",
+                        )
+                        .with_label(first, "first")
+                        .with_note(
+                            "the trigger's value is read once; the handler calls what it needs",
+                        ),
+                    );
+                    continue;
+                }
+                HandlerTarget::Trigger {
+                    name: name.name.clone(),
+                    param: param.as_ref().map(|param| param.name.name.clone()),
+                }
+            }
+            (None, _) => unreachable!("the parser gives `advancement` and `trigger` their filters"),
+            (Some(EventTakes::Criterion), Some(HandlerFilter::Criterion(criterion, span))) => {
+                let problem = if NOT_A_STAT.contains(&criterion.as_str()) {
+                    Some(format!(
+                        "`{criterion}` is not a counter that `stat` can read and reset"
+                    ))
+                } else {
+                    seam_mc::parse::criterion_problem(criterion)
+                };
+                if let Some(problem) = problem {
+                    errors.push(error(*span, problem, "criterion"));
+                    continue;
+                }
+                HandlerTarget::Criterion(criterion.clone())
+            }
             (Some(EventTakes::Of), Some(HandlerFilter::Of(other)))
             | (Some(EventTakes::By), Some(HandlerFilter::By(other))) => {
                 match symbols.class_named(&other.name) {
@@ -1135,6 +1217,9 @@ fn handlers(module: &Module, symbols: &mut Symbols, errors: &mut Vec<Diagnostic>
                     EventTakes::Item => "an item id or `#tag`: `minecraft:golden_apple`".to_owned(),
                     EventTakes::Block => "a block id or `#tag`: `#minecraft:logs`".to_owned(),
                     EventTakes::Dimension => "a dimension id: `minecraft:the_nether`".to_owned(),
+                    EventTakes::Criterion => {
+                        "a scoreboard criterion: `minecraft.custom:minecraft.jump`".to_owned()
+                    }
                     EventTakes::Nothing => "no filter".to_owned(),
                 };
                 let span = match filter {
@@ -1143,22 +1228,44 @@ fn handlers(module: &Module, symbols: &mut Symbols, errors: &mut Vec<Diagnostic>
                         resource.span
                     }
                     Some(HandlerFilter::Advancement { trigger, .. }) => trigger.span,
+                    Some(HandlerFilter::Criterion(_, span)) => *span,
+                    Some(HandlerFilter::Trigger { name, .. }) => name.span,
                     None => decl.event.span,
                 };
                 errors.push(error(span, format!("`{event}` takes {wanted}"), "filter"));
                 continue;
             }
         };
-        let n = counts.entry(event.to_owned()).or_insert(0);
-        let name = format!("on/{event}_{n}");
-        *n += 1;
+        let name = if let HandlerTarget::Trigger { name, .. } = &target {
+            format!("on/trigger_{name}")
+        } else {
+            let n = counts.entry(event.to_owned()).or_insert(0);
+            let name = format!("on/{event}_{n}");
+            *n += 1;
+            name
+        };
+        let mut params = Vec::new();
+        if let Some(HandlerFilter::Trigger {
+            param: Some(param), ..
+        }) = &decl.filter
+        {
+            if !matches!(&param.ty, TypeExpr::Named(ty) if ty.name == "int") {
+                errors.push(error(
+                    param.name.span,
+                    "a trigger's value is an `int`",
+                    "this parameter",
+                ));
+                continue;
+            }
+            params.push(param.clone());
+        }
         let synthetic = FnDecl {
             name: Ident {
                 name: name.clone(),
                 span: decl.event.span,
             },
             is_async: false,
-            params: Vec::new(),
+            params,
             ret: None,
             row: RowSyntax {
                 this: Some(decl.class.clone()),

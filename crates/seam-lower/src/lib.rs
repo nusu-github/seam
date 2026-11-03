@@ -18,6 +18,7 @@
 mod contract;
 mod coroutine;
 mod cost_check;
+mod events;
 mod expr;
 mod nbt;
 mod provider;
@@ -25,7 +26,7 @@ mod recursion;
 mod selector;
 mod stmt;
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use seam_base::ctx::{At, ClassId, EnumId, In, Row, This};
 use seam_base::diag::Diagnostic;
@@ -463,6 +464,9 @@ struct Lowerer<'a> {
     /// Constants that need a register, for `*=`, `/=` and `%=`.
     const_registers: BTreeSet<i32>,
     objectives: BTreeSet<String>,
+    /// Objectives with a criterion of the game, for the scanned events
+    /// (spec 3.12): the name and the criterion.
+    criteria: BTreeMap<String, String>,
     /// The report function of each class invariant, shared by its methods.
     invariant_reports: HashMap<(ClassId, usize), FnId>,
     /// The report function of each class for an unset score field.
@@ -515,6 +519,7 @@ impl<'a> Lowerer<'a> {
             attachers: HashMap::new(),
             const_registers: BTreeSet::new(),
             objectives,
+            criteria: BTreeMap::new(),
             invariant_reports: HashMap::new(),
             unset_reports: HashMap::new(),
             enum_reports: HashMap::new(),
@@ -765,6 +770,25 @@ impl<'a> Lowerer<'a> {
         if self.profile == Profile::Release {
             self.check_costs();
         }
+        self.check_paths();
+    }
+
+    /// Two functions on one path would overwrite each other's file: a class
+    /// `On` with a method `death_0` against the handler `on/death_0`, or a
+    /// method `new` against the constructor.
+    fn check_paths(&mut self) {
+        let mut seen = HashMap::new();
+        for function in &self.program.functions {
+            let first = seen
+                .entry(function.path.as_str())
+                .or_insert(&function.commands);
+            if *first != &function.commands {
+                self.errors.push(Diagnostic::error(format!(
+                    "two functions of this program would be `{}:{}`",
+                    self.program.namespace, function.path
+                )));
+            }
+        }
     }
 
     fn function(&mut self, decl: &FnDecl, reference: FnRef) {
@@ -795,13 +819,10 @@ impl<'a> Lowerer<'a> {
         }
         fx.reference = Some(reference);
         fx.has_block_returns = recursion::returns_inside_blocks(&decl.body.stmts, false);
-        if let FnRef::Handler(_) = reference {
-            // The reward revokes its advancement first, so that the event
-            // fires again whatever the body does (events; D39).
-            fx.emit(Command::raw(format!(
-                "advancement revoke @s only {}:{path}",
-                self.program.namespace
-            )));
+        if let FnRef::Handler(index) = reference {
+            for command in self.handler_prelude(index, &path, &fx) {
+                fx.emit(command);
+            }
         }
         let result = if info.is_async {
             self.coroutine(&mut fx, decl, &info, id)
@@ -971,7 +992,11 @@ impl<'a> Lowerer<'a> {
         for block in &tick_blocks {
             let _ = self.block(&mut fx, block);
         }
-        let tick_commands = fx.finish();
+        let mut tick_commands = fx.finish();
+        // The scanned events run before the user's blocks (spec 3.10).
+        if let Some(scan) = self.event_scan() {
+            tick_commands.insert(0, Command::new(Body::Call(scan)));
+        }
         let mut fx = FnLower::new("load", None, &self.objective, &self.storage);
         for block in &load_blocks {
             let _ = self.block(&mut fx, block);
@@ -983,12 +1008,18 @@ impl<'a> Lowerer<'a> {
                 "scoreboard objectives add {objective} dummy"
             )));
         }
+        for (objective, criterion) in &self.criteria {
+            load_commands.push(Command::raw(format!(
+                "scoreboard objectives add {objective} {criterion}"
+            )));
+        }
         for value in &self.const_registers {
             load_commands.push(Command::raw(format!(
                 "scoreboard players set #$c{value} {} {value}",
                 self.objective
             )));
         }
+        load_commands.extend(self.epoch_commands());
         // A recursion cut short by the chain limit never reaches the pops
         // after its calls, so its frames stay on the stack with a stale
         // result (3.5); `load` clears them (#46).
@@ -1586,6 +1617,9 @@ impl Lowerer<'_> {
         let symbols = self.checked.symbols.clone();
         let namespace = self.program.namespace.clone();
         for (index, meta) in symbols.handler_meta.iter().enumerate() {
+            if meta.scanned() {
+                continue;
+            }
             let path = symbols.handlers[index].name.clone();
             let mut conditions = serde_json::Map::new();
             if meta.class != symbols.player()
@@ -1594,7 +1628,9 @@ impl Lowerer<'_> {
                 conditions.insert("player".to_owned(), player);
             }
             match &meta.target {
-                HandlerTarget::None => {}
+                HandlerTarget::None
+                | HandlerTarget::Criterion(_)
+                | HandlerTarget::Trigger { .. } => {}
                 HandlerTarget::Class(other) => {
                     if let Some(condition) = self.entity_condition(&symbols, *other) {
                         if meta.event == "hurt" {
