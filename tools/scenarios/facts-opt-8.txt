@@ -1,4 +1,4 @@
-# Players round 2: tick-trigger advancements with nbt / items / score / location predicates (never passing) vs tick-function scans, 8 then 12 bots
+# Players round 2: tick-trigger advancements with nbt / items / score / location predicates (never passing) vs tick-function scans, 8 then 12 bots; the NBT modes (adv nbt, scan modes 58 and 61) sprint 500 ticks, as in facts-opt-10/-11, since one tick costs over 400 ms there
 # Server: Carpet (`setup-carpet`). Pack: `python tools/gen_opt2_pack.py` then `--pack tools/packs/seam-test-opt2`
 forceload add -32 -32 32 32
 !wait 2
@@ -33,9 +33,9 @@ tick sprint 2000
 # 8 players: 100 tick-trigger advancements, nbt predicate never passing
 execute as @a run function o2:adv/revoke_nbt
 !wait 1
-tick sprint 2000
+tick sprint 500
 !wait 20
-tick sprint 2000
+tick sprint 500
 !wait 20
 scoreboard players get #bulk o2
 execute as @a run function o2:adv/grant_nbt
@@ -72,9 +72,9 @@ execute as @a run function o2:adv/grant_loc
 !wait 1
 # 8 players: tick-function scan mode 58 (58 if data, 59 if items, 60 scores=, 61 if predicate nbt), 100 lines
 scoreboard players set #mode o2 58
-tick sprint 2000
+tick sprint 500
 !wait 20
-tick sprint 2000
+tick sprint 500
 !wait 20
 scoreboard players set #mode o2 0
 # 8 players: tick-function scan mode 59 (58 if data, 59 if items, 60 scores=, 61 if predicate nbt), 100 lines
@@ -93,9 +93,9 @@ tick sprint 2000
 scoreboard players set #mode o2 0
 # 8 players: tick-function scan mode 61 (58 if data, 59 if items, 60 scores=, 61 if predicate nbt), 100 lines
 scoreboard players set #mode o2 61
-tick sprint 2000
+tick sprint 500
 !wait 20
-tick sprint 2000
+tick sprint 500
 !wait 20
 scoreboard players set #mode o2 0
 player B9 spawn at 0 -60 4 facing 0 0 in minecraft:overworld in survival
@@ -117,9 +117,9 @@ tick sprint 2000
 # 12 players: 100 tick-trigger advancements, nbt predicate never passing
 execute as @a run function o2:adv/revoke_nbt
 !wait 1
-tick sprint 2000
+tick sprint 500
 !wait 20
-tick sprint 2000
+tick sprint 500
 !wait 20
 scoreboard players get #bulk o2
 execute as @a run function o2:adv/grant_nbt
@@ -156,9 +156,9 @@ execute as @a run function o2:adv/grant_loc
 !wait 1
 # 12 players: tick-function scan mode 58 (58 if data, 59 if items, 60 scores=, 61 if predicate nbt), 100 lines
 scoreboard players set #mode o2 58
-tick sprint 2000
+tick sprint 500
 !wait 20
-tick sprint 2000
+tick sprint 500
 !wait 20
 scoreboard players set #mode o2 0
 # 12 players: tick-function scan mode 59 (58 if data, 59 if items, 60 scores=, 61 if predicate nbt), 100 lines
@@ -177,9 +177,9 @@ tick sprint 2000
 scoreboard players set #mode o2 0
 # 12 players: tick-function scan mode 61 (58 if data, 59 if items, 60 scores=, 61 if predicate nbt), 100 lines
 scoreboard players set #mode o2 61
-tick sprint 2000
+tick sprint 500
 !wait 20
-tick sprint 2000
+tick sprint 500
 !wait 20
 scoreboard players set #mode o2 0
 player B1 kill
