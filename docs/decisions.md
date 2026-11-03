@@ -1920,8 +1920,11 @@ before its first `await` needed an `at this { }` block (#80, the shape of
 `examples/02_rocket.seam`); the checker did not enforce spec 3.8's rule
 that `nbt` locals and `float`/`string` parameters cannot be live across an
 `await`, and the lowering rebound such parameters as scores (#79);
-and a `//` comment could not follow a vanilla command on its line, which
-61% of the surveyed packs do (#84, #52).
+and a `//` comment could not follow a vanilla command on its line (#84).
+The #52 survey counted whole-line `#` comments, which migration Step 1
+turns into `//` lines: 17 of the 28 packs with functions have them (61%;
+17 of all 50 packs). Vanilla has no end-of-line comments, so the survey
+cannot show how often authors would write them.
 
 Decisions.
 
