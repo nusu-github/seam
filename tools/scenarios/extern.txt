@@ -1,4 +1,4 @@
-# `extern fn` (#35) and physical names `in "..."` (#85, D47) next to a hand-written pack: a plain function through bound registers, a function tag, a returned value, a function without `return` (the zeroed result), a function that needs `@s` and `~`, the other pack's objective and tag read and written by Seam's constructor, guard, selector and `on change`, and by vanilla lines; the bare `function` line still runs.
+# `extern fn` (#35) and physical names `in "..."` (#85, D47) next to a hand-written pack: a plain function through bound registers, a function tag, a returned value, a function without `return` (the zeroed result), a function that reads the register its result goes to, a function that needs `@s` and `~`, the other pack's objective and tag read and written by Seam's constructor, guard, selector and `on change`, and by vanilla lines; the bare `function` line still runs.
 # Server: vanilla (`setup`). Packs: `cargo run -p seam-cli -- build tools/programs/extern.seam -o target/seam-extern`, then `--pack target/seam-extern --pack tools/packs/seam-extlib`; run with `--fresh-world`.
 forceload add -32 -32 32 32
 !wait 2
@@ -29,6 +29,16 @@ scoreboard players get #silent ex.seam
 !expect has 0 [
 scoreboard players get #calls xl.calls
 !expect has 111 [
+# The result reaches a bound register after the call: `xl:inc` reads 5 and returns 6
+scoreboard players set $acc xl.io 5
+function ex:run_inc
+scoreboard players get $acc xl.io
+!expect has 6 [
+# Two calls in a product: 2 + 1 = 3, then 3 + 1 = 4, and 3 * 4 = 12
+scoreboard players set $acc xl.io 2
+function ex:run_inc_twice
+scoreboard players get $acc xl.io
+!expect has 12 [
 # The bare vanilla line still runs the function
 scoreboard players set $in xl.io 5
 function ex:bare

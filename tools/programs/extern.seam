@@ -1,12 +1,13 @@
 // Probe: `extern fn` (#35) and physical names `in "..."` (#85, D47) next
 // to a hand-written pack, `tools/packs/seam-extlib` (namespace `xl`). A
 // plain function, a function tag, a function that returns a value, one
-// that does not (its result is the 0 written before the call), and one
-// whose declared row needs an executor and a position; a register, a
-// counter, an objective and a tag of the other pack under Seam names, read
-// and written by expressions, a selector, a `when` guard, the constructor
-// and `on change`. `bare` calls a declared extern through its vanilla
-// line, which passes with a warning. Scenario: tools/scenarios/extern.txt.
+// that does not (its result is the 0 written before the call), one that
+// reads the register its result is assigned to, and one whose declared row
+// needs an executor and a position; a register, a counter, an objective
+// and a tag of the other pack under Seam names, read and written by
+// expressions, a selector, a `when` guard, the constructor and `on
+// change`. `bare` calls a declared extern through its vanilla line, which
+// passes with a warning. Scenario: tools/scenarios/extern.txt.
 namespace ex
 
 // The registers of the other pack: `$in` and `$out` in `xl.io`, and the
@@ -14,6 +15,8 @@ namespace ex
 score lib_in: int in "$in xl.io"
 score lib_out: int in "$out xl.io"
 score calls: int in "xl.calls"
+// A register the other pack's `xl:inc` reads and returns, plus one.
+score acc: int in "$acc xl.io"
 
 // What the scenario reads back.
 score doubled: int
@@ -27,6 +30,7 @@ extern fn xl:double() cost <= 2
 extern fn #xl:hooks() cost <= 4
 extern fn xl:answer() -> int cost <= 1
 extern fn xl:silent() -> int
+extern fn xl:inc() -> int cost <= 2
 extern fn xl:mark() as Probe at this cost <= 3
 
 entity Probe : minecraft:marker {
@@ -69,6 +73,16 @@ fn run_answer() cost <= 8 {
 fn run_silent() {
     silent = 5
     silent = xl:silent()
+}
+
+// The result reaches `acc` after the call, so `xl:inc` reads the value
+// `acc` had, and the second call of a product reads the first's write.
+fn run_inc() {
+    acc = xl:inc()
+}
+
+fn run_inc_twice() {
+    acc = xl:inc() * xl:inc()
 }
 
 fn mark_one() {
