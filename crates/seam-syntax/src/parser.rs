@@ -1439,10 +1439,19 @@ impl<'a> Parser<'a> {
         let Some(end) = self.extern_run(start) else {
             return false;
         };
-        let has_colon = self.tokens[start..end]
+        // A namespace holds neither `/` nor `..`: before the `:`, they are
+        // the operators of `a/ns:f()` and `0..ns:f()`, and the call starts
+        // after them.
+        let colon = self.tokens[start..end]
             .iter()
-            .any(|(token, _)| matches!(token, Token::Colon));
-        has_colon
+            .position(|(token, _)| matches!(token, Token::Colon));
+        let Some(colon) = colon else {
+            return false;
+        };
+        let operator_first = self.tokens[start..start + colon]
+            .iter()
+            .any(|(token, _)| matches!(token, Token::Slash | Token::DotDot));
+        !operator_first
             && matches!(self.tokens.get(end), Some((Token::LParen, _)))
             && !self.starts_line(end)
     }
@@ -3291,6 +3300,26 @@ mod tests {
         assert_eq!(callee(&stmts[4]), (false, "other:compute".to_owned()));
         assert_eq!(command(&stmts[5]), "function ns:x");
         assert_eq!(callee(&stmts[6]), (false, "tag:load".to_owned()));
+        // A namespace holds no `/` and no `..`: the call starts after them.
+        let stmts = body("for i in 0..o:u() { }\nx = a/o:f()");
+        let Stmt::ForRange { from, to, .. } = &stmts[0] else {
+            panic!("a range loop, got {:?}", stmts[0])
+        };
+        assert!(matches!(from, Expr::Int(0, _)));
+        assert!(
+            matches!(to, Expr::Call { callee, .. } if matches!(&**callee, Expr::Extern { id, .. } if id == "o:u"))
+        );
+        let Stmt::Assign {
+            value: Expr::Binary { lhs, rhs, .. },
+            ..
+        } = &stmts[1]
+        else {
+            panic!("a division, got {:?}", stmts[1])
+        };
+        assert!(matches!(&**lhs, Expr::Name(name) if name.name == "a"));
+        assert!(
+            matches!(&**rhs, Expr::Call { callee, .. } if matches!(&**callee, Expr::Extern { id, .. } if id == "o:f"))
+        );
         // A comment pasted from an mcfunction still gets its help.
         let source = "namespace t\nfn f() {\n# bs.math:sin()\n}\n";
         let errors = parse_text(source).expect_err("a `#` comment");
