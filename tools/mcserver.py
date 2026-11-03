@@ -54,6 +54,19 @@ passes when a line of the latest such block contains <text>, so output
 that comes later (`schedule`d work, a `tick` or `every` entry, an
 `await`) is checked by a `!wait` long enough for it and an `!expect`
 after the wait; a command sent before then would collect it instead.
+
+Time between steps is wall-clock time, not ticks: each command waits for
+its 0.4 s of quiet, so two consecutive commands land at least 8 ticks
+apart, and `!wait` sleeps. A scenario whose result depends on a count of
+ticks (a `schedule` delay, `every`, an `await` of a time, a coroutine)
+races this gap; with a short delay the scheduled work can run before the
+next line arrives, and the report shows a plausible wrong value (the
+Bookshelf schedule check read `cb_at_entity` 1 with 5 ticks, 0 with 40).
+Such a scenario starts with `tick freeze`: commands still run while the
+game is frozen, and scheduled work moves only on `tick step <n>`. A
+`tick step` returns before its ticks have run (20 a second), so a
+`!wait` longer than n / 20 s follows it before the results are read
+(`tools/scenarios/every.txt`, `sweep.txt`).
 """
 
 import hashlib
