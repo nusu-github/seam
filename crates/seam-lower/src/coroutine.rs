@@ -353,11 +353,7 @@ impl Lowerer<'_> {
                 self.note_objective(&counter);
                 self.lower_into(fx, &counter, from)?;
                 let condition = match self.const_int(fx, to) {
-                    Some(value) => Cond::ScoreMatches {
-                        holder: counter.holder.clone(),
-                        objective: counter.objective.clone(),
-                        range: seam_mc::range::int(Cmp::Lt, value),
-                    },
+                    Some(value) => super::expr::below(&counter, value),
                     None => {
                         // The bound outlives awaits too.
                         let bound = match &fx.entity_prefix {

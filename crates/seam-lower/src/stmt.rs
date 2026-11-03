@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 
 use super::contract::set_cond;
-use super::expr::{CallMode, Place, Value, World, add, operation, set};
+use super::expr::{CallMode, Place, Value, World, add, below, operation, set};
 use super::*;
 use super::{MacroArg, Marks};
 use seam_base::types::Ty;
@@ -655,11 +655,7 @@ impl Lowerer<'_> {
                 result?;
                 let mut commands = self.loop_body(fx, &marks, commands);
                 let condition = match &bound {
-                    Value::Const(value) => Cond::ScoreMatches {
-                        holder: counter.holder.clone(),
-                        objective: counter.objective.clone(),
-                        range: seam_mc::range::int(Cmp::Lt, *value),
-                    },
+                    Value::Const(value) => below(&counter, *value),
                     Value::Score(score) => Cond::ScoreCmp {
                         holder: counter.holder.clone(),
                         objective: counter.objective.clone(),

@@ -215,6 +215,42 @@ fn if_let_uses_a_flag_when_there_is_an_else() {
 }
 
 #[test]
+fn min_and_max_at_the_ends_of_the_32_bits_neither_wrap_nor_overflow() {
+    let program = |call: &str| {
+        format!("score g: int\nfn f() {{\n  score x: int = g\n  x = {call}\n  g = x\n}}\n")
+    };
+    // The bound that leaves every score as it is emits nothing.
+    insta::assert_snapshot!(function(&program("max(x, -2147483647 - 1)"), "f").join("\n"), @"
+    scoreboard players operation #f.x t.seam = #g t.seam
+    scoreboard players operation #g t.seam = #f.x t.seam
+    ");
+    insta::assert_snapshot!(function(&program("min(x, 2147483647)"), "f").join("\n"), @"
+    scoreboard players operation #f.x t.seam = #g t.seam
+    scoreboard players operation #g t.seam = #f.x t.seam
+    ");
+    // One step inside, the strict range reaches the end of the 32 bits.
+    insta::assert_snapshot!(function(&program("max(x, -2147483647)"), "f").join("\n"), @"
+    scoreboard players operation #f.x t.seam = #g t.seam
+    execute if score #f.x t.seam matches ..-2147483648 run scoreboard players set #f.x t.seam -2147483647
+    scoreboard players operation #g t.seam = #f.x t.seam
+    ");
+    insta::assert_snapshot!(function(&program("min(x, 2147483646)"), "f").join("\n"), @"
+    scoreboard players operation #f.x t.seam = #g t.seam
+    execute if score #f.x t.seam matches 2147483647.. run scoreboard players set #f.x t.seam 2147483646
+    scoreboard players operation #g t.seam = #f.x t.seam
+    ");
+    // A `for` that ends at the lowest score never runs, and its test parses.
+    insta::assert_snapshot!(function(
+            "fn f() { score n = 0\n for i in 0..(-2147483647 - 1) { n = n + i } }\n",
+            "f"
+        ).join("\n"), @"
+    scoreboard players set #f.n t.seam 0
+    scoreboard players set #f.i t.seam 0
+    execute if score #f.i t.seam < #f.i t.seam run function t:f.0
+    ");
+}
+
+#[test]
 fn loops_become_recursive_functions() {
     insta::assert_snapshot!(function(
             "fn f() { score n = 0\n for i in 0..3 { n = n + i } }\n",

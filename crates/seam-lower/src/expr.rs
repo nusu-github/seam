@@ -164,6 +164,17 @@ pub(super) fn matches(score: &Score, range: impl Into<String>) -> Cond {
     Cond::score_matches(score, range)
 }
 
+/// `counter < value`, the test of an integer-range `for` with a constant
+/// end. Below `-2147483648` lies no score, and vanilla refuses to read a
+/// range that ends there, so that bound tests the counter against itself,
+/// which never holds.
+pub(super) fn below(counter: &Score, value: i32) -> Cond {
+    match value {
+        i32::MIN => compare(counter, CmpOp::Lt, counter),
+        value => matches(counter, seam_mc::range::int(Cmp::Lt, value)),
+    }
+}
+
 fn compare(left: &Score, op: CmpOp, right: &Score) -> Cond {
     Cond::ScoreCmp {
         holder: left.holder.clone(),
@@ -753,12 +764,13 @@ impl Lowerer<'_> {
                 let bound = self.value(fx, &args[1])?;
                 let bound = self.int_value(fx, bound, args[1].span())?;
                 match bound {
+                    // `max(x, -2147483648)` and `min(x, 2147483647)` are `x`;
+                    // their strict ranges would lie beyond the 32 bits.
+                    Value::Const(i32::MIN) if is_max => {}
+                    Value::Const(i32::MAX) if !is_max => {}
                     Value::Const(bound) => {
-                        let range = if is_max {
-                            format!("..{}", bound - 1)
-                        } else {
-                            format!("{}..", bound + 1)
-                        };
+                        let cmp = if is_max { Cmp::Lt } else { Cmp::Gt };
+                        let range = seam_mc::range::int(cmp, bound);
                         let mut command = set(target, bound);
                         command.modifiers.push(Modifier::If(matches(target, range)));
                         fx.emit(command);
