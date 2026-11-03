@@ -517,7 +517,7 @@ impl Lowerer<'_> {
                 let then_commands = self.fork_body(fx, name, class, then)?;
                 match otherwise {
                     None => {
-                        self.fork(fx, modifiers, then_commands, class, *at, false);
+                        self.fork(fx, modifiers, then_commands, class, *at, false, None)?;
                         self.propagate(fx, marks);
                         Ok(())
                     }
@@ -555,23 +555,23 @@ impl Lowerer<'_> {
                 body,
             } => {
                 let world = self.world(fx, query)?;
-                if self.profile == Profile::Debug
-                    && let World::Selector(selector) = &world
-                {
-                    self.fork_assume_checks(fx, selector)?;
-                }
+                let recheck = matches!(world, World::Selector(_));
                 let mut modifiers = world.modifiers();
                 if *at {
                     modifiers.push(Modifier::At("@s".to_owned()));
                 }
                 let class = self.class_of(query);
                 let marks = fx.marks();
+                let start = fx.out.len();
                 let commands = self.fork_body(fx, name, class, body)?;
+                // The captures the body wrote in front of the fork wait for
+                // the recheck, whose clauses may call back into this function.
+                let ahead = recheck.then(|| fx.out.split_off(start));
                 // A `continue` in the body raises the flag and leaves the
                 // body function; each iteration starts with the flag
                 // cleared, and the fork clears it when it is done.
                 let continues = fx.continues > marks.continues;
-                self.fork(fx, modifiers, commands, class, *at, continues);
+                self.fork(fx, modifiers, commands, class, *at, continues, ahead)?;
                 if continues {
                     fx.emit(set(&fx.continued_flag(), 0));
                     fx.continues = marks.continues;
@@ -1362,6 +1362,12 @@ impl Lowerer<'_> {
     /// that is one call hoisted in front of the fork, so that the call can be
     /// inlined. With `clear_continue`, the body starts by clearing the
     /// continue flag, after the hoisting, so that each iteration starts afresh.
+    /// With `ahead`, the commands the body wrote in front of a fork over a
+    /// selector, a debug build first checks the function's `assume` clauses
+    /// on the fork's selector as the tests of a body of one command left it
+    /// (the cost check bounds that selector), then writes `ahead` and the
+    /// hoisted arguments, which a call in a clause could overwrite.
+    #[allow(clippy::too_many_arguments)]
     fn fork(
         &mut self,
         fx: &mut FnLower,
@@ -1370,15 +1376,33 @@ impl Lowerer<'_> {
         class: ClassId,
         at: bool,
         clear_continue: bool,
-    ) {
+        ahead: Option<Vec<Command>>,
+    ) -> Lowered<()> {
+        let mut arguments = Vec::new();
         if self.only_sets_arguments(&commands) {
             let call = commands.split_off(commands.len() - 1);
-            for command in std::mem::replace(&mut commands, call) {
-                fx.emit(command);
-            }
+            arguments = std::mem::replace(&mut commands, call);
         }
         if clear_continue {
             commands.insert(0, set(&fx.continued_flag(), 0));
+        }
+        let modifiers = match commands.as_mut_slice() {
+            [command] => guard::narrow_fork(modifiers, command),
+            _ => modifiers,
+        };
+        if let Some(ahead) = ahead {
+            if self.profile == Profile::Debug
+                && let Some(Modifier::As(selector)) = modifiers.first()
+            {
+                let selector = selector.clone();
+                self.fork_assume_checks(fx, &selector)?;
+            }
+            for command in ahead {
+                fx.emit(command);
+            }
+        }
+        for command in arguments {
+            fx.emit(command);
         }
         let row = Row {
             this: This::Entity(class),
@@ -1386,6 +1410,7 @@ impl Lowerer<'_> {
             dim: In::Any,
         };
         wrap(self, fx, modifiers, commands, row);
+        Ok(())
     }
 
     /// Whether `commands` are constant sets of the parameter registers of

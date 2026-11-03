@@ -73,8 +73,8 @@ impl Lowerer<'_> {
         for (key, coefficient) in &cost.terms {
             let mut product = i128::from(*coefficient);
             for selector in key {
-                match bounds.get(selector) {
-                    Some(bound) => product *= i128::from(*bound),
+                match seam_mir::cost::bound_of(&bounds, selector) {
+                    Some(bound) => product *= i128::from(bound),
                     None => {
                         if !unbounded.contains(selector) {
                             unbounded.push(selector.clone());

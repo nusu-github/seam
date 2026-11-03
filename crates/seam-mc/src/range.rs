@@ -65,9 +65,60 @@ pub fn between(low: Bound, low_strict: bool, high: Bound, high_strict: bool) -> 
     format!("{low}..{high}")
 }
 
+/// `low..high` with either end open, `n` when they meet. At least one end
+/// is given: vanilla reads `..` as no range at all.
+pub fn int_range(low: Option<i64>, high: Option<i64>) -> String {
+    match (low, high) {
+        (Some(low), Some(high)) if low == high => low.to_string(),
+        (low, high) => format!(
+            "{}..{}",
+            low.map_or(String::new(), |v| v.to_string()),
+            high.map_or(String::new(), |v| v.to_string())
+        ),
+    }
+}
+
+/// The ends of an int range as [`int_range`] writes it; `None` for text
+/// that is not one.
+pub fn parse_int_range(text: &str) -> Option<(Option<i64>, Option<i64>)> {
+    let end = |part: &str| -> Option<Option<i64>> {
+        if part.is_empty() {
+            Some(None)
+        } else {
+            part.parse().ok().map(Some)
+        }
+    };
+    match text.split_once("..") {
+        Some((low, high)) => {
+            let (low, high) = (end(low)?, end(high)?);
+            (low.is_some() || high.is_some()).then_some((low, high))
+        }
+        None => {
+            let value = text.parse().ok()?;
+            Some((Some(value), Some(value)))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn int_ranges_read_back() {
+        for (low, high, text) in [
+            (Some(1), None, "1.."),
+            (None, Some(-4), "..-4"),
+            (Some(3), Some(3), "3"),
+            (Some(-2), Some(7), "-2..7"),
+        ] {
+            assert_eq!(int_range(low, high), text);
+            assert_eq!(parse_int_range(text), Some((low, high)));
+        }
+        assert_eq!(parse_int_range(".."), None);
+        assert_eq!(parse_int_range("1.5.."), None);
+        assert_eq!(parse_int_range("x"), None);
+    }
 
     #[test]
     fn strict_int_bounds_move_by_one() {

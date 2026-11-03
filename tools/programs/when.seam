@@ -1,0 +1,103 @@
+// Probe: `when` guards and fork guard hoisting (#93, spec 3.5). A guarded
+// method called from a fork whose body is that call (the guard joins the
+// selector), from a fork whose argument is read per entity (the test stays
+// inside), as a value (the callee's `return 0`), and from a `function` line
+// of another pack (the callee's first line); a guarded free function; an
+// `if` whose `&&` moves in part. `inside` is the same fork with the test in
+// the body, the shape the hoisting replaces. Scenario: tools/scenarios/when.txt.
+namespace wh
+
+score ran: int
+score total: int
+score done: int
+
+entity Mark : minecraft:marker {
+    score f: int
+    score hits: int
+    tag off
+    tag seen
+
+    fn body() when f == 1 && !off {
+        hits += 1
+        ran += 1
+    }
+
+    fn body_inside() {
+        if f == 1 && !off {
+            hits += 1
+            ran += 1
+        }
+    }
+
+    fn worth() -> int when f == 1 {
+        return 5
+    }
+
+    fn add(n: int) when f == 1 {
+        hits += n
+    }
+}
+
+fn see() when f == 1 && !off as Mark {
+    seen = true
+}
+
+fn spawn() at {
+    for i in 0..100 {
+        summon Mark
+    }
+}
+
+fn hoisted() {
+    for m in @e[Mark] {
+        m.body()
+    }
+}
+
+fn inside() {
+    for m in @e[Mark] {
+        m.body_inside()
+    }
+}
+
+fn by_value() {
+    total = 0
+    for m in @e[Mark] {
+        total += m.worth()
+    }
+}
+
+fn per_entity() {
+    for m in @e[Mark] {
+        m.add(m.f)
+    }
+}
+
+fn partly() {
+    for m in @e[Mark] {
+        if m.f == 1 && m.hits % 2 == 0 {
+            m.hits += 10
+        }
+    }
+}
+
+fn see_all() {
+    for m in @e[Mark] {
+        see()
+    }
+}
+
+fn once() as Mark {
+    body()
+}
+
+// The fork, then a mark that the chain got to its end.
+fn measure_hoisted() {
+    hoisted()
+    done += 1
+}
+
+fn measure_inside() {
+    inside()
+    done += 1
+}

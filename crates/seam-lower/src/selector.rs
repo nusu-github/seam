@@ -2,6 +2,7 @@
 
 use super::*;
 use seam_mc::Bound;
+use seam_mc::selector::ScoreTest;
 use seam_syntax::ast::{BinaryOp, SelValue, SelectorArg};
 
 impl Lowerer<'_> {
@@ -78,6 +79,25 @@ impl Lowerer<'_> {
                 } => {
                     let lo = self.selector_bound(low)?;
                     let hi = self.selector_bound(high)?;
+                    // Vanilla refuses to read a range whose low end is above
+                    // its high end, and the function would not load; a
+                    // rotation's range wraps instead (`FloatDegrees`).
+                    let rotation = matches!(key.name.as_str(), "x_rotation" | "y_rotation");
+                    let end = |bound: Bound, strict: bool, step: f64| match bound {
+                        Bound::Int(value) if strict => f64::from(value) + step,
+                        Bound::Int(value) => f64::from(value),
+                        Bound::Float(value) => value,
+                    };
+                    if !rotation
+                        && end(lo, *low_op == BinaryOp::Lt, 1.0)
+                            > end(hi, *high_op == BinaryOp::Lt, -1.0)
+                    {
+                        return Err(self.error(
+                            key.span,
+                            "this selector matches no entity",
+                            "no value lies in this range",
+                        ));
+                    }
                     let range = seam_mc::range::between(
                         lo,
                         *low_op == BinaryOp::Lt,
@@ -114,9 +134,32 @@ impl Lowerer<'_> {
             }
         }
         if !scores.is_empty() {
-            parts.push(format!("scores={{{}}}", scores.join(",")));
+            let tests: Option<Vec<ScoreTest>> = scores
+                .iter()
+                .map(|entry| {
+                    let (objective, range) = entry.split_once('=')?;
+                    let (low, high) = seam_mc::range::parse_int_range(range)?;
+                    Some(ScoreTest {
+                        objective: objective.to_owned(),
+                        low,
+                        high,
+                    })
+                })
+                .collect();
+            // Each objective once: vanilla keeps only the last test of an
+            // objective written twice.
+            let arg = match tests {
+                Some(tests) => seam_mc::selector::scores_arg(&tests).ok_or_else(|| {
+                    self.error(
+                        span,
+                        "this selector matches no entity",
+                        "its score tests leave no value",
+                    )
+                })?,
+                None => format!("scores={{{}}}", scores.join(",")),
+            };
+            parts.push(arg);
         }
-        let _ = span;
         Ok(if parts.is_empty() {
             format!("@{var}")
         } else {

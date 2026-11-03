@@ -236,7 +236,8 @@ impl<'a> Lowerer<'a> {
     }
 
     /// In a debug build, the `assume count(<query>) <= k` checks of the
-    /// function, right before a fork over the same query.
+    /// function, right before a fork over the same query or a query that
+    /// narrows it, whose count it bounds too.
     pub(super) fn fork_assume_checks(&mut self, fx: &mut FnLower, selector: &str) -> Lowered<()> {
         let Some(reference) = fx.reference else {
             return Ok(());
@@ -248,7 +249,7 @@ impl<'a> Lowerer<'a> {
             .map(|checks| {
                 checks
                     .iter()
-                    .filter(|(assumed, _, _)| assumed == selector)
+                    .filter(|(assumed, _, _)| seam_mc::selector::narrows(selector, assumed))
                     .map(|(_, index, report)| (*index, *report))
                     .collect()
             })

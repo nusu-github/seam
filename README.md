@@ -93,7 +93,7 @@ on Player.kill of Boss {
 
 fn pulse() at
     assume count(@e[Boss, distance <= 10]) <= 8
-    cost <= 150
+    cost <= 160
 {
     for b in @e[Boss, distance <= 10] { b.hit(BASE_DAMAGE) }
 }

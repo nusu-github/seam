@@ -1,0 +1,346 @@
+---
+source: crates/seam/tests/examples.rs
+expression: packs(path)
+input_file: tools/programs/when.seam
+---
+######## release
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "wh:load"
+  ]
+}
+
+==> data/wh/function/by_value.0.mcfunction <==
+# wh:by_value.0  { this: Mark, at }
+execute store result score #by_value.$t0 wh.seam run function wh:mark/worth
+scoreboard players operation #total wh.seam += #by_value.$t0 wh.seam
+
+==> data/wh/function/by_value.mcfunction <==
+# wh:by_value  {}
+scoreboard players set #total wh.seam 0
+execute as @e[type=marker,tag=wh.Mark] run function wh:by_value.0
+
+==> data/wh/function/hoisted.mcfunction <==
+# wh:hoisted  {}
+execute as @e[type=marker,tag=wh.Mark,tag=!off,scores={f=1}] run function wh:mark/body
+
+==> data/wh/function/inside.mcfunction <==
+# wh:inside  {}
+execute as @e[type=marker,tag=wh.Mark] run function wh:mark/body_inside
+
+==> data/wh/function/load.mcfunction <==
+# wh:load  {}
+scoreboard objectives add f dummy
+scoreboard objectives add hits dummy
+scoreboard objectives add wh.seam dummy
+execute unless score #ran wh.seam = #ran wh.seam run scoreboard players set #ran wh.seam 0
+execute unless score #total wh.seam = #total wh.seam run scoreboard players set #total wh.seam 0
+execute unless score #done wh.seam = #done wh.seam run scoreboard players set #done wh.seam 0
+
+==> data/wh/function/mark/add.mcfunction <==
+# wh:mark/add  { this: Mark }
+execute unless score @s f matches 1 run return 0
+scoreboard players operation @s hits += #mark.add.n wh.seam
+
+==> data/wh/function/mark/attach.mcfunction <==
+# wh:mark/attach  { this: Mark }
+tag @s add wh.Mark
+execute unless score @s f = @s f run scoreboard players set @s f 0
+execute unless score @s hits = @s hits run scoreboard players set @s hits 0
+
+==> data/wh/function/mark/body.mcfunction <==
+# wh:mark/body  { this: Mark }
+execute unless entity @s[tag=!off,scores={f=1}] run return 0
+scoreboard players add @s hits 1
+scoreboard players add #ran wh.seam 1
+
+==> data/wh/function/mark/body_inside.0.mcfunction <==
+# wh:mark/body_inside.0  { this: Mark }
+scoreboard players add @s hits 1
+scoreboard players add #ran wh.seam 1
+
+==> data/wh/function/mark/body_inside.mcfunction <==
+# wh:mark/body_inside  { this: Mark }
+execute if score @s f matches 1 unless entity @s[tag=off] run function wh:mark/body_inside.0
+
+==> data/wh/function/mark/new.mcfunction <==
+# wh:mark/new  { this: Mark, at: this }
+tag @s add wh.Mark
+scoreboard players set @s f 0
+scoreboard players set @s hits 0
+
+==> data/wh/function/mark/worth.mcfunction <==
+# wh:mark/worth  { this: Mark }
+execute unless score @s f matches 1 run return 0
+return 5
+
+==> data/wh/function/measure_hoisted.mcfunction <==
+# wh:measure_hoisted  {}
+function wh:hoisted
+scoreboard players add #done wh.seam 1
+
+==> data/wh/function/measure_inside.mcfunction <==
+# wh:measure_inside  {}
+function wh:inside
+scoreboard players add #done wh.seam 1
+
+==> data/wh/function/once.mcfunction <==
+# wh:once  { this: Mark }
+execute if score @s f matches 1 unless entity @s[tag=off] run function wh:mark/body
+
+==> data/wh/function/partly.mcfunction <==
+# wh:partly  {}
+execute as @e[type=marker,tag=wh.Mark,scores={f=1}] if predicate {type:"minecraft:int_value_check",value:{type:"minecraft:floor_mod",left:{type:"minecraft:score",target:"this",score:"hits"},right:2},test:0} run scoreboard players add @s hits 10
+
+==> data/wh/function/per_entity.0.mcfunction <==
+# wh:per_entity.0  { this: Mark, at }
+scoreboard players operation #mark.add.n wh.seam = @s f
+execute if score @s f matches 1 run function wh:mark/add
+
+==> data/wh/function/per_entity.mcfunction <==
+# wh:per_entity  {}
+execute as @e[type=marker,tag=wh.Mark] run function wh:per_entity.0
+
+==> data/wh/function/see.mcfunction <==
+# wh:see  { this: Mark }
+execute unless entity @s[tag=!off,scores={f=1}] run return 0
+tag @s add seen
+
+==> data/wh/function/see_all.mcfunction <==
+# wh:see_all  {}
+execute as @e[type=marker,tag=wh.Mark,tag=!off,scores={f=1}] run function wh:see
+
+==> data/wh/function/spawn.0.mcfunction <==
+# wh:spawn.0  {}
+execute summon marker run function wh:mark/new
+scoreboard players add #spawn.i wh.seam 1
+execute if score #spawn.i wh.seam matches ..99 run function wh:spawn.0
+
+==> data/wh/function/spawn.mcfunction <==
+# wh:spawn  { at }
+scoreboard players set #spawn.i wh.seam 0
+execute if score #spawn.i wh.seam matches ..99 run function wh:spawn.0
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "wh (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}
+
+######## debug
+
+==> data/minecraft/tags/function/load.json <==
+{
+  "values": [
+    "wh:load"
+  ]
+}
+
+==> data/wh/function/_dbg/by_value.arith.mcfunction <==
+# wh:_dbg/by_value.arith  { this: Mark }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"by_value: total + m.worth() overflowed or divided by zero; the result is 0"}]
+
+==> data/wh/function/_dbg/mark.add.arith.mcfunction <==
+# wh:_dbg/mark.add.arith  { this: Mark }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"mark/add: hits + n overflowed or divided by zero; the result is 0"}]
+
+==> data/wh/function/_dbg/mark.body.arith.1.mcfunction <==
+# wh:_dbg/mark.body.arith.1  { this: Mark }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"mark/body: ran + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/wh/function/_dbg/mark.body.arith.mcfunction <==
+# wh:_dbg/mark.body.arith  { this: Mark }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"mark/body: hits + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/wh/function/_dbg/mark.body_inside.arith.1.mcfunction <==
+# wh:_dbg/mark.body_inside.arith.1  { this: Mark }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"mark/body_inside: ran + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/wh/function/_dbg/mark.body_inside.arith.mcfunction <==
+# wh:_dbg/mark.body_inside.arith  { this: Mark }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"mark/body_inside: hits + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/wh/function/_dbg/mark.unset.mcfunction <==
+# wh:_dbg/mark.unset  { this: Mark }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"Mark: a score field of this entity is unset; `summon Mark` sets them"},{"text":": f = "},{"score":{"name":"@s","objective":"f"}},{"text":", hits = "},{"score":{"name":"@s","objective":"hits"}}]
+return fail
+
+==> data/wh/function/_dbg/measure_hoisted.arith.mcfunction <==
+# wh:_dbg/measure_hoisted.arith  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"measure_hoisted: done + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/wh/function/_dbg/measure_inside.arith.mcfunction <==
+# wh:_dbg/measure_inside.arith  {}
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"measure_inside: done + 1 overflowed or divided by zero; the result is 0"}]
+
+==> data/wh/function/_dbg/partly.arith.1.mcfunction <==
+# wh:_dbg/partly.arith.1  { this: Mark }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"partly: m.hits + 10 overflowed or divided by zero; the result is 0"}]
+
+==> data/wh/function/_dbg/partly.arith.mcfunction <==
+# wh:_dbg/partly.arith  { this: Mark }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"partly: m.hits % 2 overflowed or divided by zero; the result is 0"}]
+
+==> data/wh/function/by_value.0.mcfunction <==
+# wh:by_value.0  { this: Mark, at }
+execute store result score #by_value.$t0 wh.seam run function wh:mark/worth
+execute store success score #by_value.$ok wh.seam store result score #total wh.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#total"},score:"wh.seam"},{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#by_value.$t0"},score:"wh.seam"}]}
+execute if score #by_value.$ok wh.seam matches 0 run function wh:_dbg/by_value.arith
+
+==> data/wh/function/by_value.mcfunction <==
+# wh:by_value  {}
+scoreboard players set #total wh.seam 0
+execute as @e[type=marker,tag=wh.Mark] run function wh:by_value.0
+
+==> data/wh/function/hoisted.mcfunction <==
+# wh:hoisted  {}
+execute as @e[type=marker,tag=wh.Mark,tag=!off,scores={f=1}] run function wh:mark/body
+
+==> data/wh/function/inside.mcfunction <==
+# wh:inside  {}
+execute as @e[type=marker,tag=wh.Mark] run function wh:mark/body_inside
+
+==> data/wh/function/load.mcfunction <==
+# wh:load  {}
+scoreboard objectives add f dummy
+scoreboard objectives add hits dummy
+scoreboard objectives add wh.seam dummy
+execute unless score #ran wh.seam = #ran wh.seam run scoreboard players set #ran wh.seam 0
+execute unless score #total wh.seam = #total wh.seam run scoreboard players set #total wh.seam 0
+execute unless score #done wh.seam = #done wh.seam run scoreboard players set #done wh.seam 0
+
+==> data/wh/function/mark/add.mcfunction <==
+# wh:mark/add  { this: Mark }
+execute unless score @s f matches 1 run return 0
+execute unless score @s f = @s f run return run function wh:_dbg/mark.unset
+execute unless score @s hits = @s hits run return run function wh:_dbg/mark.unset
+execute store success score #mark.add.$ok wh.seam store result score @s hits run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:"this",score:"hits"},{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#mark.add.n"},score:"wh.seam"}]}
+execute if score #mark.add.$ok wh.seam matches 0 run function wh:_dbg/mark.add.arith
+
+==> data/wh/function/mark/attach.mcfunction <==
+# wh:mark/attach  { this: Mark }
+tag @s add wh.Mark
+execute unless score @s f = @s f run scoreboard players set @s f 0
+execute unless score @s hits = @s hits run scoreboard players set @s hits 0
+
+==> data/wh/function/mark/body.mcfunction <==
+# wh:mark/body  { this: Mark }
+execute unless entity @s[tag=!off,scores={f=1}] run return 0
+execute unless score @s f = @s f run return run function wh:_dbg/mark.unset
+execute unless score @s hits = @s hits run return run function wh:_dbg/mark.unset
+execute store success score #mark.body.$ok wh.seam store result score @s hits run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:"this",score:"hits"},1]}
+execute if score #mark.body.$ok wh.seam matches 0 run function wh:_dbg/mark.body.arith
+execute store success score #mark.body.$ok wh.seam store result score #ran wh.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#ran"},score:"wh.seam"},1]}
+execute if score #mark.body.$ok wh.seam matches 0 run function wh:_dbg/mark.body.arith.1
+
+==> data/wh/function/mark/body_inside.0.mcfunction <==
+# wh:mark/body_inside.0  { this: Mark }
+execute store success score #mark.body_inside.$ok wh.seam store result score @s hits run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:"this",score:"hits"},1]}
+execute if score #mark.body_inside.$ok wh.seam matches 0 run function wh:_dbg/mark.body_inside.arith
+execute store success score #mark.body_inside.$ok wh.seam store result score #ran wh.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#ran"},score:"wh.seam"},1]}
+execute if score #mark.body_inside.$ok wh.seam matches 0 run function wh:_dbg/mark.body_inside.arith.1
+
+==> data/wh/function/mark/body_inside.mcfunction <==
+# wh:mark/body_inside  { this: Mark }
+execute unless score @s f = @s f run return run function wh:_dbg/mark.unset
+execute unless score @s hits = @s hits run return run function wh:_dbg/mark.unset
+execute if score @s f matches 1 unless entity @s[tag=off] run function wh:mark/body_inside.0
+
+==> data/wh/function/mark/new.mcfunction <==
+# wh:mark/new  { this: Mark, at: this }
+tag @s add wh.Mark
+scoreboard players set @s f 0
+scoreboard players set @s hits 0
+
+==> data/wh/function/mark/worth.mcfunction <==
+# wh:mark/worth  { this: Mark }
+execute unless score @s f matches 1 run return 0
+execute unless score @s f = @s f run return run function wh:_dbg/mark.unset
+execute unless score @s hits = @s hits run return run function wh:_dbg/mark.unset
+return 5
+
+==> data/wh/function/measure_hoisted.mcfunction <==
+# wh:measure_hoisted  {}
+function wh:hoisted
+execute store success score #measure_hoisted.$ok wh.seam store result score #done wh.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#done"},score:"wh.seam"},1]}
+execute if score #measure_hoisted.$ok wh.seam matches 0 run function wh:_dbg/measure_hoisted.arith
+
+==> data/wh/function/measure_inside.mcfunction <==
+# wh:measure_inside  {}
+function wh:inside
+execute store success score #measure_inside.$ok wh.seam store result score #done wh.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#done"},score:"wh.seam"},1]}
+execute if score #measure_inside.$ok wh.seam matches 0 run function wh:_dbg/measure_inside.arith
+
+==> data/wh/function/once.mcfunction <==
+# wh:once  { this: Mark }
+execute if score @s f matches 1 unless entity @s[tag=off] run function wh:mark/body
+
+==> data/wh/function/partly.0.mcfunction <==
+# wh:partly.0  { this: Mark }
+execute store success score #partly.$ok wh.seam store result score @s hits run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:"this",score:"hits"},10]}
+execute if score #partly.$ok wh.seam matches 0 run function wh:_dbg/partly.arith.1
+
+==> data/wh/function/partly.1.mcfunction <==
+# wh:partly.1  { this: Mark, at }
+execute store success score #partly.$ok wh.seam store result score #partly.$t0 wh.seam run compute default integer {type:"minecraft:floor_mod",left:{type:"minecraft:score",target:"this",score:"hits"},right:2}
+execute if score #partly.$ok wh.seam matches 0 run function wh:_dbg/partly.arith
+execute if score @s f matches 1 if score #partly.$t0 wh.seam matches 0 run function wh:partly.0
+
+==> data/wh/function/partly.mcfunction <==
+# wh:partly  {}
+execute as @e[type=marker,tag=wh.Mark] run function wh:partly.1
+
+==> data/wh/function/per_entity.0.mcfunction <==
+# wh:per_entity.0  { this: Mark, at }
+scoreboard players operation #mark.add.n wh.seam = @s f
+execute if score @s f matches 1 run function wh:mark/add
+
+==> data/wh/function/per_entity.mcfunction <==
+# wh:per_entity  {}
+execute as @e[type=marker,tag=wh.Mark] run function wh:per_entity.0
+
+==> data/wh/function/see.mcfunction <==
+# wh:see  { this: Mark }
+execute unless entity @s[tag=!off,scores={f=1}] run return 0
+tag @s add seen
+
+==> data/wh/function/see_all.mcfunction <==
+# wh:see_all  {}
+execute as @e[type=marker,tag=wh.Mark,tag=!off,scores={f=1}] run function wh:see
+
+==> data/wh/function/spawn.0.mcfunction <==
+# wh:spawn.0  {}
+execute summon marker run function wh:mark/new
+scoreboard players add #spawn.i wh.seam 1
+execute if score #spawn.i wh.seam matches ..99 run function wh:spawn.0
+
+==> data/wh/function/spawn.mcfunction <==
+# wh:spawn  { at }
+scoreboard players set #spawn.i wh.seam 0
+execute if score #spawn.i wh.seam matches ..99 run function wh:spawn.0
+
+==> pack.mcmeta <==
+{
+  "pack": {
+    "description": "wh (compiled by seam)",
+    "max_format": [
+      121,
+      0
+    ],
+    "min_format": [
+      121,
+      0
+    ]
+  }
+}

@@ -65,7 +65,7 @@ execute if score @s hp < #$old.hp ch.seam run scoreboard players add #drops ch.s
 scoreboard players operation #$old.pass_on ch.seam = @s ch.prev.pass_on
 scoreboard players operation @s ch.prev.pass_on = @s pass_on
 scoreboard players add #passes ch.seam 1
-execute as @e[type=zombie,tag=ch.Grunt] if score @s pass_on matches 0 run scoreboard players set @s pass_on 1
+execute as @e[type=zombie,tag=ch.Grunt,scores={pass_on=0}] run scoreboard players set @s pass_on 1
 
 ==> data/ch/function/grunt/change_phase_0.mcfunction <==
 # ch:grunt/change_phase_0  { this: Grunt, at: this }
@@ -457,7 +457,7 @@ scoreboard players operation #$old.pass_on ch.seam = @s ch.prev.pass_on
 scoreboard players operation @s ch.prev.pass_on = @s pass_on
 execute store success score #grunt.change_pass_on_0.$ok ch.seam store result score #passes ch.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#passes"},score:"ch.seam"},1]}
 execute if score #grunt.change_pass_on_0.$ok ch.seam matches 0 run function ch:_dbg/grunt.change_pass_on_0.arith
-execute as @e[type=zombie,tag=ch.Grunt] if score @s pass_on matches 0 run scoreboard players set @s pass_on 1
+execute as @e[type=zombie,tag=ch.Grunt,scores={pass_on=0}] run scoreboard players set @s pass_on 1
 
 ==> data/ch/function/grunt/change_phase_0.mcfunction <==
 # ch:grunt/change_phase_0  { this: Grunt, at: this }

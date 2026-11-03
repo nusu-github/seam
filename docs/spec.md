@@ -413,9 +413,9 @@ Every computation-side variable or field declares where it lives:
     integer result or boolean success (`1` or `0`) of a vanilla command. At the
     top level of a function body, `return result of <command>` compiles to a
     single `return run <command>` line.
-- **`when` guards and fork guard hoisting.**
-  A synchronous method or `as <Class>` free function may declare a guard clause
-  `when <expr>` before its context row:
+- **`when` guards.**
+  A synchronous method or `as <Class>` free function may declare a guard
+  `when <expr>` between its return type and its context row:
   ```seam
   entity Grunt : minecraft:zombie {
       score hp: int = 20
@@ -423,23 +423,42 @@ Every computation-side variable or field declares where it lives:
 
       fn attack() when hp > 0 && !stunned at this cost <= 12 { ... }
   }
+  fn rally() when hp <= 5 as Grunt { ... }
   ```
-  - `<expr>` must be a boolean combination (`&&`, `!`) of comparisons on `this`'s
-    `score` and `tag` fields—the forms representable in an entity selector
-    (`scores={...}`, `tag=...`, `tag=!...`). Other expressions belong in an `if`
-    inside the function body.
-  - When `<expr>` is false, the function body does not run and the call yields
-    `0` (`false` for `bool`). Unlike `requires` (which reports contract
-    violations in `--debug` builds), `when` is a normal runtime filter active in
-    both release and debug builds.
-  - **Selector hoisting on forks:** When a `for b in q` loop body is a single
-    call `b.f(...)` to a `when`-guarded function (with side-effect-free
-    arguments), or a single `if <cond> { ... }` statement whose condition
-    tests `b`'s `score` and `tag` fields, the compiler hoists those conditions
-    into the selector `q` (for example
-    `execute as @e[type=zombie,tag=ns.Grunt,scores={hp=1..},tag=!stunned] run ...`).
-    Any `assume count(q) <= k` bound declared on the enclosing function for the
-    base query `q` automatically applies to the narrowed selector `q[cond]`.
+  - `<expr>` is what an entity selector can test of `this`, joined by `&&`: a
+    `score` field (`hp`, or `this.hp`) compared with a constant by `==`, `<`,
+    `<=`, `>` or `>=`, a `bool` score field, a `tag` field, and `!` on a `tag`
+    field. Tests of one field intersect (`hp > 0 && hp <= 100`). A score that
+    was never set fails every test, as in a selector, so `!` on a score test,
+    `!=`, `||`, `nbt` fields, parameters, globals and calls are errors: write
+    those as an `if` in the body. A guard that no entity can pass is an error.
+  - When the guard fails, the body does not run and the call yields `0`
+    (`false` for `bool`, the first variant for an enum). A function that
+    returns `float` or `string` cannot have one, and neither can an `async fn`.
+    Unlike `requires` ([3.7](#_3-7-contracts)), which reports a violation in
+    `--debug` builds, `when` is part of the program in every build.
+  - The function's first line tests the guard (`execute unless ... run return 0`),
+    so a `function` command of another pack meets it too. A call whose result
+    is not used also tests it at the call, so that a failing entity does not
+    enter the function.
+- **Fork guards.**
+  `execute` applies each subcommand to every entity it has before the next, so a
+  fork whose body is one command tests every selected entity against that
+  command's conditions before the body runs for any of them. The compiler moves
+  the tests a selector can write (`scores=`, `tag=`, `tag=!` of the forked
+  entity) from such a command into the fork's selector, where an entity that
+  fails them costs no chain at all: a `for b in q { b.f(...) }` over a `when`
+  function with constant arguments, a `for b in q { if <cond> { ... } }`
+  without `else` (the side of an `&&` a selector can write moves, the rest
+  stays), and `attach`:
+  ```text
+  execute as @e[type=zombie,tag=ns.Grunt,tag=!stunned,scores={hp=1..}] run function ns:grunt/attack
+  ```
+  A selector with `limit` or `sort` keeps the tests outside, since it picks
+  among the entities that pass them. Because the tests come first, a body
+  that changes the tested field of another selected entity does not change
+  whether that entity runs; a fork body of two statements tests each entity
+  just before its turn.
 - **Control flow across blocks and forks.**
   - `return` is a compile error inside `for b in q { ... }` and `summon`
     bodies, which run for multiple entities or a newly created entity. Inside
@@ -480,6 +499,9 @@ bounds:
 - `invariant expr` — class invariant declared inside `entity T { ... }`.
 - `assume count(<query>) <= k` — bounds the cardinality of a selector for the
   static cost checker and checks that bound at runtime in `--debug` builds.
+  It bounds every selector that narrows `<query>` as well: `<query>` with more
+  `tag=` arguments, or with score tests inside its own, as a fork guard makes
+  it ([3.5](#_3-5-functions-calls-and-forks)).
 - `cost <= N` — static upper bound on the function's worst-case `chain` cost.
 
 Runtime contract checks are emitted in debug builds (`seam build --debug`) and
@@ -497,7 +519,7 @@ it mentions:
 | Unset `score` field or out-of-range `enum` field | Abandons call (`return fail`) | Abandons `start` | Not checked |
 | `requires` | Abandons call (`return fail`) | Abandons `start` | Not checked |
 | `invariant` on entry | Abandons call (`return fail`) | Abandons `start` | Reports only |
-| `assume` | Reports on entry and before each `for` over the query | Same | Same |
+| `assume` | Reports on entry and before each `for` over the query or a selector that narrows it | Same | Same |
 | `ensures` and `invariant` on exit | Reports | Not allowed / not checked | Not checked |
 | Arithmetic overflow, `/ 0`, or non-finite `float` ([3.4](#_3-4-values-and-locations)) | Reports, stores `0` / `0.0` | Reports, stores `0` / `0.0` | Reports, stores `0` / `0.0` |
 | `invariant` after `summon` or `attach` | Reports | Reports | Reports |
@@ -601,7 +623,9 @@ modifier that can match multiple entities (`as`, `at`, `positioned as`,
 `rotated as`, `facing entity`, and `on passengers`) multiplies the cost of the
 rest of its line by that selector's cardinality variable; selectors limited to
 at most one entity (`@s`, `@p`, `@n`, `@r`, or `limit = 1`) do not fork and add
-no variable.
+no variable. A fork whose tests moved into its selector ([3.5](#_3-5-functions-calls-and-forks))
+is counted over the narrowed selector, whose variable counts only the entities
+that pass: `cost ns:f = 2 + 4*|@e[type=zombie,tag=ns.Grunt,tag=!stunned,scores={hp=1..}]|`.
 
 A call to an undeclared `function` in another namespace, an undeclared `#tag`,
 or an unchecked command block that calls or forks has an unknown chain cost,
@@ -636,9 +660,10 @@ printed as `+ ?` (e.g. `6 + ?`). Declaring the target with `extern fn ... cost <
   When a command chain exceeds `max_command_sequence_length`, Minecraft stops the
   chain immediately without rolling back earlier writes. To minimize partial
   state updates on a truncated chain, the compiler emits generated guard checks
-  (`when` guards and `--debug` entry checks) at the start of a function before
-  any user statements, and emits generated state commits (`<class>/drop`,
-  coroutine program-counter and wake updates) at the end of the function. A
+  (the `when` guard, then the `--debug` entry checks) at the start of a function
+  before any user statements, and generated state commits last: coroutine
+  program-counter and wake updates at the end of each segment, a `<class>/drop`
+  right before the `kill` it belongs to. A
   scanned event settles its score before its handlers run instead (the reset, the
   generation and `leave`, the `on change` shadow), so that a body that kills the
   player or is cut short does not run again on the next tick. User statement order

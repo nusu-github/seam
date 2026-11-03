@@ -384,18 +384,41 @@ entry points with staggered phases (`1 + (k mod period)` ticks).
     self-recursive call reading the caller's own parameters, all arguments are
     evaluated into caller temporaries first and then copied into the callee's
     parameter registers.
-- **`when` guards and fork guard hoisting:**
-  - When a `for b in q { b.f(...) }` fork consists of a single call to a
-    `when`-guarded function with side-effect-free arguments, the `when`
-    conditions (`scores={...}`, `tag=...`, `tag=!...`) are merged directly into
-    the fork selector `q`. The same hoisting applies to `for b in q { if <cond> { ... } }`
-    when `<cond>` tests only `b`'s `score` and `tag` fields. In `cost_check`,
-    the narrowed selector retains a reference to its un-narrowed base query `q`
-    so `assume count(q) <= k` bounds apply without change.
-  - On non-fork call sites (`this.f()`), the call is guarded with
-    `execute if score @s ... if entity @s[tag=...] run function <ns>:<callee>`.
-    The function body also starts with `execute unless ... run return 0` so
-    direct external invocations respect the guard.
+- **`when` guards (spec 3.5):**
+  - The checker records a guard as selector tests of the executor
+    (`seam_check::GuardTest`): `Score { field, low, high }` with the tests of
+    one field intersected, and `Tag { field, set }`.
+  - The callee's first line, ahead of the `--debug` entry checks and the
+    block-return flag, is `execute unless score @s hp matches 1.. run return 0`
+    for one score test, `execute unless entity @s[tag=x]` (or `if entity` for
+    `!x`) for one tag, and `execute unless entity @s[tag=!x,scores={hp=1..}] run return 0`
+    for several, which fails when any test does.
+  - A call whose result is not used carries the tests as subcommands,
+    `execute if score @s hp matches 1.. unless entity @s[tag=x] run function <ns>:<callee>`,
+    after the call's own `as`/`on` hops, so `@s` is the callee's executor. A
+    call used as a value carries none: the callee's `return 0` is the result
+    (an `execute store` on a failed `if` would leave the target stale).
+- **Fork guards (`guard::narrow_fork`):**
+  - A fork `execute as <selector> [at @s] run <one command>` tests every selected
+    entity against the command's leading `if`/`unless` subcommands before it
+    runs the command for any (vanilla's `BuildContexts` applies each stage to
+    all sources), so `Lowerer::fork` moves those that test the executor and a
+    selector can write (`if score @s <obj> matches <range>`, `if|unless entity @s[tag=x]`)
+    into the selector: `seam_mc::selector::narrow` intersects each score test
+    with the selector's own and appends the tags. The scan keeps other pure
+    tests in place and stops at `if function` and raw tests, which may have an
+    effect. A selector with `limit` or `sort`, or of `@p`, `@n`, `@r` or `@s`,
+    is left alone.
+  - This covers a guarded call with constant arguments (whose argument sets
+    move in front of the fork first), an `if` without `else` over the entity's
+    fields, and `attach`'s tag test. A per-entity argument or a second
+    statement makes the body a function, and the test stays inside it.
+  - `assume count(q) <= k` bounds every selector `q'` that narrows `q`
+    (`seam_mc::selector::narrows`: `q`'s arguments, more `tag=` arguments, score
+    tests inside `q`'s). `seam_mir::cost::bound_of` takes a selector's own bound,
+    else the smallest bound of a selector it narrows, in `cost_check`, in
+    `Cost::substitute` for the tick report, and for the `--debug` recheck in
+    front of a fork.
 - **Recursion stack:**
   The compiler computes the strongly connected components (SCCs) of the call
   graph. Around any call edge that stays within an SCC, the *caller* pushes a

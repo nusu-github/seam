@@ -20,6 +20,7 @@ mod coroutine;
 mod cost_check;
 mod events;
 mod expr;
+mod guard;
 mod nbt;
 mod provider;
 mod recursion;
@@ -842,6 +843,10 @@ impl<'a> Lowerer<'a> {
         };
         let _ = result;
         self.change_old = None;
+        if let Some(tests) = self.checked.guard(reference) {
+            let line = guard::guard_return(tests);
+            self.program.functions[id.0].commands.insert(0, line);
+        }
     }
 
     /// `<class>/new`: the class tags, then every score field at its

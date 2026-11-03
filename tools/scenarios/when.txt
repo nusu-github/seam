@@ -1,0 +1,66 @@
+# `when` guards and fork guard hoisting (#93) on the vanilla server: 100 markers, 10 with `f = 1`, 2 of those tagged `off`. A one-call fork runs the body for the 8 that pass, another pack's `function` line meets the callee's first line, a failed guard's value is 0, an `if` whose `&&` moves in part, an argument read per entity, a guarded free function; under a limit of 100 the hoisted fork finishes and the same fork with its test inside the body is cut short.
+# Server: vanilla (`setup`). Pack: `cargo run -p seam-cli -- build tools/programs/when.seam -o target/seam-wh`, then `--pack target/seam-wh`; run with `--fresh-world`.
+forceload add -32 -32 32 32
+!wait 2
+kill @e[type=!player]
+execute positioned 0 -60 0 run function wh:spawn
+!wait 1
+execute if entity @e[type=marker,tag=wh.Mark]
+!expect Count: 100
+scoreboard players set @e[type=marker,tag=wh.Mark,limit=10] f 1
+tag @e[type=marker,tag=wh.Mark,scores={f=1},limit=2] add off
+# A one-call fork: the guard is in the selector, 8 run the body
+function wh:hoisted
+scoreboard players get #ran wh.seam
+!expect has 8
+execute if entity @e[type=marker,tag=wh.Mark,scores={hits=1}]
+!expect Count: 8
+# Another pack's call meets the callee's first line
+scoreboard players set #ran wh.seam 0
+execute as @e[type=marker,tag=wh.Mark] run function wh:mark/body
+scoreboard players get #ran wh.seam
+!expect has 8
+# A call from a function of the class tests the guard at the call
+execute as @e[type=marker,tag=wh.Mark] run function wh:once
+scoreboard players get #ran wh.seam
+!expect has 16
+# The value of a failed guard is 0: 10 markers pass `f == 1`
+function wh:by_value
+scoreboard players get #total wh.seam
+!expect has 50
+# `f == 1` moves into the selector, `hits % 2 == 0` stays: the 8 at 3 hits are odd, the 2 `off` ones have none, which reads as 0
+function wh:partly
+execute if entity @e[type=marker,tag=wh.Mark,scores={hits=3}]
+!expect Count: 8
+execute if entity @e[type=marker,tag=wh.Mark,scores={hits=10}]
+!expect Count: 2
+# An argument read per entity: the test stays inside, the 10 with `f == 1` add 1
+function wh:per_entity
+execute if entity @e[type=marker,tag=wh.Mark,scores={hits=4}]
+!expect Count: 8
+execute if entity @e[type=marker,tag=wh.Mark,scores={hits=11}]
+!expect Count: 2
+execute if entity @e[type=marker,tag=wh.Mark,scores={hits=1..}]
+!expect Count: 10
+# A guarded free function, from a fork and from another pack
+function wh:see_all
+execute if entity @e[type=marker,tag=seen]
+!expect Count: 8
+tag @e[type=marker] remove seen
+execute as @e[type=marker,tag=wh.Mark] run function wh:see
+execute if entity @e[type=marker,tag=seen]
+!expect Count: 8
+# Under a limit of 100 the hoisted fork reaches its end and the test inside the body does not
+gamerule max_command_sequence_length 100
+scoreboard players set #done wh.seam 0
+function wh:measure_hoisted
+scoreboard players get #done wh.seam
+!expect has 1
+function wh:measure_inside
+!expect Command execution stopped due to limit
+scoreboard players get #done wh.seam
+!expect has 1
+gamerule max_command_sequence_length 65536
+function wh:measure_inside
+scoreboard players get #done wh.seam
+!expect has 2

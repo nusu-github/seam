@@ -1309,6 +1309,7 @@ fn handlers(module: &Module, symbols: &mut Symbols, errors: &mut Vec<Diagnostic>
             is_async: false,
             params,
             ret: None,
+            guard: None,
             row: RowSyntax {
                 this: Some(decl.class.clone()),
                 at: Some(AtSyntax::This),

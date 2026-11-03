@@ -104,8 +104,28 @@ impl Cost {
     }
 }
 
+/// The bound of `selector` among `bounds`: its own, or else the smallest
+/// bound of a selector it narrows (`|q[c]| <= |q|`), as a fork over `q` is
+/// narrowed when the tests of its body move into its selector (spec 3.5).
+pub fn bound_of<'a>(
+    bounds: impl IntoIterator<Item = (&'a String, &'a u64)>,
+    selector: &str,
+) -> Option<u64> {
+    let mut narrowest: Option<u64> = None;
+    for (base, bound) in bounds {
+        if base == selector {
+            return Some(*bound);
+        }
+        if seam_mc::selector::narrows(selector, base) {
+            narrowest = Some(narrowest.map_or(*bound, |known| known.min(*bound)));
+        }
+    }
+    narrowest
+}
+
 impl Cost {
-    /// The cost with the selectors of `bounds` replaced by their bounds.
+    /// The cost with the selectors of `bounds` replaced by their bounds
+    /// ([`bound_of`]).
     pub fn substitute(&self, bounds: &BTreeMap<String, u64>) -> Cost {
         let mut out = Cost {
             constant: self.constant,
@@ -116,8 +136,8 @@ impl Cost {
             let mut coefficient = *value;
             let mut rest = Vec::new();
             for selector in key {
-                match bounds.get(selector) {
-                    Some(bound) => coefficient = coefficient.saturating_mul(*bound),
+                match bound_of(bounds, selector) {
+                    Some(bound) => coefficient = coefficient.saturating_mul(bound),
                     None => rest.push(selector.clone()),
                 }
             }
