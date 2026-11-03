@@ -2529,9 +2529,10 @@ Decision.
   `using_item`, `enter_block`, `slide_down_block`, `levitation`,
   `ride_entity_in_lava`), which revoke themselves and fire again. A call, an
   `await f()` and a `function` line (with `schedule function`) are edges. A
-  `start f()` is an edge to the coroutine's first segment, the code before the
-  first `await <time>` of its body that no condition or loop holds, which the
-  start function runs in the caller's chain. `every` of `20t` or more is a root
+  `start f()` and `await f()` are edges to the coroutine's first segment,
+  which runs in the caller's chain: the statements before the first `await`
+  of any kind, and inside a branch or loop that awaits, those before that
+  branch's own first `await`, as `coroutine.rs` splits the body. `every` of `20t` or more is a root
   of its own, which runs at most once a second.
 - An access is a selector with `nbt = ...`, the entity target of `data
   get|merge|modify|remove entity`, `data modify ... from entity`, `execute

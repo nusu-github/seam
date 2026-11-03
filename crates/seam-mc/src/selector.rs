@@ -125,6 +125,7 @@ pub fn scans_world(selector: &str) -> bool {
 /// assert!(!has_nbt("@e[tag=x,name=\"nbt=\"]"));
 /// assert!(!has_nbt("@a[name='a,nbt=1']"));
 /// assert!(has_nbt("@a[name='{',nbt={a:1b}]"));
+/// assert!(!seam_mc::selector::scans_world("@e[name=\\'x\\',limit=1]"));
 /// assert!(!has_nbt("@a"));
 /// ```
 pub fn has_nbt(selector: &str) -> bool {
@@ -452,7 +453,9 @@ fn split_top_level(text: &str) -> Vec<&str> {
     while i < bytes.len() {
         let quoted = quote.is_some();
         match bytes[i] {
-            b'\\' if quoted => i += 1,
+            // An escape outside a string is the selector still escaped as
+            // the text of an SNBT or JSON string holds it.
+            b'\\' => i += 1,
             b'"' | b'\'' if quote == Some(bytes[i]) => quote = None,
             b'"' | b'\'' if !quoted => quote = Some(bytes[i]),
             b'{' | b'[' if !quoted => depth += 1,

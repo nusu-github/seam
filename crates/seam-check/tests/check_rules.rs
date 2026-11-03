@@ -1534,6 +1534,33 @@ fn a_started_coroutine_pays_for_its_first_segment_in_the_caller() {
 }
 
 #[test]
+fn a_start_runs_only_what_comes_before_each_branch_awaits() {
+    // As the lowering splits a coroutine: after an `await` of any kind, in a
+    // loop or a branch, and inside an awaited coroutine after its own wait.
+    for body in [
+        "entity Hero : Player { async fn g() { while true { await 20t\n data get entity @s SelectedItem } } }\ntick { for h in @a[Hero] { start h.g() } }\n",
+        "entity Hero : Player { score c: int\n async fn g() { if c > 0 { await 20t } else { await 40t }\n data get entity @s SelectedItem } }\ntick { for h in @a[Hero] { start h.g() } }\n",
+        "entity Hero : Player { async fn g() { await until true\n data get entity @s SelectedItem } }\ntick { for h in @a[Hero] { start h.g() } }\n",
+        "entity Hero : Player { async fn g() { await 0t\n data get entity @s SelectedItem } }\ntick { for h in @a[Hero] { start h.g() } }\n",
+        "entity Hero : Player { async fn w() { await 5t\n data get entity @s Inventory }\n async fn g() { await w() } }\ntick { for h in @a[Hero] { start h.g() } }\n",
+    ] {
+        assert_eq!(diagnosed(body), "", "{body}");
+    }
+    // Before the wait, in the first iteration or in the awaited coroutine,
+    // the read runs in the caller's chain.
+    for body in [
+        "entity Hero : Player { async fn g() { while true { data get entity @s SelectedItem\n await 1t } } }\ntick { for h in @a[Hero] { start h.g() } }\n",
+        "entity Hero : Player { score c: int\n async fn g() { if c > 0 { data get entity @s SelectedItem\n await 20t } } }\ntick { for h in @a[Hero] { start h.g() } }\n",
+        "entity Hero : Player { async fn w() { data get entity @s Inventory\n await 5t }\n async fn g() { await w() } }\ntick { for h in @a[Hero] { start h.g() } }\n",
+    ] {
+        assert!(
+            diagnosed(body).starts_with("error: a player's NBT is serialized every tick here"),
+            "{body}"
+        );
+    }
+}
+
+#[test]
 fn the_forms_that_serialize_a_player_in_per_tick_code() {
     let error = "error: a player's NBT is serialized every tick here";
     for body in [
@@ -1565,4 +1592,17 @@ fn an_nbt_field_cannot_be_tested_by_a_selector() {
         "entity Mage : minecraft:evoker { nbt mana: int }\ntick { for m in @e[Mage, mana > 1] { say hi } }\n",
         "`mana` is an `nbt` field, which a selector cannot test",
     );
+}
+
+#[test]
+fn a_spliced_selector_with_arguments_is_the_spliced_entity() {
+    // `${b}[...]` names `b`, not the executor whose placeholder is `@s` too.
+    let mob = diagnosed(
+        "entity Hero : Player { score xp: int }\ntick { for b in @e[Boss] { for h in @a[Hero] { execute if entity ${b}[nbt={a:1b}] } } }\n",
+    );
+    assert!(mob.starts_with("warning: an entity's NBT"), "{mob}");
+    let player = diagnosed(
+        "entity Hero : Player { score xp: int }\ntick { for h in @a[Hero] { for b in @e[Boss] { data get entity ${h}[tag=x] SelectedItem } } }\n",
+    );
+    assert!(player.starts_with("error: a player's NBT"), "{player}");
 }

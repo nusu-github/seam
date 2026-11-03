@@ -392,10 +392,12 @@ Every computation-side variable or field declares where it lives:
     `on Player.stat` handler (which can fire on consecutive ticks), and every
     function they call, directly, through `await f()`, or through a `function`
     line of a vanilla command (`schedule function` included). A `start f()`
-    runs the coroutine's first segment, up to the first `await <time>` of its
-    body that no condition or loop holds, in the caller's chain, so that
-    segment is per-tick code when the `start` is; its later segments run in
-    chains of their own. An action handler on a trigger the game tests on every
+    runs the coroutine's first segment in the caller's chain, so that segment
+    is per-tick code when the `start` is: the statements before the first
+    `await` of any kind, and inside a branch or loop that awaits, those before
+    that branch's own first `await`, as the lowering splits the coroutine
+    (3.8). An `await f()` runs `f`'s first segment the same way. The later
+    segments run in chains of their own. An action handler on a trigger the game tests on every
     tick of a player (`minecraft:tick`, `location`, `using_item`,
     `enter_block`, `slide_down_block`, `levitation`, `ride_entity_in_lava`)
     is per-tick code too, since it revokes itself and fires again on the next

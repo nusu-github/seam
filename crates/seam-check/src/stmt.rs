@@ -10,10 +10,18 @@ impl Checker {
     /// Check a block in a new scope; returns the row that holds after it.
     pub(super) fn block(&mut self, cx: &mut FnCtx, row: Row, block: &Block) -> Row {
         cx.push_scope(row.at == At::This, true, false);
+        // The first segment of a coroutine ends at the first statement
+        // that awaits, as the lowering splits it; inside that statement,
+        // each branch runs up to its own first await.
+        let first = cx.first;
         let mut row = row;
         for stmt in &block.stmts {
             row = self.stmt(cx, row, stmt);
+            if stmt.awaits() {
+                cx.first = false;
+            }
         }
+        cx.first = first;
         cx.pop();
         row
     }

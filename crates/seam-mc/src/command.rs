@@ -583,7 +583,12 @@ impl Scan<'_> {
     /// the selector itself.
     fn whose(&self, range: Range<usize>, executor: &NbtTarget) -> NbtTarget {
         let text = &self.line[range.clone()];
-        if !self.is_splice(&range) && (text == "@s" || text.starts_with("@s[")) {
+        // `${b}[...]` stands for `b`, whose placeholder is `@s` too.
+        let spliced = self
+            .spliced
+            .iter()
+            .any(|s| s.start <= range.start && range.start < s.end);
+        if !spliced && (text == "@s" || text.starts_with("@s[")) {
             executor.clone()
         } else {
             NbtTarget::Selector(range)

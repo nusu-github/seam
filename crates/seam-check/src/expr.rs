@@ -596,11 +596,11 @@ impl Checker {
             }
         };
         self.calls.insert(span, CallTarget::Fn(reference));
-        // `start` runs the coroutine up to its first wait in this chain;
-        // `cancel` runs none of it.
+        // `start` and `await` run the coroutine up to its first wait in
+        // this chain; `cancel` runs none of it.
         match mode {
-            CallMode::Plain | CallMode::Await => self.note_call(cx, reference, span, false),
-            CallMode::Start => self.note_call(cx, reference, span, true),
+            CallMode::Plain => self.note_call(cx, reference, false),
+            CallMode::Start | CallMode::Await => self.note_call(cx, reference, true),
             CallMode::Cancel => {}
         }
         let info = self.symbols.function(reference).clone();
@@ -1282,7 +1282,9 @@ impl Checker {
                         "`{name}` is an `nbt` field, which a selector cannot test"
                     ))
                     .with_label(key.span, "kept in the entity's record, not in a score")
-                    .with_help(format!("test it in the body: `if b.{name} ... {{ }}`")),
+                    .with_help(format!(
+                        "bind the entity and test it in the body: `for e in @e[...] {{ if e.{name} ... }}`"
+                    )),
                 );
                 return;
             }
@@ -1453,7 +1455,7 @@ impl Checker {
                 let spliced_type = |range: &std::ops::Range<usize>| {
                     placed
                         .iter()
-                        .position(|(new, _)| new.start <= range.start && range.end <= new.end)
+                        .position(|(new, _)| new.start <= range.start && range.start < new.end)
                         .and_then(|index| types[index].clone())
                 };
                 self.command_nbt(cx, row.this, &text, &needs.nbt, spliced_type, span_of);
@@ -1654,7 +1656,7 @@ impl Checker {
                 self.error(diagnostic);
                 continue;
             };
-            self.note_call(cx, reference, span, false);
+            self.note_call(cx, reference, false);
             let callee = self.symbols.function(reference);
             let callee_row = callee.row.clone();
             let shown = match callee.class {

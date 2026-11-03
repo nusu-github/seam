@@ -67,6 +67,7 @@ impl Checker {
             price,
             span,
             field,
+            first: cx.first,
         });
     }
 
@@ -84,12 +85,12 @@ impl Checker {
 
     /// A call that runs the callee as part of the current unit, or, for a
     /// `start`, the callee's first segment.
-    pub(crate) fn note_call(&mut self, cx: &FnCtx, callee: FnRef, span: Span, start: bool) {
+    pub(crate) fn note_call(&mut self, cx: &FnCtx, callee: FnRef, start: bool) {
         if cx.unit != Unit::Other {
             self.call_edges.push(CallEdge {
                 from: cx.unit,
                 to: callee,
-                span,
+                first: cx.first,
                 start,
             });
         }
@@ -187,12 +188,6 @@ impl Checker {
         if sites.is_empty() {
             return;
         }
-        // Whether a span of `function` lies in its first segment.
-        let first = |function: FnRef, span: Span| {
-            self.first_wait
-                .get(&function)
-                .is_none_or(|wait| span.start < *wait)
-        };
         let mut callees: HashMap<Unit, Vec<Unit>> = HashMap::new();
         let mut units: Vec<Unit> = Vec::new();
         for edge in &edges {
@@ -204,7 +199,7 @@ impl Checker {
             callees.entry(edge.from).or_default().push(to);
             // What a coroutine calls in its first segment, `start` runs too.
             if let Unit::Fn(function) = edge.from
-                && first(function, edge.span)
+                && edge.first
             {
                 callees.entry(Unit::Start(function)).or_default().push(to);
             }
@@ -240,7 +235,7 @@ impl Checker {
         let via = |site: &PriceSite| -> Option<(Heat, Unit)> {
             let own = reached.get(&site.unit).map(|(heat, _)| (*heat, site.unit));
             let started = match site.unit {
-                Unit::Fn(function) if first(function, site.span) => {
+                Unit::Fn(function) if site.first => {
                     let unit = Unit::Start(function);
                     reached.get(&unit).map(|(heat, _)| (*heat, unit))
                 }
