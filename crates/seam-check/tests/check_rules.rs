@@ -451,6 +451,12 @@ fn an_execute_prefix_provides_its_own_context() {
         "fn f() { tellraw @a {\"selector\":\"@s\"} }\n",
         "needs an executor, but `f` has none",
     );
+    // In a single-quoted SNBT string as well (#246).
+    rejects(
+        "fn f() { tellraw @a {selector:'@s'} }\n",
+        "needs an executor, but `f` has none",
+    );
+    accepts("fn f() { tellraw @a {text:'@s'} }\n");
     // The label points at the word that raised the requirement.
     let output = rendered("fn f() { execute as @e[type=zombie] run tp @s ~ ~1 ~ }\n");
     assert!(

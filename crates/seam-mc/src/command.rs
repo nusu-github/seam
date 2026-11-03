@@ -253,16 +253,29 @@ pub fn words(line: &str) -> Vec<Word<'_>> {
     words
 }
 
-/// The parts of a word outside double quotes, each with its byte offset,
+/// The parts of a word outside quoted strings, each with its byte offset,
 /// and, when `resolved` is set, the quoted strings that a text component
-/// resolves against the executor (the values of the [`RESOLVED_KEYS`]).
+/// resolves against the executor (the values of the [`RESOLVED_KEYS`]). A
+/// single quote opens a string where SNBT would have one, as in [`words`].
 fn visible(word: &str, resolved: bool) -> Vec<(usize, &str)> {
     let bytes = word.as_bytes();
     let mut parts = Vec::new();
     let mut piece_start = 0;
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i] != b'"' {
+        let quote = bytes[i];
+        let opens = match quote {
+            b'"' => true,
+            b'\'' => {
+                i == 0
+                    || matches!(
+                        bytes[i - 1],
+                        b' ' | b'\t' | b'[' | b'{' | b',' | b':' | b'='
+                    )
+            }
+            _ => false,
+        };
+        if !opens {
             i += 1;
             continue;
         }
@@ -271,7 +284,7 @@ fn visible(word: &str, resolved: bool) -> Vec<(usize, &str)> {
         }
         let open = i;
         let mut close = open + 1;
-        while close < bytes.len() && bytes[close] != b'"' {
+        while close < bytes.len() && bytes[close] != quote {
             if bytes[close] == b'\\' {
                 close += 1;
             }
@@ -308,9 +321,9 @@ fn key_before(word: &str, quote: usize) -> Option<&str> {
     if i == 0 {
         return None;
     }
-    if bytes[i - 1] == b'"' {
+    if matches!(bytes[i - 1], b'"' | b'\'') {
         let end = i - 1;
-        let start = word[..end].rfind('"')?;
+        let start = word[..end].rfind(char::from(bytes[end]))?;
         return Some(&word[start + 1..end]);
     }
     let end = i;
@@ -1001,6 +1014,33 @@ mod tests {
         // is not read.
         assert!(at("kill @e[name=\"a b\",distance=..3]"));
         assert!(!this("kill @e[name=\"@s\"]"));
+        assert!(!this("kill @e[name='@s']"));
+    }
+
+    #[test]
+    fn a_single_quoted_snbt_string_is_read_as_a_double_quoted_one() {
+        // #246: SNBT and 26.3's components take either quote.
+        assert!(this("tellraw @a {selector:'@s'}"));
+        assert!(this("tellraw @a {'selector':'@s'}"));
+        assert!(this("tellraw @a {entity:'@s',nbt:'x'}"));
+        assert!(at("tellraw @a {block:'~ ~ ~',nbt:'x'}"));
+        assert!(at("tellraw @a {selector:'@e[distance=..3]'}"));
+        // A `text` value is text, and an apostrophe inside a word opens no
+        // string.
+        assert_eq!(needs("tellraw @a {text:'@s'}"), Needs::default());
+        assert_eq!(needs("tellraw @a {text:'it''s @s'}"), Needs::default());
+        assert_eq!(needs("tellraw @a {text:\"it's\",x:'@s'}"), Needs::default());
+        // The NBT price tag sees a selector in either quote (#136).
+        assert_eq!(
+            nbt("tellraw @a {selector:'@a[nbt={OnGround:1b}]'}"),
+            [(
+                "@a[nbt={OnGround:1b}]",
+                selector(
+                    "tellraw @a {selector:'@a[nbt={OnGround:1b}]'}",
+                    "@a[nbt={OnGround:1b}]"
+                )
+            )]
+        );
     }
 
     #[test]
