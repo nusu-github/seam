@@ -927,7 +927,17 @@ the error names the call and asks for `cost <= N` on the declaration.
 - **Load order.** Minecraft runs `#minecraft:load` entries in data pack order.
   `load` sees another pack initialized only if that pack is ordered before the
   Seam pack in the world; therefore, `load` should not call functions of other
-  packs (`tick`, `every`, and regular functions may).
+  packs (`tick`, `every`, and regular functions may). The server sets the
+  order of a fresh install: a pack it finds in the world's `datapacks` folder
+  for the first time is enabled and appended after the packs already enabled,
+  and several new packs are appended in ascending order of their
+  `file/<name>`. level.dat then keeps each enabled pack's position, so
+  restarts and packs added later do not move it (measured with
+  `tools/scenarios/bookshelf.txt`, which prints `datapack list` and records
+  which `load` ran first). On a fresh world a pack therefore
+  loads before the Seam pack when its file name sorts first; on an existing
+  world only `datapack enable ... before|after ...` moves it (the three steps
+  under **Stable public names**).
 - **Stable public names.**
   - Free function `fn f()` → `<ns>:f`
   - Method `fn hit()` on `entity Boss` → `<ns>:boss/hit` (class name in

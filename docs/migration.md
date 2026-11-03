@@ -132,6 +132,11 @@ fn boss_died() as Boss at this cost <= 35 {
   objective that loses only the other pack's display name. For an objective
   the other pack creates with a criterion (`deathCount`, a statistic), it stays
   `dummy` for good and never counts. Order that pack before the Seam pack.
+  The server appends a pack it finds for the first time after the packs
+  already enabled, several new packs in ascending order of their
+  `file/<name>`, and level.dat keeps that position across restarts and later
+  additions (`tools/scenarios/bookshelf.txt`). On a fresh world, name the
+  files so that the other pack sorts first.
   An installed pack is already enabled, and `datapack enable ... before ...`
   refuses it, so: `/datapack disable "file/<pack>"`, then
   `/scoreboard objectives remove <obj>` if Seam already created it, then
