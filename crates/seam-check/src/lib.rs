@@ -842,12 +842,10 @@ impl Checker {
 }
 
 impl Checker {
-    /// Async recursion (3.8): an awaited coroutine is inlined into its
-    /// caller, so a chain of `await f()` that comes back to its start
-    /// would inline a function into itself. Reported once per function,
-    /// at the `await` that closes the cycle.
     /// `await f()` inlines `f` into the caller's instance (3.8), so the
     /// `poll every` of `f` does not apply to it; the caller's does (D49).
+    /// One warning per `await` of a `poll every` coroutine from a
+    /// coroutine without it.
     fn awaited_polls(&mut self) {
         let edges = self.await_edges.clone();
         for (from, to, span) in edges {
@@ -867,6 +865,10 @@ impl Checker {
         }
     }
 
+    /// Async recursion (3.8): an awaited coroutine is inlined into its
+    /// caller, so a chain of `await f()` that comes back to its start
+    /// would inline a function into itself. Reported once per function,
+    /// at the `await` that closes the cycle.
     fn async_cycles(&mut self) {
         let edges = std::mem::take(&mut self.await_edges);
         // The graph of `await`s: a node per coroutine, an edge per `await f()`.
