@@ -137,8 +137,18 @@ impl Eval<'_> {
             }),
             Expr::Bool(value, _) => Ok(Const::Int(i32::from(*value))),
             // Kept as written until an operation rounds it, so that a
-            // literal prints as the source has it.
-            Expr::Float(value, _) => Ok(Const::Float(*value)),
+            // literal prints as the source has it; one beyond the `f32`
+            // range would be infinite in the game.
+            Expr::Float(value, span) => {
+                if (*value as f32).is_finite() {
+                    Ok(Const::Float(*value))
+                } else {
+                    Err(EvalError::Invalid(
+                        *span,
+                        "this `float` literal is outside the `f32` range".to_owned(),
+                    ))
+                }
+            }
             Expr::Str(text, _) => Ok(Const::Str(text.clone())),
             Expr::Name(ident) => (self.name)(&ident.name).ok_or(EvalError::Unknown),
             Expr::Field { base, name: field } => match &**base {

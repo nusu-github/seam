@@ -194,9 +194,10 @@ struct FnLower {
     /// How many macro functions this function made: `<function>.m<n>`.
     macros: u32,
     /// Nesting of the `const for` copies being lowered (#18), and how many
-    /// copies of the current statement the nest makes.
+    /// copies of each `const for` body the current nest has made, by the
+    /// loop's span.
     unrolling: u32,
-    copies: i64,
+    copies: HashMap<Span, i64>,
 }
 
 /// Where a splice of a vanilla command stands (design 3.11, #16): in the
@@ -261,7 +262,7 @@ impl FnLower {
             in_macro: false,
             macros: 0,
             unrolling: 0,
-            copies: 1,
+            copies: HashMap::new(),
         }
     }
 
@@ -503,6 +504,12 @@ struct Lowerer<'a> {
     /// clause's index among the function's `assume`s, and its report.
     assume_checks: HashMap<FnRef, Vec<(String, usize, FnId)>>,
     errors: Vec<Diagnostic>,
+    /// The expressions of constants that failed to fold in the current
+    /// copy of a `const for` (#18), for `block` to report.
+    fold_errors: std::cell::RefCell<Vec<(Span, String)>>,
+    /// The index in `errors` of a `const for` nest's copy limit, which no
+    /// copy's note applies to.
+    nest_limit: Option<usize>,
 }
 
 impl<'a> Lowerer<'a> {
@@ -543,6 +550,8 @@ impl<'a> Lowerer<'a> {
             coroutine_resets: Vec::new(),
             assume_checks: HashMap::new(),
             errors: Vec::new(),
+            fold_errors: std::cell::RefCell::new(Vec::new()),
+            nest_limit: None,
         }
     }
 
@@ -1189,22 +1198,39 @@ impl<'a> Lowerer<'a> {
     /// body once, could not fold. Outside unrolled code nothing folds here
     /// that the checker did not fold, so the output of a program without
     /// `const for` does not depend on this.
+    ///
+    /// An expression of constants that has no value in this copy (an
+    /// overflow, a division by zero, a result that is not finite) is an
+    /// error of the copy, whatever position it stands in: it is recorded,
+    /// and `block` reports it in place of whatever the statement lowered
+    /// to, never as a run-time value.
     fn fold_in(&self, fx: &FnLower, expr: &Expr) -> Result<Const, EvalError> {
+        let result = self.fold_raw(fx, expr);
+        if let Err(EvalError::Invalid(span, message)) = &result {
+            let mut failed = self.fold_errors.borrow_mut();
+            if !failed.iter().any(|(s, m)| s == span && m == message) {
+                failed.push((*span, message.clone()));
+            }
+        }
+        result
+    }
+
+    /// `fold_in` without recording a failure.
+    fn fold_raw(&self, fx: &FnLower, expr: &Expr) -> Result<Const, EvalError> {
         if fx.unrolling == 0 {
             return Err(EvalError::Unknown);
         }
         let symbols = &self.checked.symbols;
         seam_check::eval(
             expr,
+            // As the checker's `const_eval` resolves a name: a local, then
+            // a global constant (a constant wins over a field of the same
+            // name there too).
             &|name| match fx.lookup(name) {
                 Some(Var::Const(value)) => Some(Const::Int(*value)),
                 Some(Var::ConstFloat(value)) => Some(Const::Float(*value)),
                 Some(Var::ConstStr(text)) => Some(Const::Str(text.clone())),
                 Some(_) => None,
-                // A field of the executor or a global comes before a
-                // constant, as in `name_value`.
-                None if self.this_field(fx, name).is_some() => None,
-                None if symbols.global_named(name).is_some() => None,
                 None => symbols.const_named(name).and_then(|c| c.value.clone()),
             },
             &|prefix, variant| {
@@ -1225,7 +1251,7 @@ impl<'a> Lowerer<'a> {
         if let Some(value) = self.checked.const_at(expr.span()) {
             return Ok(value.clone());
         }
-        match self.fold_in(fx, expr) {
+        match self.fold_raw(fx, expr) {
             Ok(value) => Ok(value),
             Err(EvalError::Invalid(span, message)) => Err(self.error(span, message, "here")),
             Err(EvalError::Unknown) => {
@@ -1336,6 +1362,7 @@ impl<'a> Lowerer<'a> {
             index += 1;
         }
         out.push_str(&command.text[from..]);
+        self.recheck_copy(fx, command, &out, span)?;
         Ok((out, after))
     }
 
@@ -1471,7 +1498,15 @@ impl<'a> Lowerer<'a> {
                 _ => Rendered::Component(json!({"selector": selector})),
             });
         }
-        Ok(match self.value(fx, &splice.expr)? {
+        // A constant the checker folded is its text, `float` arithmetic
+        // and built-ins included (#18).
+        let value = match self.checked.const_at(splice.expr.span()) {
+            Some(Const::Int(value)) => expr::Value::Const(*value),
+            Some(Const::Float(value)) => expr::Value::Float(*value),
+            Some(Const::Str(text)) => expr::Value::Str(text.clone()),
+            None => self.value(fx, &splice.expr)?,
+        };
+        Ok(match value {
             expr::Value::Const(value) => text_or_component(value.to_string()),
             // The shortest digits of the `f32`, never an exponent (#18).
             expr::Value::Float(value) => text_or_component(snbt::float32(value as f32)),

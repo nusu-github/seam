@@ -2666,13 +2666,161 @@ fn a_copy_that_fails_is_reported_once_with_its_copy() {
         "fn f() at {\n  const for i in 0..2 {\n    particle minecraft:flame ~ ~ ~ 0 0 0 0 ${i - 1}\n  }\n}\n",
     );
     assert_eq!(errors, ["`-1` is below the minimum 0 of <count>"]);
-    // Nested loops count together.
-    let errors = lowering_errors(
-        "fn f() {\n  const for i in 0..100 {\n    const for j in 0..100 {\n      say hi\n    }\n  }\n}\n",
+    // Nested loops count together, as the copies are made: 65 x 64 is
+    // over, and the error names no copy.
+    let errors = lowering_diagnostics(
+        "score n: int\nfn f() {\n  const for i in 0..65 {\n    const for j in 0..64 {\n      n += 1\n    }\n  }\n}\n",
+    );
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(
+        errors[0].message,
+        "this `const for` makes more than 4096 copies of its body, counting the copies of the loops around it"
+    );
+    assert!(errors[0].notes.is_empty(), "{:?}", errors[0].notes);
+    // A triangle of 0 + 1 + ... + 90 = 4095 copies is within the limit.
+    assert_eq!(
+        lowering_errors(
+            "score n: int\nfn f() {\n  const for i in 0..91 {\n    const for j in 0..i {\n      n += 1\n    }\n  }\n}\n"
+        ),
+        Vec::<String>::new()
+    );
+}
+
+/// The diagnostics of the lowering for `HEADER` plus `body`.
+fn lowering_diagnostics(body: &str) -> Vec<seam::diag::Diagnostic> {
+    let source = format!("{HEADER}{body}");
+    let file = SourceFile::new("t.seam", source);
+    let module = parse(&file).unwrap_or_else(|d| panic!("{}", diag::render(&file, &d)));
+    let checked = check(&module).unwrap_or_else(|d| panic!("{}", diag::render(&file, &d)));
+    match lower(&module, &checked, Profile::Release) {
+        Ok(_) => Vec::new(),
+        Err(diagnostics) => diagnostics,
+    }
+}
+
+/// The one diagnostic of the lowering, as `message | notes`.
+fn one_error(body: &str) -> String {
+    let errors = lowering_diagnostics(body);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    format!("{} | {}", errors[0].message, errors[0].notes.join("; "))
+}
+
+#[test]
+fn a_constant_that_fails_in_a_copy_is_an_error_of_the_copy() {
+    // A splice, a run-time value and a selector bound of constants that
+    // have no value in one copy: one error each, never a run-time value.
+    assert_eq!(
+        one_error(
+            "fn f() at {\n  const for i in 0..2 {\n    particle minecraft:flame ~${10 / i} ~ ~ 0 0 0 0 1\n  }\n}\n"
+        ),
+        "division by zero in a constant | in the copy where `i = 0`"
     );
     assert_eq!(
-        errors,
-        ["these nested `const for` loops make 10000 copies of this body; the limit is 4096"]
+        one_error("fn f() {\n  const for i in 0..2 {\n    say v ${2147483647 + i}\n  }\n}\n"),
+        "this constant overflows `int` | in the copy where `i = 1`"
+    );
+    assert_eq!(
+        one_error(
+            "fn f() {\n  const for i in 0..2 {\n    nbt w: float = sqrt(float(i) - 1.0)\n  }\n}\n"
+        ),
+        "this constant `float` is not finite | in the copy where `i = 0`"
+    );
+    assert_eq!(
+        one_error(
+            "score n: int\nfn f() {\n  const for i in 0..4 {\n    if exists(@a[x = i * 1000000000]) { n += 1 }\n  }\n}\n"
+        ),
+        "this constant overflows `int` | in the copy where `i = 3`"
+    );
+    // The rest of the copy is not lowered: no second error for `x`.
+    assert_eq!(
+        one_error(
+            "score n: int\nfn f() {\n  const for i in 0..3 {\n    const x = 10 / (i - 1)\n    n += x\n  }\n}\n"
+        ),
+        "division by zero in a constant | in the copy where `i = 1`"
+    );
+}
+
+#[test]
+fn every_spliced_line_of_a_copy_is_read_again() {
+    // `result of` and `return result of` as well as a statement.
+    assert_eq!(
+        one_error(
+            "fn f() as Boss {\n  const for i in 0..2 {\n    score q = result of effect give @s minecraft:speed ${i} 1\n    hp += q\n  }\n}\n"
+        ),
+        "`0` is below the minimum 1 of <seconds> | the line reads `effect give @s minecraft:speed 0 1`; in the copy where `i = 0`"
+    );
+    assert_eq!(
+        one_error(
+            "fn f() -> int {\n  const for i in 0..2 {\n    const if i == 0 { return result of effect give @a minecraft:speed ${i} 1 }\n  }\n  return 0\n}\n"
+        ),
+        "`0` is below the minimum 1 of <seconds> | the line reads `effect give @a minecraft:speed 0 1`; in the copy where `i = 0`"
+    );
+    // A `dyn` splice on the line: its argument is read by shape, the
+    // copy's constant in full.
+    assert_eq!(
+        one_error(
+            "fn f() as Boss at {\n  const for i in 0..2 {\n    effect give @s minecraft:speed ${i} dyn ${hp}\n  }\n}\n"
+        ),
+        "`0` is below the minimum 1 of <seconds> | the line reads `effect give @s minecraft:speed 0 $(a1)`; in the copy where `i = 0`"
+    );
+    insta::assert_snapshot!(function(
+        "fn f() as Boss at {\n  const for i in 1..3 {\n    effect give @s minecraft:speed ${i} dyn ${hp}\n  }\n}\n",
+        "f.m1"
+    ).join("\n"), @"$effect give @s minecraft:speed 2 $(a1)");
+    // An entity record's macro line.
+    insta::assert_snapshot!(function(
+        "entity Mage : minecraft:zombie {\n  nbt f: float\n  fn show() {\n    const for i in 0..2 {\n      data modify ${f} set value ${i}.5f\n    }\n  }\n}\n",
+        "mage/show.m1"
+    ).join("\n"), @"$data modify storage t:seam/e/$(id0) f set value 1.5f");
+}
+
+#[test]
+fn constants_fold_alike_inside_and_outside_a_copy() {
+    // A `float` splice of constants outside a `const for` is its value.
+    insta::assert_snapshot!(function(
+        "const PI = 3.1415927\nconst R = 2.0\nfn f() at {\n  particle minecraft:flame ~${PI / 2.0} ~${-R} ~${sin(R)} 0 0 0 0 1\n  say ${R * 0.5}\n  tellraw @a \"r=${R * 0.5}\"\n}\n",
+        "f"
+    ).join("\n"), @r#"
+    particle minecraft:flame ~1.5707964 ~-2.0 ~0.9093276 0 0 0 0 1
+    say 1.0
+    tellraw @a "r=1.0"
+    "#);
+    // A constant wins over a field of its name, in a copy as outside.
+    insta::assert_snapshot!(function(
+        "const hp2 = 5\nscore n: int\nentity Elite : minecraft:zombie {\n  score hp2: int\n  fn f() at this {\n    n = hp2\n    const for i in 0..2 {\n      const k = hp2 + i\n      n = k\n      particle minecraft:flame ~${hp2 + i} ~ ~ 0 0 0 0 1\n    }\n  }\n}\n",
+        "elite/f"
+    ).join("\n"), @"
+    scoreboard players set #n t.seam 5
+    scoreboard players set #n t.seam 5
+    particle minecraft:flame ~5 ~ ~ 0 0 0 0 1
+    scoreboard players set #n t.seam 6
+    particle minecraft:flame ~6 ~ ~ 0 0 0 0 1
+    ");
+    // The same `float` constant is written alike.
+    insta::assert_snapshot!(function(
+        "const L = 1.0000001788139343261718749\nnbt g: float\nfn f() {\n  g = L\n  const for i in 0..1 { g = L }\n}\n",
+        "f"
+    ).join("\n"), @"
+    data modify storage t:seam g.g set value 1.0000001788139343f
+    data modify storage t:seam g.g set value 1.0000001788139343f
+    ");
+    // `limit` from a constant, per copy and global.
+    insta::assert_snapshot!(function(
+        "const Z = 2\nscore n: int\nfn f() {\n  n = count(@e[Boss, limit = Z])\n  const for i in 1..3 {\n    n += count(@e[Boss, limit = i])\n  }\n}\n",
+        "f"
+    ).join("\n"), @"
+    execute store result score #f.$t0 t.seam if entity @e[type=zombie,tag=t.Boss,limit=2]
+    scoreboard players operation #n t.seam = #f.$t0 t.seam
+    execute store result score #f.$t1 t.seam if entity @e[type=zombie,tag=t.Boss,limit=1]
+    scoreboard players operation #n t.seam += #f.$t1 t.seam
+    execute store result score #f.$t2 t.seam if entity @e[type=zombie,tag=t.Boss,limit=2]
+    scoreboard players operation #n t.seam += #f.$t2 t.seam
+    ");
+    assert_eq!(
+        one_error(
+            "score n: int\nfn f() {\n  const for i in 0..2 {\n    n += count(@e[Boss, limit = i])\n  }\n}\n"
+        ),
+        "`limit` is at least 1 | in the copy where `i = 0`"
     );
 }
 

@@ -161,6 +161,29 @@ impl Lowerer<'_> {
                     };
                     out.scores.extend(tests);
                 }
+                // `limit = N`, `limit = i`: the constant's value.
+                SelectorArg::Vanilla {
+                    key,
+                    value: SelValue::Name(ident),
+                } if key.name == "limit" => {
+                    let value = match fx.lookup(&ident.name) {
+                        Some(Var::Const(value)) => Some(*value),
+                        _ => self.checked.const_int(ident.span),
+                    };
+                    match value {
+                        Some(value) if value >= 1 => out.parts.push(format!("limit={value}")),
+                        Some(_) => {
+                            return Err(self.error(key.span, "`limit` is at least 1", "value"));
+                        }
+                        None => {
+                            return Err(self.error(
+                                ident.span,
+                                "`limit` takes an `int` constant",
+                                "not constant",
+                            ));
+                        }
+                    }
+                }
                 SelectorArg::Vanilla { key, value } => {
                     out.parts
                         .push(format!("{}={}", key.name, render_value(value)));

@@ -1133,7 +1133,38 @@ impl Checker {
                 }
                 SelectorArg::Vanilla { key, value } => match key.name.as_str() {
                     "limit" => {
-                        if matches!(value, SelValue::Int(1)) {
+                        // A number of at least 1, or a constant `int`
+                        // naming one (#18: `limit = N`, `limit = i`).
+                        let known = match value {
+                            SelValue::Int(n) => Some(*n),
+                            SelValue::Name(ident) => {
+                                let name = Expr::Name(ident.clone());
+                                let ty = self.expr(cx, row, &name);
+                                if ty.is_some()
+                                    && (ty != Some(Ty::Int) || !self.is_constant(cx, &name))
+                                {
+                                    self.error_at(
+                                        ident.span,
+                                        "`limit` takes an `int` constant, as in `limit = 1` or `limit = N`",
+                                        "not a constant `int`",
+                                    );
+                                }
+                                match self.consts.get(&ident.span) {
+                                    Some(Const::Int(n)) => Some(i64::from(*n)),
+                                    _ => None,
+                                }
+                            }
+                            _ => {
+                                self.error_at(key.span, "`limit` takes a number", "value");
+                                None
+                            }
+                        };
+                        if let Some(n) = known
+                            && n < 1
+                        {
+                            self.error_at(key.span, "`limit` is at least 1", "value");
+                        }
+                        if known == Some(1) {
                             limit_one = true;
                         }
                     }
@@ -1463,6 +1494,9 @@ impl Checker {
         let mut text = String::new();
         let mut placed: Vec<(std::ops::Range<usize>, std::ops::Range<usize>)> = Vec::new();
         let mut unchecked = Vec::new();
+        // The placeholders of constants known only per copy of a `const
+        // for` (#18).
+        let mut per_copy = Vec::new();
         let mut from = 0;
         for (splice, ty) in command.splices.iter().zip(types) {
             text.push_str(&command.text[from..splice.start]);
@@ -1471,6 +1505,13 @@ impl Checker {
             text.push_str(&placeholder);
             if !checked {
                 unchecked.push(start..text.len());
+            }
+            if !splice.dynamic
+                && !matches!(ty, Some(Ty::Entity(..) | Ty::Unit) | None)
+                && !self.consts.contains_key(&splice.expr.span())
+                && self.is_constant(cx, &splice.expr)
+            {
+                per_copy.push(start..text.len());
             }
             placed.push((start..text.len(), splice.start..splice.end));
             from = splice.end;
@@ -1487,7 +1528,27 @@ impl Checker {
                     Span::new(text_start + range.start, text_start + range.end)
                 };
                 self.command_needs(cx, row, &command.text, &needs, span_of);
-                self.command_calls(cx, row, &text, &needs.calls, span_of);
+                // A function id that holds a per-copy constant is not known
+                // here, so neither its existence nor the call graph could
+                // be checked: refused.
+                let mut calls = needs.calls.clone();
+                calls.retain(|call| {
+                    let open = per_copy
+                        .iter()
+                        .any(|r| r.start < call.range.end && call.range.start < r.end);
+                    if open {
+                        self.error(
+                            Diagnostic::error(
+                                "a `function` id cannot hold a constant of a `const for`",
+                            )
+                            .with_label(span_of(&call.range), "known only per copy")
+                            .with_note("the function each copy calls must be known when the body is checked, for its row, its cost and the calls it makes")
+                            .with_help("name each function, as in `const if i == 1 { f1() }`"),
+                        );
+                    }
+                    !open
+                });
+                self.command_calls(cx, row, &text, &calls, span_of);
                 let spliced_type = |range: &std::ops::Range<usize>| {
                     placed
                         .iter()

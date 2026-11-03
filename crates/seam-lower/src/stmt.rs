@@ -209,7 +209,28 @@ impl Lowerer<'_> {
         fx.push();
         let mut result = Ok(());
         for stmt in &block.stmts {
-            if let Err(Failed) = self.stmt(fx, stmt) {
+            let reported = self.errors.len();
+            let lowered = self.stmt(fx, stmt);
+            if fx.unrolling > 0 {
+                // In a copy of a `const for`, the first failure ends the
+                // copy (#18): a constant that did not fold is the error,
+                // in place of what the statement lowered to, and what
+                // follows would only report the same failure again.
+                let failed = std::mem::take(&mut *self.fold_errors.borrow_mut());
+                if !failed.is_empty() {
+                    self.errors.truncate(reported);
+                    for (span, message) in failed {
+                        self.errors
+                            .push(Diagnostic::error(message).with_label(span, "here"));
+                    }
+                    result = Err(Failed);
+                    break;
+                }
+                if lowered.is_err() {
+                    result = Err(Failed);
+                    break;
+                }
+            } else if lowered.is_err() {
                 result = Err(Failed);
             }
         }
@@ -997,7 +1018,6 @@ impl Lowerer<'_> {
             }
             Stmt::Command(command, span) => {
                 let (text, after) = self.splice(fx, command, *span)?;
-                self.recheck_copy(fx, command, &text, *span)?;
                 // A `kill` of the executor drops its record first (design
                 // 3.4, D30): the fields are static per class, so one
                 // function per class removes them through a macro.
@@ -1042,62 +1062,85 @@ impl Lowerer<'_> {
         else {
             return Err(Failed);
         };
-        let copies = (i64::from(high) - i64::from(low)).max(0);
-        let total = fx.copies.saturating_mul(copies);
-        if total > seam_check::MAX_COPIES {
-            self.errors.push(
-                Diagnostic::error(format!(
-                    "these nested `const for` loops make {total} copies of this body; the limit is {}",
-                    seam_check::MAX_COPIES
-                ))
-                .with_label(span, "unrolled"),
-            );
-            return Err(Failed);
+        if fx.unrolling == 0 {
+            fx.copies.clear();
         }
-        let saved = fx.copies;
-        fx.copies = total.max(1);
         fx.unrolling += 1;
         let mut result = Ok(());
         for value in low..high {
+            // The copies of this body across the whole nest, counted as
+            // they are made, so that a bound that depends on an outer
+            // variable counts what it makes.
+            let made = fx.copies.entry(span).or_insert(0);
+            *made += 1;
+            if *made > seam_check::MAX_COPIES {
+                self.nest_limit = Some(self.errors.len());
+                self.errors.push(
+                    Diagnostic::error(format!(
+                        "this `const for` makes more than {} copies of its body, counting the copies of the loops around it",
+                        seam_check::MAX_COPIES
+                    ))
+                    .with_label(span, "unrolled")
+                    .with_help("loop at run time with `for i in a..b`"),
+                );
+                result = Err(Failed);
+                break;
+            }
             let reported = self.errors.len();
             fx.push();
             fx.declare(&name.name, Var::Const(value));
             let copy = self.block(fx, body);
             fx.pop();
             if copy.is_err() {
-                for diagnostic in &mut self.errors[reported..] {
-                    diagnostic
-                        .notes
-                        .push(format!("in the copy where `{} = {value}`", name.name));
+                for (index, diagnostic) in self.errors.iter_mut().enumerate().skip(reported) {
+                    if self.nest_limit != Some(index) {
+                        diagnostic
+                            .notes
+                            .push(format!("in the copy where `{} = {value}`", name.name));
+                    }
                 }
                 result = copy;
                 break;
             }
         }
         fx.unrolling -= 1;
-        fx.copies = saved;
         result
     }
 
     /// A vanilla line of a copy of a `const for` body, read against the
     /// command tree once its splices hold the copy's constants: the checker
-    /// read the line once, with a number standing for each of them.
-    fn recheck_copy(
+    /// read the line once, with a number standing for each of them. Every
+    /// spliced line comes here: a statement, `result of`, `success of`.
+    pub(super) fn recheck_copy(
         &mut self,
         fx: &FnLower,
         command: &CommandText,
         text: &str,
         span: Span,
     ) -> Lowered<()> {
+        if fx.unrolling == 0 {
+            return Ok(());
+        }
         let per_copy = command.splices.iter().any(|splice| {
             !splice.dynamic
                 && self.checked.const_at(splice.expr.span()).is_none()
-                && self.fold_in(fx, &splice.expr).is_ok()
+                && self.fold_raw(fx, &splice.expr).is_ok()
         });
-        if !per_copy || command.splices.iter().any(|splice| splice.dynamic) {
+        if !per_copy {
             return Ok(());
         }
-        match seam_mc::parse::parse(text, &[]) {
+        // A macro's `$(...)` arguments (a `dyn` splice, an entity record)
+        // are read by shape, as the checker reads a `dyn` placeholder.
+        let mut unchecked = Vec::new();
+        let mut from = 0;
+        while let Some(start) = text[from..].find("$(").map(|at| from + at) {
+            let end = text[start..]
+                .find(')')
+                .map_or(text.len(), |at| start + at + 1);
+            unchecked.push(start..end);
+            from = end;
+        }
+        match seam_mc::parse::parse(text, &unchecked) {
             Ok(_) => Ok(()),
             Err(error) => {
                 let mut diagnostic = Diagnostic::error(error.message)

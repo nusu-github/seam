@@ -103,10 +103,12 @@ impl Lowerer<'_> {
             && !matches!(expr, Expr::Float(..))
             && let Some(expr::Value::Float(value)) = self.const_value(fx, expr)
         {
+            // Printed as a constant outside a copy is, so that the game
+            // rounds the same digits to the same `f32`.
             fx.emit(Command::raw(format!(
                 "data modify {} set value {}f",
                 place.render(),
-                snbt::float32(value as f32)
+                snbt::float(value)
             )));
             return Ok(());
         }

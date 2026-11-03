@@ -1626,3 +1626,33 @@ fn per_copy_constants_stand_in_selectors_and_splices() {
     );
     accepts("fn f() { const for i in 0..3 { tellraw @a \"i=${i}\" } }\n");
 }
+
+#[test]
+fn a_function_id_and_a_limit_take_known_constants() {
+    rejects(
+        "fn f1() { }\nfn f2() { }\nfn a() { const for i in 1..3 { function t:f${i} } }\n",
+        "a `function` id cannot hold a constant of a `const for`",
+    );
+    accepts("const K = 1\nfn f1() { }\nfn a() { function t:f${K} }\n");
+    rejects(
+        "fn a() { score n = count(@e[limit = nosuch]) }\n",
+        "unknown name `nosuch`",
+    );
+    rejects(
+        "fn a() as Boss { score n = count(@e[limit = hp]) }\n",
+        "`limit` takes an `int` constant",
+    );
+    rejects(
+        "fn a() { score n = count(@e[limit = 0]) }\n",
+        "`limit` is at least 1",
+    );
+    rejects(
+        "const Z = 0\nfn a() { score n = count(@e[limit = Z]) }\n",
+        "`limit` is at least 1",
+    );
+    accepts("fn a() { const for i in 1..3 { score n = count(@e[limit = i]) } }\n");
+    rejects(
+        "const BIG = 400000000000000000000000000000000000000.0\n",
+        "this `float` literal is outside the `f32` range",
+    );
+}
