@@ -197,6 +197,50 @@ fn selectors_need_positions_and_known_arguments() {
 }
 
 #[test]
+fn a_raw_selector_and_a_seam_selector_need_a_position_for_the_same_reason() {
+    // #197: the reasons come from seam-mc, one per fact.
+    use seam_mc::selector::{EXTENT_NEEDS_POSITION, NEAREST_NEEDS_POSITION, SORT_NEEDS_POSITION};
+    let note = |body: &str| {
+        let file = SourceFile::new("t.seam", format!("{BOSS}{body}"));
+        let module = parse(&file).unwrap_or_else(|d| panic!("parse: {}", diag::render(&file, &d)));
+        let diagnostics = check(&module).err().unwrap_or_default();
+        let notes: Vec<String> = diagnostics
+            .into_iter()
+            .filter(|d| d.message.contains("needs a position"))
+            .flat_map(|d| d.notes)
+            .collect();
+        notes
+    };
+    for (seam, raw, reason) in [
+        ("@p", "@p", NEAREST_NEEDS_POSITION),
+        ("@n", "@n", NEAREST_NEEDS_POSITION),
+        (
+            "@e[sort = nearest]",
+            "@e[sort=nearest]",
+            SORT_NEEDS_POSITION,
+        ),
+        (
+            "@e[sort = furthest]",
+            "@e[sort=furthest]",
+            SORT_NEEDS_POSITION,
+        ),
+        (
+            "@e[distance <= 5]",
+            "@e[distance=..5]",
+            EXTENT_NEEDS_POSITION,
+        ),
+    ] {
+        assert_eq!(
+            note(&format!("fn f() {{ score n = count({seam}) }}\n")),
+            [reason]
+        );
+        assert_eq!(note(&format!("fn f() {{ kill {raw} }}\n")), [reason]);
+    }
+    accepts("fn f() { score n = count(@e[x = 0, y = 0, z = 0, distance <= 5]) }\n");
+    accepts("fn f() { kill @e[x=0,y=0,z=0,distance=..5] }\n");
+}
+
+#[test]
 fn coroutines_follow_the_async_rules() {
     rejects(
         "fn f() { await 1t }\n",

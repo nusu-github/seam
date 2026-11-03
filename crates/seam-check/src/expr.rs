@@ -1085,8 +1085,8 @@ impl Checker {
                 return None;
             }
         };
-        if matches!(var, 'p' | 'n') {
-            needs_at = Some("`@p` and `@n` pick the entity nearest to the executor's position");
+        if let Some(reason) = seam_mc::selector::variable_needs_position(var) {
+            needs_at = Some(reason);
         }
         let mut class = None;
         for arg in args {
@@ -1252,9 +1252,10 @@ impl Checker {
                         }
                     }
                     "sort" => {
-                        if matches!(value, SelValue::Name(name) if name.name == "nearest" || name.name == "furthest")
+                        if let SelValue::Name(name) = value
+                            && let Some(reason) = seam_mc::selector::sort_needs_position(&name.name)
                         {
-                            needs_at.get_or_insert("`sort=nearest` and `sort=furthest` measure from the executor's position");
+                            needs_at.get_or_insert(reason);
                         }
                     }
                     "nbt" => self.selector_nbt(cx, class, args, key.span),
@@ -1317,10 +1318,8 @@ impl Checker {
                 },
             }
         }
-        if spatial && !origin.iter().all(|given| *given) {
-            needs_at.get_or_insert(
-                "`distance` and `dx`/`dy`/`dz` measure from the executor's position unless the selector gives all of `x`, `y`, `z`",
-            );
+        if let Some(reason) = seam_mc::selector::extent_needs_position(spatial, origin) {
+            needs_at.get_or_insert(reason);
         }
         if let Some(reason) = needs_at {
             if row.at < At::Some {

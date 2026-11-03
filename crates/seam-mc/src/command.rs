@@ -124,9 +124,6 @@ const EXECUTOR_SELECTOR: &str = "`@s` is the executor";
 const EXECUTOR_RELATION: &str = "`on` starts from the executor";
 const EXECUTOR_DEFAULT: &str = "without a target this command acts on the executor";
 const POSITION_COORDS: &str = "`~` and `^` coordinates measure from the executor's position";
-const POSITION_NEAREST: &str = "`@p` and `@n` pick the entity nearest to the executor's position";
-const POSITION_DISTANCE: &str =
-    "`distance`, `dx`/`dy`/`dz` and `sort=nearest` measure from the executor's position";
 const POSITION_DEFAULT: &str = "without a position this command acts at the executor's position";
 const POSITION_SUBCOMMAND: &str = "this `execute` subcommand uses the executor's position";
 
@@ -169,16 +166,6 @@ const DETACHED: &[&str] = &["schedule", "debug"];
 
 /// Commands that can move the executor itself (#20).
 const MOVERS: &[&str] = &["tp", "teleport", "ride", "spreadplayers"];
-
-/// The selector arguments that measure from the executor's position.
-const DISTANCE_KEYS: &[&str] = &[
-    "distance=",
-    "dx=",
-    "dy=",
-    "dz=",
-    "sort=nearest",
-    "sort=furthest",
-];
 
 /// The component keys whose string values the game resolves against the
 /// executor: a selector, or a position.
@@ -452,9 +439,23 @@ impl Scan<'_> {
         let text = &self.line[arg.range.clone()];
         let start = arg.range.start;
         match arg.parser.as_str() {
+            // The selector is read whole, its quoted values as text: a
+            // quoted name cuts it into pieces, but `x`, `y`, `z` on one side
+            // decide what `distance` on the other measures from.
             "minecraft:entity" | "minecraft:score_holder" | "minecraft:game_profile" => {
+                let range = arg.range.clone();
+                let spliced = self
+                    .spliced
+                    .iter()
+                    .any(|s| s.start <= range.start && range.end <= s.end);
+                if !provided.at
+                    && !spliced
+                    && let Some(reason) = crate::selector::needs_position(text)
+                {
+                    self.needs.at(range, reason);
+                }
                 for (offset, piece) in visible(text, false) {
-                    self.piece(start + offset, piece, provided);
+                    self.piece(start + offset, piece, provided, false);
                 }
             }
             "minecraft:vec3"
@@ -463,7 +464,7 @@ impl Scan<'_> {
             | "minecraft:rotation"
             | "minecraft:column_pos" => {
                 for word in words(text) {
-                    self.piece(start + word.start, word.text, provided);
+                    self.piece(start + word.start, word.text, provided, true);
                 }
             }
             // A message's selectors are read wherever they stand, quotes
@@ -471,7 +472,7 @@ impl Scan<'_> {
             "minecraft:message" => {
                 for word in words(text) {
                     if let Some(at) = word.text.find('@') {
-                        self.piece(start + word.start + at, &word.text[at..], provided);
+                        self.piece(start + word.start + at, &word.text[at..], provided, true);
                     }
                 }
             }
@@ -479,7 +480,7 @@ impl Scan<'_> {
             // strings of the keys the game resolves.
             "minecraft:component" | "minecraft:nbt_compound_tag" | "minecraft:nbt_tag" => {
                 for (offset, piece) in visible(text, true) {
-                    self.piece(start + offset, piece, provided);
+                    self.piece(start + offset, piece, provided, true);
                 }
             }
             _ => {}
@@ -660,7 +661,9 @@ impl Scan<'_> {
             .any(|s| s.start <= range.start && range.end <= s.end)
     }
 
-    fn piece(&mut self, start: usize, piece: &str, provided: Provided) {
+    /// What one piece of an argument needs: `~` and `^`, `@s`, and when
+    /// `selector`, the position its selector reads.
+    fn piece(&mut self, start: usize, piece: &str, provided: Provided, selector: bool) {
         let range = start..start + piece.len();
         if self
             .spliced
@@ -673,11 +676,8 @@ impl Scan<'_> {
             if piece.starts_with(['~', '^']) {
                 self.needs.at(range.clone(), POSITION_COORDS);
             }
-            if piece.starts_with("@p") || piece.starts_with("@n") {
-                self.needs.at(range.clone(), POSITION_NEAREST);
-            }
-            if DISTANCE_KEYS.iter().any(|key| piece.contains(key)) {
-                self.needs.at(range.clone(), POSITION_DISTANCE);
+            if selector && let Some(reason) = crate::selector::needs_position(piece) {
+                self.needs.at(range.clone(), reason);
             }
         }
         if !provided.this && piece.starts_with("@s") {
@@ -804,6 +804,35 @@ mod tests {
     fn selector(command: &str, text: &str) -> NbtTarget {
         let start = command.find(text).unwrap();
         NbtTarget::Selector(start..start + text.len())
+    }
+
+    #[test]
+    fn a_selector_needs_a_position_for_one_reason_per_fact() {
+        use crate::selector::{EXTENT_NEEDS_POSITION, NEAREST_NEEDS_POSITION, SORT_NEEDS_POSITION};
+        let reason = |command: &str| needs(command).at.map(|need| need.reason);
+        assert_eq!(reason("kill @p"), Some(NEAREST_NEEDS_POSITION));
+        assert_eq!(reason("kill @n[type=pig]"), Some(NEAREST_NEEDS_POSITION));
+        assert_eq!(
+            reason("kill @e[sort=nearest,limit=1]"),
+            Some(SORT_NEEDS_POSITION)
+        );
+        assert_eq!(
+            reason("kill @e[sort=furthest,limit=1]"),
+            Some(SORT_NEEDS_POSITION)
+        );
+        assert_eq!(reason("kill @e[sort=random,limit=1]"), None);
+        assert_eq!(reason("kill @e[distance=..5]"), Some(EXTENT_NEEDS_POSITION));
+        assert_eq!(reason("kill @e[x=0,y=0,dx=4]"), Some(EXTENT_NEEDS_POSITION));
+        // A selector that gives all of `x`, `y`, `z` measures from there,
+        // in a raw command as in a Seam selector (#88, #197).
+        assert_eq!(reason("kill @e[x=0,y=0,z=0,distance=..5]"), None);
+        assert_eq!(reason("kill @e[x=0,y=0,z=0,dx=4,dy=4,dz=4]"), None);
+        // A key's name inside a quoted value is text.
+        assert_eq!(reason("kill @e[name=\"distance=1\"]"), None);
+        assert_eq!(
+            reason("tellraw @a {\"selector\":\"@e[distance=..5]\"}"),
+            Some(EXTENT_NEEDS_POSITION)
+        );
     }
 
     #[test]

@@ -29,6 +29,77 @@ pub const VANILLA_KEYS: &[&str] = &[
     "type",
 ];
 
+/// Why `@p` and `@n` need the executor's position.
+pub const NEAREST_NEEDS_POSITION: &str =
+    "`@p` and `@n` pick the entity nearest to the executor's position";
+/// Why `sort=nearest` and `sort=furthest` need it.
+pub const SORT_NEEDS_POSITION: &str =
+    "`sort=nearest` and `sort=furthest` measure from the executor's position";
+/// Why `distance` and a box's extents need it.
+pub const EXTENT_NEEDS_POSITION: &str = "`distance` and `dx`/`dy`/`dz` measure from the executor's position unless the selector gives all of `x`, `y`, `z`";
+
+/// Why a selector variable reads the executor's position: `@p` and `@n`
+/// pick the nearest entity.
+pub fn variable_needs_position(variable: char) -> Option<&'static str> {
+    matches!(variable, 'p' | 'n').then_some(NEAREST_NEEDS_POSITION)
+}
+
+/// Why a `sort` order reads the executor's position: `nearest` and
+/// `furthest` measure from it.
+pub fn sort_needs_position(order: &str) -> Option<&'static str> {
+    matches!(order, "nearest" | "furthest").then_some(SORT_NEEDS_POSITION)
+}
+
+/// Why a selector's extents read the executor's position: `measured` when
+/// it has `distance`, `dx`, `dy` or `dz`, which measure from `x`, `y`, `z`,
+/// each of which, left out, is the executor's.
+pub fn extent_needs_position(measured: bool, origin: [bool; 3]) -> Option<&'static str> {
+    (measured && !origin.iter().all(|given| *given)).then_some(EXTENT_NEEDS_POSITION)
+}
+
+/// Why a selector, as vanilla text, reads the executor's position: the
+/// first of its variable, its `sort` and its extents that does.
+///
+/// ```
+/// use seam_mc::selector::*;
+/// assert_eq!(needs_position("@n[tag=a]"), Some(NEAREST_NEEDS_POSITION));
+/// assert_eq!(needs_position("@p"), Some(NEAREST_NEEDS_POSITION));
+/// assert_eq!(needs_position("@e[sort=furthest,limit=1]"), Some(SORT_NEEDS_POSITION));
+/// assert_eq!(needs_position("@e[sort=nearest]"), Some(SORT_NEEDS_POSITION));
+/// assert_eq!(needs_position("@e[sort=random]"), None);
+/// assert_eq!(needs_position("@e[distance=..5]"), Some(EXTENT_NEEDS_POSITION));
+/// assert_eq!(needs_position("@e[x=0,z=0,dx=3,dy=3,dz=3]"), Some(EXTENT_NEEDS_POSITION));
+/// assert_eq!(needs_position("@e[x=0,y=0,z=0,distance=..5]"), None);
+/// assert_eq!(needs_position("@e[name=\"distance=1\"]"), None);
+/// assert_eq!(needs_position("@e[tag=a]"), None);
+/// ```
+pub fn needs_position(selector: &str) -> Option<&'static str> {
+    let variable = selector.strip_prefix('@')?.chars().next()?;
+    if let Some(reason) = variable_needs_position(variable) {
+        return Some(reason);
+    }
+    let mut measured = false;
+    let mut origin = [false; 3];
+    for arg in selector_args(selector).unwrap_or_default() {
+        let Some((key, value)) = arg.split_once('=') else {
+            continue;
+        };
+        match key.trim() {
+            "sort" => {
+                if let Some(reason) = sort_needs_position(value.trim()) {
+                    return Some(reason);
+                }
+            }
+            "x" => origin[0] = true,
+            "y" => origin[1] = true,
+            "z" => origin[2] = true,
+            "distance" | "dx" | "dy" | "dz" => measured = true,
+            _ => {}
+        }
+    }
+    extent_needs_position(measured, origin)
+}
+
 /// The entity type as a selector writes it: `zombie` for `minecraft:zombie`,
 /// other namespaces in full.
 pub fn type_arg(resource: &str) -> &str {
