@@ -186,6 +186,23 @@ impl Lowerer<'_> {
                     arms.iter()
                         .find_map(|arm| self.opaque_in_block(&arm.body.stmts))
                 }),
+                Stmt::ConstIf {
+                    then,
+                    otherwise,
+                    span,
+                    ..
+                } => match self.checked.const_branch(*span) {
+                    Some(true) => self.opaque_in_block(&then.stmts),
+                    Some(false) => otherwise
+                        .as_ref()
+                        .and_then(|block| self.opaque_in_block(&block.stmts)),
+                    None => self.opaque_in_block(&then.stmts).or_else(|| {
+                        otherwise
+                            .as_ref()
+                            .and_then(|block| self.opaque_in_block(&block.stmts))
+                    }),
+                },
+                Stmt::ConstFor { body, .. } => self.opaque_in_block(&body.stmts),
                 Stmt::While { cond, body } => self
                     .opaque_expr(cond)
                     .or_else(|| self.opaque_in_block(&body.stmts)),
@@ -302,7 +319,7 @@ impl Lowerer<'_> {
             }
             _ => return,
         };
-        let Some(value) = self.const_int(constant) else {
+        let Some(value) = self.const_int(fx, constant) else {
             return;
         };
         let bound = match op {

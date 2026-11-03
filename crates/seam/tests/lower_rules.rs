@@ -2563,6 +2563,355 @@ fn a_score_test_beyond_32_bits_is_constant() {
 }
 
 #[test]
+fn the_ring_unrolls_into_sixteen_particle_lines() {
+    // The issue's example (#18): 16 lines, each coordinate the `f32` the
+    // game's `cos` and `sin` providers give, times 3, in its shortest
+    // digits and never with an exponent.
+    let ring = "fn ring() at {\n  const for i in 0..16 {\n    const a = float(i) * (6.2831853 / 16.0)\n    const dx = cos(a) * 3.0\n    const dz = sin(a) * 3.0\n    particle minecraft:flame ~${dx} ~0.5 ~${dz} 0 0 0 0 1\n  }\n}\n";
+    let lines = function(ring, "ring");
+    assert_eq!(lines.len(), 16);
+    // The literal 6.2831853 rounds to the `f32` of τ.
+    let step = std::f32::consts::TAU / 16.0;
+    for (i, line) in lines.iter().enumerate() {
+        let a = i as f32 * step;
+        let dx = seam::check::game_cos(a) * 3.0;
+        let dz = seam::check::game_sin(a) * 3.0;
+        assert_eq!(
+            *line,
+            format!(
+                "particle minecraft:flame ~{} ~0.5 ~{} 0 0 0 0 1",
+                seam::mc::snbt::float32(dx),
+                seam::mc::snbt::float32(dz)
+            )
+        );
+        let words: Vec<&str> = line.split(' ').collect();
+        assert!(!words[2].contains('e') && !words[4].contains('e'), "{line}");
+    }
+    insta::assert_snapshot!(lines[..5].join("\n"), @"
+    particle minecraft:flame ~3.0 ~0.5 ~0.0 0 0 0 0 1
+    particle minecraft:flame ~2.7716384 ~0.5 ~1.1480503 0 0 0 0 1
+    particle minecraft:flame ~2.1213202 ~0.5 ~2.1213202 0 0 0 0 1
+    particle minecraft:flame ~1.1480503 ~0.5 ~2.7716384 0 0 0 0 1
+    particle minecraft:flame ~0.00000000000000036739406 ~0.5 ~3.0 0 0 0 0 1
+    ");
+    // The copies count as written: 16 lines, where one line costs 2.
+    let one = "fn ring() at {\n  particle minecraft:flame ~ ~ ~ 0 0 0 0 1\n}\n";
+    assert_eq!(cost_of(one, "ring"), "2");
+    assert_eq!(cost_of(ring, "ring"), "17");
+}
+
+#[test]
+fn a_const_for_folds_each_copy_into_selectors_splices_and_scores() {
+    insta::assert_snapshot!(function(
+        "score n: int\nfn f() at {\n  const for i in 0..3 {\n    if exists(@e[x = i * 16, y = 64, z = i - 5, distance <= 1]) { n += i }\n  }\n}\n",
+        "f"
+    ).join("\n"), @"
+    execute if entity @e[x=0,y=64,z=-5,distance=..1] run scoreboard players add #n t.seam 0
+    execute if entity @e[x=16,y=64,z=-4,distance=..1] run scoreboard players add #n t.seam 1
+    execute if entity @e[x=32,y=64,z=-3,distance=..1] run scoreboard players add #n t.seam 2
+    ");
+    // A string splice of a copy's constant stays a string, not a component.
+    insta::assert_snapshot!(function(
+        "fn f() {\n  const for i in 0..2 {\n    tellraw @a \"i=${i * 2}\"\n  }\n}\n",
+        "f"
+    ).join("\n"), @r#"
+    tellraw @a "i=0"
+    tellraw @a "i=2"
+    "#);
+    // A local `const` per copy, and a `score` that folds per copy.
+    insta::assert_snapshot!(function(
+        "score n: int\nfn f() {\n  const for i in 1..3 {\n    const k = i * i\n    score s = k + 1\n    n += s\n  }\n}\n",
+        "f"
+    ).join("\n"), @"
+    scoreboard players set #f.s t.seam 2
+    scoreboard players operation #n t.seam += #f.s t.seam
+    scoreboard players set #f.s t.seam 5
+    scoreboard players operation #n t.seam += #f.s t.seam
+    ");
+}
+
+#[test]
+fn a_const_if_lowers_one_branch() {
+    // Chosen once by the checker: no test at run time.
+    insta::assert_snapshot!(function(
+        "const MODE = \"fast\"\nscore n: int\nfn f() {\n  const if MODE == \"fast\" { n = 1 } else if MODE == \"slow\" { n = 2 } else { n = 3 }\n}\n",
+        "f"
+    ).join("\n"), @"scoreboard players set #n t.seam 1");
+    // Chosen per copy.
+    insta::assert_snapshot!(function(
+        "score n: int\nfn f() {\n  const for i in 0..4 {\n    const if i % 2 == 0 { n += i } else { n -= 1 }\n  }\n}\n",
+        "f"
+    ).join("\n"), @"
+    scoreboard players add #n t.seam 0
+    scoreboard players remove #n t.seam 1
+    scoreboard players add #n t.seam 2
+    scoreboard players remove #n t.seam 1
+    ");
+}
+
+#[test]
+fn a_copy_that_fails_is_reported_once_with_its_copy() {
+    let source = format!(
+        "{HEADER}fn f() {{\n  const for i in 0..5 {{\n    const k = 10 / (i - 3)\n  }}\n}}\n"
+    );
+    let file = SourceFile::new("t.seam", source);
+    let module = parse(&file).unwrap();
+    let checked = check(&module).unwrap();
+    let errors = lower(&module, &checked, Profile::Release).unwrap_err();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].message, "division by zero in a constant");
+    assert_eq!(errors[0].notes, ["in the copy where `i = 3`"]);
+    // A line that the copy's constant makes invalid: a negative count.
+    let errors = lowering_errors(
+        "fn f() at {\n  const for i in 0..2 {\n    particle minecraft:flame ~ ~ ~ 0 0 0 0 ${i - 1}\n  }\n}\n",
+    );
+    assert_eq!(errors, ["`-1` is below the minimum 0 of <count>"]);
+    // Nested loops count together, as the copies are made: 65 x 64 is
+    // over, and the error names no copy.
+    let errors = lowering_diagnostics(
+        "score n: int\nfn f() {\n  const for i in 0..65 {\n    const for j in 0..64 {\n      n += 1\n    }\n  }\n}\n",
+    );
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(
+        errors[0].message,
+        "this `const for` makes more than 4096 copies of its body, counting the copies of the loops around it"
+    );
+    assert!(errors[0].notes.is_empty(), "{:?}", errors[0].notes);
+    // A triangle of 0 + 1 + ... + 90 = 4095 copies is within the limit.
+    assert_eq!(
+        lowering_errors(
+            "score n: int\nfn f() {\n  const for i in 0..91 {\n    const for j in 0..i {\n      n += 1\n    }\n  }\n}\n"
+        ),
+        Vec::<String>::new()
+    );
+}
+
+/// The diagnostics of the lowering for `HEADER` plus `body`.
+fn lowering_diagnostics(body: &str) -> Vec<seam::diag::Diagnostic> {
+    let source = format!("{HEADER}{body}");
+    let file = SourceFile::new("t.seam", source);
+    let module = parse(&file).unwrap_or_else(|d| panic!("{}", diag::render(&file, &d)));
+    let checked = check(&module).unwrap_or_else(|d| panic!("{}", diag::render(&file, &d)));
+    match lower(&module, &checked, Profile::Release) {
+        Ok(_) => Vec::new(),
+        Err(diagnostics) => diagnostics,
+    }
+}
+
+/// The one diagnostic of the lowering, as `message | notes`.
+fn one_error(body: &str) -> String {
+    let errors = lowering_diagnostics(body);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    format!("{} | {}", errors[0].message, errors[0].notes.join("; "))
+}
+
+#[test]
+fn a_constant_that_fails_in_a_copy_is_an_error_of_the_copy() {
+    // A splice, a run-time value and a selector bound of constants that
+    // have no value in one copy: one error each, never a run-time value.
+    assert_eq!(
+        one_error(
+            "fn f() at {\n  const for i in 0..2 {\n    particle minecraft:flame ~${10 / i} ~ ~ 0 0 0 0 1\n  }\n}\n"
+        ),
+        "division by zero in a constant | in the copy where `i = 0`"
+    );
+    assert_eq!(
+        one_error("fn f() {\n  const for i in 0..2 {\n    say v ${2147483647 + i}\n  }\n}\n"),
+        "this constant overflows `int` | in the copy where `i = 1`"
+    );
+    assert_eq!(
+        one_error(
+            "fn f() {\n  const for i in 0..2 {\n    nbt w: float = sqrt(float(i) - 1.0)\n  }\n}\n"
+        ),
+        "this constant `float` is not finite | in the copy where `i = 0`"
+    );
+    assert_eq!(
+        one_error(
+            "score n: int\nfn f() {\n  const for i in 0..4 {\n    if exists(@a[x = i * 1000000000]) { n += 1 }\n  }\n}\n"
+        ),
+        "this constant overflows `int` | in the copy where `i = 3`"
+    );
+    // The rest of the copy is not lowered: no second error for `x`.
+    assert_eq!(
+        one_error(
+            "score n: int\nfn f() {\n  const for i in 0..3 {\n    const x = 10 / (i - 1)\n    n += x\n  }\n}\n"
+        ),
+        "division by zero in a constant | in the copy where `i = 1`"
+    );
+}
+
+#[test]
+fn every_spliced_line_of_a_copy_is_read_again() {
+    // `result of` and `return result of` as well as a statement.
+    assert_eq!(
+        one_error(
+            "fn f() as Boss {\n  const for i in 0..2 {\n    score q = result of effect give @s minecraft:speed ${i} 1\n    hp += q\n  }\n}\n"
+        ),
+        "`0` is below the minimum 1 of <seconds> | the line reads `effect give @s minecraft:speed 0 1`; in the copy where `i = 0`"
+    );
+    assert_eq!(
+        one_error(
+            "fn f() -> int {\n  const for i in 0..2 {\n    const if i == 0 { return result of effect give @a minecraft:speed ${i} 1 }\n  }\n  return 0\n}\n"
+        ),
+        "`0` is below the minimum 1 of <seconds> | the line reads `effect give @a minecraft:speed 0 1`; in the copy where `i = 0`"
+    );
+    // A `dyn` splice on the line: its argument is read by shape, the
+    // copy's constant in full.
+    assert_eq!(
+        one_error(
+            "fn f() as Boss at {\n  const for i in 0..2 {\n    effect give @s minecraft:speed ${i} dyn ${hp}\n  }\n}\n"
+        ),
+        "`0` is below the minimum 1 of <seconds> | the line reads `effect give @s minecraft:speed 0 $(a1)`; in the copy where `i = 0`"
+    );
+    insta::assert_snapshot!(function(
+        "fn f() as Boss at {\n  const for i in 1..3 {\n    effect give @s minecraft:speed ${i} dyn ${hp}\n  }\n}\n",
+        "f.m1"
+    ).join("\n"), @"$effect give @s minecraft:speed 2 $(a1)");
+    // An entity record's macro line.
+    insta::assert_snapshot!(function(
+        "entity Mage : minecraft:zombie {\n  nbt f: float\n  fn show() {\n    const for i in 0..2 {\n      data modify ${f} set value ${i}.5f\n    }\n  }\n}\n",
+        "mage/show.m1"
+    ).join("\n"), @"$data modify storage t:seam/e/$(id0) f set value 1.5f");
+}
+
+#[test]
+fn constants_fold_alike_inside_and_outside_a_copy() {
+    // A `float` splice of constants outside a `const for` is its value.
+    insta::assert_snapshot!(function(
+        "const PI = 3.1415927\nconst R = 2.0\nfn f() at {\n  particle minecraft:flame ~${PI / 2.0} ~${-R} ~${sin(R)} 0 0 0 0 1\n  say ${R * 0.5}\n  tellraw @a \"r=${R * 0.5}\"\n}\n",
+        "f"
+    ).join("\n"), @r#"
+    particle minecraft:flame ~1.5707964 ~-2.0 ~0.9093276 0 0 0 0 1
+    say 1.0
+    tellraw @a "r=1.0"
+    "#);
+    // The same `float` constant is written alike.
+    insta::assert_snapshot!(function(
+        "const L = 1.0000001788139343261718749\nnbt g: float\nfn f() {\n  g = L\n  const for i in 0..1 { g = L }\n}\n",
+        "f"
+    ).join("\n"), @"
+    data modify storage t:seam g.g set value 1.0000001788139343f
+    data modify storage t:seam g.g set value 1.0000001788139343f
+    ");
+    // `limit` from a constant, per copy and global.
+    insta::assert_snapshot!(function(
+        "const Z = 2\nscore n: int\nfn f() {\n  n = count(@e[Boss, limit = Z])\n  const for i in 1..3 {\n    n += count(@e[Boss, limit = i])\n  }\n}\n",
+        "f"
+    ).join("\n"), @"
+    execute store result score #f.$t0 t.seam if entity @e[type=zombie,tag=t.Boss,limit=2]
+    scoreboard players operation #n t.seam = #f.$t0 t.seam
+    execute store result score #f.$t1 t.seam if entity @e[type=zombie,tag=t.Boss,limit=1]
+    scoreboard players operation #n t.seam += #f.$t1 t.seam
+    execute store result score #f.$t2 t.seam if entity @e[type=zombie,tag=t.Boss,limit=2]
+    scoreboard players operation #n t.seam += #f.$t2 t.seam
+    ");
+    assert_eq!(
+        one_error(
+            "score n: int\nfn f() {\n  const for i in 0..2 {\n    n += count(@e[Boss, limit = i])\n  }\n}\n"
+        ),
+        "`limit` is at least 1 | in the copy where `i = 0`"
+    );
+}
+
+#[test]
+fn a_score_local_of_an_unrolled_body_after_an_await_lives_per_entity() {
+    insta::assert_snapshot!(function(
+        "entity Mage : minecraft:zombie {\n  async fn cast() {\n    await 1t\n    const for i in 0..2 {\n      score s = i + 1\n      tellraw @a [\"\", ${s}]\n    }\n  }\n}\n",
+        "mage/cast.s1"
+    ).join("\n"), @r#"
+    scoreboard players set @s t.co.mage.cast.s 1
+    tellraw @a ["", {"score":{"name":"@s","objective":"t.co.mage.cast.s"}}]
+    scoreboard players set @s t.co.mage.cast.s 2
+    tellraw @a ["", {"score":{"name":"@s","objective":"t.co.mage.cast.s"}}]
+    tag @s remove t.co.mage.cast
+    "#);
+}
+
+#[test]
+fn a_selector_argument_folds_built_ins_outside_a_const_for() {
+    insta::assert_snapshot!(function(
+        "const R = 2.0\nscore n: int\nfn f() at {\n  n = count(@e[x = R * 2.0, y = 0, z = 0, distance <= sqrt(R) * 1.5])\n}\n",
+        "f"
+    ).join("\n"), @"
+    execute store result score #f.$t0 t.seam if entity @e[x=4,y=0,z=0,distance=..2.1213202476501465]
+    scoreboard players operation #n t.seam = #f.$t0 t.seam
+    ");
+}
+
+#[test]
+fn constant_parts_of_a_run_time_float_fold_in_a_copy() {
+    // `10.0 / float(i)` is a constant of the copy inside a run-time
+    // expression: folded, and at `i = 0` the copy's error.
+    insta::assert_snapshot!(function(
+        "nbt g: float
+nbt w: float
+fn f() {
+  const for i in 1..3 {
+    w = g * (10.0 / float(i))
+  }
+}
+",
+        "f"
+    ).join("
+"), @r#"
+    data modify storage t:seam g.w set compute default float {type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"t:seam",path:"g.g"},10.0]}
+    data modify storage t:seam g.w set compute default float {type:"minecraft:mul",inputs:[{type:"minecraft:storage",storage:"t:seam",path:"g.g"},5.0]}
+    "#);
+    assert_eq!(
+        one_error(
+            "nbt g: float
+nbt w: float
+fn f() {
+  const for i in 0..2 {
+    w = g * (10.0 / float(i))
+  }
+}
+"
+        ),
+        "this constant `float` is not finite | in the copy where `i = 0`"
+    );
+    assert_eq!(
+        one_error(
+            "nbt g: float
+score n: int
+fn f() {
+  const for i in 0..2 {
+    if g > sqrt(float(i) - 1.0) { n += 1 }
+  }
+}
+"
+        ),
+        "this constant `float` is not finite | in the copy where `i = 0`"
+    );
+    // A literal beyond the `f32` range in a copy.
+    assert_eq!(
+        one_error(
+            "nbt g: float
+fn f() {
+  const for i in 0..1 {
+    g = 999999999999999999999999999999999999999999.0
+  }
+}
+"
+        ),
+        "this `float` literal is outside the `f32` range | in the copy where `i = 0`"
+    );
+}
+
+#[test]
+fn a_string_constant_in_quoted_text_is_escaped() {
+    insta::assert_snapshot!(function(
+        "const Q = \"say \\\"hi\\\"\"
+fn f() {
+  tellraw @a \"msg: ${Q}\"
+}
+",
+        "f"
+    ).join("
+"), @r#"tellraw @a "msg: say \"hi\"""#);
+}
+
+#[test]
 fn an_extern_call_runs_the_other_packs_function() {
     let externs = "extern fn ns:other() at this cost <= 12\nextern fn #bs.math:sin() cost <= 18\nextern fn other:compute() -> int\n";
     insta::assert_snapshot!(

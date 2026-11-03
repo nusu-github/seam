@@ -148,6 +148,30 @@ pub fn names_in_stmt(stmt: &Stmt, out: &mut HashSet<String>) {
             names_in_expr(cond, out);
             names_in_block(&body.stmts, out);
         }
+        Stmt::ConstIf {
+            cond,
+            then,
+            otherwise,
+            ..
+        } => {
+            names_in_expr(cond, out);
+            names_in_block(&then.stmts, out);
+            if let Some(block) = otherwise {
+                names_in_block(&block.stmts, out);
+            }
+        }
+        Stmt::ConstFor {
+            name,
+            from,
+            to,
+            body,
+            ..
+        } => {
+            out.insert(name.name.clone());
+            names_in_expr(from, out);
+            names_in_expr(to, out);
+            names_in_block(&body.stmts, out);
+        }
         Stmt::AtThis(body)
         | Stmt::Positioned(_, body)
         | Stmt::In(_, body)

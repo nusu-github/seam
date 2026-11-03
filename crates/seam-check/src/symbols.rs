@@ -2,7 +2,7 @@
 //! constants, collected before any body is checked so that order does not
 //! matter.
 
-use super::{Const, fold};
+use super::{Const, EvalError, eval};
 use seam_base::ctx::{At, ClassId, Classes, EnumId, In, Row, This};
 use seam_base::diag::Diagnostic;
 use seam_base::source::Span;
@@ -602,7 +602,8 @@ pub fn resolve_type(symbols: &Symbols, ty: &TypeExpr) -> Result<Ty, String> {
     }
 }
 
-/// The type of a constant initializer, from literals and earlier constants.
+/// The type of a constant initializer, from literals, other constants and
+/// the built-ins that fold.
 fn const_type(symbols: &Symbols, expr: &Expr) -> Result<Ty, Span> {
     match expr {
         Expr::Int(_, _) => Ok(Ty::Int),
@@ -653,6 +654,27 @@ fn const_type(symbols: &Symbols, expr: &Expr) -> Result<Ty, Span> {
                 BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge if left.is_numeric() => {
                     Ok(Ty::Bool)
                 }
+                _ => Err(*span),
+            }
+        }
+        // The built-ins that fold (syntax 7).
+        Expr::Call { callee, args, span } => {
+            let Expr::Name(function) = &**callee else {
+                return Err(callee.span());
+            };
+            let types = args
+                .iter()
+                .map(|arg| const_type(symbols, arg))
+                .collect::<Result<Vec<_>, _>>()?;
+            let floats = !types.is_empty() && types.iter().all(|ty| *ty == Ty::Float);
+            match (function.name.as_str(), types.as_slice()) {
+                ("float", [Ty::Int]) => Ok(Ty::Float),
+                ("int", [Ty::Float | Ty::Enum(_)]) => Ok(Ty::Int),
+                ("sqrt" | "sin" | "cos" | "floor" | "ceil" | "round" | "truncate", [Ty::Float])
+                | ("pow", [Ty::Float, Ty::Float]) => Ok(Ty::Float),
+                ("avg", _) if floats => Ok(Ty::Float),
+                ("abs", [ty]) if ty.is_numeric() => Ok(ty.clone()),
+                ("min" | "max", [a, b]) if a == b && a.is_numeric() => Ok(a.clone()),
                 _ => Err(*span),
             }
         }
@@ -1219,6 +1241,7 @@ pub fn collect(module: &Module, namespace: &str) -> (Symbols, Vec<Diagnostic>) {
         symbols.info[id.0].methods = methods;
     }
 
+    let mut pending: Vec<(usize, &ConstDecl)> = Vec::new();
     for (index, item) in module.items.iter().enumerate() {
         match item {
             Item::Fn(decl) => {
@@ -1336,59 +1359,15 @@ pub fn collect(module: &Module, namespace: &str) -> (Symbols, Vec<Diagnostic>) {
                     ));
                     continue;
                 }
-                let inferred = match const_type(&symbols, &decl.init) {
-                    Ok(ty) => ty,
-                    Err(span) => {
-                        errors.push(
-                            error(
-                                span,
-                                "a `const` needs a constant initializer",
-                                "not constant",
-                            )
-                            .with_help(
-                                "literals, earlier constants and arithmetic on them are constant",
-                            ),
-                        );
-                        Ty::Int
-                    }
-                };
-                let ty = match &decl.ty {
-                    None => inferred,
-                    Some(ty) => match resolve_type(&symbols, ty) {
-                        Ok(declared) if declared == inferred => declared,
-                        Ok(declared) => {
-                            errors.push(error(
-                                decl.init.span(),
-                                format!(
-                                    "`{}` is declared `{}`, but the initializer is `{}`",
-                                    decl.name.name,
-                                    declared.render(&symbols.classes),
-                                    inferred.render(&symbols.classes)
-                                ),
-                                "initializer",
-                            ));
-                            declared
-                        }
-                        Err(message) => {
-                            errors.push(error(decl.name.span, message, "constant"));
-                            inferred
-                        }
-                    },
-                };
-                let value = fold(
-                    &decl.init,
-                    &|name| symbols.const_named(name).and_then(|c| c.value.clone()),
-                    &|prefix, variant| {
-                        let id = symbols.enum_named(prefix)?;
-                        symbols.enum_info(id).value(variant).map(Const::Int)
-                    },
-                );
+                // Typed and folded by `global_consts`, once every constant
+                // is declared.
+                pending.push((symbols.consts.len(), decl));
                 symbols.consts.push(VarInfo {
                     name: decl.name.name.clone(),
                     item: index,
                     location: Location::Const,
-                    ty,
-                    value,
+                    ty: Ty::Int,
+                    value: None,
                     physical: None,
                     span: decl.span,
                 });
@@ -1401,8 +1380,186 @@ pub fn collect(module: &Module, namespace: &str) -> (Symbols, Vec<Diagnostic>) {
             _ => {}
         }
     }
+    global_consts(&mut symbols, &pending, &mut errors);
+    field_const_clashes(&symbols, &mut errors);
     handlers(module, &mut symbols, &mut errors);
     (symbols, errors)
+}
+
+/// Types and folds the global constants (spec 3.4) in any order, across
+/// files: each once every constant it reads is done. A constant left when
+/// no more can be done reads itself through a cycle.
+fn global_consts(
+    symbols: &mut Symbols,
+    pending: &[(usize, &ConstDecl)],
+    errors: &mut Vec<Diagnostic>,
+) {
+    let mut done = vec![false; pending.len()];
+    // The constants not done yet that `decl` reads.
+    let waits_on = |done: &[bool], decl: &ConstDecl| -> Vec<String> {
+        let mut idents = Vec::new();
+        seam_syntax::names::idents_in_expr(&decl.init, &mut idents);
+        let mut names: Vec<String> = Vec::new();
+        for ident in idents {
+            let open = pending
+                .iter()
+                .zip(done)
+                .any(|((_, other), done)| !done && other.name.name == ident.name);
+            if open && !names.contains(&ident.name) {
+                names.push(ident.name);
+            }
+        }
+        names
+    };
+    loop {
+        let mut progress = false;
+        for (n, (slot, decl)) in pending.iter().enumerate() {
+            if done[n] || !waits_on(&done, decl).is_empty() {
+                continue;
+            }
+            done[n] = true;
+            progress = true;
+            let (ty, value) = global_const(symbols, decl, errors);
+            symbols.consts[*slot].ty = ty;
+            symbols.consts[*slot].value = value;
+        }
+        if !progress {
+            break;
+        }
+    }
+    for (n, (_, decl)) in pending.iter().enumerate() {
+        if done[n] {
+            continue;
+        }
+        let through: Vec<String> = waits_on(&done, decl)
+            .iter()
+            .map(|name| format!("`{name}`"))
+            .collect();
+        errors.push(
+            error(
+                decl.name.span,
+                format!("the value of `{}` depends on itself", decl.name.name),
+                "in a cycle",
+            )
+            .with_note(format!(
+                "it reads {}, which is not done before it",
+                through.join(", ")
+            )),
+        );
+    }
+}
+
+/// A field of a class and a global constant may not share a name (D48): a
+/// bare name would read the field in one position and the constant in
+/// another. The later declaration is the error.
+fn field_const_clashes(symbols: &Symbols, errors: &mut Vec<Diagnostic>) {
+    for constant in &symbols.consts {
+        for class in &symbols.info {
+            for field in class.fields.iter().filter(|f| f.name == constant.name) {
+                let (second, first, what) = if field.span.start > constant.span.start {
+                    (field.span, constant.span, "a field")
+                } else {
+                    (constant.span, field.span, "a global `const`")
+                };
+                errors.push(
+                    error(
+                        second,
+                        format!(
+                            "`{}` is both a global `const` and a field of `{}`",
+                            constant.name, class.name
+                        ),
+                        format!("declared again here, as {what}"),
+                    )
+                    .with_label(first, "first declared here")
+                    .with_help("rename one of them"),
+                );
+            }
+        }
+    }
+}
+
+/// The type and the value of a global constant whose constants are done.
+fn global_const(
+    symbols: &Symbols,
+    decl: &ConstDecl,
+    errors: &mut Vec<Diagnostic>,
+) -> (Ty, Option<Const>) {
+    let inferred = match const_type(symbols, &decl.init) {
+        Ok(ty) => ty,
+        Err(span) => {
+            errors.push(
+                error(span, "a `const` needs a constant initializer", "not constant").with_help(
+                    "literals, other constants, arithmetic and the numeric built-ins on them are constant",
+                ),
+            );
+            return (Ty::Int, None);
+        }
+    };
+    let ty = match &decl.ty {
+        None => inferred,
+        Some(ty) => match resolve_type(symbols, ty) {
+            Ok(declared) if declared == inferred => declared,
+            Ok(declared) => {
+                errors.push(error(
+                    decl.init.span(),
+                    format!(
+                        "`{}` is declared `{}`, but the initializer is `{}`",
+                        decl.name.name,
+                        declared.render(&symbols.classes),
+                        inferred.render(&symbols.classes)
+                    ),
+                    "initializer",
+                ));
+                declared
+            }
+            Err(message) => {
+                errors.push(error(decl.name.span, message, "constant"));
+                inferred
+            }
+        },
+    };
+    let mut builtins: HashMap<Span, &'static str> = HashMap::new();
+    builtin_calls(&decl.init, &mut builtins);
+    let value = match eval(
+        &decl.init,
+        &|name| symbols.const_named(name).and_then(|c| c.value.clone()),
+        &|prefix, variant| {
+            let id = symbols.enum_named(prefix)?;
+            symbols.enum_info(id).value(variant).map(Const::Int)
+        },
+        &|span| builtins.get(&span).copied(),
+    ) {
+        Ok(value) => Some(value),
+        Err(EvalError::Invalid(span, message)) => {
+            errors.push(error(span, message, "here"));
+            None
+        }
+        Err(EvalError::Unknown) => None,
+    };
+    (ty, value)
+}
+
+/// The calls to built-ins in a constant initializer, by span: at the top
+/// level nothing shadows a built-in's name.
+fn builtin_calls(expr: &Expr, out: &mut HashMap<Span, &'static str>) {
+    match expr {
+        Expr::Call { callee, args, span } => {
+            if let Expr::Name(name) = &**callee
+                && let Some(builtin) = BUILTIN_FUNCTIONS.iter().find(|b| **b == name.name)
+            {
+                out.insert(*span, builtin);
+            }
+            for arg in args {
+                builtin_calls(arg, out);
+            }
+        }
+        Expr::Unary { expr: inner, .. } => builtin_calls(inner, out),
+        Expr::Binary { lhs, rhs, .. } => {
+            builtin_calls(lhs, out);
+            builtin_calls(rhs, out);
+        }
+        _ => {}
+    }
 }
 
 /// The `on` items: the class must be a player class, the event a preset or

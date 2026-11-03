@@ -196,7 +196,7 @@ enum Phase {
 ```
 
 - **Global variables (`score` / `nbt`):** Declared at the top level. By default, a `score` global lives in holder `#<name>` of `<ns>.seam`; adding `in "<holder> <obj>"` (or `in "<obj>"`, which uses holder `#<name>` in `<obj>`) binds it to that exact scoreboard holder and objective. The holder is one score holder (not a selector or `*`, and without `"` or `\`), the objective follows the rules of a field's `in`, and two globals cannot bind the same score. An `nbt` global takes no `in`. An `nbt` global lives in storage `<ns>:seam` at `g.<name>`. Initializers run in `<ns>:load`; uninitialized globals are set to their zero default only if unset, preserving their value across `/reload`.
-- **Constants (`const`):** Evaluated at compile time (including `float` math built-ins and cross-file `const` references). The type annotation `: <type>` is optional and inferred from the initializer.
+- **Constants (`const`):** Evaluated at compile time, including `float` arithmetic and the math built-ins, to the value the game's providers compute ([spec 3.4](spec.md#_3-4-values-and-locations)). A constant may read constants of any file of the program, declared before or after it; one that reads itself through others is an error. A global constant and a field of any class may not share a name. The type annotation `: <type>` is optional and inferred from the initializer.
 - **Enumerations (`enum`):** Backed by `int`. Variants default to `0` for the first variant and increment by `1` unless assigned `= <int>` (which may be negative). All variant values in an enum must be distinct.
 
 ---
@@ -212,18 +212,18 @@ enum Phase {
 | **In-place swap** | `swap(place1, place2)` | Swaps the values of two places. |
 | **Function / method call** | `pulse()`, `hit(5)`, `b.hit(5)`, `#mylib:hooks()`, `other:compute()` | Calls a free function, entity method, or declared `extern fn` (no arguments; with `-> int`, also a value). |
 | **Conditional** | `if expr { ... } else if expr { ... } else { ... }` | Branches on a `bool` expression at runtime. |
-| **Compile-time conditional** | `const if expr { ... } else { ... }` | Evaluates `expr` at compile time and checks/emits only the taken branch. |
+| **Compile-time conditional** | `const if expr { ... } else if expr { ... } else { ... }` | Evaluates each constant `bool` at compile time and emits only the taken branch. Only that branch is type-checked, unless the condition reads a `const for` variable: then both are, and each copy keeps its own. No `await` inside. |
 | **Pattern match** | `match expr { pat => { ... } _ => { ... } }` | Branches on an `enum` or `int` value against disjoint patterns (`Idle`, `Phase.Idle`, `5`, `0..10`, `a, b`, or `_`). |
 | **Optional entity binding** | `if let b = expr [at b] { ... } [else { ... }]` | Binds a `T?` relation or single-entity selector as the new executor `b` (`this`). With `at b`, also moves execution position to `b`. |
 | **Entity query loop** | `for b in query [at b] { ... }` | Forks execution over every entity matching `query` (`Query<T>`). Inside the body, `b` and `this` refer to the current entity. |
 | **Integer range loop** | `for i in start..end { ... }` | Loops `i` (`score` `int`) at runtime from `start` up to `end` (half-open: `end` is excluded). |
-| **Compile-time loop** | `const for i in start..end { ... }` | Unrolls the body at compile time (up to 4,096 copies) with `i` bound as a `const int` on each iteration ([spec 3.4](spec.md#_3-4-values-and-locations)). |
+| **Compile-time loop** | `const for i in start..end { ... }` | Unrolls the body at compile time (up to 4,096 copies, nested loops counted together) with `i` bound as a `const int` in each copy ([spec 3.4](spec.md#_3-4-values-and-locations)). The bounds are constant `int`s; no `await` inside, and no `break` or `continue` whose innermost loop is the `const for`. |
 | **While loop** | `while expr { ... }` | Repeats while `expr` is `true`. (Unbounded in `seam cost`, so incompatible with `cost <= N`). |
 | **Context block** | `at this { ... }`<br>`positioned ~ ~1 ~ { ... }`<br>`in minecraft:the_nether { ... }`<br>`anchored eyes { ... }` (`feet`) | Establishes execution position, dimension, or local coordinate (`^`) anchor for the enclosed statements. |
 | **Constructor** | `summon Boss`<br>`summon Boss { ... }` | Requires `at`. Summons `Boss`'s vanilla entity type, adds class tags, sets default fields, and runs the block as the new `Boss` with `{ this: Boss, at: this }`. |
 | **Dynamic class attachment** | `attach Boss`<br>`attach Boss { ... }`<br>`detach Boss` | `attach` turns the current executor `@s` into a `Boss` (if its vanilla type matches and it is not already a `Boss`), initializes unset fields, and runs the block. `detach` removes the class tags of `Boss` and its subclasses. |
-| **Return** | `return`<br>`return expr`<br>`return result of <command>`<br>`return success of <command>` | Exits the enclosing function or handler. Allowed inside `if`, `if let`, `match`, `while`, range `for`, and context blocks; forbidden inside `for b in q` forks and `summon` blocks. |
-| **Loop control** | `break`<br>`continue` | `break` exits a range `for` or `while` loop (forbidden in `for b in q` entity forks). `continue` skips the rest of the current iteration in any loop or fork. Neither is allowed inside a loop that `await`s. |
+| **Return** | `return`<br>`return expr`<br>`return result of <command>`<br>`return success of <command>` | Exits the enclosing function or handler. Allowed inside `if`, `if let`, `match`, `while`, range `for`, `const for`, `const if`, and context blocks; forbidden inside `for b in q` forks and `summon` blocks. |
+| **Loop control** | `break`<br>`continue` | `break` exits a range `for` or `while` loop (forbidden in `for b in q` entity forks). `continue` skips the rest of the current iteration in any loop or fork. Neither is allowed inside a loop that `await`s, nor where the innermost loop is a `const for`, which is no loop at run time. |
 | **Coroutine suspension** | `await 40t`<br>`await until expr`<br>`await callee(args)` | Suspends an `async fn` for a duration, until a condition holds (polled each tick), or until a same-owner async `callee` finishes. |
 | **Coroutine control** | `start b.phase2()`<br>`cancel b.phase2()` | Starts or cancels an `async fn` coroutine on an entity (or globally) and returns immediately. |
 | **Vanilla command** | `particle minecraft:flame ~ ~1 ~ 1 1 1 0 50` | Validated 26.3 command statement ([Section 6.1](#_6-1-vanilla-commands)). |
@@ -272,7 +272,7 @@ Inside a vanilla command, `${expr}` substitutes the compiled form of `expr`:
 
 | Spliced expression | Substituted syntax in `.mcfunction` | Example |
 |---|---|---|
-| `const` value `${BASE_DAMAGE}` | Literal constant text | `particle ... ^ ^ ^${DISTANCE}` → `^ ^ ^5` |
+| `const` value `${BASE_DAMAGE}` | Literal constant text; a `float` in the shortest digits of its `f32`, never with an exponent | `particle ... ^ ^ ^${DISTANCE}` → `^ ^ ^5`; `~${dx}` → `~0.00000013113417` |
 | `score` local, global, or field `${hp}` | `<holder> <objective>` pair | `scoreboard players set ${hp} 0` → `@s hp 0` |
 | Computed integer expression `${hp / 2}` | Temporary `<holder> <objective>` evaluated before the line | `scoreboard players operation ... = ${hp / 2}` |
 | `nbt` variable `${v}` | `storage <ns>:seam <path>` triple | `data get ${v}` |
@@ -339,7 +339,7 @@ cost unknown `+ ?` and prevents declaring `cost <= N`).
 | 2 | `&&` | Logical AND (short-circuiting) |
 | 3 | `==`, `!=`, `<`, `<=`, `>`, `>=` | Non-associative (chained `a <= x <= b` only inside selectors) |
 | 4 | `+`, `-` | Left-associative addition and subtraction |
-| 5 | `*`, `/`, `%` | Left-associative multiplication, floor division, floor modulo |
+| 5 | `*`, `/`, `%` | Left-associative multiplication, division, modulo: floor `/` and `%` on `int`; on `float`, `%` truncates (the sign of the dividend) |
 | 6 | `-`, `!` | Unary negation and logical NOT |
 | 7 | `f(x)`, `a.b`, `a.b(x)`, `rel[Class]` | Postfix calls, field/method access, relation class narrowing |
 
@@ -347,8 +347,13 @@ cost unknown `+ ?` and prevents declaring `cost <= N`).
 
 All numeric and conversion functions below (`min`, `max`, `abs`, `sqrt`, `sin`,
 `cos`, `pow`, `floor`, `ceil`, `round`, `truncate`, `avg`, `float`, `int`) also
-fold at compile time when applied to `const` arguments (including `const for`
-loop variables).
+fold at compile time in a constant position (a `const` initializer, a `const
+for` bound, a `const if` condition, a splice or a selector argument of
+constants) and, inside a copy of a `const for`, in any expression whose
+arguments are constants, to the value the 26.3 provider of the same name
+computes at run time ([spec 3.4](spec.md#_3-4-values-and-locations)); a result
+that is not finite, or an `int(x)` outside the `int` range, is then a compile
+error. Elsewhere they run at run time.
 
 #### Integer & general math
 
@@ -367,12 +372,12 @@ loop variables).
 | Function | Signature | Description |
 |---|---|---|
 | `sqrt(x)` | `(float) -> float` | Square root (`√x`). Negative input is a contract violation in `--debug` builds. |
-| `sin(x)` | `(float) -> float` | Sine of `x` (in radians), evaluated via 26.3 float provider (or at compile time for `const`). |
-| `cos(x)` | `(float) -> float` | Cosine of `x` (in radians), evaluated via 26.3 float provider (or at compile time for `const`). |
-| `pow(base, exp)` | `(float, float) -> float` | Exponentiation (`base` raised to `exp`). |
+| `sin(x)` | `(float) -> float` | Sine of `x` (in radians) from the game's table of 65536 values per turn: within `1e-4` of the exact sine while `|x|` is below about `8.8e14`, unrelated to it beyond, where the table's index saturates; the same when folded. |
+| `cos(x)` | `(float) -> float` | Cosine of `x` (in radians), from the same table. |
+| `pow(base, exp)` | `(float, float) -> float` | Exponentiation (`base` raised to `exp`); `pow(0.0, 0.0)` is not finite. |
 | `floor(x)` | `(float) -> float` | Largest integer value `≤ x` (rounds toward `−∞`). |
-| `ceil(x)` | `(float) -> float` | Smallest integer value `≥ x` (rounds toward `+∞`). |
-| `round(x)` | `(float) -> float` | Rounds to nearest integer value (half up). |
+| `ceil(x)` | `(float) -> float` | Smallest integer value `≥ x` (rounds toward `+∞`), saturating at the `int` range. |
+| `round(x)` | `(float) -> float` | Rounds to the nearest integer value, half up toward `+∞` (`-2.5` → `-2.0`, `2.5` → `3.0`), saturating at the `int` range. |
 | `truncate(x)` | `(float) -> float` | Drops fractional part (rounds toward `0`). |
 | `avg(a, b)` | `(float, float) -> float` | Arithmetic mean `(a + b) / 2`. |
 
@@ -431,7 +436,8 @@ declared entity class:
 | `phase == Idle` or `phase == Phase.Idle` | `score` `enum` field equality | `scores={phase=0}` |
 | `distance <= 10`, `5 <= distance <= 10`, `level >= 5`, `x_rotation <= 0` | Vanilla numeric range key (`distance`, `x_rotation`, `y_rotation`, `level`) | `distance=..10`, `distance=5..10`, `level=5..`, `x_rotation=-90..0` |
 | `x = 0`, `dx = SIZE - 1` | Spatial origin / box dimension key (`x`, `y`, `z`, `dx`, `dy`, `dz`); accepts any literal or compile-time `const` expression | `x=0`, `dx=31` |
-| `key = value` / `key = !value` | Vanilla key-value filter (`limit`, `sort`, `gamemode`, `team`, `type`, `tag`, `name`, `predicate`, `nbt={...}`) | Passed through (`limit=1`, `gamemode=!spectator`, etc.) |
+| `limit = N` | The most entities matched: an `int` literal or a constant `int` name (global, local, or a `const for` variable), from 1 to 2147483647 | Written as its value (`limit = i` → `limit=3` in that copy); a value of 1 makes the selector `T?` |
+| `key = value` / `key = !value` | Vanilla key-value filter (`sort`, `gamemode`, `team`, `type`, `tag`, `name`, `predicate`, `nbt={...}`) | Passed through (`gamemode=!spectator`, etc.) |
 
 > [!NOTE]
 > **Selector range & origin rules:**
@@ -480,7 +486,7 @@ All `on` handlers execute with context row `{ this: <Class>, at: this, in: any }
 |---|---|---|---|
 | `int` | 32-bit signed integer (`i32`) | `score`, `nbt`, `const` | Floor division `/` and `%`. Overflow and `/ 0` are watched in `--debug` builds. |
 | `bool` | `true`, `false` | `score`, `nbt`, `const`, `tag` (entity fields) | Represented as `1` and `0` in scoreboards and NBT. |
-| `float` | 32-bit IEEE 754 float (`f32`) | `nbt`, `const` | Computed via 26.3 float providers (or folded at compile time for `const`). Non-finite results (`Infinity`, `NaN`) are watched in `--debug` builds. |
+| `float` | 32-bit IEEE 754 float (`f32`) | `nbt`, `const` | Computed via 26.3 float providers, or folded at compile time for `const` to the same value. Non-finite results (`Infinity`, `NaN`) are watched in `--debug` builds and are compile errors in a constant. |
 | `string` | UTF-8 text | `nbt`, `const` | Supports literals, variable copies, `len(s)`, `==` / `!=` against literals, `tellraw` display `${s}`, and `dyn ${s}`. |
 | `<Enum>` | Named variants backed by `int` | `score`, `nbt`, `const` | Supports `=`, `==`, `!=`, `match`, selector `field == Variant`, and `int(e)`. No arithmetic or `<`/`>` ordering. |
 | `<Class>` | Single entity (`this` / `@s`) | Execution context only | Cannot be stored in a data variable; captured across forks via `let me = this`. |

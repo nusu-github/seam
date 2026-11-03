@@ -1515,6 +1515,189 @@ fn nbt_outside_per_tick_code_has_no_price_tag() {
     }
 }
 
+#[test]
+fn a_const_for_unrolls_constant_bounds_without_await_or_break() {
+    accepts("fn f() { const for i in 0..4 { score x = i * 2 } }\n");
+    accepts("const N = 3\nfn f() { const for i in -N..N { const k = i + 1\n score x = k } }\n");
+    rejects(
+        "fn f() as Boss { const for i in 0..hp { } }\n",
+        "a `const for` needs constant bounds",
+    );
+    rejects(
+        "fn f() { const for i in 0..4097 { } }\n",
+        "this `const for` makes 4097 copies of its body; the limit is 4096",
+    );
+    accepts("fn f() { const for i in 0..4096 { } }\n");
+    rejects(
+        "entity E : minecraft:zombie { async fn g() { const for i in 0..2 { await 1t } } }\n",
+        "`await` is not allowed in a `const for`",
+    );
+    rejects(
+        "fn f() { const for i in 0..2 { break } }\n",
+        "`break` cannot leave a `const for`",
+    );
+    rejects(
+        "fn f() { const for i in 0..2 { continue } }\n",
+        "`continue` cannot leave a `const for`",
+    );
+    // A run-time loop inside is its own loop; `return` is allowed.
+    accepts("fn f() { const for i in 0..2 { while true { break } } }\n");
+    accepts("fn f() -> int { const for i in 0..2 { return i } return 0 }\n");
+    rejects(
+        "fn f() { const for i in 0..2 { i = 3 } }\n",
+        "`i` is a constant and cannot be assigned",
+    );
+}
+
+#[test]
+fn a_const_if_keeps_one_branch() {
+    // The other branch is not checked when the condition folds here.
+    accepts(
+        "const DEBUG = false\nfn f() { const if DEBUG { nowhere = 1 } else { score x = 1 } }\n",
+    );
+    accepts(
+        "const MODE = \"a\"\nfn f() { const if MODE == \"a\" { score x = 1 } else if MODE == \"b\" { unknown() } }\n",
+    );
+    rejects(
+        "fn f() as Boss { const if hp > 0 { } }\n",
+        "a `const if` needs a constant condition",
+    );
+    // Per copy, both branches are checked.
+    rejects(
+        "fn f() { const for i in 0..2 { const if i == 0 { nowhere = 1 } } }\n",
+        "unknown name `nowhere`",
+    );
+    rejects(
+        "entity E : minecraft:zombie { async fn g() { const if true { await 1t } } }\n",
+        "`await` is not allowed in a `const if`",
+    );
+    // A `const if` that returns in the branch it keeps returns.
+    accepts("fn f() -> int { const if true { return 1 } }\n");
+    rejects(
+        "fn f() -> int { const if false { return 1 } }\n",
+        "not every path ends in `return`",
+    );
+}
+
+#[test]
+fn constants_fold_floats_and_built_ins() {
+    accepts(
+        "const A = sqrt(2.0) * sin(1.0) + pow(2.0, 0.5)\nconst B = int(round(A))\nconst C = max(1, 2) + abs(-3)\nconst D = avg(1.0, 2.0, 4.0)\n",
+    );
+    accepts("fn f() { const k = float(3) * 0.5\n nbt x: float = k }\n");
+    rejects(
+        "const A = sqrt(-1.0)\n",
+        "this constant `float` is not finite",
+    );
+    rejects(
+        "const A = int(pow(10.0, 38.0) * 10.0)\n",
+        "this constant `float` is not finite",
+    );
+    rejects("const A = int(30000000000.0)\n", "outside the `int` range");
+    rejects(
+        "const A = 2147483647 + 1\n",
+        "this constant overflows `int`",
+    );
+    rejects("const A = 1 / 0\n", "division by zero in a constant");
+    rejects(
+        "fn f() { const k = 1.0 / 0.0 }\n",
+        "this constant `float` is not finite",
+    );
+    rejects(
+        "fn f() { const k = pow(0.0, 0.0) }\n",
+        "this constant `float` is not finite",
+    );
+}
+
+#[test]
+fn global_constants_are_read_in_any_order() {
+    accepts("const A = B * 2.0\nconst B = 1.5\nfn f() { nbt x: float = A }\n");
+    rejects(
+        "const A = B + 1\nconst B = A + 1\n",
+        "the value of `A` depends on itself",
+    );
+    rejects("const A = A\n", "the value of `A` depends on itself");
+    rejects("const A = NOPE\n", "a `const` needs a constant initializer");
+}
+
+#[test]
+fn per_copy_constants_stand_in_selectors_and_splices() {
+    accepts(
+        "fn f() at { const for i in 0..4 { const dx = cos(float(i)) * 3.0\n particle minecraft:flame ~${dx} ~0.5 ~${i} 0 0 0 0 1\n score n = count(@e[x = i * 16, y = 0, z = 0, distance <= 1])\n score m = count(@e[x = i, y = 0, z = 0, dx = 1]) } }\n",
+    );
+    accepts("fn f() { const for i in 0..3 { tellraw @a \"i=${i}\" } }\n");
+}
+
+#[test]
+fn a_function_id_and_a_limit_take_known_constants() {
+    rejects(
+        "fn f1() { }\nfn f2() { }\nfn a() { const for i in 1..3 { function t:f${i} } }\n",
+        "a `function` id cannot hold a constant of a `const for`",
+    );
+    accepts("const K = 1\nfn f1() { }\nfn a() { function t:f${K} }\n");
+    rejects(
+        "fn a() { score n = count(@e[limit = nosuch]) }\n",
+        "unknown name `nosuch`",
+    );
+    rejects(
+        "fn a() as Boss { score n = count(@e[limit = hp]) }\n",
+        "`limit` takes an `int` constant",
+    );
+    rejects(
+        "fn a() { score n = count(@e[limit = 0]) }\n",
+        "`limit` is at least 1",
+    );
+    rejects(
+        "const Z = 0\nfn a() { score n = count(@e[limit = Z]) }\n",
+        "`limit` is at least 1",
+    );
+    accepts("fn a() { const for i in 1..3 { score n = count(@e[limit = i]) } }\n");
+    rejects(
+        "const BIG = 400000000000000000000000000000000000000.0\n",
+        "this `float` literal is outside the `f32` range",
+    );
+}
+
+#[test]
+fn a_field_and_a_global_constant_do_not_share_a_name() {
+    rejects(
+        "const hp2 = 5
+entity Elite : minecraft:zombie { score hp2: int }
+",
+        "`hp2` is both a global `const` and a field of `Elite`",
+    );
+    rejects(
+        "entity Elite : minecraft:zombie { nbt r: float }
+const r = 2.5
+",
+        "`r` is both a global `const` and a field of `Elite`",
+    );
+    let output = rendered(
+        "const hp = 5
+",
+    );
+    assert!(
+        output.contains("declared again here, as a global `const`"),
+        "{output}"
+    );
+    assert!(output.contains("first declared here"), "{output}");
+    rejects(
+        "fn a() { score n = count(@e[limit = 3000000000]) }
+",
+        "`limit` is at most 2147483647",
+    );
+    rejects(
+        "fn a() { kill @e[limit=+1] }
+",
+        "is not a limit: a whole number from 1 to 2147483647",
+    );
+    rejects(
+        "fn a() { kill @e[limit=3000000000] }
+",
+        "is not a limit: a whole number from 1 to 2147483647",
+    );
+}
+
 /// The warnings of a program that checks.
 fn extern_warnings(body: &str) -> Vec<String> {
     let source = format!("{BOSS}{body}");
@@ -1909,4 +2092,12 @@ fn awaits_of_this_and_exits_from_attach_and_summon_are_followed() {
             diagnosed(&body)
         );
     }
+}
+
+#[test]
+fn a_const_if_is_followed_like_an_if_for_the_first_segment() {
+    // D46 with D48: a `const if` whose branches all return ends the first
+    // segment as an `if` with an `else` does.
+    let body = "const FAST = 1\nentity Hero : Player { score c: int\n async fn g() { const if FAST > 0 { return } else { return }\n data get entity @s SelectedItem } }\ntick { for h in @a[Hero] { start h.g() } }\n";
+    assert_eq!(diagnosed(body), "", "{body}");
 }

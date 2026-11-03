@@ -389,6 +389,23 @@ pub enum Stmt {
         cond: Expr,
         body: Block,
     },
+    /// `const if c { } else { }`: one branch kept at compile time (#18).
+    /// `else if` after it is a `ConstIf` too: `const` applies to the chain.
+    ConstIf {
+        cond: Expr,
+        then: Block,
+        otherwise: Option<Block>,
+        span: Span,
+    },
+    /// `const for i in a..b { }`: the body unrolled once per value, `i` a
+    /// `const int` in each copy (#18).
+    ConstFor {
+        name: Ident,
+        from: Expr,
+        to: Expr,
+        body: Block,
+        span: Span,
+    },
     /// `match phase { Idle => { } Charge, Laser => { } _ => { } }` (syntax
     /// 6, design 3.4): arms of disjoint patterns over an `int` or an enum.
     Match {
@@ -489,10 +506,14 @@ impl Stmt {
             }
             | Stmt::IfLet {
                 then, otherwise, ..
+            }
+            | Stmt::ConstIf {
+                then, otherwise, ..
             } => then.awaits() || otherwise.as_ref().is_some_and(Block::awaits),
             Stmt::Match { arms, .. } => arms.iter().any(|arm| arm.body.awaits()),
             Stmt::ForQuery { body, .. }
             | Stmt::ForRange { body, .. }
+            | Stmt::ConstFor { body, .. }
             | Stmt::While { body, .. }
             | Stmt::AtThis(body)
             | Stmt::Positioned(_, body)

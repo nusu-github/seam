@@ -149,6 +149,23 @@ impl Lowerer<'_> {
                 self.callees_in_expr(cond, out);
                 self.callees_in_block(&body.stmts, out);
             }
+            // The kept branch when the checker chose it, both otherwise.
+            Stmt::ConstIf {
+                then,
+                otherwise,
+                span,
+                ..
+            } => {
+                if self.checked.const_branch(*span) != Some(false) {
+                    self.callees_in_block(&then.stmts, out);
+                }
+                if let Some(block) = otherwise
+                    && self.checked.const_branch(*span) != Some(true)
+                {
+                    self.callees_in_block(&block.stmts, out);
+                }
+            }
+            Stmt::ConstFor { body, .. } => self.callees_in_block(&body.stmts, out),
             Stmt::AtThis(body)
             | Stmt::Positioned(_, body)
             | Stmt::In(_, body)
@@ -260,6 +277,16 @@ pub(super) fn returns_inside_blocks(stmts: &[Stmt], nested: bool) -> bool {
         Stmt::Match { arms, .. } => arms
             .iter()
             .any(|arm| returns_inside_blocks(&arm.body.stmts, true)),
+        // Unrolled and chosen inline: a `return` there is where it stands.
+        Stmt::ConstIf {
+            then, otherwise, ..
+        } => {
+            returns_inside_blocks(&then.stmts, nested)
+                || otherwise
+                    .as_ref()
+                    .is_some_and(|b| returns_inside_blocks(&b.stmts, nested))
+        }
+        Stmt::ConstFor { body, .. } => returns_inside_blocks(&body.stmts, nested),
         Stmt::ForQuery { body, .. }
         | Stmt::ForRange { body, .. }
         | Stmt::While { body, .. }

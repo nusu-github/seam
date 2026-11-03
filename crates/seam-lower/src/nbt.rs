@@ -31,6 +31,16 @@ impl Lowerer<'_> {
     /// The float provider of an expression, as SNBT. A float `nbt` value is
     /// a `storage` leaf, a score inside `float(...)` a `from_int` leaf.
     pub(super) fn float_provider(&mut self, fx: &mut FnLower, expr: &Expr) -> Lowered<Provider> {
+        // In a copy of a `const for`, a constant part of the expression is
+        // its value; one that has none there is recorded by `fold_in` and
+        // reported as the copy's error (#18).
+        if fx.unrolling > 0 {
+            if matches!(expr, Expr::Float(..)) {
+                let _ = self.fold_in(fx, expr);
+            } else if let Some(expr::Value::Float(value)) = self.const_value(fx, expr) {
+                return Ok(Provider::Float(value));
+            }
+        }
         match expr {
             Expr::Float(value, _) => Ok(Provider::Float(*value)),
             Expr::Unary {
@@ -98,6 +108,24 @@ impl Lowerer<'_> {
     /// a float place: a literal as a value, a float variable as a copy,
     /// anything else as one `compute`.
     pub(super) fn float_into(&mut self, fx: &mut FnLower, place: &Nbt, expr: &Expr) -> Lowered<()> {
+        // In a copy of a `const for`, a constant expression is its value,
+        // and a literal beyond the `f32` range an error of the copy.
+        if fx.unrolling > 0 && matches!(expr, Expr::Float(..)) {
+            let _ = self.fold_in(fx, expr);
+        }
+        if fx.unrolling > 0
+            && !matches!(expr, Expr::Float(..))
+            && let Some(expr::Value::Float(value)) = self.const_value(fx, expr)
+        {
+            // Printed as a constant outside a copy is, so that the game
+            // rounds the same digits to the same `f32`.
+            fx.emit(Command::raw(format!(
+                "data modify {} set value {}f",
+                place.render(),
+                snbt::float(value)
+            )));
+            return Ok(());
+        }
         match expr {
             Expr::Float(value, _) => {
                 fx.emit(Command::raw(format!(
@@ -258,7 +286,7 @@ impl Lowerer<'_> {
         place: &Nbt,
         expr: &Expr,
     ) -> Lowered<()> {
-        if let Some(value) = self.const_int(expr) {
+        if let Some(value) = self.const_int(fx, expr) {
             fx.emit(Command::raw(format!(
                 "data modify {} set value {value}",
                 place.render()

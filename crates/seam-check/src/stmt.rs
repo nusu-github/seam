@@ -127,6 +127,7 @@ impl Checker {
                 cx.loops.push(LoopEntry {
                     fork: false,
                     awaits: body.awaits(),
+                    unrolled: false,
                 });
                 let after = self.block(cx, row.clone(), body);
                 cx.loops.pop();
@@ -138,11 +139,25 @@ impl Checker {
                 cx.loops.push(LoopEntry {
                     fork: false,
                     awaits: body.awaits(),
+                    unrolled: false,
                 });
                 let after = self.block(cx, row.clone(), body);
                 cx.loops.pop();
                 meet(&row, &after)
             }
+            Stmt::ConstFor {
+                name,
+                from,
+                to,
+                body,
+                span,
+            } => self.const_for(cx, row, name, from, to, body, *span),
+            Stmt::ConstIf {
+                cond,
+                then,
+                otherwise,
+                span,
+            } => self.const_if(cx, row, cond, then, otherwise.as_ref(), *span),
             Stmt::Break(span) => {
                 self.loop_exit(cx, *span, "break");
                 row
@@ -330,8 +345,10 @@ impl Checker {
                 "second declaration",
             );
         }
+        // Folded by the shared evaluator (#18); `None` when the value is
+        // known only per copy of a `const for`.
         let value = match location {
-            Location::Const => self.consts.get(&init.span()).cloned(),
+            Location::Const if self.is_constant(cx, init) => self.const_eval(cx, init),
             _ => None,
         };
         cx.declare(
@@ -343,6 +360,129 @@ impl Checker {
                 value,
             },
         );
+    }
+
+    /// `const for i in a..b { }` (spec 3.4, #18): constant `int` bounds, at
+    /// most `MAX_COPIES` copies when they fold, no `await`. The body is
+    /// checked once, with `i` a constant whose value is not known; the
+    /// lowering unrolls it.
+    #[allow(clippy::too_many_arguments)]
+    fn const_for(
+        &mut self,
+        cx: &mut FnCtx,
+        row: Row,
+        name: &Ident,
+        from: &Expr,
+        to: &Expr,
+        body: &Block,
+        span: Span,
+    ) -> Row {
+        let mut bounds = Vec::new();
+        for bound in [from, to] {
+            self.expect_type(cx, &row, bound, &Ty::Int, "a range bound");
+            if self.is_constant(cx, bound) {
+                bounds.push(self.const_eval(cx, bound));
+            } else {
+                self.error(
+                    Diagnostic::error("a `const for` needs constant bounds")
+                        .with_label(bound.span(), "not constant")
+                        .with_help("loop at run time with `for i in a..b`"),
+                );
+            }
+        }
+        if let [Some(Const::Int(low)), Some(Const::Int(high))] = bounds.as_slice() {
+            let copies = i64::from(*high) - i64::from(*low);
+            if copies > MAX_COPIES {
+                self.error(
+                    Diagnostic::error(format!(
+                        "this `const for` makes {copies} copies of its body; the limit is {MAX_COPIES}"
+                    ))
+                    .with_label(span, "unrolled")
+                    .with_help("loop at run time with `for i in a..b`"),
+                );
+            }
+        }
+        if let Some(at) = first_await(body) {
+            self.error(
+                Diagnostic::error("`await` is not allowed in a `const for`")
+                    .with_label(at, "await")
+                    .with_label(span, "unrolled at compile time")
+                    .with_note("each copy would split the coroutine; not in this version"),
+            );
+        }
+        cx.push();
+        cx.declare(
+            &name.name,
+            Binding::Local {
+                ty: Ty::Int,
+                location: Location::Const,
+                assignable: false,
+                value: None,
+            },
+        );
+        cx.loops.push(LoopEntry {
+            fork: false,
+            awaits: false,
+            unrolled: true,
+        });
+        let after = self.block(cx, row.clone(), body);
+        cx.loops.pop();
+        cx.pop();
+        meet(&row, &after)
+    }
+
+    /// `const if c { } else { }` (spec 3.4, #18): a constant `bool`, no
+    /// `await`. When the condition folds here, only the kept branch is
+    /// checked, and recorded for the lowering; when it reads a `const for`
+    /// variable, both are checked and the lowering keeps one per copy.
+    fn const_if(
+        &mut self,
+        cx: &mut FnCtx,
+        row: Row,
+        cond: &Expr,
+        then: &Block,
+        otherwise: Option<&Block>,
+        span: Span,
+    ) -> Row {
+        self.expect_type(cx, &row, cond, &Ty::Bool, "`const if`");
+        let value = if self.is_constant(cx, cond) {
+            self.const_eval(cx, cond)
+        } else {
+            self.error(
+                Diagnostic::error("a `const if` needs a constant condition")
+                    .with_label(cond.span(), "not constant")
+                    .with_help("test at run time with `if`"),
+            );
+            None
+        };
+        let at = first_await(then).or_else(|| otherwise.and_then(first_await));
+        if let Some(at) = at {
+            self.error(
+                Diagnostic::error("`await` is not allowed in a `const if`")
+                    .with_label(at, "await")
+                    .with_label(span, "chosen at compile time")
+                    .with_note("not in this version"),
+            );
+        }
+        match value {
+            Some(Const::Int(value)) => {
+                let kept = value != 0;
+                self.const_branches.insert(span, kept);
+                match (kept, otherwise) {
+                    (true, _) => self.block(cx, row, then),
+                    (false, Some(block)) => self.block(cx, row, block),
+                    (false, None) => row,
+                }
+            }
+            _ => {
+                let after_then = self.block(cx, row.clone(), then);
+                let after_else = match otherwise {
+                    Some(block) => self.block(cx, row.clone(), block),
+                    None => row,
+                };
+                meet(&after_then, &after_else)
+            }
+        }
     }
 
     fn let_stmt(&mut self, cx: &mut FnCtx, row: &Row, name: &Ident, init: &Expr) {
@@ -816,6 +956,7 @@ impl Checker {
             cx.loops.push(LoopEntry {
                 fork: true,
                 awaits: body.awaits(),
+                unrolled: false,
             });
             self.block(cx, inner, body);
             cx.loops.pop();
@@ -839,6 +980,15 @@ impl Checker {
             );
             return;
         };
+        if entry.unrolled {
+            self.error(
+                Diagnostic::error(format!("`{word}` cannot leave a `const for`"))
+                    .with_label(span, "inside `const for`")
+                    .with_note("the body is unrolled at compile time, so there is no loop at run time to leave")
+                    .with_help("leave out the rest of a copy with `const if`, or loop at run time with `for i in a..b`"),
+            );
+            return;
+        }
         if word == "break" && entry.fork {
             self.error(
                 Diagnostic::error("`break` cannot stop a fork")
@@ -1104,5 +1254,42 @@ fn field_location(kind: FieldKind) -> Location {
     match kind {
         FieldKind::Score | FieldKind::Tag => Location::Score,
         FieldKind::Nbt => Location::Nbt,
+    }
+}
+
+/// The most copies a `const for` makes, or a nest of them (spec 3.4).
+pub const MAX_COPIES: i64 = 4096;
+
+/// Where the first `await` of a block is, at any depth.
+fn first_await(block: &Block) -> Option<Span> {
+    let stmt = block.stmts.iter().find(|stmt| stmt.awaits())?;
+    match stmt {
+        Stmt::AwaitTime(_, span) => Some(*span),
+        Stmt::AwaitUntil(expr) | Stmt::AwaitCall(expr) => Some(expr.span()),
+        Stmt::If {
+            then, otherwise, ..
+        }
+        | Stmt::IfLet {
+            then, otherwise, ..
+        }
+        | Stmt::ConstIf {
+            then, otherwise, ..
+        } => first_await(then).or_else(|| otherwise.as_ref().and_then(first_await)),
+        Stmt::Match { arms, .. } => arms.iter().find_map(|arm| first_await(&arm.body)),
+        Stmt::ForQuery { body, .. }
+        | Stmt::ForRange { body, .. }
+        | Stmt::ConstFor { body, .. }
+        | Stmt::While { body, .. }
+        | Stmt::AtThis(body)
+        | Stmt::Positioned(_, body)
+        | Stmt::In(_, body)
+        | Stmt::Anchored(_, body)
+        | Stmt::Summon {
+            body: Some(body), ..
+        }
+        | Stmt::Attach {
+            body: Some(body), ..
+        } => first_await(body),
+        _ => Some(block.span),
     }
 }

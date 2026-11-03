@@ -209,7 +209,28 @@ impl Lowerer<'_> {
         fx.push();
         let mut result = Ok(());
         for stmt in &block.stmts {
-            if let Err(Failed) = self.stmt(fx, stmt) {
+            let reported = self.errors.len();
+            let lowered = self.stmt(fx, stmt);
+            if fx.unrolling > 0 {
+                // In a copy of a `const for`, the first failure ends the
+                // copy (#18): a constant that did not fold is the error,
+                // in place of what the statement lowered to, and what
+                // follows would only report the same failure again.
+                let failed = std::mem::take(&mut *self.fold_errors.borrow_mut());
+                if !failed.is_empty() {
+                    self.errors.truncate(reported);
+                    for (span, message) in failed {
+                        self.errors
+                            .push(Diagnostic::error(message).with_label(span, "here"));
+                    }
+                    result = Err(Failed);
+                    break;
+                }
+                if lowered.is_err() {
+                    result = Err(Failed);
+                    break;
+                }
+            } else if lowered.is_err() {
                 result = Err(Failed);
             }
         }
@@ -385,15 +406,21 @@ impl Lowerer<'_> {
                 init,
             } => match location {
                 Location::Const => {
-                    if let Some(value) = self.const_int(init) {
-                        fx.declare(&name.name, Var::Const(value));
-                        return Ok(());
-                    }
-                    match self.const_value(init) {
-                        Some(Value::Float(value)) => fx.declare(&name.name, Var::ConstFloat(value)),
-                        Some(Value::Str(text)) => fx.declare(&name.name, Var::ConstStr(text)),
-                        _ => return Err(self.unsupported(init.span(), "a non-constant `const`")),
-                    }
+                    // As the checker folded it, or per copy of a `const
+                    // for` (#18).
+                    let value = match self.checked.const_at(init.span()) {
+                        Some(value) => value.clone(),
+                        None if fx.unrolling > 0 => self.const_here(fx, init)?,
+                        None => {
+                            return Err(self.unsupported(init.span(), "a non-constant `const`"));
+                        }
+                    };
+                    let var = match value {
+                        Const::Int(value) => Var::Const(value),
+                        Const::Float(value) => Var::ConstFloat(value),
+                        Const::Str(text) => Var::ConstStr(text),
+                    };
+                    fx.declare(&name.name, var);
                     Ok(())
                 }
                 Location::Score => {
@@ -501,6 +528,32 @@ impl Lowerer<'_> {
                 arms,
                 span,
             } => self.match_stmt(fx, scrutinee, arms, *span),
+            Stmt::ConstFor {
+                name,
+                from,
+                to,
+                body,
+                span,
+            } => self.const_for(fx, name, from, to, body, *span),
+            Stmt::ConstIf {
+                cond,
+                then,
+                otherwise,
+                span,
+            } => {
+                let kept = match self.checked.const_branch(*span) {
+                    Some(kept) => kept,
+                    None => match self.const_here(fx, cond)? {
+                        Const::Int(value) => value != 0,
+                        _ => return Err(Failed),
+                    },
+                };
+                match (kept, otherwise) {
+                    (true, _) => self.block(fx, then),
+                    (false, Some(block)) => self.block(fx, block),
+                    (false, None) => Ok(()),
+                }
+            }
             Stmt::IfLet {
                 name,
                 value,
@@ -590,7 +643,7 @@ impl Lowerer<'_> {
                 let counter = fx.local(&name.name);
                 self.note_objective(&counter);
                 self.lower_into(fx, &counter, from)?;
-                let bound = match self.const_int(to) {
+                let bound = match self.const_int(fx, to) {
                     Some(value) => Value::Const(value),
                     None => Value::Score(self.score(fx, to)?),
                 };
@@ -993,6 +1046,121 @@ impl Lowerer<'_> {
         }
     }
 
+    /// `const for i in a..b { }` (spec 3.4, #18): the body once per value,
+    /// each copy in a scope where `i` is that constant, inline in the
+    /// current function. A copy that fails stops the unrolling, so that an
+    /// error is reported once, with a note naming the copy. The copies of
+    /// a nest of `const for` loops count together against `MAX_COPIES`.
+    fn const_for(
+        &mut self,
+        fx: &mut FnLower,
+        name: &Ident,
+        from: &Expr,
+        to: &Expr,
+        body: &Block,
+        span: Span,
+    ) -> Lowered<()> {
+        let (Const::Int(low), Const::Int(high)) =
+            (self.const_here(fx, from)?, self.const_here(fx, to)?)
+        else {
+            return Err(Failed);
+        };
+        if fx.unrolling == 0 {
+            fx.copies.clear();
+        }
+        fx.unrolling += 1;
+        let mut result = Ok(());
+        for value in low..high {
+            // The copies of this body across the whole nest, counted as
+            // they are made, so that a bound that depends on an outer
+            // variable counts what it makes.
+            let made = fx.copies.entry(span).or_insert(0);
+            *made += 1;
+            if *made > seam_check::MAX_COPIES {
+                self.nest_limit = Some(self.errors.len());
+                self.errors.push(
+                    Diagnostic::error(format!(
+                        "this `const for` makes more than {} copies of its body, counting the copies of the loops around it",
+                        seam_check::MAX_COPIES
+                    ))
+                    .with_label(span, "unrolled")
+                    .with_help("loop at run time with `for i in a..b`"),
+                );
+                result = Err(Failed);
+                break;
+            }
+            let reported = self.errors.len();
+            fx.push();
+            fx.declare(&name.name, Var::Const(value));
+            let copy = self.block(fx, body);
+            fx.pop();
+            if copy.is_err() {
+                for (index, diagnostic) in self.errors.iter_mut().enumerate().skip(reported) {
+                    if self.nest_limit != Some(index) {
+                        diagnostic
+                            .notes
+                            .push(format!("in the copy where `{} = {value}`", name.name));
+                    }
+                }
+                result = copy;
+                break;
+            }
+        }
+        fx.unrolling -= 1;
+        result
+    }
+
+    /// A vanilla line of a copy of a `const for` body, read against the
+    /// command tree once its splices hold the copy's constants: the checker
+    /// read the line once, with a number standing for each of them. Every
+    /// spliced line comes here: a statement, `result of`, `success of`.
+    pub(super) fn recheck_copy(
+        &mut self,
+        fx: &FnLower,
+        command: &CommandText,
+        text: &str,
+        span: Span,
+    ) -> Lowered<()> {
+        if fx.unrolling == 0 {
+            return Ok(());
+        }
+        let per_copy = command.splices.iter().any(|splice| {
+            !splice.dynamic
+                && self.checked.const_at(splice.expr.span()).is_none()
+                && self.fold_raw(fx, &splice.expr).is_ok()
+        });
+        if !per_copy {
+            return Ok(());
+        }
+        // A macro's `$(...)` arguments (a `dyn` splice, an entity record)
+        // are read by shape, as the checker reads a `dyn` placeholder.
+        let mut unchecked = Vec::new();
+        let mut from = 0;
+        while let Some(start) = text[from..].find("$(").map(|at| from + at) {
+            let end = text[start..]
+                .find(')')
+                .map_or(text.len(), |at| start + at + 1);
+            unchecked.push(start..end);
+            from = end;
+        }
+        match seam_mc::parse::parse(text, &unchecked) {
+            Ok(_) => Ok(()),
+            Err(error) => {
+                let mut diagnostic = Diagnostic::error(error.message)
+                    .with_label(span, "this line, with the copy's constants")
+                    .with_note(format!("the line reads `{text}`"));
+                if let Some(note) = error.note {
+                    diagnostic = diagnostic.with_note(note);
+                }
+                if let Some(help) = error.help {
+                    diagnostic = diagnostic.with_help(help);
+                }
+                self.errors.push(diagnostic);
+                Err(Failed)
+            }
+        }
+    }
+
     /// `match` (design 3.4, D27): one `execute if score <value> matches
     /// <range> run <body>` per contiguous run of an arm's values, the body
     /// inlined when it is one command and a sub-function otherwise, as an
@@ -1024,7 +1192,7 @@ impl Lowerer<'_> {
             }
             intervals.push(merged(own));
         }
-        if let Some(value) = self.const_int(scrutinee) {
+        if let Some(value) = self.const_int(fx, scrutinee) {
             let chosen = (0..arms.len())
                 .find(|index| {
                     intervals[*index]
@@ -1169,6 +1337,15 @@ impl Lowerer<'_> {
                         .iter()
                         .any(|arm| self.block_may_write(&arm.body, name, objective))
             }
+            Stmt::ConstIf {
+                then, otherwise, ..
+            } => {
+                self.block_may_write(then, name, objective)
+                    || otherwise
+                        .as_ref()
+                        .is_some_and(|block| self.block_may_write(block, name, objective))
+            }
+            Stmt::ConstFor { body, .. } => self.block_may_write(body, name, objective),
             Stmt::ForQuery { body, .. }
             | Stmt::ForRange { body, .. }
             | Stmt::While { body, .. }

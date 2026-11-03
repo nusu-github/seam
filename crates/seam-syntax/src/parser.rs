@@ -1666,7 +1666,11 @@ impl<'a> Parser<'a> {
         match token {
             Token::Score => self.local(Location::Score),
             Token::Nbt => self.local(Location::Nbt),
-            Token::Const => self.local(Location::Const),
+            Token::Const => match self.peek_at(1) {
+                Some(Token::If) => self.const_if_statement(),
+                Some(Token::For) => self.const_for_statement(),
+                _ => self.local(Location::Const),
+            },
             Token::Let => {
                 self.pos += 1;
                 let name = self.expect_ident("a name")?;
@@ -2108,6 +2112,71 @@ impl<'a> Parser<'a> {
             cond,
             then,
             otherwise,
+        })
+    }
+
+    /// `const if c { } else if d { } else { }`: `const` covers the chain,
+    /// so a nested `else if` is a `ConstIf` too. No `if let` form.
+    fn const_if_statement(&mut self) -> Parsed<Stmt> {
+        let start = self.span();
+        if self.at(&Token::Const) {
+            self.pos += 1;
+        }
+        self.expect(&Token::If, "`if`")?;
+        if self.at(&Token::Let) {
+            let span = self.span();
+            return Err(self.error(
+                span,
+                "`const if let` does not exist",
+                "a `const if` takes a constant `bool`",
+            ));
+        }
+        let cond = self.expr()?;
+        let then = self.block()?;
+        let otherwise = if self.eat(&Token::Else).is_none() {
+            None
+        } else if self.at(&Token::If) {
+            let nested_start = self.span();
+            let nested = self.const_if_statement()?;
+            Some(Block {
+                stmts: vec![nested],
+                span: nested_start.merge(self.prev_span()),
+            })
+        } else {
+            Some(self.block()?)
+        };
+        Ok(Stmt::ConstIf {
+            cond,
+            then,
+            otherwise,
+            span: start.merge(self.prev_span()),
+        })
+    }
+
+    /// `const for i in a..b { }`: only a range; the bounds are checked to be
+    /// constant.
+    fn const_for_statement(&mut self) -> Parsed<Stmt> {
+        let start = self.expect(&Token::Const, "`const`")?;
+        self.expect(&Token::For, "`for`")?;
+        let name = self.expect_ident("the loop variable")?;
+        self.expect(&Token::In, "`in`")?;
+        let from = self.expr()?;
+        if self.eat(&Token::DotDot).is_none() {
+            let span = from.span();
+            return Err(self.error(
+                span,
+                "a `const for` runs over a range `a..b`",
+                "not a range",
+            ));
+        }
+        let to = self.expr()?;
+        let body = self.block()?;
+        Ok(Stmt::ConstFor {
+            name,
+            from,
+            to,
+            body,
+            span: start.merge(self.prev_span()),
         })
     }
 
@@ -3518,6 +3587,64 @@ mod tests {
         );
         assert!(
             matches!(&args[4], SelectorArg::Vanilla { key, value: SelValue::Int(1) } if key.name == "limit")
+        );
+    }
+
+    #[test]
+    fn const_if_and_const_for_are_statements_of_their_own() {
+        // #18: `const` before `if` or `for` makes the statement compile-time;
+        // before a name it is still a local.
+        let stmts = body(
+            "const k = 1\nconst for i in 0..k { }\nconst if k == 1 { } else if k == 2 { } else { }",
+        );
+        assert!(
+            matches!(&stmts[0], Stmt::Local { location: Location::Const, name, .. } if name.name == "k")
+        );
+        assert!(
+            matches!(&stmts[1], Stmt::ConstFor { name, from: Expr::Int(0, _), to: Expr::Name(to), .. } if name.name == "i" && to.name == "k")
+        );
+        let Stmt::ConstIf {
+            otherwise: Some(otherwise),
+            ..
+        } = &stmts[2]
+        else {
+            panic!("{:?}", stmts[2]);
+        };
+        // `const` covers the whole chain.
+        assert!(matches!(
+            otherwise.stmts.as_slice(),
+            [Stmt::ConstIf {
+                otherwise: Some(_),
+                ..
+            }]
+        ));
+        // A plain `else if` after a plain `if` stays a run-time `if`.
+        let stmts = body("if true { } else if false { }");
+        let Stmt::If {
+            otherwise: Some(otherwise),
+            ..
+        } = &stmts[0]
+        else {
+            panic!("{:?}", stmts[0]);
+        };
+        assert!(matches!(otherwise.stmts.as_slice(), [Stmt::If { .. }]));
+    }
+
+    #[test]
+    fn a_const_for_runs_over_a_range() {
+        let messages = errors("const for b in @e { }");
+        assert!(
+            messages
+                .iter()
+                .any(|m| m.contains("a `const for` runs over a range `a..b`")),
+            "{messages:?}"
+        );
+        let messages = errors("const if let b = this.attacker { }");
+        assert!(
+            messages
+                .iter()
+                .any(|m| m.contains("`const if let` does not exist")),
+            "{messages:?}"
         );
     }
 

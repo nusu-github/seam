@@ -598,6 +598,20 @@ impl Checker {
             | Stmt::Positioned(_, body)
             | Stmt::In(_, body)
             | Stmt::Anchored(_, body) => self.block_reach(body, owner, path),
+            // `const if` keeps one branch per copy; a `const for` body cannot
+            // wait and may run no time.
+            Stmt::ConstIf {
+                then, otherwise, ..
+            } => {
+                let then = self.block_reach(then, owner, path);
+                match otherwise {
+                    Some(otherwise) => then.either(self.block_reach(otherwise, owner, path)),
+                    None => then.either(Reach::THROUGH),
+                }
+            }
+            Stmt::ConstFor { body, .. } => {
+                self.block_reach(body, owner, path).either(Reach::THROUGH)
+            }
             // An `attach` body runs only on an entity not yet attached.
             Stmt::Attach {
                 body: Some(body), ..
@@ -640,6 +654,9 @@ fn contains_break(block: &Block) -> bool {
             then, otherwise, ..
         } => contains_break(then) || otherwise.as_ref().is_some_and(contains_break),
         Stmt::Match { arms, .. } => arms.iter().any(|arm| contains_break(&arm.body)),
+        Stmt::ConstIf {
+            then, otherwise, ..
+        } => contains_break(then) || otherwise.as_ref().is_some_and(contains_break),
         Stmt::AtThis(body)
         | Stmt::Positioned(_, body)
         | Stmt::In(_, body)

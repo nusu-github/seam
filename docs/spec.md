@@ -361,7 +361,17 @@ Every computation-side variable or field declares where it lives:
 - **`float`.**
   32-bit IEEE 754 floating-point number; lives only in `nbt` or `const`.
   - Built-in functions: `sqrt`, `sin`, `cos`, `pow(base, exp)`, `floor`,
-    `ceil`, `round` (half up), `truncate`, `avg`, `min`, `max`, `abs`.
+    `ceil`, `round`, `truncate`, `avg`, `min`, `max`, `abs`. Each is the
+    26.3 number provider of its name, read off the server jar: `sin` and
+    `cos` read the game's table of 65536 sines of one turn (`Mth.sin`),
+    indexed by `x * 10430.378` truncated to a `long`: within 1e-4 of the
+    exact sine (not within an ulp) while `|x|` is below about 8.8e14, and
+    unrelated to it beyond, where the index saturates; `round` is
+    half up, toward `+∞` (`-2.5` gives `-2`, `2.5` gives `3`); `round` and
+    `ceil` saturate at the `int` range; `pow(0.0, 0.0)` is not finite.
+  - `/` and `%` on `float` are the `f32` operations; `%` truncates, so the
+    result has the sign of the dividend (`-7.5 % 2.0` is `-1.5`), unlike the
+    floor `%` of `int`.
   - Conversions: `float(i)` converts an `int` to `float` (exact up to
     `2²⁴ = 16,777,216`; larger integers round to the nearest representable
     32-bit float, so unbounded counters such as game time should be reduced
@@ -381,19 +391,57 @@ Every computation-side variable or field declares where it lives:
     `dyn ${s}` ([3.6](#_3-6-dynamic-features-dyn)). Comparing two runtime string
     variables and string concatenation are not supported.
 - **Compile-time evaluation (`const`, `const for`, `const if`).**
-  - `const` initializers may reference `const` declarations from any file in the
-    program and evaluate arithmetic, comparisons, type conversions (`float(i)`,
-    `int(f)`), and floating-point built-in functions (`sin`, `cos`, `sqrt`,
-    `pow`, `floor`, `ceil`, `round`, `truncate`, `avg`, `min`, `max`, `abs`) at
-    compile time in 32-bit `f32` precision.
-  - `const for i in start..end { ... }` unrolls its body at compile time for
-    each integer `i` in `start..end` (up to 4,096 iterations; `await` is not
-    allowed inside). On each unrolled iteration, `i` is a `const int` that folds
-    inside expressions, local `const` declarations, selector arguments (such as
-    `@a[x = X0 + i * 16]`), and `${...}` command splices.
-  - `const if <expr> { ... } [else { ... }]` evaluates the boolean constant
-    expression `<expr>` at compile time and type-checks and lowers only the
-    selected branch.
+  - A `const` initializer, global or local, may read `const` declarations from
+    any file of the program, in any order; a constant that reads itself through
+    others is an error. A global constant and a field of any class may not
+    share a name, so that a bare name means one thing in every position. It folds `int` arithmetic (32-bit, floor `/` and `%`),
+    `float` arithmetic in `f32` (each operand and each result rounded to
+    `f32`), comparisons, `==` and `!=` of strings, `&&`, `||`, `!`, the
+    conversions `float(i)` and `int(f)`, and the built-ins above, to the value
+    the game's providers compute at run time. On a 26.3 server
+    (`tools/scenarios/consts.txt`) the folded `sin`, `cos`, `sqrt` and `pow` at
+    16 points of a turn, `sin` and `cos` at 16 more off the table's grid,
+    `round` of `-2.5`, `2.5` and `0.5`, and `-7.5 % 2.0` equal the providers'
+    results after scaling by 10⁶ and truncating to a score.
+  - An overflow, a division by zero, a `float` that is not finite (a literal
+    beyond the `f32` range included) and an `int(f)` outside the `int` range
+    are compile errors in a constant: there is no debug watch to report them
+    at run time.
+  - The same folding applies to every constant position: `const` initializers,
+    `const for` bounds, `const if` conditions, `${...}` splices of constants,
+    selector arguments and field defaults. An expression elsewhere, such as
+    `score x = int(2.5 * 2.0)`, is computed at run time unless it is
+    arithmetic on `int` constants. Inside a copy of a `const for` body, any
+    expression of constants folds, and one that has no value in the copy is
+    an error of the copy, whatever position it stands in.
+  - `const for i in start..end { ... }` takes constant `int` bounds and
+    unrolls its body once for each `i` in `start..end`, each copy inline,
+    where `i` is a `const int` that folds in expressions, local `const`
+    declarations, selector arguments (`@a[x = X0 + i * 16]`, `limit = i`) and `${...}`
+    splices. A `float` splice prints the shortest digits that read back as the
+    same `f32`, never with an exponent, which the command parser refuses. A
+    `function` id cannot hold `i` (`function ns:f${i}`): the callee of each
+    copy has to be known when the body is checked. At most 4,096 copies of a
+    body, counting the copies the loops around it make, as they are made: `const
+    for i in 0..91 { const for j in 0..i { } }` makes 4,095. The copies count
+    as written in the chain cost (3.9), so `cost <= N` sees them.
+  - The body of a `const for` is type-checked once, with `i` a constant whose
+    value is not known: a diagnostic in it is reported once. An error that
+    depends on `i`, such as a division by zero in one copy or a vanilla line
+    that one copy's constants make invalid (in a statement, `result of` or
+    `success of`), is reported when that copy is lowered, once, with a note
+    naming the copy (`in the copy where i = 3`); the rest of that copy is not
+    lowered.
+  - `await` is not allowed in a `const for` or a `const if`. `break` and
+    `continue` whose innermost loop is a `const for` are errors: there is no
+    loop at run time to leave. `return` is allowed.
+  - `const if <expr> { ... } else if <expr> { ... } else { ... }` takes constant
+    `bool` conditions; `const` covers the whole chain. When the condition folds
+    where the statement stands, only the selected branch is type-checked and
+    lowered, so the other may name what does not exist. When it reads the
+    variable of an enclosing `const for`, both branches are type-checked, and
+    each copy lowers the branch its value selects. A `const if` whose selected
+    branch returns counts as a path that ends in `return`.
 - **Entity `nbt` fields and per-tick NBT diagnostics.**
   Global and local `nbt` variables live at static storage paths and cost one
   command per access. An `nbt` field declared on an entity class lives in an
