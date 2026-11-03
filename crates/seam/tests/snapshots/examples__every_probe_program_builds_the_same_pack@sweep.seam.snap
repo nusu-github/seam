@@ -21,18 +21,29 @@ scoreboard players operation @s sw.id = #$id sw.seam
 # sw:_rt/rebuild  {}
 tag @e[tag=sw.co.boss.watch] remove sw.co.boss.watch
 scoreboard players set #boss.watch.$active sw.seam 0
+scoreboard players add #boss.watch.$gen sw.seam 1
 tag @e[tag=sw.co.boss.nap] remove sw.co.boss.nap
+tag @e[tag=sw.co.hero.regen] remove sw.co.hero.regen
+scoreboard players set #hero.regen.$active sw.seam 0
+scoreboard players add #hero.regen.$gen sw.seam 1
 
 ==> data/sw/function/_rt/sweep.drop.mcfunction <==
 # sw:_rt/sweep.drop  {}
 $data remove storage sw:seam/e/$(id) mana
 $data remove storage sw:seam/e/$(id) title
 $data remove storage sw:seam/e/$(id) bond
+$data remove storage sw:seam/e/$(id) $ix
 data remove storage sw:seam ids[0]
+
+==> data/sw/function/_rt/sweep.heal.mcfunction <==
+# sw:_rt/sweep.heal  {}
+$execute unless data storage sw:seam ids[{id:$(id)}] run data modify storage sw:seam ids append from storage sw:seam $sweep
+data remove storage sw:seam $sweep
 
 ==> data/sw/function/_rt/sweep.mcfunction <==
 # sw:_rt/sweep  {}
 schedule function sw:_rt/sweep 5t replace
+execute if data storage sw:seam $sweep run function sw:_rt/sweep.heal with storage sw:seam $sweep
 execute store result score #$now sw.seam run time query gametime
 execute store result score #$sweep.n sw.seam run data get storage sw:seam ids
 execute if score #$sweep.n sw.seam matches 1.. run function sw:_rt/sweep.one
@@ -73,9 +84,12 @@ execute if score #$sweep.n sw.seam matches 1.. run function sw:_rt/sweep.one
 execute unless data storage sw:seam ids[0].miss store result storage sw:seam ids[0].miss int 1 run scoreboard players get #$now sw.seam
 execute store result score #$sweep.age sw.seam run data get storage sw:seam ids[0].miss
 scoreboard players operation #$sweep.age sw.seam -= #$now sw.seam
+execute if score #$sweep.age sw.seam matches 1.. run scoreboard players remove #$sweep.age sw.seam 2147483647
 execute if score #$sweep.age sw.seam matches ..-40 run return run function sw:_rt/sweep.drop with storage sw:seam ids[0]
-data modify storage sw:seam ids append from storage sw:seam ids[0]
+data modify storage sw:seam $sweep set from storage sw:seam ids[0]
 data remove storage sw:seam ids[0]
+data modify storage sw:seam ids append from storage sw:seam $sweep
+data remove storage sw:seam $sweep
 
 ==> data/sw/function/_rt/sweep.one.mcfunction <==
 # sw:_rt/sweep.one  {}
@@ -83,8 +97,10 @@ scoreboard players remove #$sweep.n sw.seam 1
 function sw:_rt/sweep.test with storage sw:seam ids[0]
 execute if score #$sweep.here sw.seam matches 0 run return run function sw:_rt/sweep.miss
 data remove storage sw:seam ids[0].miss
-data modify storage sw:seam ids append from storage sw:seam ids[0]
+data modify storage sw:seam $sweep set from storage sw:seam ids[0]
 data remove storage sw:seam ids[0]
+data modify storage sw:seam ids append from storage sw:seam $sweep
+data remove storage sw:seam $sweep
 
 ==> data/sw/function/_rt/sweep.test.mcfunction <==
 # sw:_rt/sweep.test  {}
@@ -99,6 +115,12 @@ execute if entity @s[type=husk] unless entity @s[tag=sw.Familiar] run function s
 tag @s add sw.Boss
 execute unless score @s began = @s began run scoreboard players set @s began 0
 execute unless score @s took = @s took run scoreboard players set @s took 0
+
+==> data/sw/function/boss/begin_far.mcfunction <==
+# sw:boss/begin_far  { this: Boss }
+scoreboard players set #boss.watch.slow sw.seam 1
+function sw:boss/watch
+function sw:boss/nap
 
 ==> data/sw/function/boss/begin_fast.mcfunction <==
 # sw:boss/begin_fast  { this: Boss }
@@ -169,7 +191,8 @@ schedule function sw:boss/watch.wake 30t append
 
 ==> data/sw/function/boss/watch.end.mcfunction <==
 # sw:boss/watch.end  { this: Boss }
-execute if score #boss.watch.$active sw.seam matches 1.. if entity @s[tag=sw.co.boss.watch] run scoreboard players remove #boss.watch.$active sw.seam 1
+execute if score @s sw.co.boss.watch = #boss.watch.$gen sw.seam run scoreboard players remove #boss.watch.$active sw.seam 1
+scoreboard players reset @s sw.co.boss.watch
 tag @s remove sw.co.boss.watch
 
 ==> data/sw/function/boss/watch.every.mcfunction <==
@@ -186,7 +209,8 @@ function sw:boss/watch.end
 
 ==> data/sw/function/boss/watch.mcfunction <==
 # sw:boss/watch  { this: Boss }
-execute unless entity @s[tag=sw.co.boss.watch] run scoreboard players add #boss.watch.$active sw.seam 1
+execute unless score @s sw.co.boss.watch = #boss.watch.$gen sw.seam run scoreboard players add #boss.watch.$active sw.seam 1
+scoreboard players operation @s sw.co.boss.watch = #boss.watch.$gen sw.seam
 tag @s add sw.co.boss.watch
 execute store result score @s began run time query gametime
 execute store success score #boss.watch.$t0 sw.seam if score #boss.watch.slow sw.seam matches 1
@@ -211,8 +235,7 @@ execute as @e[type=husk,tag=sw.Boss,tag=sw.co.boss.watch] at @s if score @s sw.c
 ==> data/sw/function/familiar/attach.m0.mcfunction <==
 # sw:familiar/attach.m0  { this: Familiar }
 $execute unless data storage sw:seam/e/$(id0) bond run data modify storage sw:seam/e/$(id0) bond set value 7
-$execute unless entity @s[tag=sw.sweep.in] run data modify storage sw:seam ids append value {id:$(id0)}
-tag @s add sw.sweep.in
+$execute unless data storage sw:seam/e/$(id0) $ix store success storage sw:seam/e/$(id0) $ix byte 1 run data modify storage sw:seam ids append value {id:$(id0)}
 
 ==> data/sw/function/familiar/attach.mcfunction <==
 # sw:familiar/attach  { this: Familiar }
@@ -224,8 +247,7 @@ function sw:familiar/attach.m0 with storage sw:seam/args familiar.attach.m0
 ==> data/sw/function/familiar/new.m0.mcfunction <==
 # sw:familiar/new.m0  { this: Familiar }
 $data modify storage sw:seam/e/$(id0) bond set value 7
-$data modify storage sw:seam ids append value {id:$(id0)}
-tag @s add sw.sweep.in
+$execute unless data storage sw:seam/e/$(id0) $ix store success storage sw:seam/e/$(id0) $ix byte 1 run data modify storage sw:seam ids append value {id:$(id0)}
 
 ==> data/sw/function/familiar/new.mcfunction <==
 # sw:familiar/new  { this: Familiar, at: this }
@@ -234,30 +256,91 @@ function sw:_rt/id
 execute store result storage sw:seam/args familiar.new.m0.id0 int 1 run scoreboard players get @s sw.id
 function sw:familiar/new.m0 with storage sw:seam/args familiar.new.m0
 
+==> data/sw/function/hero/attach.mcfunction <==
+# sw:hero/attach  { this: Hero }
+tag @s add sw.Hero
+
+==> data/sw/function/hero/begin.mcfunction <==
+# sw:hero/begin  { this: Hero }
+function sw:hero/regen
+
+==> data/sw/function/hero/new.mcfunction <==
+# sw:hero/new  { this: Hero, at: this }
+tag @s add sw.Hero
+
+==> data/sw/function/hero/regen.end.mcfunction <==
+# sw:hero/regen.end  { this: Hero }
+execute if score @s sw.co.hero.regen = #hero.regen.$gen sw.seam run scoreboard players remove #hero.regen.$active sw.seam 1
+scoreboard players reset @s sw.co.hero.regen
+tag @s remove sw.co.hero.regen
+
+==> data/sw/function/hero/regen.every.mcfunction <==
+# sw:hero/regen.every  {}
+schedule function sw:hero/regen.every 20t replace
+execute if score #hero.regen.$active sw.seam matches 1.. run function sw:hero/regen.wake
+
+==> data/sw/function/hero/regen.mcfunction <==
+# sw:hero/regen  { this: Hero }
+execute unless score @s sw.co.hero.regen = #hero.regen.$gen sw.seam run scoreboard players add #hero.regen.$active sw.seam 1
+scoreboard players operation @s sw.co.hero.regen = #hero.regen.$gen sw.seam
+tag @s add sw.co.hero.regen
+scoreboard players set @s sw.co.hero.regen.pc 1
+execute store result score @s sw.co.hero.regen.wake run time query gametime
+scoreboard players add @s sw.co.hero.regen.wake 100
+schedule function sw:hero/regen.wake 100t append
+
+==> data/sw/function/hero/regen.poll.mcfunction <==
+# sw:hero/regen.poll  {}
+execute store result score #$now sw.seam run time query gametime
+execute as @a[tag=sw.Hero,tag=sw.co.hero.regen] at @s if score @s sw.co.hero.regen.wake <= #$now sw.seam run function sw:hero/regen.resume
+
+==> data/sw/function/hero/regen.resume.mcfunction <==
+# sw:hero/regen.resume  { this: Hero, at: this }
+execute if score @s sw.co.hero.regen.pc matches 1 run return run function sw:hero/regen.s1
+
+==> data/sw/function/hero/regen.s1.mcfunction <==
+# sw:hero/regen.s1  { this: Hero, at: this }
+scoreboard players add #regens sw.seam 1
+function sw:hero/regen.end
+
+==> data/sw/function/hero/regen.wake.mcfunction <==
+# sw:hero/regen.wake  {}
+execute store result score #$now sw.seam run time query gametime
+execute as @a[tag=sw.Hero,tag=sw.co.hero.regen] at @s if score @s sw.co.hero.regen.wake <= #$now sw.seam run function sw:hero/regen.resume
+
+==> data/sw/function/hire.mcfunction <==
+# sw:hire  { this: Player }
+execute if entity @s[type=player] unless entity @s[tag=sw.Hero] run function sw:hero/attach
+
 ==> data/sw/function/load.mcfunction <==
 # sw:load  {}
 scoreboard objectives add began dummy
 scoreboard objectives add sw.co.boss.nap.pc dummy
 scoreboard objectives add sw.co.boss.nap.wake dummy
+scoreboard objectives add sw.co.boss.watch dummy
 scoreboard objectives add sw.co.boss.watch.pc dummy
 scoreboard objectives add sw.co.boss.watch.wake dummy
+scoreboard objectives add sw.co.hero.regen dummy
+scoreboard objectives add sw.co.hero.regen.pc dummy
+scoreboard objectives add sw.co.hero.regen.wake dummy
 scoreboard objectives add sw.id dummy
 scoreboard objectives add sw.seam dummy
 scoreboard objectives add took dummy
 schedule function sw:_rt/sweep 1t replace
 schedule function sw:boss/watch.every 1t replace
-execute unless data storage sw:seam {"$build":"08c0a7fc762e3f94"} run function sw:_rt/rebuild
-data modify storage sw:seam $build set value "08c0a7fc762e3f94"
+schedule function sw:hero/regen.every 2t replace
+execute unless data storage sw:seam {"$build":"751cda93d92220a5"} run function sw:_rt/rebuild
+data modify storage sw:seam $build set value "751cda93d92220a5"
 execute unless score #marks sw.seam = #marks sw.seam run scoreboard players set #marks sw.seam 0
 execute unless score #watched sw.seam = #watched sw.seam run scoreboard players set #watched sw.seam 0
 execute unless score #naps sw.seam = #naps sw.seam run scoreboard players set #naps sw.seam 0
+execute unless score #regens sw.seam = #regens sw.seam run scoreboard players set #regens sw.seam 0
 
 ==> data/sw/function/mage/attach.m0.mcfunction <==
 # sw:mage/attach.m0  { this: Mage }
 $execute unless data storage sw:seam/e/$(id0) mana run data modify storage sw:seam/e/$(id0) mana set value 1.0f
 $execute unless data storage sw:seam/e/$(id0) title run data modify storage sw:seam/e/$(id0) title set value "apprentice"
-$execute unless entity @s[tag=sw.sweep.in] run data modify storage sw:seam ids append value {id:$(id0)}
-tag @s add sw.sweep.in
+$execute unless data storage sw:seam/e/$(id0) $ix store success storage sw:seam/e/$(id0) $ix byte 1 run data modify storage sw:seam ids append value {id:$(id0)}
 
 ==> data/sw/function/mage/attach.mcfunction <==
 # sw:mage/attach  { this: Mage }
@@ -269,6 +352,7 @@ function sw:mage/attach.m0 with storage sw:seam/args mage.attach.m0
 ==> data/sw/function/mage/die.mcfunction <==
 # sw:mage/die  { this: Mage }
 function sw:mage/drop
+function sw:boss/watch.end
 kill @s
 
 ==> data/sw/function/mage/drop.m0.mcfunction <==
@@ -276,6 +360,7 @@ kill @s
 $data remove storage sw:seam/e/$(id0) mana
 $data remove storage sw:seam/e/$(id0) title
 $data remove storage sw:seam/e/$(id0) bond
+$data remove storage sw:seam/e/$(id0) $ix
 $data remove storage sw:seam ids[{id:$(id0)}]
 
 ==> data/sw/function/mage/drop.mcfunction <==
@@ -287,8 +372,7 @@ execute if score @s sw.id = @s sw.id run function sw:mage/drop.m0 with storage s
 # sw:mage/new.m0  { this: Mage }
 $data modify storage sw:seam/e/$(id0) mana set value 1.0f
 $data modify storage sw:seam/e/$(id0) title set value "apprentice"
-$data modify storage sw:seam ids append value {id:$(id0)}
-tag @s add sw.sweep.in
+$execute unless data storage sw:seam/e/$(id0) $ix store success storage sw:seam/e/$(id0) $ix byte 1 run data modify storage sw:seam ids append value {id:$(id0)}
 
 ==> data/sw/function/mage/new.mcfunction <==
 # sw:mage/new  { this: Mage, at: this }
@@ -297,9 +381,25 @@ function sw:_rt/id
 execute store result storage sw:seam/args mage.new.m0.id0 int 1 run scoreboard players get @s sw.id
 function sw:mage/new.m0 with storage sw:seam/args mage.new.m0
 
+==> data/sw/function/mage/rename.m0.mcfunction <==
+# sw:mage/rename.m0  { this: Mage }
+$execute unless data storage sw:seam/e/$(id0) $ix store success storage sw:seam/e/$(id0) $ix byte 1 run data modify storage sw:seam ids append value {id:$(id0)}
+$data modify storage sw:seam/e/$(id0) title set value "renamed"
+
+==> data/sw/function/mage/rename.mcfunction <==
+# sw:mage/rename  { this: Mage }
+execute unless score @s sw.id = @s sw.id run function sw:_rt/id
+execute store result storage sw:seam/args mage.rename.m0.id0 int 1 run scoreboard players get @s sw.id
+function sw:mage/rename.m0 with storage sw:seam/args mage.rename.m0
+
 ==> data/sw/function/mark.mcfunction <==
 # sw:mark  {}
 scoreboard players add #marks sw.seam 1
+
+==> data/sw/function/smite.mcfunction <==
+# sw:smite  { this: Entity }
+function sw:boss/watch.end
+kill @s
 
 ==> data/sw/function/spawn_boss.0.mcfunction <==
 # sw:spawn_boss.0  { this: Boss, at: this }
@@ -360,6 +460,10 @@ tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"boss/watch.k1: watched 
 # sw:_dbg/boss.watch.arith  { this: Boss }
 tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"boss/watch.k1: took - began overflowed or divided by zero; the result is 0"}]
 
+==> data/sw/function/_dbg/hero.regen.arith.mcfunction <==
+# sw:_dbg/hero.regen.arith  { this: Hero }
+tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"hero/regen.s1: regens + 1 overflowed or divided by zero; the result is 0"}]
+
 ==> data/sw/function/_dbg/mark.arith.mcfunction <==
 # sw:_dbg/mark.arith  {}
 tellraw @a ["",{"color":"red","text":"[seam] "},{"text":"mark: marks + 1 overflowed or divided by zero; the result is 0"}]
@@ -373,18 +477,29 @@ scoreboard players operation @s sw.id = #$id sw.seam
 # sw:_rt/rebuild  {}
 tag @e[tag=sw.co.boss.watch] remove sw.co.boss.watch
 scoreboard players set #boss.watch.$active sw.seam 0
+scoreboard players add #boss.watch.$gen sw.seam 1
 tag @e[tag=sw.co.boss.nap] remove sw.co.boss.nap
+tag @e[tag=sw.co.hero.regen] remove sw.co.hero.regen
+scoreboard players set #hero.regen.$active sw.seam 0
+scoreboard players add #hero.regen.$gen sw.seam 1
 
 ==> data/sw/function/_rt/sweep.drop.mcfunction <==
 # sw:_rt/sweep.drop  {}
 $data remove storage sw:seam/e/$(id) mana
 $data remove storage sw:seam/e/$(id) title
 $data remove storage sw:seam/e/$(id) bond
+$data remove storage sw:seam/e/$(id) $ix
 data remove storage sw:seam ids[0]
+
+==> data/sw/function/_rt/sweep.heal.mcfunction <==
+# sw:_rt/sweep.heal  {}
+$execute unless data storage sw:seam ids[{id:$(id)}] run data modify storage sw:seam ids append from storage sw:seam $sweep
+data remove storage sw:seam $sweep
 
 ==> data/sw/function/_rt/sweep.mcfunction <==
 # sw:_rt/sweep  {}
 schedule function sw:_rt/sweep 5t replace
+execute if data storage sw:seam $sweep run function sw:_rt/sweep.heal with storage sw:seam $sweep
 execute store result score #$now sw.seam run time query gametime
 execute store result score #$sweep.n sw.seam run data get storage sw:seam ids
 execute if score #$sweep.n sw.seam matches 1.. run function sw:_rt/sweep.one
@@ -425,9 +540,12 @@ execute if score #$sweep.n sw.seam matches 1.. run function sw:_rt/sweep.one
 execute unless data storage sw:seam ids[0].miss store result storage sw:seam ids[0].miss int 1 run scoreboard players get #$now sw.seam
 execute store result score #$sweep.age sw.seam run data get storage sw:seam ids[0].miss
 scoreboard players operation #$sweep.age sw.seam -= #$now sw.seam
+execute if score #$sweep.age sw.seam matches 1.. run scoreboard players remove #$sweep.age sw.seam 2147483647
 execute if score #$sweep.age sw.seam matches ..-40 run return run function sw:_rt/sweep.drop with storage sw:seam ids[0]
-data modify storage sw:seam ids append from storage sw:seam ids[0]
+data modify storage sw:seam $sweep set from storage sw:seam ids[0]
 data remove storage sw:seam ids[0]
+data modify storage sw:seam ids append from storage sw:seam $sweep
+data remove storage sw:seam $sweep
 
 ==> data/sw/function/_rt/sweep.one.mcfunction <==
 # sw:_rt/sweep.one  {}
@@ -435,8 +553,10 @@ scoreboard players remove #$sweep.n sw.seam 1
 function sw:_rt/sweep.test with storage sw:seam ids[0]
 execute if score #$sweep.here sw.seam matches 0 run return run function sw:_rt/sweep.miss
 data remove storage sw:seam ids[0].miss
-data modify storage sw:seam ids append from storage sw:seam ids[0]
+data modify storage sw:seam $sweep set from storage sw:seam ids[0]
 data remove storage sw:seam ids[0]
+data modify storage sw:seam ids append from storage sw:seam $sweep
+data remove storage sw:seam $sweep
 
 ==> data/sw/function/_rt/sweep.test.mcfunction <==
 # sw:_rt/sweep.test  {}
@@ -451,6 +571,14 @@ execute if entity @s[type=husk] unless entity @s[tag=sw.Familiar] run function s
 tag @s add sw.Boss
 execute unless score @s began = @s began run scoreboard players set @s began 0
 execute unless score @s took = @s took run scoreboard players set @s took 0
+
+==> data/sw/function/boss/begin_far.mcfunction <==
+# sw:boss/begin_far  { this: Boss }
+execute unless score @s began = @s began run return run function sw:_dbg/boss.unset
+execute unless score @s took = @s took run return run function sw:_dbg/boss.unset
+scoreboard players set #boss.watch.slow sw.seam 1
+function sw:boss/watch
+function sw:boss/nap
 
 ==> data/sw/function/boss/begin_fast.mcfunction <==
 # sw:boss/begin_fast  { this: Boss }
@@ -532,7 +660,8 @@ schedule function sw:boss/watch.wake 30t append
 
 ==> data/sw/function/boss/watch.end.mcfunction <==
 # sw:boss/watch.end  { this: Boss }
-execute if score #boss.watch.$active sw.seam matches 1.. if entity @s[tag=sw.co.boss.watch] run scoreboard players remove #boss.watch.$active sw.seam 1
+execute if score @s sw.co.boss.watch = #boss.watch.$gen sw.seam run scoreboard players remove #boss.watch.$active sw.seam 1
+scoreboard players reset @s sw.co.boss.watch
 tag @s remove sw.co.boss.watch
 
 ==> data/sw/function/boss/watch.every.mcfunction <==
@@ -553,7 +682,8 @@ function sw:boss/watch.end
 # sw:boss/watch  { this: Boss }
 execute unless score @s began = @s began run return run function sw:_dbg/boss.unset
 execute unless score @s took = @s took run return run function sw:_dbg/boss.unset
-execute unless entity @s[tag=sw.co.boss.watch] run scoreboard players add #boss.watch.$active sw.seam 1
+execute unless score @s sw.co.boss.watch = #boss.watch.$gen sw.seam run scoreboard players add #boss.watch.$active sw.seam 1
+scoreboard players operation @s sw.co.boss.watch = #boss.watch.$gen sw.seam
 tag @s add sw.co.boss.watch
 execute store result score @s began run time query gametime
 execute store success score #boss.watch.$t0 sw.seam if score #boss.watch.slow sw.seam matches 1
@@ -586,8 +716,7 @@ execute as @e[type=husk,tag=sw.Boss,tag=sw.co.boss.watch] at @s if score @s sw.c
 ==> data/sw/function/familiar/attach.m0.mcfunction <==
 # sw:familiar/attach.m0  { this: Familiar }
 $execute unless data storage sw:seam/e/$(id0) bond run data modify storage sw:seam/e/$(id0) bond set value 7
-$execute unless entity @s[tag=sw.sweep.in] run data modify storage sw:seam ids append value {id:$(id0)}
-tag @s add sw.sweep.in
+$execute unless data storage sw:seam/e/$(id0) $ix store success storage sw:seam/e/$(id0) $ix byte 1 run data modify storage sw:seam ids append value {id:$(id0)}
 
 ==> data/sw/function/familiar/attach.mcfunction <==
 # sw:familiar/attach  { this: Familiar }
@@ -599,8 +728,7 @@ function sw:familiar/attach.m0 with storage sw:seam/args familiar.attach.m0
 ==> data/sw/function/familiar/new.m0.mcfunction <==
 # sw:familiar/new.m0  { this: Familiar }
 $data modify storage sw:seam/e/$(id0) bond set value 7
-$data modify storage sw:seam ids append value {id:$(id0)}
-tag @s add sw.sweep.in
+$execute unless data storage sw:seam/e/$(id0) $ix store success storage sw:seam/e/$(id0) $ix byte 1 run data modify storage sw:seam ids append value {id:$(id0)}
 
 ==> data/sw/function/familiar/new.mcfunction <==
 # sw:familiar/new  { this: Familiar, at: this }
@@ -609,30 +737,92 @@ function sw:_rt/id
 execute store result storage sw:seam/args familiar.new.m0.id0 int 1 run scoreboard players get @s sw.id
 function sw:familiar/new.m0 with storage sw:seam/args familiar.new.m0
 
+==> data/sw/function/hero/attach.mcfunction <==
+# sw:hero/attach  { this: Hero }
+tag @s add sw.Hero
+
+==> data/sw/function/hero/begin.mcfunction <==
+# sw:hero/begin  { this: Hero }
+function sw:hero/regen
+
+==> data/sw/function/hero/new.mcfunction <==
+# sw:hero/new  { this: Hero, at: this }
+tag @s add sw.Hero
+
+==> data/sw/function/hero/regen.end.mcfunction <==
+# sw:hero/regen.end  { this: Hero }
+execute if score @s sw.co.hero.regen = #hero.regen.$gen sw.seam run scoreboard players remove #hero.regen.$active sw.seam 1
+scoreboard players reset @s sw.co.hero.regen
+tag @s remove sw.co.hero.regen
+
+==> data/sw/function/hero/regen.every.mcfunction <==
+# sw:hero/regen.every  {}
+schedule function sw:hero/regen.every 20t replace
+execute if score #hero.regen.$active sw.seam matches 1.. run function sw:hero/regen.wake
+
+==> data/sw/function/hero/regen.mcfunction <==
+# sw:hero/regen  { this: Hero }
+execute unless score @s sw.co.hero.regen = #hero.regen.$gen sw.seam run scoreboard players add #hero.regen.$active sw.seam 1
+scoreboard players operation @s sw.co.hero.regen = #hero.regen.$gen sw.seam
+tag @s add sw.co.hero.regen
+scoreboard players set @s sw.co.hero.regen.pc 1
+execute store result score @s sw.co.hero.regen.wake run time query gametime
+scoreboard players add @s sw.co.hero.regen.wake 100
+schedule function sw:hero/regen.wake 100t append
+
+==> data/sw/function/hero/regen.poll.mcfunction <==
+# sw:hero/regen.poll  {}
+execute store result score #$now sw.seam run time query gametime
+execute as @a[tag=sw.Hero,tag=sw.co.hero.regen] at @s if score @s sw.co.hero.regen.wake <= #$now sw.seam run function sw:hero/regen.resume
+
+==> data/sw/function/hero/regen.resume.mcfunction <==
+# sw:hero/regen.resume  { this: Hero, at: this }
+execute if score @s sw.co.hero.regen.pc matches 1 run return run function sw:hero/regen.s1
+
+==> data/sw/function/hero/regen.s1.mcfunction <==
+# sw:hero/regen.s1  { this: Hero, at: this }
+execute store success score #hero.regen.$ok sw.seam store result score #regens sw.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#regens"},score:"sw.seam"},1]}
+execute if score #hero.regen.$ok sw.seam matches 0 run function sw:_dbg/hero.regen.arith
+function sw:hero/regen.end
+
+==> data/sw/function/hero/regen.wake.mcfunction <==
+# sw:hero/regen.wake  {}
+execute store result score #$now sw.seam run time query gametime
+execute as @a[tag=sw.Hero,tag=sw.co.hero.regen] at @s if score @s sw.co.hero.regen.wake <= #$now sw.seam run function sw:hero/regen.resume
+
+==> data/sw/function/hire.mcfunction <==
+# sw:hire  { this: Player }
+execute if entity @s[type=player] unless entity @s[tag=sw.Hero] run function sw:hero/attach
+
 ==> data/sw/function/load.mcfunction <==
 # sw:load  {}
 scoreboard objectives add began dummy
 scoreboard objectives add sw.co.boss.nap.pc dummy
 scoreboard objectives add sw.co.boss.nap.wake dummy
+scoreboard objectives add sw.co.boss.watch dummy
 scoreboard objectives add sw.co.boss.watch.pc dummy
 scoreboard objectives add sw.co.boss.watch.wake dummy
+scoreboard objectives add sw.co.hero.regen dummy
+scoreboard objectives add sw.co.hero.regen.pc dummy
+scoreboard objectives add sw.co.hero.regen.wake dummy
 scoreboard objectives add sw.id dummy
 scoreboard objectives add sw.seam dummy
 scoreboard objectives add took dummy
 schedule function sw:_rt/sweep 1t replace
 schedule function sw:boss/watch.every 1t replace
-execute unless data storage sw:seam {"$build":"08c0a7fc762e3f94"} run function sw:_rt/rebuild
-data modify storage sw:seam $build set value "08c0a7fc762e3f94"
+schedule function sw:hero/regen.every 2t replace
+execute unless data storage sw:seam {"$build":"751cda93d92220a5"} run function sw:_rt/rebuild
+data modify storage sw:seam $build set value "751cda93d92220a5"
 execute unless score #marks sw.seam = #marks sw.seam run scoreboard players set #marks sw.seam 0
 execute unless score #watched sw.seam = #watched sw.seam run scoreboard players set #watched sw.seam 0
 execute unless score #naps sw.seam = #naps sw.seam run scoreboard players set #naps sw.seam 0
+execute unless score #regens sw.seam = #regens sw.seam run scoreboard players set #regens sw.seam 0
 
 ==> data/sw/function/mage/attach.m0.mcfunction <==
 # sw:mage/attach.m0  { this: Mage }
 $execute unless data storage sw:seam/e/$(id0) mana run data modify storage sw:seam/e/$(id0) mana set value 1.0f
 $execute unless data storage sw:seam/e/$(id0) title run data modify storage sw:seam/e/$(id0) title set value "apprentice"
-$execute unless entity @s[tag=sw.sweep.in] run data modify storage sw:seam ids append value {id:$(id0)}
-tag @s add sw.sweep.in
+$execute unless data storage sw:seam/e/$(id0) $ix store success storage sw:seam/e/$(id0) $ix byte 1 run data modify storage sw:seam ids append value {id:$(id0)}
 
 ==> data/sw/function/mage/attach.mcfunction <==
 # sw:mage/attach  { this: Mage }
@@ -644,6 +834,7 @@ function sw:mage/attach.m0 with storage sw:seam/args mage.attach.m0
 ==> data/sw/function/mage/die.mcfunction <==
 # sw:mage/die  { this: Mage }
 function sw:mage/drop
+function sw:boss/watch.end
 kill @s
 
 ==> data/sw/function/mage/drop.m0.mcfunction <==
@@ -651,6 +842,7 @@ kill @s
 $data remove storage sw:seam/e/$(id0) mana
 $data remove storage sw:seam/e/$(id0) title
 $data remove storage sw:seam/e/$(id0) bond
+$data remove storage sw:seam/e/$(id0) $ix
 $data remove storage sw:seam ids[{id:$(id0)}]
 
 ==> data/sw/function/mage/drop.mcfunction <==
@@ -662,8 +854,7 @@ execute if score @s sw.id = @s sw.id run function sw:mage/drop.m0 with storage s
 # sw:mage/new.m0  { this: Mage }
 $data modify storage sw:seam/e/$(id0) mana set value 1.0f
 $data modify storage sw:seam/e/$(id0) title set value "apprentice"
-$data modify storage sw:seam ids append value {id:$(id0)}
-tag @s add sw.sweep.in
+$execute unless data storage sw:seam/e/$(id0) $ix store success storage sw:seam/e/$(id0) $ix byte 1 run data modify storage sw:seam ids append value {id:$(id0)}
 
 ==> data/sw/function/mage/new.mcfunction <==
 # sw:mage/new  { this: Mage, at: this }
@@ -672,10 +863,26 @@ function sw:_rt/id
 execute store result storage sw:seam/args mage.new.m0.id0 int 1 run scoreboard players get @s sw.id
 function sw:mage/new.m0 with storage sw:seam/args mage.new.m0
 
+==> data/sw/function/mage/rename.m0.mcfunction <==
+# sw:mage/rename.m0  { this: Mage }
+$execute unless data storage sw:seam/e/$(id0) $ix store success storage sw:seam/e/$(id0) $ix byte 1 run data modify storage sw:seam ids append value {id:$(id0)}
+$data modify storage sw:seam/e/$(id0) title set value "renamed"
+
+==> data/sw/function/mage/rename.mcfunction <==
+# sw:mage/rename  { this: Mage }
+execute unless score @s sw.id = @s sw.id run function sw:_rt/id
+execute store result storage sw:seam/args mage.rename.m0.id0 int 1 run scoreboard players get @s sw.id
+function sw:mage/rename.m0 with storage sw:seam/args mage.rename.m0
+
 ==> data/sw/function/mark.mcfunction <==
 # sw:mark  {}
 execute store success score #mark.$ok sw.seam store result score #marks sw.seam run compute default integer {type:"minecraft:add",inputs:[{type:"minecraft:score",target:{type:"minecraft:fixed",name:"#marks"},score:"sw.seam"},1]}
 execute if score #mark.$ok sw.seam matches 0 run function sw:_dbg/mark.arith
+
+==> data/sw/function/smite.mcfunction <==
+# sw:smite  { this: Entity }
+function sw:boss/watch.end
+kill @s
 
 ==> data/sw/function/spawn_boss.0.mcfunction <==
 # sw:spawn_boss.0  { this: Boss, at: this }

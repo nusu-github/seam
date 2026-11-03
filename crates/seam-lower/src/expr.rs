@@ -857,6 +857,10 @@ impl Lowerer<'_> {
                         },
                         FieldKind::Nbt => {
                             let storage = self.record_of(fx, &World::Executor, ident.span)?;
+                            // A write may start the record again (D49).
+                            if let Some(line) = self.sweep_index(fx.this, &storage) {
+                                fx.emit(line);
+                            }
                             Place::Nbt(
                                 Nbt {
                                     storage,
@@ -883,6 +887,13 @@ impl Lowerer<'_> {
                 if field.kind == FieldKind::Nbt {
                     let world = self.world(fx, base)?;
                     let storage = self.record_of(fx, &world, base.span())?;
+                    let class = match self.checked.types.get(&base.span()) {
+                        Some(Ty::Entity(class, _)) => Some(*class),
+                        _ => None,
+                    };
+                    if let Some(line) = self.sweep_index(class, &storage) {
+                        fx.emit(line);
+                    }
                     return Ok(Place::Nbt(
                         Nbt {
                             storage,

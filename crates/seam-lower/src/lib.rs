@@ -518,14 +518,15 @@ impl<'a> Lowerer<'a> {
         let storage = format!("{namespace}:seam");
         let mut objectives = BTreeSet::new();
         objectives.insert(objective.clone());
-        // The grace defaults to three periods, within a game time.
+        // The grace defaults to three periods, within the age a stamp can
+        // have, 2147483646 ticks: the game time wraps at 2147483647.
         let sweep = module.items.iter().find_map(|item| match item {
             Item::Sweep(decl) => {
                 let period = decl.period.0;
                 let grace = decl
                     .grace
                     .map_or(period.saturating_mul(3), |(grace, _)| grace);
-                Some((period, grace.min(i32::MAX as u64)))
+                Some((period, grace.min(i32::MAX as u64 - 1)))
             }
             _ => None,
         });
@@ -984,7 +985,7 @@ impl<'a> Lowerer<'a> {
                             line
                         })
                         .collect();
-                    lines.extend(self.sweep_index(class, attach_only_if_unset));
+                    lines.extend(self.sweep_index(Some(class), &record));
                     self.set_commands(macro_id, lines);
                     target.push(Command::raw(format!(
                         "execute store result storage {} {prefix}.id0 int 1 run scoreboard players get {}",
@@ -1534,6 +1535,7 @@ impl<'a> Lowerer<'a> {
                     fields.push(field);
                 }
             }
+            fields.push(periodic::INDEXED.to_owned());
         }
         if let Some(id) = self.drops.get(&class) {
             return Some(*id);

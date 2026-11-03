@@ -3,7 +3,9 @@
 // its record within the grace; a program `kill` takes the id out of the
 // index; an attached entity is indexed once. A `poll every` coroutine whose
 // wake passed while its entity was unloaded resumes within a period of the
-// reload, and instances keep their own wake ticks.
+// reload, and instances keep their own wake ticks. A record written again
+// after the sweep deleted it is indexed again. A player's instance survives
+// a `kill` through an `Entity` row, and a restart after a rebuild counts.
 // Scenario: tools/scenarios/sweep.txt.
 namespace sw
 
@@ -12,6 +14,7 @@ sweep every 5t grace 40t
 score marks: int
 score watched: int
 score naps: int
+score regens: int
 
 entity Mage : minecraft:husk {
     nbt mana: float = 1.0
@@ -19,6 +22,10 @@ entity Mage : minecraft:husk {
 
     fn die() {
         kill @s
+    }
+
+    fn rename() {
+        title = "renamed"
     }
 }
 
@@ -60,6 +67,11 @@ entity Boss : minecraft:husk {
         start watch(true)
     }
 
+    fn begin_far() {
+        start watch(true)
+        start nap()
+    }
+
     fn stop() {
         cancel watch(false)
     }
@@ -67,6 +79,26 @@ entity Boss : minecraft:husk {
     fn slay() {
         kill @s
     }
+}
+
+entity Hero : Player {
+    async fn regen() poll every 20t {
+        await 100t
+        regens += 1
+    }
+
+    fn begin() {
+        start regen()
+    }
+}
+
+fn hire() as Player {
+    attach Hero
+}
+
+// A `kill` that may be of a player: a player's instance survives it.
+fn smite() as Entity {
+    kill @s
 }
 
 fn spawn_mage() at {

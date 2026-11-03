@@ -18,6 +18,12 @@ use super::*;
 use seam_mir::mir::Cond;
 use seam_mir::tick::SWEEP_BATCH;
 
+/// The key of a record that says its id is in `<ns>:seam ids` (D49).
+pub(super) const INDEXED: &str = "$ix";
+
+/// `time query gametime` is the game time modulo this (`TimeCommand`).
+const GAME_TIME_WRAP: i32 = i32::MAX;
+
 /// The starts `load` gets, and how many entries each period has so far.
 #[derive(Default)]
 pub(super) struct Phases {
@@ -106,6 +112,12 @@ impl Lowerer<'_> {
     /// back, so that each run takes the next batch. A lookup that finds
     /// nothing walks every loaded entity: `limit=1` stops at the first
     /// match only.
+    ///
+    /// The move goes through `<ns>:seam $sweep`, so that a run cut short by
+    /// the chain limit loses no entry and duplicates none: the next run
+    /// starts by putting a leftover `$sweep` back unless its id is in the
+    /// list. The game time wraps at 2147483647 (`TimeCommand.wrapTime`); a
+    /// stamp from before the wrap is aged across it.
     fn sweep_function(&mut self, period: u64, grace: u64, phases: &mut Phases) {
         let namespace = self.program.namespace.clone();
         let storage = self.storage.clone();
@@ -116,6 +128,7 @@ impl Lowerer<'_> {
         let id_objective = self.scoped("id");
         self.objectives.insert(id_objective.clone());
         let head = format!("{storage} ids[0]");
+        let moving = format!("{storage} $sweep");
 
         let mut test = Command::raw(format!(
             "execute store success score {} if entity @e[scores={{{id_objective}=$(id)}},limit=1]",
@@ -125,7 +138,8 @@ impl Lowerer<'_> {
         let test_id = self.add_function("_rt/sweep.test", Row::EMPTY);
         self.set_commands(test_id, vec![test]);
 
-        let fields = self.swept_fields();
+        let mut fields = self.swept_fields();
+        fields.push(INDEXED.to_owned());
         let mut drop_lines: Vec<Command> = fields
             .iter()
             .map(|name| {
@@ -142,10 +156,23 @@ impl Lowerer<'_> {
 
         let rotate = [
             Command::raw(format!(
-                "data modify storage {storage} ids append from storage {head}"
+                "data modify storage {moving} set from storage {head}"
             )),
             Command::raw(format!("data remove storage {head}")),
+            Command::raw(format!(
+                "data modify storage {storage} ids append from storage {moving}"
+            )),
+            Command::raw(format!("data remove storage {moving}")),
         ];
+        let mut heal = Command::raw(format!(
+            "execute unless data storage {storage} ids[{{id:$(id)}}] run data modify storage {storage} ids append from storage {moving}"
+        ));
+        heal.macro_line = true;
+        let heal_id = self.add_function("_rt/sweep.heal", Row::EMPTY);
+        self.set_commands(
+            heal_id,
+            vec![heal, Command::raw(format!("data remove storage {moving}"))],
+        );
         let mut miss = vec![
             Command::raw(format!(
                 "execute unless data storage {head}.miss store result storage {head}.miss int 1 run scoreboard players get {}",
@@ -156,6 +183,8 @@ impl Lowerer<'_> {
                 age.render()
             )),
             super::expr::operation(&age, "-=", &now),
+            // A positive age is a stamp from before the wrap.
+            add(&age, -GAME_TIME_WRAP).with(Modifier::If(Cond::score_matches(&age, "1.."))),
             Command::new(Body::ReturnRun(Box::new(Command::new(Body::CallWith(
                 drop_id,
                 head.clone(),
@@ -181,6 +210,10 @@ impl Lowerer<'_> {
         self.set_commands(one_id, one);
 
         self.periodic("_rt/sweep".to_owned(), period, phases, |_, fx| {
+            fx.emit(
+                Command::new(Body::CallWith(heal_id, moving.clone()))
+                    .with(Modifier::If(Cond::Raw(format!("data storage {moving}")))),
+            );
             fx.emit(Command::raw(game_time_into(&now)));
             fx.emit(Command::raw(format!(
                 "execute store result score {} run data get storage {storage} ids",
@@ -205,11 +238,7 @@ impl Lowerer<'_> {
         let symbols = &self.checked.symbols;
         let mut fields: Vec<String> = Vec::new();
         for (index, info) in symbols.info.iter().enumerate() {
-            if info.builtin
-                || symbols
-                    .classes
-                    .is_subclass(ClassId(index), symbols.player())
-            {
+            if info.builtin || self.may_be_player(ClassId(index)) {
                 continue;
             }
             for field in &info.fields {
@@ -221,36 +250,64 @@ impl Lowerer<'_> {
         fields
     }
 
-    /// The lines of `<class>/new.m0` (`attach` false) or `attach.m0` that
-    /// index the executor's record for the sweep: none without `sweep
-    /// every` or for a player's class, whose record outlives a logout (D30).
-    /// An attached entity may already be indexed, by its constructor or
-    /// another class's attach; the tag `<ns>.sweep.in` says so.
-    pub(super) fn sweep_index(&self, class: ClassId, attach: bool) -> Vec<Command> {
-        let symbols = &self.checked.symbols;
-        if self.sweep.is_none() || symbols.classes.is_subclass(class, symbols.player()) {
-            return Vec::new();
+    /// Whether an instance of `class` can be a player: a class whose
+    /// vanilla type, its own or inherited, is `minecraft:player` (`Player`
+    /// and its subclasses, but also `entity X : minecraft:player`), and a
+    /// class with no vanilla type (`Entity`), which any entity can be. A
+    /// player's record outlives a logout and its coroutine instances a
+    /// death (D30), so the sweep and the `poll every` count leave these
+    /// alone.
+    pub(super) fn may_be_player(&self, class: ClassId) -> bool {
+        self.checked
+            .symbols
+            .vanilla_type(class)
+            .is_none_or(|vanilla| vanilla.trim_start_matches("minecraft:") == "player")
+    }
+
+    /// The line that indexes a record for the sweep before a write to it
+    /// (D49): `record` is `<ns>:seam/e/$(<key>)`, in a macro. The record
+    /// holds `$ix: 1b` while its id is in `<ns>:seam ids`, and both the
+    /// sweep and `<class>/drop` remove it with the fields, so that a record
+    /// written again after a drop, or first written by a method that gave
+    /// the entity its id, is indexed again. One command per write, a lookup
+    /// of one key in the record. `None` without `sweep every` or for a
+    /// class whose instance may be a player.
+    pub(super) fn sweep_index(&self, class: Option<ClassId>, record: &str) -> Option<Command> {
+        let class = class?;
+        if self.sweep.is_none() || self.may_be_player(class) {
+            return None;
         }
-        let tag = self.scoped("sweep.in");
-        let append = format!(
-            "data modify storage {} ids append value {{id:$(id0)}}",
+        let id = record.rsplit('/').next().unwrap_or_default();
+        let mut line = Command::raw(format!(
+            "execute unless data storage {record} {INDEXED} store success storage {record} {INDEXED} byte 1 run data modify storage {} ids append value {{id:{id}}}",
             self.storage
-        );
-        let mut line = if attach {
-            Command::raw(format!("execute unless entity @s[tag={tag}] run {append}"))
-        } else {
-            Command::raw(append)
-        };
+        ));
         line.macro_line = true;
-        vec![line, Command::raw(format!("tag @s add {tag}"))]
+        Some(line)
+    }
+
+    /// The scores of a `poll every` coroutine: `#<prefix>.$active`, the
+    /// number of counted instances; `#<prefix>.$gen`, the generation, which
+    /// `_rt/rebuild` advances; and the per-entity `<ns>.co.<prefix>`, the
+    /// generation an instance was counted in (named like the instance tag,
+    /// which no local's objective can be).
+    pub(super) fn poll_scores(&mut self, prefix: &str) -> (Score, Score, Score) {
+        let generation = Score::new("@s", self.scoped(&format!("co.{prefix}")));
+        self.objectives.insert(generation.objective.clone());
+        (
+            self.register(format!("#{prefix}.$active")),
+            self.register(format!("#{prefix}.$gen")),
+            generation,
+        )
     }
 
     /// `<base>.end` of a `poll every` coroutine: the end of an instance,
-    /// which counts it out of `#<prefix>.$active` once, whatever ends it
-    /// (completion, `return`, `cancel`, a `kill` of its owner), since only
-    /// a tagged instance counts and the tag goes with it. The count stays
-    /// at 0 or above: after a rebuild reset it, an unloaded instance of the
-    /// old program may still end. `None` for any other coroutine.
+    /// whatever ends it (completion, `return`, `cancel`, a `kill` of its
+    /// owner). It counts the instance out of `#<prefix>.$active` when it was
+    /// counted in this generation, then forgets the generation and removes
+    /// the tag; so an instance is counted out once, and an instance of the
+    /// program before a rebuild, which the reset no longer counts, is not
+    /// counted out. `None` for any other coroutine.
     pub(super) fn coroutine_end(&mut self, reference: FnRef) -> Option<FnId> {
         let info = self.checked.symbols.function(reference);
         let (Some(_), This::Entity(owner)) = (info.poll, info.row.this) else {
@@ -262,7 +319,7 @@ impl Lowerer<'_> {
         let base = self.program.function(self.fn_ids[&reference]).path.clone();
         let prefix = base.replace('/', ".");
         let tag = self.scoped(&format!("co.{prefix}"));
-        let active = self.register(format!("#{prefix}.$active"));
+        let (active, current, counted) = self.poll_scores(&prefix);
         let row = Row {
             this: This::Entity(owner),
             at: At::None,
@@ -272,9 +329,14 @@ impl Lowerer<'_> {
         self.set_commands(
             id,
             vec![
-                add(&active, -1)
-                    .with(Modifier::If(Cond::score_matches(&active, "1..")))
-                    .with(Modifier::If(Cond::Entity(format!("@s[tag={tag}]")))),
+                add(&active, -1).with(Modifier::If(Cond::ScoreCmp {
+                    holder: counted.holder.clone(),
+                    objective: counted.objective.clone(),
+                    op: seam_mir::mir::CmpOp::Eq,
+                    other_holder: current.holder.clone(),
+                    other_objective: current.objective.clone(),
+                })),
+                Command::raw(format!("scoreboard players reset {}", counted.render())),
                 Command::raw(format!("tag @s remove {tag}")),
             ],
         );
@@ -283,14 +345,16 @@ impl Lowerer<'_> {
     }
 
     /// The `<base>.end` calls a `kill` of the executor makes: one per
-    /// `poll every` coroutine of a class related to the executor's, whose
-    /// instance may be the one killed. A player's instance survives its
-    /// death with its tag, so it is not counted out.
+    /// `poll every` coroutine whose instance the killed entity may run. An
+    /// owner whose instance may be a player is left out: a player's
+    /// instance survives its death with its tag (D30), and a count too high
+    /// costs a wake per period where one too low stops the poll. Otherwise
+    /// the entity may run it when it can be of the owner's vanilla type, as
+    /// a class attached to it can: the executor's class has the same type,
+    /// or none. The `.end` itself tests the instance.
     pub(super) fn kill_ends(&mut self, class: ClassId) -> Vec<FnId> {
         let symbols = self.checked.symbols.clone();
-        if symbols.classes.is_subclass(class, symbols.player()) {
-            return Vec::new();
-        }
+        let killed = symbols.vanilla_type(class);
         let mut ends = Vec::new();
         for (index, info) in symbols.info.iter().enumerate() {
             for method in 0..info.methods.len() {
@@ -298,14 +362,17 @@ impl Lowerer<'_> {
             }
         }
         ends.extend((0..symbols.functions.len()).map(FnRef::Free));
-        ends.into_iter()
+        let ends: Vec<FnRef> = ends
+            .into_iter()
             .filter(|reference| {
                 let info = symbols.function(*reference);
                 info.poll.is_some()
                     && matches!(info.row.this, This::Entity(owner)
-                        if symbols.classes.is_subclass(owner, class)
-                            || symbols.classes.is_subclass(class, owner))
+                        if !self.may_be_player(owner)
+                            && killed.is_none_or(|killed| Some(killed) == symbols.vanilla_type(owner)))
             })
+            .collect();
+        ends.into_iter()
             .filter_map(|reference| self.coroutine_end(reference))
             .collect()
     }
@@ -325,7 +392,7 @@ impl Lowerer<'_> {
             .filter(|(index, info)| {
                 let class = ClassId(*index);
                 !info.builtin
-                    && !symbols.classes.is_subclass(class, symbols.player())
+                    && !self.may_be_player(class)
                     && symbols.classes.ancestors(class).iter().any(|c| {
                         symbols
                             .class(*c)
