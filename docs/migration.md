@@ -30,8 +30,25 @@ Here is how `seam build --merge` handles files:
 |---|---|
 | Hand-written functions, loot tables, predicates, advancements, dialogs, enchantments, recipes, structures | Copied byte-for-byte from `old-pack/data/...` into the output directory. |
 | Function tag JSON (`data/minecraft/tags/function/tick.json`, `load.json`, etc.) | If both Seam and the merged pack write the same tag file, their `values` arrays are combined automatically. |
-| `pack.mcmeta` | The compiler's generated `pack.mcmeta` (format `121.0`) is used; `old-pack/pack.mcmeta` is ignored. |
+| `pack.mcmeta` | The compiler's generated `pack.mcmeta` (format `121.0`) is used; `old-pack/pack.mcmeta` is ignored, and with it its `overlays` list. |
 | Path collisions | Any other file path written by both sides is a build error, preventing a hand-written file from silently shadowing a generated function or advancement. |
+
+Every other file is copied whatever its path, so two kinds of directory reach
+the output and are never read:
+
+- **Overlay directories** (`overlay_121/data/<ns>/function/...`, say) apply
+  only when `pack.mcmeta` lists them under `overlays`, and the generated
+  `pack.mcmeta` lists none. Each function then runs from its base `data/`
+  copy, which may be the one written for an older version.
+- **Plural folders of before 1.21** (`data/<ns>/functions/`,
+  `tags/functions/`, `advancements/`, `loot_tables/`, ...). 26.3 reads only
+  the singular names (`function/`, `tags/function/`, ...), so code that
+  exists only under `functions/` disappears without an error.
+
+Before merging such a pack, pick the 26.3 copy of each file: flatten the
+overlay that applies to format 121 into `data/`, delete the other overlay
+directories, and move anything that exists only under a plural folder to
+its singular name, then delete the plural folder.
 
 > [!WARNING]
 > **Output directory ownership:** The directories `<out>/data/<ns>/function/` and `<out>/data/<ns>/advancement/on/` belong to the compiler and are cleared before each build so renamed functions or removed event handlers do not leave stale files behind. **Never edit files directly inside the `-o` output directory**—keep all hand-written files inside your `--merge` source directory.
