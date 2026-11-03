@@ -12,14 +12,14 @@
 //! An `every` of 20 ticks or more runs at most once a second, and what it
 //! reaches gets a warning even for a player.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use seam_base::ctx::{ClassId, This};
 use seam_base::diag::Diagnostic;
 use seam_base::source::Span;
 use seam_base::types::Ty;
 use seam_mc::command::{NbtAccess, NbtTarget};
-use seam_syntax::ast::{FieldKind, SelValue, SelectorArg};
+use seam_syntax::ast::{Expr, FieldKind, Item, Module, SelValue, SelectorArg, Stmt};
 
 use crate::symbols::{FieldInfo, HandlerTarget};
 use crate::{CallEdge, Checker, FnCtx, FnRef, Price, PriceSite, Unit};
@@ -162,14 +162,24 @@ impl Checker {
                 },
                 NbtTarget::Selector(range) => match spliced(range) {
                     Some(Ty::Entity(class, _)) => self.class_price(class),
-                    Some(_) => Price::Mob { maybe_player: true },
-                    None => match seam_mc::selector::selects_players(&line[range.clone()]) {
-                        Some(true) => Price::Player,
-                        Some(false) => Price::Mob {
-                            maybe_player: false,
-                        },
-                        None => Price::Mob { maybe_player: true },
-                    },
+                    // A constant's text, or the line's own.
+                    _ => {
+                        let text = &line[range.clone()];
+                        if text == "@s" || text.starts_with("@s[") {
+                            match row_this {
+                                This::Entity(class) => self.class_price(class),
+                                This::None => continue,
+                            }
+                        } else {
+                            match seam_mc::selector::selects_players(text) {
+                                Some(true) => Price::Player,
+                                Some(false) => Price::Mob {
+                                    maybe_player: false,
+                                },
+                                None => Price::Mob { maybe_player: true },
+                            }
+                        }
+                    }
                 },
                 NbtTarget::Unknown => Price::Mob { maybe_player: true },
                 NbtTarget::Summoned => Price::Mob {
@@ -410,5 +420,96 @@ impl Checker {
             Some(class) => format!("{}.{}", self.class_name(class), info.name),
             None => info.name.clone(),
         }
+    }
+}
+
+impl Checker {
+    /// The body of every coroutine, by its reference.
+    pub(crate) fn collect_coroutines(&mut self, module: &Module) {
+        for (index, item) in module.items.iter().enumerate() {
+            match item {
+                Item::Fn(decl) if decl.is_async => {
+                    if let Some(free) = self.symbols.free_fn_named(&decl.name.name) {
+                        self.coroutines.insert(FnRef::Free(free), decl.body.clone());
+                    }
+                }
+                Item::Entity(entity) => {
+                    let Some(class) = self.symbols.class_named(&entity.name.name) else {
+                        continue;
+                    };
+                    for method in entity.methods.iter().filter(|m| m.is_async) {
+                        if let Some(reference) = self.symbols.method(class, &method.name.name)
+                            && self.symbols.function(reference).item == index
+                        {
+                            self.coroutines.insert(reference, method.body.clone());
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Whether a statement waits on every path through it, so that what
+    /// follows is never in the chain that ran what precedes: an `await` of
+    /// a time or a condition, an `if` whose branches both wait, and an
+    /// `await f()` of a coroutine whose body waits on every path. A loop may
+    /// run no time, and a `match` is not followed.
+    pub(crate) fn must_wait(&self, stmt: &Stmt, seen: &mut HashSet<FnRef>) -> bool {
+        match stmt {
+            Stmt::AwaitTime(..) | Stmt::AwaitUntil(_) => true,
+            Stmt::AwaitCall(call) => {
+                let Some(reference) = self.awaited(call) else {
+                    return false;
+                };
+                if !seen.insert(reference) {
+                    return false;
+                }
+                self.coroutines
+                    .get(&reference)
+                    .is_some_and(|body| body.stmts.iter().any(|s| self.must_wait(s, seen)))
+            }
+            Stmt::If {
+                then,
+                otherwise: Some(otherwise),
+                ..
+            }
+            | Stmt::IfLet {
+                then,
+                otherwise: Some(otherwise),
+                ..
+            } => {
+                then.stmts.iter().any(|s| self.must_wait(s, seen))
+                    && otherwise.stmts.iter().any(|s| self.must_wait(s, seen))
+            }
+            _ => false,
+        }
+    }
+
+    /// The coroutine an `await f()` names, as the walk resolved the call.
+    fn awaited(&self, call: &Expr) -> Option<FnRef> {
+        match call {
+            Expr::Call { span, .. } => match self.calls.get(span) {
+                Some(crate::CallTarget::Fn(reference)) => Some(*reference),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+}
+
+impl Checker {
+    /// An `nbt` field named in a selector: it lives in the entity's record,
+    /// not in a score, so no selector argument can test it.
+    pub(crate) fn nbt_in_selector(&mut self, name: &str, span: Span) {
+        self.error(
+            Diagnostic::error(format!(
+                "`{name}` is an `nbt` field, which a selector cannot test"
+            ))
+            .with_label(span, "kept in the entity's record, not in a score")
+            .with_help(format!(
+                "bind the entity and test it in the body: `for e in @e[...] {{ if e.{name} ... }}`"
+            )),
+        );
     }
 }

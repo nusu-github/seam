@@ -218,7 +218,9 @@ pub fn check(module: &Module) -> Result<Checked, Vec<Diagnostic>> {
         await_edges: Vec::new(),
         price_sites: Vec::new(),
         call_edges: Vec::new(),
+        coroutines: HashMap::new(),
     };
+    checker.collect_coroutines(module);
     checker.module(module);
     checker.async_cycles();
     checker.per_tick_nbt();
@@ -260,6 +262,8 @@ struct Checker {
     /// `await f()`, a `function` line, and a `start`, which runs the
     /// coroutine's first segment.
     call_edges: Vec<CallEdge>,
+    /// The body of every coroutine, for whether an `await f()` waits.
+    coroutines: HashMap<FnRef, Block>,
 }
 
 /// A call, for the price tags: from a unit, to a function, whether it is

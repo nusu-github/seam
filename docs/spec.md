@@ -393,11 +393,15 @@ Every computation-side variable or field declares where it lives:
     function they call, directly, through `await f()`, or through a `function`
     line of a vanilla command (`schedule function` included). A `start f()`
     runs the coroutine's first segment in the caller's chain, so that segment
-    is per-tick code when the `start` is: the statements before the first
-    `await` of any kind, and inside a branch or loop that awaits, those before
-    that branch's own first `await`, as the lowering splits the coroutine
-    (3.8). An `await f()` runs `f`'s first segment the same way. The later
-    segments run in chains of their own. An action handler on a trigger the game tests on every
+    is per-tick code when the `start` is: every statement the coroutine can
+    reach without waiting, which ends at the first statement that waits on
+    every path through it (an `await` of a time or a condition, an `if` whose
+    branches both wait, an `await f()` of a coroutine that always waits),
+    since the lowering leaves the chain only where a wait runs (3.8). A loop
+    that may run no time, or an `if` without an `else`, does not end it. An
+    `await f()`, and a `function` line naming a coroutine, run `f`'s first
+    segment the same way. The later segments run in chains of their own. An
+    action handler on a trigger the game tests on every
     tick of a player (`minecraft:tick`, `location`, `using_item`,
     `enter_block`, `slide_down_block`, `levitation`, `ride_entity_in_lava`)
     is per-tick code too, since it revokes itself and fires again on the next
@@ -409,7 +413,10 @@ Every computation-side variable or field declares where it lives:
     entity`, of `execute store result|success entity` and of `function <id>
     with entity` (whose macro arguments are the entity's NBT), and a read or
     write of an `nbt` field. A selector keeps its price when a `${...}` splice
-    stands inside its `nbt=` value. Whose NBT it is comes from the selector (`@a`, `@p`,
+    stands inside its `nbt=` value, and a constant spliced into a selector is
+    read as written. The selectors of a message (`say @a[nbt=...]`) and of a
+    text component (`{"selector": "@a[nbt=...]"}`) are read too. Whose NBT it
+    is comes from the selector (`@a`, `@p`,
     `@r` or `type=player` are players; another `type` or class is not), from
     the executor's class for `@s`, and from the `execute as` selector that
     `@s` stands for after one; the entity of an `execute summon` is never a
@@ -431,6 +438,7 @@ Every computation-side variable or field declares where it lives:
     has no price tag. Not detected: later coroutine segments that run every
     tick because their loop awaits `1t`, a function that reschedules itself
     every tick with `schedule function`, and NBT that a text component reads
+    through its `nbt` key
     (`{"nbt": ..., "entity": ...}`). A `let` of a selector with `nbt = ...` is
     priced where it is written, whether or not the query is used.
   - An `nbt` field cannot be tested in a selector (`@e[Mage, mana > 1]` is an

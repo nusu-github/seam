@@ -2530,16 +2530,21 @@ Decision.
   `ride_entity_in_lava`), which revoke themselves and fire again. A call, an
   `await f()` and a `function` line (with `schedule function`) are edges. A
   `start f()` and `await f()` are edges to the coroutine's first segment,
-  which runs in the caller's chain: the statements before the first `await`
-  of any kind, and inside a branch or loop that awaits, those before that
-  branch's own first `await`, as `coroutine.rs` splits the body. `every` of `20t` or more is a root
+  which runs in the caller's chain, and so is a `function` line naming a
+  coroutine: every statement reachable without a wait, up to the first
+  statement that waits on every path (an `await` of a time or a condition, an
+  `if` whose branches both wait, an `await f()` of a coroutine that always
+  waits), since `coroutine.rs` leaves the chain only where a wait runs. `every`
+  of `20t` or more is a root
   of its own, which runs at most once a second.
 - An access is a selector with `nbt = ...`, the entity target of `data
   get|merge|modify|remove entity`, `data modify ... from entity`, `execute
   if|unless data entity`, `execute store result|success entity` and
   `function <id> with entity`, and a read or write of an `nbt` field. The scan
   follows `execute ... run` and `return run`, and reads a selector whose `nbt=`
-  value holds a `${...}` splice; selector strings in single quotes are read as
+  value holds a `${...}` splice or that a constant splice spells, and the
+  selectors of a message or a text component; selector strings in single
+  quotes and in escaped quotes are read as
   vanilla reads them (`StringReader.readString`). `execute store ... entity` is included because
   `ExecuteCommand.storeData` calls `DataAccessor.getData` and `setData`, a
   serialization and a load of the whole entity, like `data modify`.

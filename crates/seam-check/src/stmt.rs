@@ -11,13 +11,14 @@ impl Checker {
     pub(super) fn block(&mut self, cx: &mut FnCtx, row: Row, block: &Block) -> Row {
         cx.push_scope(row.at == At::This, true, false);
         // The first segment of a coroutine ends at the first statement
-        // that awaits, as the lowering splits it; inside that statement,
-        // each branch runs up to its own first await.
+        // that waits on every path, as the lowering leaves the chain only
+        // where a wait runs; inside a statement that may wait, each branch
+        // runs up to its own first wait.
         let first = cx.first;
         let mut row = row;
         for stmt in &block.stmts {
             row = self.stmt(cx, row, stmt);
-            if stmt.awaits() {
+            if cx.first && self.must_wait(stmt, &mut HashSet::new()) {
                 cx.first = false;
             }
         }

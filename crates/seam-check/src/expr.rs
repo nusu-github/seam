@@ -997,6 +997,9 @@ impl Checker {
                     }
                     match self.symbols.field(class, &ident.name).cloned() {
                         Some(field) if field.kind == FieldKind::Tag => {}
+                        Some(field) if field.kind == FieldKind::Nbt => {
+                            self.nbt_in_selector(&ident.name, ident.span);
+                        }
                         Some(_) => {
                             self.error_at(
                                 ident.span,
@@ -1277,15 +1280,7 @@ impl Checker {
                 return;
             }
             if field.kind == FieldKind::Nbt {
-                self.error(
-                    Diagnostic::error(format!(
-                        "`{name}` is an `nbt` field, which a selector cannot test"
-                    ))
-                    .with_label(key.span, "kept in the entity's record, not in a score")
-                    .with_help(format!(
-                        "bind the entity and test it in the body: `for e in @e[...] {{ if e.{name} ... }}`"
-                    )),
-                );
+                self.nbt_in_selector(name, key.span);
                 return;
             }
             if op == Some(BinaryOp::Ne) {
@@ -1445,7 +1440,16 @@ impl Checker {
             Ok(parsed) => {
                 let spliced: Vec<std::ops::Range<usize>> =
                     placed.iter().map(|(new, _)| new.clone()).collect();
-                let needs = seam_mc::command::needs_in(&text, &parsed, &spliced);
+                // The splices that stand for entities: the NBT scan reads a
+                // constant's text as it reads the line's own.
+                let entities: Vec<std::ops::Range<usize>> = placed
+                    .iter()
+                    .zip(types)
+                    .filter(|(_, ty)| matches!(ty, Some(Ty::Entity(..))))
+                    .map(|((new, _), _)| new.clone())
+                    .collect();
+                let needs =
+                    seam_mc::command::needs_with_entities(&text, &parsed, &spliced, &entities);
                 let span_of = |range: &std::ops::Range<usize>| {
                     let range = source_range(&placed, range.clone());
                     Span::new(text_start + range.start, text_start + range.end)
@@ -1656,7 +1660,9 @@ impl Checker {
                 self.error(diagnostic);
                 continue;
             };
-            self.note_call(cx, reference, false);
+            // A coroutine's start function runs its first segment only.
+            let is_async = self.symbols.function(reference).is_async;
+            self.note_call(cx, reference, is_async);
             let callee = self.symbols.function(reference);
             let callee_row = callee.row.clone();
             let shown = match callee.class {

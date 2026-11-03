@@ -1552,6 +1552,11 @@ fn a_start_runs_only_what_comes_before_each_branch_awaits() {
         "entity Hero : Player { async fn g() { while true { data get entity @s SelectedItem\n await 1t } } }\ntick { for h in @a[Hero] { start h.g() } }\n",
         "entity Hero : Player { score c: int\n async fn g() { if c > 0 { data get entity @s SelectedItem\n await 20t } } }\ntick { for h in @a[Hero] { start h.g() } }\n",
         "entity Hero : Player { async fn w() { data get entity @s Inventory\n await 5t }\n async fn g() { await w() } }\ntick { for h in @a[Hero] { start h.g() } }\n",
+        "entity Hero : Player { score c: int\n async fn g() { if c > 0 { await 20t }\n data get entity @s SelectedItem } }\ntick { for h in @a[Hero] { start h.g() } }\n",
+        "entity Hero : Player { score c: int\n async fn g() { while c > 0 { await 20t }\n data get entity @s SelectedItem } }\ntick { for h in @a[Hero] { start h.g() } }\n",
+        "entity Hero : Player { score c: int\n async fn g() { for i in 0..c { await 1t }\n data get entity @s SelectedItem } }\ntick { for h in @a[Hero] { start h.g() } }\n",
+        "entity Hero : Player { score c: int\n async fn w() { if c > 0 { await 5t } }\n async fn g() { await w()\n data get entity @s SelectedItem } }\ntick { for h in @a[Hero] { start h.g() } }\n",
+        "entity Hero : Player { score c: int\n async fn g() { if c > 0 { await 5t } else { score x: int = 1 }\n data get entity @s SelectedItem } }\ntick { for h in @a[Hero] { start h.g() } }\n",
     ] {
         assert!(
             diagnosed(body).starts_with("error: a player's NBT is serialized every tick here"),
@@ -1605,4 +1610,35 @@ fn a_spliced_selector_with_arguments_is_the_spliced_entity() {
         "entity Hero : Player { score xp: int }\ntick { for h in @a[Hero] { for b in @e[Boss] { data get entity ${h}[tag=x] SelectedItem } } }\n",
     );
     assert!(player.starts_with("error: a player's NBT"), "{player}");
+}
+
+#[test]
+fn what_waits_on_every_path_ends_the_first_segment_and_nothing_else() {
+    // A `function` line that runs a coroutine runs its first segment only,
+    // as `start` does; an `await f()` of a coroutine that always waits ends
+    // the caller's first segment.
+    for body in [
+        "entity Hero : Player { async fn g() { await 20t\n data get entity @s SelectedItem } }\ntick { for h in @a[Hero] { function t:hero/g } }\n",
+        "entity Hero : Player { async fn w() { await 5t }\n async fn g() { await w()\n data get entity @s SelectedItem } }\ntick { for h in @a[Hero] { start h.g() } }\n",
+    ] {
+        assert_eq!(diagnosed(body), "", "{body}");
+    }
+}
+
+#[test]
+fn constants_and_messages_are_read_for_nbt_as_written() {
+    let error = "error: a player's NBT is serialized every tick here";
+    for body in [
+        "const V = \"@a\"\ntick { execute if entity ${V}[nbt={a:1b}] run say x }\n",
+        "const S = \"@a[nbt={a:1b}]\"\ntick { execute if entity ${S} run say x }\n",
+        "tick { say @a[nbt={a:1b}] }\n",
+        "tick { tellraw @a {\"selector\":\"@a[nbt={a:1b}]\"} }\n",
+    ] {
+        let output = diagnosed(body);
+        assert!(output.starts_with(error), "{body}\n{output}");
+    }
+    rejects(
+        "entity Mage : minecraft:evoker { nbt mana: int }\nload { for m in @e[Mage, mana] { } }\n",
+        "`mana` is an `nbt` field, which a selector cannot test",
+    );
 }

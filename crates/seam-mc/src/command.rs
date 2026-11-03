@@ -338,9 +338,22 @@ fn key_before(word: &str, quote: usize) -> Option<&str> {
 /// byte ranges of the line that stand for `${...}` splices: their
 /// placeholders say nothing about the row and are not read.
 pub fn needs_in(line: &str, parsed: &Parsed, spliced: &[Range<usize>]) -> Needs {
+    needs_with_entities(line, parsed, spliced, spliced)
+}
+
+/// [`needs_in`], where `entities` are the splices that stand for entities
+/// of the language. The NBT scan reads every other splice's text as the
+/// line's own: a constant spliced into a selector is that selector.
+pub fn needs_with_entities(
+    line: &str,
+    parsed: &Parsed,
+    spliced: &[Range<usize>],
+    entities: &[Range<usize>],
+) -> Needs {
     let mut scan = Scan {
         line,
         spliced,
+        entities,
         needs: Needs::default(),
     };
     scan.parts(&parsed.parts, Provided::default());
@@ -360,6 +373,9 @@ pub fn needs(line: &str) -> Needs {
 struct Scan<'a> {
     line: &'a str,
     spliced: &'a [Range<usize>],
+    /// The splices that stand for entities, whose placeholder text says
+    /// nothing of the entity.
+    entities: &'a [Range<usize>],
     needs: Needs,
 }
 
@@ -561,6 +577,34 @@ impl Scan<'_> {
                 continue;
             };
             let target_arg = std::mem::take(&mut after_entity);
+            // The selectors a message or a text component resolves, as the
+            // position scan reads them.
+            let start = arg.range.start;
+            let text = &self.line[arg.range.clone()];
+            let pieces: Vec<(usize, &str)> = match arg.parser.as_str() {
+                "minecraft:message" => words(text)
+                    .into_iter()
+                    .filter_map(|word| {
+                        word.text
+                            .find('@')
+                            .map(|at| (word.start + at, &word.text[at..]))
+                    })
+                    .collect(),
+                "minecraft:component" | "minecraft:nbt_compound_tag" | "minecraft:nbt_tag" => {
+                    visible(text, true)
+                }
+                _ => Vec::new(),
+            };
+            for (offset, piece) in pieces {
+                let range = start + offset..start + offset + piece.len();
+                if piece.starts_with('@')
+                    && !self.is_splice(&range)
+                    && crate::selector::has_nbt(piece)
+                {
+                    let target = self.whose(range.clone(), executor);
+                    self.needs.nbt.push(NbtAccess { range, target });
+                }
+            }
             if !matches!(
                 arg.parser.as_str(),
                 "minecraft:entity" | "minecraft:score_holder" | "minecraft:game_profile"
@@ -585,7 +629,7 @@ impl Scan<'_> {
         let text = &self.line[range.clone()];
         // `${b}[...]` stands for `b`, whose placeholder is `@s` too.
         let spliced = self
-            .spliced
+            .entities
             .iter()
             .any(|s| s.start <= range.start && range.start < s.end);
         if !spliced && (text == "@s" || text.starts_with("@s[")) {
@@ -598,7 +642,7 @@ impl Scan<'_> {
     /// Whether a range is all splice: a placeholder for a value of the
     /// language.
     fn is_splice(&self, range: &Range<usize>) -> bool {
-        self.spliced
+        self.entities
             .iter()
             .any(|s| s.start <= range.start && range.end <= s.end)
     }
