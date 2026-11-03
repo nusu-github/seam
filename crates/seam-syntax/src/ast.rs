@@ -63,6 +63,18 @@ pub enum Item {
     Handler(HandlerDecl),
     /// `every 1s { ... }`: the period in ticks, its span, and the body.
     Every(u64, Span, Block),
+    /// `sweep every 1d grace 3d`: the program's record sweep (spec 3.3, D49).
+    Sweep(SweepDecl),
+}
+
+/// `sweep every <time> [grace <time>]`: each period, look up a batch of the
+/// indexed record ids and delete the records of the entities missing for the
+/// grace (spec 3.3, D49). Times are in ticks.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SweepDecl {
+    pub period: (u64, Span),
+    pub grace: Option<(u64, Span)>,
+    pub span: Span,
 }
 
 /// An event handler (spec, events; D39): the game calls it. `class` is
@@ -170,6 +182,9 @@ pub struct FnDecl {
     /// `when expr`: the body runs only when it holds (spec 3.5).
     pub guard: Option<Expr>,
     pub row: RowSyntax,
+    /// `poll every <time>` on an entity coroutine: the period in ticks of
+    /// its wake while an instance runs (spec 3.8, D49).
+    pub poll: Option<(u64, Span)>,
     pub requires: Vec<Expr>,
     pub ensures: Vec<Expr>,
     pub assumes: Vec<Expr>,
@@ -179,8 +194,9 @@ pub struct FnDecl {
     pub span: Span,
 }
 
-/// Written by hand so that a function without `when` prints as it did
-/// before guards existed: the build id hashes this text (D44).
+/// Written by hand so that a function without `when` or `poll every`
+/// prints as it did before they existed: the build id hashes this text
+/// (D44, D49).
 impl fmt::Debug for FnDecl {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut out = f.debug_struct("FnDecl");
@@ -191,8 +207,11 @@ impl fmt::Debug for FnDecl {
         if self.guard.is_some() {
             out.field("guard", &self.guard);
         }
-        out.field("row", &self.row)
-            .field("requires", &self.requires)
+        out.field("row", &self.row);
+        if self.poll.is_some() {
+            out.field("poll", &self.poll);
+        }
+        out.field("requires", &self.requires)
             .field("ensures", &self.ensures)
             .field("assumes", &self.assumes)
             .field("cost", &self.cost)

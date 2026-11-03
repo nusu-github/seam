@@ -583,6 +583,7 @@ impl Checker {
     }
 
     fn module(&mut self, module: &Module) {
+        let mut sweeps = 0;
         for (index, item) in module.items.iter().enumerate() {
             match item {
                 Item::Entity(decl) => self.entity(decl),
@@ -605,6 +606,7 @@ impl Checker {
                     }
                     self.entry("every", Unit::Every(*ticks), block);
                 }
+                Item::Sweep(decl) => self.sweep(decl, &mut sweeps),
                 // Resolved by the loader before checking (spec 3.10).
                 Item::Import(_) => {}
                 // A handler is checked as the function the symbol table made
@@ -621,6 +623,36 @@ impl Checker {
                     }
                 }
             }
+        }
+    }
+
+    /// `sweep every <time> [grace <time>]` (spec 3.3, D49): once per
+    /// program, each time a `schedule` time.
+    fn sweep(&mut self, decl: &SweepDecl, seen: &mut usize) {
+        *seen += 1;
+        if *seen > 1 {
+            self.error_at(
+                decl.span,
+                "a program has at most one `sweep every`",
+                "a second sweep",
+            );
+        }
+        let (period, span) = decl.period;
+        if period == 0 || period > i32::MAX as u64 {
+            self.error_at(
+                span,
+                "the period of `sweep every` is at least `1t` and fits a `schedule` time",
+                "period",
+            );
+        }
+        if let Some((grace, span)) = decl.grace
+            && (grace == 0 || grace > i32::MAX as u64)
+        {
+            self.error_at(
+                span,
+                "the grace of `sweep every` is at least `1t` and fits a game time",
+                "grace",
+            );
         }
     }
 

@@ -29,6 +29,8 @@ pub struct FnInfo {
     pub ret: Option<Ty>,
     pub row: Row,
     pub is_async: bool,
+    /// `poll every <time>`: the period in ticks (spec 3.8, D49).
+    pub poll: Option<u64>,
     pub has_ensures: bool,
     pub span: Span,
 }
@@ -636,6 +638,9 @@ fn fn_info(
             .with_note("a global coroutine resumes from `schedule`, which has no position"),
         );
     }
+    if let Some((ticks, span)) = decl.poll {
+        poll_errors(decl, this, ticks, span, errors);
+    }
     if decl.is_async && !decl.ensures.is_empty() {
         errors.push(
             error(
@@ -654,8 +659,47 @@ fn fn_info(
         ret,
         row: Row { this, at, dim },
         is_async: decl.is_async,
+        poll: decl.poll.map(|(ticks, _)| ticks),
         has_ensures: !decl.ensures.is_empty(),
         span: decl.span,
+    }
+}
+
+/// `poll every` (spec 3.8, D49) belongs to an entity coroutine that
+/// awaits: its periodic function wakes the instances whose wake passed
+/// while their entity was unloaded, and a global coroutine runs without an
+/// entity, so its wake is never skipped.
+fn poll_errors(decl: &FnDecl, this: This, ticks: u64, span: Span, errors: &mut Vec<Diagnostic>) {
+    if !decl.is_async {
+        errors.push(
+            error(span, "only a coroutine can declare `poll every`", "here")
+                .with_help("declare the function `async fn`"),
+        );
+    } else if this == This::None {
+        errors.push(
+            error(
+                span,
+                "only an entity coroutine can declare `poll every`",
+                "here",
+            )
+            .with_note("a global coroutine runs without an entity, so no unloaded chunk can make it miss its wake"),
+        );
+    } else if !decl.body.awaits() {
+        errors.push(
+            error(
+                span,
+                "a coroutine that never awaits has nothing to poll",
+                "here",
+            )
+            .with_note("it finishes in the chain that starts it"),
+        );
+    }
+    if ticks == 0 || ticks > i32::MAX as u64 {
+        errors.push(error(
+            span,
+            "the period of `poll every` is at least `1t` and fits a `schedule` time",
+            "period",
+        ));
     }
 }
 
@@ -1310,6 +1354,7 @@ fn handlers(module: &Module, symbols: &mut Symbols, errors: &mut Vec<Diagnostic>
             params,
             ret: None,
             guard: None,
+            poll: None,
             row: RowSyntax {
                 this: Some(decl.class.clone()),
                 at: Some(AtSyntax::This),

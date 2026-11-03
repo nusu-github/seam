@@ -1198,6 +1198,45 @@ on Player.kill of Boss at this { k = k + 1; particle minecraft:flame ~ ~1 ~ 0 0 
     rejects("every 1s { await 1t }\n", "await");
     rejects("every 1s { b() }\nfn b() at { }\n", "requires");
     rejects("every 1s { tp @s ~ ~ ~ }\n", "");
+    // `sweep every` (#22, D49): once, with `schedule` times.
+    accepts("sweep every 1d\n");
+    accepts("sweep every 10s grace 3d\n");
+    rejects(
+        "sweep every 1d\nsweep every 2d\n",
+        "a program has at most one `sweep every`",
+    );
+    rejects(
+        "sweep every 0t\n",
+        "the period of `sweep every` is at least `1t`",
+    );
+    rejects(
+        "sweep every 1s grace 0t\n",
+        "the grace of `sweep every` is at least `1t`",
+    );
+    rejects(
+        "sweep every 1s grace 4294967296t\n",
+        "the grace of `sweep every` is at least `1t`",
+    );
+    // `poll every` (#56, D49): an entity coroutine that awaits.
+    accepts(
+        "entity G : minecraft:zombie { async fn w() at this poll every 5s { await 1t } }\nasync fn f() as Boss poll every 20t { await until hp < 10 }\n",
+    );
+    rejects(
+        "entity G : minecraft:zombie { fn w() poll every 5s { } }\n",
+        "only a coroutine can declare `poll every`",
+    );
+    rejects(
+        "async fn g() poll every 5s { await 1t }\n",
+        "only an entity coroutine can declare `poll every`",
+    );
+    rejects(
+        "entity G : minecraft:zombie { async fn w() poll every 5s { } }\n",
+        "a coroutine that never awaits has nothing to poll",
+    );
+    rejects(
+        "entity G : minecraft:zombie { async fn w() poll every 0t { await 1t } }\n",
+        "the period of `poll every` is at least `1t`",
+    );
     // `on change` (#91).
     accepts(
         "entity G : minecraft:zombie { score hp: int\n fn r() { }\n on change hp at this cost <= 9 { if hp < old(hp) { r() } }\n on change hp { score d = old(this.hp) }\n}\nentity E : G { on change hp { } }\n",
