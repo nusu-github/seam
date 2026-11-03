@@ -2642,9 +2642,19 @@ Decision.
   (`~${PI / 2.0}`), where the lowering used to compute it at run time. A
   `float` literal beyond the `f32` range is an error in a constant.
 - `limit = N` and `limit = i` take the constant's value, at least 1; before,
-  the name was written into the selector as it stood. A name in a constant
-  resolves as the checker's folding resolves it, a constant before a field of
-  the same name, in a copy as outside.
+  the name was written into the selector as it stood; the value is at most
+  2147483647, as the game reads it with `readInt`, in a vanilla line too.
+- A field of any class and a global `const` may not share a name: the later
+  declaration is an error that points at both. Before, a bare name read the
+  field when typed or assigned and the constant when folded, so moving a
+  statement into a `const for` or into a splice changed what it read. With one
+  name per meaning, a name means the same in a copy as outside. No example or
+  probe declared such a pair.
+- In a copy, a constant part of a run-time `float` expression is its value in
+  the provider (`g * (10.0 / float(i))`), and one with no value there is the
+  copy's error; a literal beyond the `f32` range in a copy is one too.
+- A splice of a string constant inside the quoted text of a text component is
+  escaped as JSON (`"` as `\"`), as it already was in component position.
 
 Consequences. `seam-check`'s `eval.rs` (`eval`, `EvalError`, `game_sin`,
 `game_cos`, `game_round`, `int_op`), `Checker::const_eval`, the fixpoint

@@ -185,7 +185,7 @@ enum Phase {
 ```
 
 - **Global variables (`score` / `nbt`):** Declared at the top level. By default, a `score` global lives in holder `#<name>` of `<ns>.seam`; adding `in "<holder> <obj>"` (or `in "<obj>"`, which uses holder `#<name>` in `<obj>`) binds it to that exact scoreboard holder and objective. An `nbt` global lives in storage `<ns>:seam` at `g.<name>`. Initializers run in `<ns>:load`; uninitialized globals are set to their zero default only if unset, preserving their value across `/reload`.
-- **Constants (`const`):** Evaluated at compile time, including `float` arithmetic and the math built-ins, to the value the game's providers compute ([spec 3.4](spec.md#_3-4-values-and-locations)). A constant may read constants of any file of the program, declared before or after it; one that reads itself through others is an error. The type annotation `: <type>` is optional and inferred from the initializer.
+- **Constants (`const`):** Evaluated at compile time, including `float` arithmetic and the math built-ins, to the value the game's providers compute ([spec 3.4](spec.md#_3-4-values-and-locations)). A constant may read constants of any file of the program, declared before or after it; one that reads itself through others is an error. A global constant and a field of any class may not share a name. The type annotation `: <type>` is optional and inferred from the initializer.
 - **Enumerations (`enum`):** Backed by `int`. Variants default to `0` for the first variant and increment by `1` unless assigned `= <int>` (which may be negative). All variant values in an enum must be distinct.
 
 ---
@@ -425,7 +425,8 @@ declared entity class:
 | `phase == Idle` or `phase == Phase.Idle` | `score` `enum` field equality | `scores={phase=0}` |
 | `distance <= 10`, `5 <= distance <= 10`, `level >= 5`, `x_rotation <= 0` | Vanilla numeric range key (`distance`, `x_rotation`, `y_rotation`, `level`) | `distance=..10`, `distance=5..10`, `level=5..`, `x_rotation=-90..0` |
 | `x = 0`, `dx = SIZE - 1` | Spatial origin / box dimension key (`x`, `y`, `z`, `dx`, `dy`, `dz`); accepts any literal or compile-time `const` expression | `x=0`, `dx=31` |
-| `key = value` / `key = !value` | Vanilla key-value filter (`limit`, `sort`, `gamemode`, `team`, `type`, `tag`, `name`, `predicate`, `nbt={...}`) | Passed through (`limit=1`, `gamemode=!spectator`, etc.) |
+| `limit = N` | The most entities matched: an `int` literal or a constant `int` name (global, local, or a `const for` variable), from 1 to 2147483647 | Written as its value (`limit = i` → `limit=3` in that copy); a value of 1 makes the selector `T?` |
+| `key = value` / `key = !value` | Vanilla key-value filter (`sort`, `gamemode`, `team`, `type`, `tag`, `name`, `predicate`, `nbt={...}`) | Passed through (`gamemode=!spectator`, etc.) |
 
 > [!NOTE]
 > **Selector range & origin rules:**

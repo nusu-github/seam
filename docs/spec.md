@@ -372,7 +372,8 @@ Every computation-side variable or field declares where it lives:
 - **Compile-time evaluation (`const`, `const for`, `const if`).**
   - A `const` initializer, global or local, may read `const` declarations from
     any file of the program, in any order; a constant that reads itself through
-    others is an error. It folds `int` arithmetic (32-bit, floor `/` and `%`),
+    others is an error. A global constant and a field of any class may not
+    share a name, so that a bare name means one thing in every position. It folds `int` arithmetic (32-bit, floor `/` and `%`),
     `float` arithmetic in `f32` (each operand and each result rounded to
     `f32`), comparisons, `==` and `!=` of strings, `&&`, `||`, `!`, the
     conversions `float(i)` and `int(f)`, and the built-ins above, to the value
