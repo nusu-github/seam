@@ -1,0 +1,11 @@
+---
+source: crates/seam/tests/examples.rs
+expression: "seam::tick::tick_report(&program)"
+---
+per tick
+  tick            24 + 4*|@a| + 4*|@e[type=zombie,tag=multi.Grunt,scores={hp=..5}]|
+  waves.wake      19   (coroutine, when a wake is due)
+  waves.poll      19   (coroutine, while one waits on a condition)
+  total           62 + 4*|@a| + 4*|@e[type=zombie,tag=multi.Grunt,scores={hp=..5}]|
+  scans per tick  1
+  chain limit     65536 (the default)

@@ -76,6 +76,55 @@ fn the_multi_file_program_builds_the_same_pack() {
     insta::assert_snapshot!(packs_of(&loaded.map, &loaded.module));
 }
 
+#[test]
+fn the_multi_file_program_reports_its_tick() {
+    let root = Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tools/programs/multi/main.seam"
+    ));
+    let loaded = load(root, &mut |path| std::fs::read_to_string(path))
+        .unwrap_or_else(|(map, d)| panic!("{}", diag::render_map(&map, &d)));
+    let checked =
+        check(&loaded.module).unwrap_or_else(|d| panic!("{}", diag::render_map(&loaded.map, &d)));
+    let program = lower(&loaded.module, &checked, Profile::Release)
+        .unwrap_or_else(|d| panic!("{}", diag::render_map(&loaded.map, &d)));
+    insta::assert_snapshot!(seam::tick::tick_report(&program));
+}
+
+#[test]
+fn the_arena_example_builds_the_same_pack_and_warns_nothing() {
+    let root = Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../examples/11_arena/main.seam"
+    ));
+    let loaded = load(root, &mut |path| std::fs::read_to_string(path))
+        .unwrap_or_else(|(map, d)| panic!("{}", diag::render_map(&map, &d)));
+    assert_eq!(loaded.map.files().len(), 5);
+    let checked =
+        check(&loaded.module).unwrap_or_else(|d| panic!("{}", diag::render_map(&loaded.map, &d)));
+    assert!(
+        checked.warnings.is_empty(),
+        "{}",
+        diag::render_map(&loaded.map, &checked.warnings)
+    );
+    insta::assert_snapshot!(packs_of(&loaded.map, &loaded.module));
+}
+
+#[test]
+fn the_arena_example_reports_its_tick() {
+    let root = Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../examples/11_arena/main.seam"
+    ));
+    let loaded = load(root, &mut |path| std::fs::read_to_string(path))
+        .unwrap_or_else(|(map, d)| panic!("{}", diag::render_map(&map, &d)));
+    let checked =
+        check(&loaded.module).unwrap_or_else(|d| panic!("{}", diag::render_map(&loaded.map, &d)));
+    let program = lower(&loaded.module, &checked, Profile::Release)
+        .unwrap_or_else(|d| panic!("{}", diag::render_map(&loaded.map, &d)));
+    insta::assert_snapshot!(seam::tick::tick_report(&program));
+}
+
 /// `seam cost --tick` of a program's release build.
 fn tick_of(path: &Path) -> String {
     let text = std::fs::read_to_string(path).expect("the program is readable");

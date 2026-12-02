@@ -58,6 +58,9 @@ accounting, multi-file programs, and typed bindings to other data packs.
 - `seam cost` names the declared bounds it counts: `(declared: <id>)`.
 - A second test server (Fabric + Carpet) and a real protocol client for the
   facts that need players ([#87](https://github.com/nusu-github/seam/issues/87)).
+- `examples/11_arena/`: a five-file wave and boss arena with no per-tick
+  player scan or per-tick NBT access
+  ([#97](https://github.com/nusu-github/seam/issues/97)).
 
 ### Changed
 
@@ -87,6 +90,8 @@ accounting, multi-file programs, and typed bindings to other data packs.
 - A `float` result is watched before the store that may change its inputs.
 - `min`, `max` and `for` bounds at the ends of the 32-bit range are kept in
   range.
+- `summon <Class>` in a file that imports the class's declaration from another
+  file is read as a constructor.
 
 ## [0.2.0] - 2026-11-01
 

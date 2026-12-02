@@ -1,0 +1,165 @@
+# The v0.3.0 arena showcase (#97): `examples/11_arena/` (5 files) run from
+# lobby join to victory on the Carpet server, exercising `import`, the three
+# event layers (`on Hero.kill`, `on Hero.advancement`, `on Player.join`,
+# `on trigger`, `on change hp`, `on change aegis`), `every 4t` Pylon soaking,
+# `every 1s` HUD/stamina updates, `when` guards, `const for` geometry, `cancel`
+# of the Boss's `cataclysm` ultimate into `stagger_window`, and a 200-tick
+# profile sprint.
+# Server: Carpet (`setup-carpet`). Pack: `cargo run -p seam-cli -- build examples/11_arena/main.seam -o target/seam-arena`.
+forceload add -32 -32 32 32
+!wait 1
+gamerule advance_time false
+gamerule spawn_mobs false
+time set midnight
+kill @e[type=!player]
+fill -40 64 -40 40 72 40 minecraft:air
+fill -40 63 -40 40 63 40 minecraft:stone
+function arena:load
+player Bot spawn at 0 64 0 facing 0 0 in minecraft:overworld in survival
+!wait 3
+list
+!expect Bot
+advancement revoke Bot everything
+scoreboard players reset Bot
+tag Bot remove arena.Hero
+tag Bot remove in_arena
+clear Bot
+# Re-run `on/join_0` so a persisted world starts from a fresh Hero state
+execute as Bot at @s run function arena:on/join_0
+effect give Bot minecraft:resistance infinite 4 true
+!wait 1
+# `on Player.join` attached `Hero`, initialized `sanctum_gold` to 20, and `every 4t` marked `in_arena`
+tag Bot list
+!expect arena.Hero
+!expect in_arena
+scoreboard players get Bot sanctum_gold
+!expect Bot has 20
+# Leaving and re-entering the sanctum box updates `in_arena` through `every 4t`
+tp Bot 30 64 0
+!wait 1
+execute unless entity @a[name=Bot,tag=in_arena] run scoreboard players set #left_box arena.seam 1
+scoreboard players get #left_box arena.seam
+!expect #left_box has 1
+tp Bot 0 64 0
+!wait 1
+tag Bot list
+!expect in_arena
+# `/trigger arena_menu set 2` buys the Blade upgrade (`requires` / `ensures` contract: 20 gold -> 0, blade_power 10 -> 15)
+scoreboard players set Bot arena.t.arena_menu 2
+!wait 1
+scoreboard players get Bot sanctum_gold
+!expect Bot has 0
+scoreboard players get Bot blade_power
+!expect Bot has 15
+# A second purchase with 0 gold is rejected; `gold` and `blade_power` stay unchanged
+scoreboard players set Bot arena.t.arena_menu 2
+!wait 1
+scoreboard players get Bot blade_power
+!expect Bot has 15
+# `/trigger ready` starts `run_waves()`: builds the sanctum (`build_sanctum`) and starts Wave 1
+scoreboard players set Bot arena.t.ready 1
+!wait 2
+scoreboard players get #stage arena.seam
+!expect #stage has 2
+# `build_sanctum` placed the center sea lantern, the 8 outer pillars, and the 4 cardinal Pylons
+execute if block 0 63 0 minecraft:sea_lantern run scoreboard players set #built_floor arena.seam 1
+execute if block 14 66 0 minecraft:soul_lantern run scoreboard players set #built_pillar arena.seam 1
+execute if block 10 64 0 minecraft:waxed_copper_bulb run scoreboard players set #built_pylon arena.seam 1
+scoreboard players get #built_floor arena.seam
+!expect #built_floor has 1
+scoreboard players get #built_pillar arena.seam
+!expect #built_pillar has 1
+scoreboard players get #built_pylon arena.seam
+!expect #built_pylon has 1
+# Wave 1 spawned 8 Grunts in the octagon ring; freeze their movement so we can test combat deterministically
+execute as @e[type=zombie,tag=arena.Grunt] run data merge entity @s {NoAI:1b,Silent:1b}
+execute store result score #grunts_w1 arena.seam if entity @e[type=zombie,tag=arena.Grunt]
+scoreboard players get #grunts_w1 arena.seam
+!expect #grunts_w1 has 8
+# `on change hp` on Grunt: dropping one Grunt to `grunt_hp = 8` (<= 10) enrages it on the next tick
+scoreboard players set @e[type=zombie,tag=arena.Grunt,limit=1] grunt_hp 8
+!wait 1
+execute store result score #enraged_cnt arena.seam if entity @e[type=zombie,tag=arena.Grunt,tag=enraged]
+scoreboard players get #enraged_cnt arena.seam
+!expect #enraged_cnt has 1
+# Right-clicking the Astral Blink Apple (`using_item` escape hatch) triggers `phase_blink()`
+player Bot hotbar 1
+player Bot use continuous
+!wait 1
+player Bot stop
+# `on Hero.kill of Grunt`: Bot punches a weakened Grunt
+tp Bot 0 64 0
+summon zombie 0 64 2 {Tags:["arena.Grunt"],Health:0.5f,NoAI:1b,Silent:1b}
+!wait 1
+player Bot look at 0 64.8 2
+!wait 1
+player Bot attack once
+!wait 1
+scoreboard players get Bot sanctum_kills
+!expect Bot has 1
+# Clear the remaining Wave 1 Grunts via `grunt_hp = 0` -> `on change hp` cleans them up and `run_waves` enters Wave 2 (`stage = 3`)
+scoreboard players set @e[type=zombie,tag=arena.Grunt] grunt_hp 0
+!wait 1
+scoreboard players get #stage arena.seam
+!expect #stage has 3
+# Clear Wave 2 Grunts -> `run_waves` enters `BossFight` (`stage = 4`) and summons `Boss`
+scoreboard players set @e[type=zombie,tag=arena.Grunt] grunt_hp 0
+!wait 1
+scoreboard players get #stage arena.seam
+!expect #stage has 4
+execute as @e[type=wither_skeleton,tag=arena.Boss] run data merge entity @s {NoAI:1b,Silent:1b}
+scoreboard players get @e[type=wither_skeleton,tag=arena.Boss,limit=1] boss_hp
+!expect has 300
+# Let the Boss run its homage attack coroutines (`chariot_dynamo` -> `cross_lasers` -> `spiral_barrage` -> `judgement_cut`)
+!wait 8
+# Also trigger `judgement_cut` directly and verify a `Rift` marker is summoned at `Bot`'s feet and self-destructs after 15t
+execute as @e[type=wither_skeleton,tag=arena.Boss,limit=1] at @s run function arena:boss/judgement_cut
+execute store result score #rifts_spawned arena.seam if entity @e[type=marker,tag=arena.Rift]
+scoreboard players get #rifts_spawned arena.seam
+!expect #rifts_spawned has 1
+!wait 3
+execute unless entity @e[type=marker,tag=arena.Rift] run scoreboard players set #rifts_cleared arena.seam 1
+scoreboard players get #rifts_cleared arena.seam
+!expect #rifts_cleared has 1
+# Push Boss into Phase 2 (`boss_hp = 140` <= 150) -> `on change hp` raises `boss_aegis = 3`, `shielded`, `pylons_active = 1`, and starts `cataclysm()`
+scoreboard players set @e[type=wither_skeleton,tag=arena.Boss,limit=1] boss_hp 140
+!wait 1
+scoreboard players get @e[type=wither_skeleton,tag=arena.Boss,limit=1] phase
+!expect has 2
+scoreboard players get @e[type=wither_skeleton,tag=arena.Boss,limit=1] boss_aegis
+!expect has 3
+scoreboard players get #pylons_active arena.seam
+!expect #pylons_active has 1
+# While `shielded`, `take_hit` clamps damage to 1 (`140 -> 139`)
+scoreboard players set #boss.take_hit.dmg arena.seam 50
+execute as @e[type=wither_skeleton,tag=arena.Boss,limit=1] at @s run function arena:boss/take_hit
+scoreboard players get @e[type=wither_skeleton,tag=arena.Boss,limit=1] boss_hp
+!expect has 139
+# Soak the East Cardinal Pylon at (10, 64, 0): `every 4t` drains `boss_aegis` to 0 -> `on change aegis` runs `cancel cataclysm` and starts `stagger_window()`!
+tp Bot 10 64 0
+!wait 1
+scoreboard players get @e[type=wither_skeleton,tag=arena.Boss,limit=1] boss_aegis
+!expect has 0
+scoreboard players get #cataclysms_cancelled arena.seam
+!expect #cataclysms_cancelled has 1
+scoreboard players get #stagger_count arena.seam
+!expect #stagger_count has 1
+execute as @e[type=wither_skeleton,tag=arena.Boss,limit=1] run tag @s list
+!expect staggered
+# While `staggered`, `take_hit(50)` deals 2x posture-break damage (`139 - 100 = 39`)
+scoreboard players set #boss.take_hit.dmg arena.seam 50
+execute as @e[type=wither_skeleton,tag=arena.Boss,limit=1] at @s run function arena:boss/take_hit
+scoreboard players get @e[type=wither_skeleton,tag=arena.Boss,limit=1] boss_hp
+!expect has 39
+# Finish off the Boss (`take_hit(50)` -> `boss_hp = 0`) -> `on change hp` kills the Boss and `run_waves` advances to `Victory` (`stage = 5`)
+scoreboard players set #boss.take_hit.dmg arena.seam 50
+execute as @e[type=wither_skeleton,tag=arena.Boss,limit=1] at @s run function arena:boss/take_hit
+!wait 1
+scoreboard players get #stage arena.seam
+!expect #stage has 5
+# Profile 200 ticks with a full wave of 8 Grunts active to compare with `seam cost --tick`
+function arena:spawn_grunt_ring
+!wait 1
+tick sprint 200t
+player Bot kill
+kill @e[type=!player]

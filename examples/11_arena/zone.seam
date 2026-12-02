@@ -1,0 +1,118 @@
+// Spatial zone module (`namespace` omitted so it inherits the root file's
+// namespace). Self-builds the walled circular sanctum, the four flush cardinal
+// Pylon pads, and the elevated Respawn Overlook Lounge using compile-time
+// folded `sin`/`cos`, and checks arena residency, Overlook launch-pad reentry,
+// and Pylon tower-soaking every 4 ticks using fixed-origin spatial selectors.
+
+const CX = 0
+const CY = 64
+const CZ = 0
+const PYLON_R = 10.0
+const PILLAR_R = 14.0
+const SPAWN_R = 11.0
+const TAU = 6.2831853
+
+// Constructs the thick arena foundation, perimeter walls, eight outer pillars,
+// four flush cardinal Pylon pads, and the Respawn Overlook Lounge at (0, 70, -22).
+async fn build_sanctum() {
+    in minecraft:overworld {
+        time set midnight
+        gamerule advance_time false
+        gamerule keep_inventory true
+        positioned 0 64 0 {
+            // Clear interior air and lay a 4-block-thick floor with perimeter walls
+            // so players can never clip through the floor or get knocked off the stage.
+            fill ~-18 ~ ~-26 ~18 ~12 ~18 minecraft:air
+            fill ~-17 ~-4 ~-17 ~17 ~-1 ~17 minecraft:polished_deepslate
+            fill ~-16 ~ ~-16 ~16 ~2 ~16 minecraft:polished_deepslate_wall
+            fill ~-15 ~ ~-15 ~15 ~2 ~15 minecraft:air
+            fill ~-14 ~-1 ~-14 ~14 ~-1 ~14 minecraft:chiseled_deepslate
+            fill ~-2 ~-1 ~-2 ~2 ~-1 ~2 minecraft:sea_lantern
+            // Respawn Overlook Lounge at (0, 70, -22) with an Emerald Launch Pad at (0, 69, -20).
+            fill ~-4 ~5 ~-25 ~4 ~9 ~-19 minecraft:deepslate_bricks
+            fill ~-3 ~6 ~-24 ~3 ~8 ~-19 minecraft:air
+            fill ~-3 ~5 ~-24 ~3 ~5 ~-20 minecraft:chiseled_deepslate
+            fill ~-1 ~5 ~-21 ~1 ~5 ~-20 minecraft:emerald_block
+            setblock ~ ~5 ~-20 minecraft:sea_lantern
+            setblock ~-3 ~6 ~-24 minecraft:soul_lantern
+            setblock ~3 ~6 ~-24 minecraft:soul_lantern
+            particle minecraft:explosion ~ ~1 ~ 0 0 0 0 1
+            playsound minecraft:block.anvil.use master @a ~ ~ ~ 0.8 0.8
+        }
+    }
+    await 5t
+    in minecraft:overworld {
+        positioned 0 64 0 {
+            const for i in 0..8 {
+                const a = float(i) * (TAU / 8.0)
+                const px = int(round(cos(a) * PILLAR_R))
+                const pz = int(round(sin(a) * PILLAR_R))
+                setblock ~${px} ~ ~${pz} minecraft:polished_deepslate_wall
+                setblock ~${px} ~1 ~${pz} minecraft:polished_deepslate_wall
+                setblock ~${px} ~2 ~${pz} minecraft:soul_lantern
+                particle minecraft:soul_fire_flame ~${px} ~2.5 ~${pz} 0.2 0.4 0.2 0.01 8
+            }
+            playsound minecraft:block.beacon.activate master @a ~ ~ ~ 0.9 1.2
+        }
+    }
+    await 5t
+    in minecraft:overworld {
+        positioned 0 64 0 {
+            // Flush floor Pylon pads (`y = 63`) so players walk and dash smoothly across them.
+            const for i in 0..4 {
+                const a = float(i) * (TAU / 4.0)
+                const tx = int(round(cos(a) * PYLON_R))
+                const tz = int(round(sin(a) * PYLON_R))
+                fill ~${tx - 1} ~-1 ~${tz - 1} ~${tx + 1} ~-1 ~${tz + 1} minecraft:waxed_chiseled_copper
+                setblock ~${tx} ~-1 ~${tz} minecraft:waxed_copper_bulb
+                particle minecraft:end_rod ~${tx} ~1.0 ~${tz} 0.3 0.8 0.3 0.02 15
+            }
+            playsound minecraft:block.amethyst_block.chime master @a ~ ~ ~ 1.0 1.2
+        }
+    }
+}
+
+// Checks arena residency, the Overlook Lounge Launch Pad, and the MMO "Tower Soak"
+// mechanic on the four cardinal Pylons every 4 ticks.
+every 4t {
+    for p in @a[Hero, !in_arena, x = CX - 16, y = CY - 3, z = CZ - 16, dx = 32, dy = 10, dz = 32] at p {
+        p.in_arena = true
+        playsound minecraft:block.note_block.chime master @s ~ ~ ~ 0.6 1.4
+    }
+    for p in @a[Hero, in_arena] at p {
+        if !exists(@s[x = CX - 17, y = CY - 4, z = CZ - 17, dx = 34, dy = 12, dz = 34]) {
+            p.in_arena = false
+        }
+    }
+    // Stepping onto the Emerald Launch Pad in the Overlook Lounge drops the player
+    // back into the arena with 3 seconds of spawn protection.
+    if stage != Stage.Idle && stage != Stage.Building {
+        for p in @a[Hero, !in_arena, x = -1, y = 69, z = -21, dx = 2, dy = 3, dz = 2] at p {
+            p.rejoin_arena()
+        }
+    }
+    if pylons_active == 1 {
+        const for i in 0..4 {
+            const a = float(i) * (TAU / 4.0)
+            const tx = CX + int(round(cos(a) * PYLON_R))
+            const tz = CZ + int(round(sin(a) * PYLON_R))
+            in minecraft:overworld {
+                positioned 0 64 0 {
+                    particle minecraft:end_rod ~${tx} ~1.2 ~${tz} 0.3 0.8 0.3 0.01 4
+                }
+            }
+            if exists(@a[Hero, x = tx, y = CY, z = tz, distance <= 2.5]) {
+                pylons_soaked += 1
+                shatter_boss_aegis(1)
+                in minecraft:overworld {
+                    positioned 0 64 0 {
+                        particle minecraft:explosion ~${tx} ~1 ~${tz} 0 0 0 0 1
+                        particle minecraft:electric_spark ~${tx} ~1 ~${tz} 0.4 0.8 0.4 0.1 20
+                        playsound minecraft:block.amethyst_block.chime master @a ~${tx} ~1 ~${tz} 1.2 1.6
+                        playsound minecraft:block.respawn_anchor.deplete master @a ~${tx} ~1 ~${tz} 0.8 1.5
+                    }
+                }
+            }
+        }
+    }
+}

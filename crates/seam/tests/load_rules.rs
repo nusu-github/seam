@@ -201,3 +201,22 @@ fn an_imported_file_reads_the_roots_constants() {
     .unwrap();
     assert_eq!(check_errors(&loaded), "");
 }
+
+#[test]
+fn summon_recognizes_a_class_declared_in_another_file() {
+    let loaded = load_mem(
+        &[
+            (
+                "/p/main.seam",
+                "namespace t\nimport \"mobs\"\nfn spawn() at { summon Grunt\n summon Grunt { hp = 50 } }\n",
+            ),
+            (
+                "/p/mobs.seam",
+                "entity Grunt : minecraft:zombie { score hp: int = 20 }\n",
+            ),
+        ],
+        "/p/main.seam",
+    )
+    .unwrap();
+    assert_eq!(check_errors(&loaded), "");
+}

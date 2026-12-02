@@ -1,0 +1,80 @@
+// The v0.3.0 showcase: a self-contained tactical boss and wave arena split
+// across five files (`main.seam`, `zone.seam`, `combat.seam`, `boss.seam`,
+// `events.seam`), with zero `for p in @a` loops in `tick` and zero per-tick
+// NBT accesses.
+//
+// Build and run in any world:
+//   seam build examples/11_arena/main.seam -o <world>/datapacks/arena
+//   /reload
+//   /trigger ready
+//
+// Inspect the whole-tick cost table:
+//   seam cost --tick examples/11_arena/main.seam
+namespace arena
+
+import "zone"
+import "combat"
+import "boss"
+import "events"
+
+sweep every 1d grace 3d
+
+enum Stage {
+    Idle,
+    Building,
+    Wave1,
+    Wave2,
+    BossFight,
+    Victory,
+}
+
+score stage: Stage
+score wave_timer: int
+score pylons_active: int
+score pylons_soaked: int
+score cataclysms_cancelled: int
+score stagger_count: int
+
+// Per-tick simulation is strictly for bounded projectiles and active mobs.
+// Player actions, audio-visual telegraphs, zone soaking, and boss attack
+// patterns are driven by `on` handlers, `every` schedules, and coroutines.
+fn step_orbs()
+    assume count(@e[Orb]) <= 32
+    cost <= 323
+{
+    for o in @e[Orb] at o {
+        o.step()
+    }
+}
+
+fn march_grunts()
+    assume count(@e[Grunt]) <= 16
+    cost <= 200
+{
+    for g in @e[Grunt] at g {
+        g.march()
+    }
+}
+
+tick {
+    step_orbs()
+    march_grunts()
+}
+
+load {
+    stage = Stage.Idle
+    wave_timer = 0
+    pylons_active = 0
+    pylons_soaked = 0
+    cataclysms_cancelled = 0
+    stagger_count = 0
+    gamerule keep_inventory true
+    bossbar add arena:boss "Chronos, the Clockwork Warden"
+    bossbar set arena:boss color purple
+    bossbar set arena:boss max 300
+    bossbar set arena:boss visible false
+    bossbar add arena:aegis "Astral Aegis (Step on the 4 Glowing Pylon Pads!)"
+    bossbar set arena:aegis color blue
+    bossbar set arena:aegis max 3
+    bossbar set arena:aegis visible false
+}

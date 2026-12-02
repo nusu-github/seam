@@ -1,0 +1,236 @@
+// Event handlers (`on Player.*`, `on Hero.*`, `on trigger`), the periodic HUD
+// clock (`every 1s`), and the master wave coroutine (`run_waves`).
+namespace arena
+
+// Spawns a ring of 8 Grunts around the sanctum center using folded trigonometry.
+fn spawn_grunt_ring(bonus_hp: int) {
+    in minecraft:overworld {
+        positioned 0 64 0 {
+            playsound minecraft:block.trial_spawner.spawn_mob master @a ~ ~ ~ 1.0 1.0
+            const for i in 0..8 {
+                const a = float(i) * (TAU / 8.0)
+                const sx = int(round(cos(a) * SPAWN_R))
+                const sz = int(round(sin(a) * SPAWN_R))
+                summon Grunt {
+                    tp @s ~${sx} ~ ~${sz}
+                    hp = 30 + bonus_hp
+                }
+            }
+        }
+    }
+}
+
+// Orchestrates the entire match from building the arena to victory without
+// polling state flags in `tick`.
+async fn run_waves() {
+    stage = Stage.Building
+    tellraw @a "[Sanctum] Constructing the Clockwork Sanctum..."
+    // Place players in the elevated Overlook Lounge while the arena builds below.
+    for p in @a[Hero] at p {
+        p.equip_kit()
+        tp @s 0 70 -22
+    }
+    start build_sanctum()
+    await 15t
+    for p in @a[Hero] at p {
+        p.rejoin_arena()
+    }
+
+    stage = Stage.Wave1
+    wave_timer = 60
+    tellraw @a "[Sanctum] Wave 1 — Clockwork Vanguards approaching!"
+    spawn_grunt_ring(0)
+    await until count(@e[Grunt]) == 0 || wave_timer == 0
+
+    stage = Stage.Wave2
+    wave_timer = 60
+    tellraw @a "[Sanctum] Wave 2 — Reinforced Vanguards!"
+    spawn_grunt_ring(10)
+    await until count(@e[Grunt]) == 0 || wave_timer == 0
+
+    stage = Stage.BossFight
+    in minecraft:overworld {
+        positioned 0 64 0 {
+            summon Boss {
+                effect give @s minecraft:resistance infinite 3 true
+                effect give @s minecraft:fire_resistance infinite 0 true
+                bossbar set arena:boss visible true
+                playsound minecraft:entity.wither.spawn master @a ~ ~ ~ 0.7 1.2
+                tellraw @a "=== ${title} has awakened! ==="
+            }
+        }
+    }
+    while count(@e[Boss]) > 0 {
+        if let b = @e[Boss, !staggered, !shielded, limit = 1] {
+            start b.chariot_dynamo()
+        }
+        await 65t
+        if let b = @e[Boss, !staggered, !shielded, limit = 1] {
+            start b.cross_lasers()
+        }
+        await 65t
+        if let b = @e[Boss, !staggered, !shielded, limit = 1] {
+            start b.spiral_barrage()
+        }
+        await 65t
+        if let b = @e[Boss, !staggered, !shielded, limit = 1] {
+            start b.judgement_cut()
+        }
+        await 50t
+    }
+
+    stage = Stage.Victory
+    tellraw @a "[Sanctum] VICTORY! The Clockwork Warden has fallen!"
+    for p in @a[Hero] at p {
+        p.gold += 50
+        particle minecraft:totem_of_undying ~ ~1 ~ 0.5 0.8 0.5 0.1 25
+        playsound minecraft:ui.toast.challenge_complete master @s ~ ~ ~ 1.0 1.0
+    }
+}
+
+// Layer-1 action handlers (advancement rewards).
+on Hero.kill of Grunt at this {
+    kills += 1
+    gold += 10
+    dashes = min(dashes + 1, 3)
+    particle minecraft:happy_villager ~ ~1 ~ 0.4 0.5 0.4 0 8
+    playsound minecraft:entity.experience_orb.pickup master @s ~ ~ ~ 0.8 1.4
+    title @s actionbar ["",{"text":"+10 Gold | Dash Reset! (Dashes: ","color":"green"},${dashes},{"text":")","color":"green"}]
+}
+
+on Hero.hurt by Grunt at this {
+    particle minecraft:crit ~ ~1 ~ 0.3 0.3 0.3 0.1 6
+}
+
+on Hero.consume minecraft:golden_apple at this {
+    dashes = 3
+    effect give @s minecraft:regeneration 5 1 true
+    playsound minecraft:block.beacon.power_select master @s ~ ~ ~ 0.8 1.6
+}
+
+// Right-clicking the Astral Blink Apple (`custom_data: {blink: 1b}`) triggers `phase_blink`.
+on Hero.advancement minecraft:using_item `{"item": {"items": "minecraft:golden_apple", "predicates": {"minecraft:custom_data": {"blink": 1}}}}` at this {
+    phase_blink()
+}
+
+// Striking an entity in melee channels `blade_power` into score HP damage, with
+// distinct audio and actionbar feedback for normal, shielded, and staggered hits.
+on Hero.advancement minecraft:player_hurt_entity at this {
+    score dmg = blade_power
+    for g in @e[Grunt, distance <= 4.0, limit = 2] {
+        g.take_hit(dmg)
+        playsound minecraft:entity.player.attack.crit master @s ~ ~ ~ 0.7 1.2
+    }
+    if let b = @e[Boss, distance <= 4.5, limit = 1] {
+        b.take_hit(dmg)
+        if b.shielded {
+            playsound minecraft:block.anvil.place master @s ~ ~ ~ 0.6 1.8
+            title @s actionbar ["",{"text":"🛡 Blocked by Astral Aegis (1 dmg)! Step on the 4 Pylons! Aegis: ","color":"aqua"},${b.aegis}]
+        } else if b.staggered {
+            playsound minecraft:entity.player.attack.knockback master @s ~ ~ ~ 1.0 0.8
+            playsound minecraft:block.amethyst_cluster.break master @s ~ ~ ~ 1.0 1.2
+            title @s actionbar ["",{"text":"★ STAGGER CRIT (2x)! Boss HP: ","color":"gold"},${b.hp}]
+        } else {
+            playsound minecraft:entity.arrow.hit_player master @s ~ ~ ~ 0.6 1.4
+            title @s actionbar ["",{"text":"⚔ Boss HP: ","color":"light_purple"},${b.hp}]
+        }
+    }
+}
+
+// Layer-2 scanned handlers (criteria objectives and `/trigger`).
+on Player.join at this {
+    attach Hero
+    gamerule keep_inventory true
+    tellraw @s "Welcome to the Clockwork Sanctum! Run /trigger ready or /trigger arena_menu set 1"
+}
+
+on Player.leave {
+    // Runs on rejoin before `Player.join`: clear transient arena residency.
+    tag @s remove in_arena
+}
+
+// Dying sends the player to the elevated Overlook Waiting Lounge (`(0, 70, -22)`)
+// with all items kept (`keep_inventory true`), full healing, and a Launch Pad
+// (or `/trigger rejoin`) to jump back into the fight when ready.
+on Hero.death at this {
+    in_arena = false
+    dashes = 3
+    tp @s 0 70 -22
+    at this {
+        effect give @s minecraft:regeneration 8 2 true
+        effect give @s minecraft:saturation 5 1 true
+        playsound minecraft:block.note_block.harp master @s ~ ~ ~ 1.0 1.2
+        title @s actionbar {"text":"Sanctum Overlook Lounge — Step onto the Emerald Pad or /trigger rejoin","color":"yellow"}
+        tellraw @s "[Sanctum] Recover in the Overlook Lounge (items kept). Step onto the Emerald Launch Pad or run /trigger rejoin when ready!"
+    }
+}
+
+on Hero.stat minecraft.custom:minecraft.jump {
+    jumps += 1
+}
+
+on trigger ready at this {
+    attach Hero
+    if stage == Stage.Idle || stage == Stage.Victory {
+        start run_waves()
+    }
+}
+
+on trigger rejoin at this {
+    if let h = @s[Hero] at h {
+        h.rejoin_arena()
+    }
+}
+
+on trigger arena_menu(choice: int) at this {
+    if let h = @s[Hero] at h {
+        match choice {
+            1 => {
+                if stage == Stage.Idle || stage == Stage.Victory {
+                    start run_waves()
+                }
+            }
+            2 => {
+                if h.buy_upgrade(20, 5) {
+                    playsound minecraft:block.smithing_table.use master @s ~ ~ ~ 1.0 1.2
+                    tellraw @s "Upgraded Blade Power (+5)! Remaining gold: ${h.gold}"
+                } else {
+                    playsound minecraft:block.note_block.bass master @s ~ ~ ~ 0.8 0.6
+                    tellraw @s "Need 20 gold to upgrade Blade Power (have ${h.gold})"
+                }
+            }
+            3 => {
+                h.dashes = 3
+                playsound minecraft:block.amethyst_block.chime master @s ~ ~ ~ 1.0 1.4
+                tellraw @s "Astral Dash charges restored to 3!"
+            }
+            4 => {
+                h.rejoin_arena()
+            }
+            _ => {
+                tellraw @s "Sanctum Menu — 1: Start, 2: Upgrade Blade (20g), 3: Restore Dashes, 4: Rejoin from Overlook"
+            }
+        }
+    }
+}
+
+// Periodic HUD and stamina clock (`every 1s`): updates bossbars and refills
+// dash charges without a per-tick player loop.
+every 1s {
+    if wave_timer > 0 {
+        wave_timer -= 1
+    }
+    for p in @a[Hero] {
+        if p.dashes < 2 {
+            p.dashes += 1
+        }
+    }
+    if let b = @e[Boss, limit = 1] {
+        bossbar set arena:boss players @a
+        execute store result bossbar arena:boss value run scoreboard players get @s boss_hp
+        if b.shielded {
+            bossbar set arena:aegis players @a
+            execute store result bossbar arena:aegis value run scoreboard players get @s boss_aegis
+        }
+    }
+}

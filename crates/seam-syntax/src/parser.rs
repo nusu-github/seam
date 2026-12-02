@@ -27,6 +27,17 @@ pub fn parse(file: &SourceFile) -> Result<Module, Vec<Diagnostic>> {
 /// 3.10): every span of the result, and of every diagnostic, is offset by
 /// `base`, so that one program's files share one address space.
 pub fn parse_at(file: &SourceFile, base: u32) -> Result<Module, Vec<Diagnostic>> {
+    parse_at_with_classes(file, base, &[])
+}
+
+/// `parse_at` with the entity class names declared in the other files of the
+/// program, so that a bare `summon <Class>` in one file recognizes a class
+/// declared in another.
+pub fn parse_at_with_classes(
+    file: &SourceFile,
+    base: u32,
+    extra_classes: &[String],
+) -> Result<Module, Vec<Diagnostic>> {
     let mut lexed = lexer::lex(&file.text);
     let shift = |span: Span| {
         Span::new(
@@ -41,6 +52,11 @@ pub fn parse_at(file: &SourceFile, base: u32) -> Result<Module, Vec<Diagnostic>>
         *span = shift(*span);
     }
     let mut parser = Parser::new(&file.text, lexed.tokens, base as usize);
+    for class in extra_classes {
+        if !parser.classes.contains(class) {
+            parser.classes.push(class.clone());
+        }
+    }
     let module = parser.module();
     let commands = parser.command_spans;
     let mut diagnostics: Vec<(u32, Diagnostic)> = lexed
@@ -1875,7 +1891,10 @@ impl<'a> Parser<'a> {
             Token::Summon => {
                 let constructor = matches!(
                     self.peek_at(1),
-                    Some(Token::Ident(name)) if self.classes.contains(name)
+                    Some(Token::Ident(name))
+                        if self.classes.contains(name)
+                            || (!self.starts_line(self.pos + 2)
+                                && matches!(self.peek_at(2), Some(Token::LBrace)))
                 );
                 if constructor {
                     self.summon_statement()

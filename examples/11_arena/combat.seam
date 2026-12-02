@@ -1,0 +1,166 @@
+// Players (`Hero`), wave mobs (`Grunt`), and danmaku projectiles (`Orb`).
+// Physical scoreboard names (`in "..."`) keep player and mob objectives
+// distinct and readable from the outside.
+namespace arena
+
+entity Hero : Player {
+    score gold: int in "sanctum_gold" = 20
+    score kills: int in "sanctum_kills"
+    score dashes: int = 2
+    score blade_power: int = 10
+    score jumps: int
+    tag in_arena
+    tag ready
+
+    // Equips the player with unbreakable armor, an offhand Shield (all boss and
+    // mob attacks are directional and shield-blockable), a sword, and Blink Apples.
+    fn equip_kit() at this {
+        spawnpoint @s 0 70 -22
+        item replace entity @s weapon.mainhand with minecraft:iron_sword[minecraft:unbreakable={}] 1
+        item replace entity @s weapon.offhand with minecraft:shield[minecraft:unbreakable={}] 1
+        item replace entity @s armor.head with minecraft:chainmail_helmet[minecraft:unbreakable={}] 1
+        item replace entity @s armor.chest with minecraft:iron_chestplate[minecraft:unbreakable={}] 1
+        item replace entity @s armor.legs with minecraft:iron_leggings[minecraft:unbreakable={}] 1
+        item replace entity @s armor.feet with minecraft:iron_boots[minecraft:unbreakable={}] 1
+        item replace entity @s hotbar.1 with minecraft:golden_apple[minecraft:custom_data={blink:1b},minecraft:item_name='"Astral Blink Apple"'] 8
+    }
+
+    // Launches the player from the Respawn Overlook Lounge back into the arena.
+    fn rejoin_arena() at this {
+        dashes = 3
+        in_arena = true
+        tp @s 0 64 -10
+        at this {
+            effect give @s minecraft:resistance 3 3 true
+            effect give @s minecraft:regeneration 5 1 true
+            particle minecraft:cloud ~ ~0.5 ~ 0.4 0.2 0.4 0.05 15
+            playsound minecraft:entity.breeze.wind_burst master @s ~ ~ ~ 0.8 1.2
+            title @s actionbar {"text":"⚡ Launched into the Sanctum! (3s Spawn Protection)","color":"aqua"}
+        }
+    }
+
+    // Contract-checked shop transaction: in `--debug` builds a broken postcondition
+    // is reported in chat with the clause's file and line.
+    fn buy_upgrade(price: int, bonus: int) -> bool
+        requires price > 0 && bonus > 0
+        ensures  result && gold == old(gold) - price || !result && gold == old(gold)
+    {
+        if gold < price {
+            return false
+        }
+        gold -= price
+        blade_power += bonus
+        return true
+    }
+
+    fn blink_slash(dmg: int) at this
+        requires dmg > 0
+        assume count(@e[Grunt, distance <= 3.5, limit = 4]) <= 4
+        cost <= 50
+    {
+        particle minecraft:sweep_attack ~ ~1 ~ 0.5 0.2 0.5 0 3
+        particle minecraft:reverse_portal ~ ~1 ~ 0.4 0.4 0.4 0.05 15
+        playsound minecraft:entity.enderman.teleport master @s ~ ~ ~ 0.7 1.4
+        playsound minecraft:entity.player.attack.sweep master @s ~ ~ ~ 0.8 1.2
+        effect give @s minecraft:speed 3 1 true
+        for g in @e[Grunt, distance <= 3.5, limit = 4] {
+            g.take_hit(dmg)
+        }
+        if let b = @e[Boss, distance <= 4.5, limit = 1] {
+            b.take_hit(dmg)
+            if b.shielded {
+                b.shatter_aegis(1)
+            }
+        }
+    }
+
+    // "Mist Step / Phase Blink": consumes a dash charge, steps horizontally
+    // along the player's yaw (`rotated ~ 0` prevents looking down from pushing
+    // the player into the floor), clamps inside the sanctum ring, and unleashes
+    // `blink_slash` at the landing spot.
+    fn phase_blink() at this {
+        if dashes <= 0 {
+            playsound minecraft:block.note_block.bass master @s ~ ~ ~ 0.8 0.6
+            title @s actionbar {"text":"No Astral Dash charges! (Refills every 1s or on Kill)","color":"gray"}
+            return
+        }
+        dashes -= 1
+        score dmg = blade_power + 5
+        positioned ~ ~ ~ {
+            particle minecraft:portal ~ ~1 ~ 0.3 0.5 0.3 0.2 12
+            execute rotated ~ 0 run tp @s ^ ^ ^4
+            if !exists(@s[x = CX - 14, y = CY - 2, z = CZ - 14, dx = 28, dy = 8, dz = 28]) {
+                tp @s 0 64 0
+            }
+        }
+        at this {
+            blink_slash(dmg)
+        }
+    }
+}
+
+entity Grunt : minecraft:zombie {
+    score hp: int in "grunt_hp" = 30
+    nbt rank: string = "Clockwork Vanguard"
+    tag enraged
+    tag stunned
+    invariant hp >= 0
+
+    fn take_hit(dmg: int)
+        requires dmg > 0
+        ensures  hp == max(old(hp) - dmg, 0)
+    {
+        hp = max(hp - dmg, 0)
+    }
+
+    // Edge-triggered enrage at low HP and eager record cleanup at 0 HP.
+    on change hp at this {
+        if hp > 0 && hp <= 10 && old(hp) > 10 && !enraged {
+            enraged = true
+            particle minecraft:angry_villager ~ ~1.8 ~ 0.3 0.3 0.3 0 6
+            particle minecraft:lava ~ ~1 ~ 0.2 0.2 0.2 0 8
+            playsound minecraft:entity.zombie_villager.cure master @a ~ ~ ~ 0.6 1.5
+            effect give @s minecraft:speed 30 1 true
+        }
+        if hp <= 0 {
+            for p in @a[Hero, in_arena] {
+                p.gold += 5
+            }
+            particle minecraft:poof ~ ~1 ~ 0.3 0.5 0.3 0.02 10
+            playsound minecraft:entity.iron_golem.death master @a ~ ~ ~ 0.5 1.6
+            kill @s
+        }
+    }
+
+    // `when` hoists `scores={grunt_hp=1..},tag=!stunned` into the caller's
+    // selector. Damage uses `minecraft:mob_attack by @s` so armor and shields apply.
+    fn march() when hp > 0 && !stunned at this
+        cost <= 8
+    {
+        particle minecraft:smoke ~ ~1 ~ 0.1 0.2 0.1 0.01 1
+        if exists(@a[Hero, distance <= 1.5]) {
+            damage @a[tag=arena.Hero,distance=..1.5,limit=1] 3 minecraft:mob_attack by @s
+        }
+    }
+}
+
+entity Orb : minecraft:marker {
+    score life: int = 24
+
+    // Directional `minecraft:explosion at ~ ~ ~` respects armor and is blocked
+    // when the player raises a Shield toward the incoming Orb.
+    fn step() at this
+        cost <= 10
+    {
+        particle minecraft:witch ~ ~0.5 ~ 0.05 0.05 0.05 0 1
+        if exists(@a[Hero, distance <= 1.4]) {
+            damage @a[tag=arena.Hero,distance=..1.4,limit=1] 5 minecraft:explosion at ~ ~ ~
+            playsound minecraft:entity.shulker_bullet.hit master @a ~ ~ ~ 0.7 1.3
+        }
+        tp @s ^ ^ ^0.6
+        life -= 1
+        if life <= 0 {
+            kill @s
+        }
+    }
+}

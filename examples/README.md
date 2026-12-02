@@ -1,9 +1,9 @@
 # Seam Examples
 
-Ten self-contained programs ordered by complexity, from a 20-line gaze particle
-effect to a 32-bit float ray tracer and boids simulation. Every program is
-compiled in both release and `--debug` mode by the test suite and runs on a
-headless Java Edition 26.3 server.
+Eleven self-contained programs ordered by complexity, from a 20-line gaze
+particle effect to a 32-bit float ray tracer, boids simulation, and a five-file
+tactical boss arena. Every program is compiled in both release and `--debug`
+mode by the test suite and runs on a headless Java Edition 26.3 server.
 
 | Level | File | What it demonstrates | What to experiment with |
 |---|---|---|---|
@@ -17,6 +17,7 @@ headless Java Edition 26.3 server.
 | 5 · Showcase | [`08_hanoi.seam`](08_hanoi.seam) | Recursive functions with automatic NBT stack frame management | Change `DISCS` |
 | 5 · Showcase | [`09_raytrace.seam`](09_raytrace.seam) | 32-bit float providers, recursive reflection, and `await` rendering a scene | Adjust the spheres or reflection `DEPTH` |
 | 5 · Showcase | [`10_boids.seam`](10_boids.seam) | Quadratic flock interactions, entity captures (`let me = this`), cost scaling, and the price tag of writing `Pos` every tick | Tweak the separation, alignment, and cohesion weights |
+| 5 · Showcase | [`11_arena/`](11_arena/main.seam) | Five-file wave and boss arena: `import`, action/scanned/change `on` handlers, `every`, `when` guards, `const for` geometry, `cancel` mid-cast, `poll every`, `sweep every`, and `seam cost --tick` | Run `/trigger ready`, soak the four Pylons to cancel `cataclysm`, or inspect [`11_arena/README.md`](11_arena/README.md) |
 
 Additional test programs in this directory:
 
