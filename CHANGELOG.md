@@ -4,10 +4,11 @@ All notable changes to Seam are listed here, newest first. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Every release targets
 Minecraft Java Edition 26.3 (data pack format 121.0).
 
-## [Unreleased]
+## [0.3.0] - 2026-12-02
 
-Ships as 0.3.0: declarative event and periodic entry points, whole-tick cost
-accounting, multi-file programs, and typed bindings to other data packs.
+Final archived release (`D50`): declarative event and periodic entry points,
+whole-tick cost accounting, multi-file programs, typed bindings to other data
+packs, and the five-file tactical arena showcase.
 
 ### Added
 
@@ -64,11 +65,10 @@ accounting, multi-file programs, and typed bindings to other data packs.
 
 ### Changed
 
-- The documentation: the syntax reference and the specification are one
-  "Language" section of thirteen pages, each its forms and tables followed
-  by numbered rules; a getting-started page, a command-line reference, this
-  changelog and a contributing guide are new; the roadmap keeps the future
-  only.
+- The site (`docs/index.md`) is replaced by a single long-form technical
+  post-mortem retrospective marking `v0.3.0` as the final archived release
+  (`D50`), while `docs/decisions.md` remains in the repository as the complete
+  ADR archive.
 - Selector range keys: each of `distance`, `level`, `x_rotation`,
   `y_rotation` and a score is written once and intersected; a negative low
   end of `distance` or `level` reads as 0; both rotation ends are written and
@@ -195,7 +195,7 @@ The first release.
 - BSD-2-Clause license with an output exception: a data pack written by
   `seam build` carries no notice requirement.
 
-[Unreleased]: https://github.com/nusu-github/seam/compare/v0.2.0...HEAD
+[0.3.0]: https://github.com/nusu-github/seam/releases/tag/v0.3.0
 [0.2.0]: https://github.com/nusu-github/seam/releases/tag/v0.2.0
 [0.1.2]: https://github.com/nusu-github/seam/releases/tag/v0.1.2
 [0.1.1]: https://github.com/nusu-github/seam/releases/tag/v0.1.1

@@ -29,14 +29,14 @@ Eight crates in dependency order:
 |---|---|---|
 | [`crates/seam-base`](crates/seam-base) | Source spans (`source`), diagnostics (`diag`), execution context rows (`ctx`), value locations and multiplicities (`types`) | `codespan-reporting` |
 | [`crates/seam-mc`](crates/seam-mc) | Java Edition 26.3 representations: SNBT literals, score/storage paths, inline number providers and predicates, selector keys, embedded Brigadier command tree and registries, command-line parser, and context scanner | `serde_json` |
-| [`crates/seam-syntax`](crates/seam-syntax) | Lexer, AST, and recursive-descent parser for the [grammar](docs/language/grammar.md) | `seam-base`, `seam-mc`, `logos` |
+| [`crates/seam-syntax`](crates/seam-syntax) | Lexer, AST, and recursive-descent parser for Seam | `seam-base`, `seam-mc`, `logos` |
 | [`crates/seam-check`](crates/seam-check) | Name resolution, context row checking, type/location/multiplicity checking, contract validation, and async rules | `seam-base`, `seam-mc`, `seam-syntax`, `petgraph` |
 | [`crates/seam-mir`](crates/seam-mir) | Mid-level command graph (`mir`), symbolic chain cost calculator (`cost`), data pack emitter (`emit`), and worked-example test oracle (`examples`) | `seam-base`, `seam-mc`, `serde_json` |
 | [`crates/seam-lower`](crates/seam-lower) | Lowering from checked AST to MIR: debug contract wrappers (`contract`), coroutine state machines (`coroutine`), and provider/predicate selection (`provider`) | all of the above |
 | [`crates/seam`](crates/seam) | Public compiler facade re-exporting all pipeline stages and end-to-end snapshot tests | all of the above |
 | [`crates/seam-cli`](crates/seam-cli) | The `seam` CLI binary (`check`, `build`, `cost`, `example`) | `seam`, `clap`, `serde_json` |
 
-The stages are described in [Compiler Internals & Game Model](docs/internals.md).
+The compiler architecture and design history are recorded in [the post-mortem essay](docs/index.md) and [`docs/decisions.md`](docs/decisions.md).
 
 ## Tests
 
@@ -59,20 +59,13 @@ The stages are described in [Compiler Internals & Game Model](docs/internals.md)
   a file written in text mode by a Python script on Windows is CRLF, and
   editors may convert.
 
-## The documentation site
+## The site
 
-`docs/` is a VitePress site. `npm --prefix docs run dev` serves it,
-`run build` builds it with dead-link checking, `run build:offline` produces
-the archive attached to releases (offline HTML plus `llms.txt` and
-`llms-full.txt`). `docs/decisions.md` is the decision log and is excluded
-from the site.
-
-What each page may contain, which words to use, and how snippets and printed
-output are written are [AGENTS.md](AGENTS.md) sections 5 to 7. Two checks are
-planned: compiling every snippet and comparing printed output with the
-compiler ([#288](https://github.com/nusu-github/seam/issues/288)), and a lint
-for maintainer provenance on user-facing pages
-([#289](https://github.com/nusu-github/seam/issues/289)).
+`docs/` is a VitePress site publishing the technical post-mortem essay
+(`docs/index.md`). `npm --prefix docs run dev` serves it, `run build` builds
+it with dead-link checking, and `run build:offline` produces the offline HTML
+archive attached to releases. `docs/decisions.md` is the decision log and is
+excluded from the site.
 
 ## Game data
 
@@ -125,7 +118,7 @@ server, driven from a scenario by `!client <name> join`, `respawn`, `cmd <comman
 | Scenario / Program | Verified behavior |
 |---|---|
 | `boss-release.txt`, `boss-debug.txt`, `boss-player.txt`, `boss-reload.txt` | Full worked example (`examples/boss.seam`): argument hoisting, inline `compute` and predicates, contract wrappers (`requires`, entry/exit `invariant`, `old()`, `assume`, unset-field check), coroutine `schedule` wake/poll and `kill` |
-| `chain-limit.txt`, `chain-limit-2.txt` | Exact `max_command_sequence_length` and `max_command_forks` accounting rules ([internals section 2](docs/internals.md#2-java-edition-263-game-model)) |
+| `chain-limit.txt`, `chain-limit-2.txt` | Exact `max_command_sequence_length` and `max_command_forks` accounting rules (`D18`, `D25`) |
 | `chain-limit-flag.txt` | `seam build --chain-limit` (#94, D43): `_rt/chain_limit` first in `#minecraft:load` raises the limit for the `load` after it, which the default cuts short |
 | `facts-parse.txt` | Coordinate fraction rejection on block positions vs `~1.5`/`^1.5`, single-entity and player-only selector errors, chain cost of `return` and `if function` |
 | `facts-compute.txt`, `facts-predicate.txt`, `facts-float.txt` | Inline integer/float providers, unset score fallback, overflow/div-by-zero cancellation, inline value-check predicates |
@@ -160,8 +153,8 @@ server, driven from a scenario by `!client <name> join`, `respawn`, `cmd <comman
 | `facts-events-10.txt` (Carpet, no pack) | `scoreboard players enable` sets an unset score to 0, so a resting trigger matches `scores={o=-2147483648..}`; `/trigger` ignores a score after `reset`; `time_since_death` around a death |
 | `facts-events-11.txt` (vanilla, real client, no pack) | Between a death and the respawn `@a` matches the player, `@e[type=player]` does not, and `health` is 0; `/trigger` from a non-operator; `leave_game` counts a disconnect, a kick and a timeout |
 | `facts-leave-1..5.txt` (Carpet; `-4`, `-5` with `seam-test-epoch`) | `leave_game` is not awarded when the server stops with the player online (the single-player quit path); `load` at a server start sees no players while a `/reload` with players online sees them, which the generation counter of the join and leave handlers relies on |
-| `facts-opt-1..11.txt` (Carpet, `seam-test-opt` and `seam-test-opt2`) | Chain and time of lowering variants ([internals section 5](docs/internals.md#5-lowering-cost-weights)): one chain unit 0.2 to 0.5 µs; a macro cache miss about 6 µs; a selector scan proportional to the entity count of the world (27 ns per entity, 150 µs at 5,305), with `limit=1` and `x,y,z,distance` the only forms that are not; a player's NBT test 9 µs plus 0.3 µs per unlocked recipe; `if items` about 1 µs; a self-rescheduling `schedule` cheaper than a counter in `tick`; record load/save at `7 + 2S` chain against `2 + 3S` for one macro per statement |
-| `bench-profile.txt`, `bench-sprint.txt` | The two procedures of the `bench/` data pack behind the weights of [internals section 5](docs/internals.md#5-lowering-cost-weights) ([Benchmarks](#benchmarks)) |
+| `facts-opt-1..11.txt` (Carpet, `seam-test-opt` and `seam-test-opt2`) | Chain and time of lowering variants ([`bench/results.md`](bench/results.md), `D46`): one chain unit 0.2 to 0.5 µs; a macro cache miss about 6 µs; a selector scan proportional to the entity count of the world (27 ns per entity, 150 µs at 5,305), with `limit=1` and `x,y,z,distance` the only forms that are not; a player's NBT test 9 µs plus 0.3 µs per unlocked recipe; `if items` about 1 µs; a self-rescheduling `schedule` cheaper than a counter in `tick`; record load/save at `7 + 2S` chain against `2 + 3S` for one macro per statement |
+| `bench-profile.txt`, `bench-sprint.txt` | The two procedures of the `bench/` data pack behind [`bench/results.md`](bench/results.md) ([Benchmarks](#benchmarks)) |
 
 Every example in `examples/01_gaze.seam` through `examples/10_boids.seam` also
 has a corresponding server scenario in `tools/scenarios/ex-*.txt`:
@@ -275,9 +268,9 @@ the server's data generator (`reports/packets.json`). `events2*.txt`,
 
 [`bench/`](bench/README.md) is the data pack that measures the relative
 execution weights of scoreboard operations, inline providers, predicates,
-storage writes, macros and selector forks on a 26.3 server. Its results fill
-the weight table of [internals section 5](docs/internals.md#5-lowering-cost-weights),
-which the compiler uses to choose a lowering.
+storage writes, macros and selector forks on a 26.3 server. Its results are
+recorded in [`bench/results.md`](bench/results.md), which the compiler uses to
+choose a lowering.
 
 ## Releases
 

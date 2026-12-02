@@ -28,4 +28,4 @@ for (const entry of fs.readdirSync(distDir)) {
   fs.writeFileSync(htmlPath, html, 'utf-8')
 }
 
-console.log('Offline HTML + LLM Markdown bundle built in docs/.vitepress/dist')
+console.log('Offline HTML archive built in docs/.vitepress/dist')

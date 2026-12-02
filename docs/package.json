@@ -1,8 +1,8 @@
 {
   "name": "seam-docs",
   "private": true,
-  "version": "0.2.0",
-  "description": "Documentation site and LLM bundle generator for Seam",
+  "version": "0.3.0",
+  "description": "Technical post-mortem site for Seam (archived at v0.3.0)",
   "license": "BSD-2-Clause",
   "type": "module",
   "scripts": {

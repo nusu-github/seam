@@ -3042,3 +3042,78 @@ the `.end` of an owner that can be a player behind `unless entity
 overcount the drift rule already accepts. Warning at `seam build --chain-limit` below
 the sweep's cost instead of a safe move: the limit is the author's, and a cut
 elsewhere in a run is harmless.
+
+## D50. Freeze and archive Seam at v0.3.0 (2026-12-02)
+
+Context. Following the completion of v0.3.0 (multi-file programs, all three
+event layers, `every`, `when` guard hoisting, `seam cost --tick`, `extern fn`,
+`const for`/`const if`, per-tick NBT price tags, `sweep every`, `poll every`,
+and `examples/11_arena/`), a strategic audit re-examined both the project's
+internal roadmap and the 2026 Minecraft ecosystem before starting v0.4.0.
+
+Two structural problems surfaced:
+
+- **Internal roadmap contradiction.** D35 reframed Seam as a thin systems
+  language for the Minecraft command VM and cut game-object syntax
+  (`item`/`dialog`/`region`/`NPC`), yet kept the v0.4.0 framework-module and
+  v0.8.0 distribution-world goals on the roadmap while deferring the optimizing
+  region IR, liveness analysis, macro fusion, and static interval proofs to
+  v0.6.0. Meanwhile, managed runtime features (`sweep every`, coroutines,
+  `on change` polling) and unoptimized lowering (`05_wisp`, `09_raytrace`)
+  pulled the implementation away from the "thin as C" premise.
+- **External 2026 four-way squeeze on Java `mcfunction`.** (1) Large Modrinth
+  data packs (10M–25M+ downloads) are overwhelmingly declarative JSON
+  (worldgen, structures, advancements, predicates); an earlier audit of top-50
+  Modrinth 26.3 packs found 22 with zero `.mcfunction` files and only 7 with
+  heavy periodic entity fan-out. (2) Java Edition 26.1 removed code
+  obfuscation, making unobfuscated Paper plugins and server-side Fabric +
+  Polymer mods—both serving unmodded vanilla clients zero-install at native
+  JVM speed—easier to write and maintain than ever. (3) For official,
+  sandboxed Realms scripting without `.jar` mods, Bedrock Edition already
+  ships the first-party TypeScript `@minecraft/server` API. (4) Mojang's
+  quarterly `26.x` release cadence (`26.1` → `26.2` → `26.3`, pack formats
+  `101` → `107.1` → `121.0`) imposes a perpetual breaking-change maintenance
+  tax on a single-author compiler tightly coupled to one command tree and its
+  empirical runtime quirks.
+
+Decision.
+
+- Release **v0.3.0** as the final version of Seam (targeting Minecraft Java
+  Edition 26.3, pack format `121.0`) and archive the repository as a completed
+  reference compiler and engineering showcase.
+- Replace the multi-page user documentation site (`docs/*.md`,
+  `docs/language/*.md`) with a single long-form technical post-mortem blog
+  article at `docs/index.md`, deployed to GitHub Pages. Keep `docs/decisions.md`
+  in the repository as the complete ADR archive (`D1`–`D50`), excluded from the
+  site build.
+- Update `README.md` with an explicit archived status banner, a link to the
+  post-mortem, and clean links to the remaining repository artifacts
+  (`examples/`, `bench/results.md`, `docs/decisions.md`, `CHANGELOG.md`).
+
+Consequences. No v0.4.0–v1.0.0 milestones will be pursued. The compiler
+workspace (36,288 LOC across 8 crates, 84 golden snapshots, 84 server-verified
+scenarios, VS Code grammar, and benchmarks) stays intact, passing CI and
+reproducible at `v0.3.0`. All dead links to removed documentation pages across
+the repository are cleaned up so both `cargo test --workspace` and VitePress
+builds (`npm --prefix docs run build` and `build:offline`) remain green.
+
+Alternatives.
+
+- **Pivot to a zero-lock-in static verifier/linter for raw `.mcfunction`.**
+  Rejected: without Seam's entity classes, declared context rows, and `assume`
+  bounds, precision degrades sharply on untyped `.mcfunction` (requiring custom
+  doc-comment annotations that re-introduce adoption friction), while the
+  addressable base of heavy hand-written `.mcfunction` authors is small and
+  shrinking.
+- **Pivot to an AI-verified compiler targeting Java Realms/vanilla packs.**
+  Rejected: LLMs already have vast training coverage in unobfuscated Java,
+  Kotlin, and Bedrock TypeScript versus zero in a bespoke DSL, and the
+  intersection of "Java Edition only + no `.jar` allowed + heavy imperative
+  tick logic + willing to track quarterly `26.x` compiler drops" is too narrow
+  to justify multi-month maintenance.
+- **Continue to v1.0.0 as a compiler-craft/demoscene project.** Rejected: the
+  core PL and compiler hypotheses (ambient context rows, explicit storage-tier
+  typing, empirical 26.3 lowering calibration, symbolic chain-cost verification,
+  and zero-cost release contracts) are already proven end-to-end at v0.3.0;
+  the remaining roadmap items are mostly incremental maintenance on a shrinking
+  target VM rather than new research value.

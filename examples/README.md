@@ -21,7 +21,7 @@ mode by the test suite and runs on a headless Java Edition 26.3 server.
 
 Additional test programs in this directory:
 
-- [`boss.seam`](boss.seam) — The boss fight of the README's "At a glance", extended with a constructor and a global score; the reference program of the snapshot tests.
+- [`boss.seam`](boss.seam) — Boss-fight reference program (contracts, coroutines, constructor, and a global score) pinned by the snapshot tests.
 - [`fact.seam`](fact.seam) — Minimal recursive factorial function.
 
 ## Building and running an example
@@ -40,10 +40,10 @@ runtime contract and arithmetic checks.
 ### Warnings three examples print on purpose
 
 `seam build` and `seam check` put a price tag on NBT that per-tick code reads
-or writes ([Values and Locations](../docs/language/values.md#rules)): the game
-serializes the whole entity for each access, about ten scores' worth of time
-([the weight table](../docs/internals.md#5-lowering-cost-weights)). Three
-examples keep such accesses, and their builds warn:
+or writes ([`docs/decisions.md`](../docs/decisions.md) D46): the game
+serializes the whole entity for each access, about ten to sixteen scores' worth
+of time ([`bench/results.md`](../bench/results.md)). Three examples keep such
+accesses, and their builds warn:
 
 - **`03_slime_king`** (2 warnings): `King.watch` reads the slime's `Health`
   with `data get entity` from `tick`, since a mob has no health score and

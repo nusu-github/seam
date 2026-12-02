@@ -1,8 +1,9 @@
 # mcppbench: lowering cost benchmark
 
-A data pack for Java Edition 26.3 that measures the lowering alternatives of
-[`docs/internals.md`](../docs/internals.md) section 5, which records the results. The results fill the weight
-table that the compiler uses to choose a lowering (section 1, step 4). Record them in [`results.md`](results.md).
+A data pack for Java Edition 26.3 that measures the lowering alternatives used
+by the compiler to select between scoreboard operations, inline number
+providers, predicates, storage writes, macros, and selector forks. Results are
+recorded in [`results.md`](results.md).
 
 The pack ran on 2026-10-31 on a 26.3 dedicated server, driven by
 `tools/mcserver.py` with `tools/scenarios/bench-profile.txt` (smoke test and

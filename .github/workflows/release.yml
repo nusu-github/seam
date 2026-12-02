@@ -120,7 +120,7 @@ jobs:
       - name: Install
         working-directory: docs
         run: npm install
-      - name: Build offline HTML and LLM Markdown bundle
+      - name: Build offline HTML archive
         working-directory: docs
         run: npm run build:offline
       - name: Package (zip)

@@ -1,7 +1,6 @@
 name: Docs
 
-# Builds the VitePress documentation site (along with `llms.txt`,
-# `llms-full.txt`, and raw `.md` endpoints) and deploys it to GitHub Pages.
+# Builds the VitePress post-mortem site and deploys it to GitHub Pages.
 
 on:
   push:
